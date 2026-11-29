@@ -30,22 +30,87 @@ enum CatalogLayout {
     Table,
 }
 
+/// Layout preferences shared across routes for the current browser origin.
+#[derive(Clone, Copy)]
+pub(crate) struct CatalogLayouts {
+    releases: Signal<CatalogLayout>,
+    artists: Signal<CatalogLayout>,
+}
+
+impl CatalogLayouts {
+    /// Restore saved layouts, defaulting to grids for a fresh browser.
+    pub(crate) fn new() -> Self {
+        Self {
+            releases: Signal::new(LayoutSection::Releases.load()),
+            artists: Signal::new(LayoutSection::Artists.load()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum LayoutSection {
+    Releases,
+    Artists,
+}
+
+impl LayoutSection {
+    fn storage_key(self) -> &'static str {
+        match self {
+            Self::Releases => "shprotify.layout.releases",
+            Self::Artists => "shprotify.layout.artists",
+        }
+    }
+
+    fn load(self) -> CatalogLayout {
+        let saved = layout_storage()
+            .and_then(|storage| storage.get_item(self.storage_key()).ok())
+            .flatten();
+        match saved.as_deref() {
+            Some("table") => CatalogLayout::Table,
+            _ => CatalogLayout::default(),
+        }
+    }
+
+    fn save(self, layout: CatalogLayout) {
+        if let Some(storage) = layout_storage() {
+            let value = match layout {
+                CatalogLayout::Grid => "grid",
+                CatalogLayout::Table => "table",
+            };
+            let _ = storage.set_item(self.storage_key(), value);
+        }
+    }
+}
+
+fn layout_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok()?
+}
+
 #[component]
-fn LayoutPicker(mut layout: Signal<CatalogLayout>) -> Element {
+fn LayoutPicker(section: LayoutSection) -> Element {
+    let layouts: CatalogLayouts = use_context();
+    let mut layout = match section {
+        LayoutSection::Releases => layouts.releases,
+        LayoutSection::Artists => layouts.artists,
+    };
     let grid = layout() == CatalogLayout::Grid;
+    let mut select = move |value| {
+        layout.set(value);
+        section.save(value);
+    };
     rsx! {
         div { class: "catalog-layout", role: "group", aria_label: "Catalog layout",
             Button {
                 variant: if grid { ButtonVariant::Primary } else { ButtonVariant::Outline },
                 aria_pressed: grid,
-                onclick: move |_| layout.set(CatalogLayout::Grid),
+                onclick: move |_| select(CatalogLayout::Grid),
                 LayoutGrid { size: "1rem" }
                 "Grid"
             }
             Button {
                 variant: if grid { ButtonVariant::Outline } else { ButtonVariant::Primary },
                 aria_pressed: !grid,
-                onclick: move |_| layout.set(CatalogLayout::Table),
+                onclick: move |_| select(CatalogLayout::Table),
                 Table2 { size: "1rem" }
                 "Table"
             }
@@ -62,7 +127,7 @@ pub(crate) fn ReleaseList() -> Element {
 #[component]
 fn Releases(artist_id: Option<i64>) -> Element {
     let offset = use_signal(|| 0);
-    let layout = use_signal(CatalogLayout::default);
+    let layout = use_context::<CatalogLayouts>().releases;
     let query = use_catalog(move |connection, limit| {
         let offset = offset();
         async move {
@@ -83,7 +148,7 @@ fn Releases(artist_id: Option<i64>) -> Element {
                 } else {
                     h1 { "Releases" }
                 }
-                LayoutPicker { layout }
+                LayoutPicker { section: LayoutSection::Releases }
             }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
@@ -179,7 +244,7 @@ fn ReleaseCard(release: Release) -> Element {
 #[component]
 pub(crate) fn ArtistList() -> Element {
     let offset = use_signal(|| 0);
-    let layout = use_signal(CatalogLayout::default);
+    let layout = use_context::<CatalogLayouts>().artists;
     let query = use_catalog(move |connection, limit| {
         let offset = offset();
         async move { connection.artists(limit, offset).await }
@@ -188,7 +253,7 @@ pub(crate) fn ArtistList() -> Element {
         section {
             header { class: "catalog-toolbar",
                 h1 { "Artists" }
-                LayoutPicker { layout }
+                LayoutPicker { section: LayoutSection::Artists }
             }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
@@ -222,7 +287,8 @@ fn ArtistCard(artist: ArtistSummary) -> Element {
                 CardHeader {
                     CardTitle { "{artist.name}" }
                     CardDescription {
-                        "Releases: {artist.release_count} · Recordings: {artist.recording_count}"
+                        span { "Releases:\u{00a0}{artist.release_count}" }
+                        span { "Recordings:\u{00a0}{artist.recording_count}" }
                     }
                 }
             }

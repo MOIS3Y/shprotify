@@ -56,6 +56,7 @@ enum Route {
 #[component]
 fn App() -> Element {
     let state = use_context_provider(AppState::new);
+    use_context_provider(catalog::CatalogLayouts::new);
     use_future(move || state.watch_expiry());
     let mut startup = use_resource(move || async move {
         let (connection, expired) = browser::connect().await?;

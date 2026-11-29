@@ -214,7 +214,10 @@ a:focus-visible { outline: 2px solid var(--link); outline-offset: 4px; }
   box-sizing: border-box;
 }
 
-.artist-card [data-slot="card-description"] { white-space: normal; }
+.artist-card [data-slot="card-description"] {
+  display: grid;
+  gap: .125rem;
+}
 .artist-card .artist-portrait { width: min(100%, 8rem); }
 .artist-portrait .cover { border-radius: 50%; }
 
