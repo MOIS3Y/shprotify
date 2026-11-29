@@ -6,7 +6,7 @@ use shprotify_core::{Connection, Error};
 use crate::{
     browser,
     controls::{
-        button::{Button, ButtonVariant},
+        button::Button,
         card::{Card, CardHeader, CardTitle},
         input::Input,
     },
@@ -78,6 +78,24 @@ impl AppState {
             self.update(connection, true);
         }
         result
+    }
+
+    /// Flush playback, revoke the current session, and clear its credentials.
+    ///
+    /// # Errors
+    ///
+    /// Returns the logout request error if the session is still current.
+    pub(crate) async fn sign_out(self, player: Player) -> Result<(), Error> {
+        let Some((revision, mut connection)) = self.snapshot() else {
+            return Ok(());
+        };
+        player.before_logout(self).await;
+        let result = connection.sign_out().await;
+        if revision == *self.revision.peek() {
+            result?;
+            self.update(connection, false);
+        }
+        Ok(())
     }
 }
 
@@ -159,13 +177,10 @@ pub(crate) fn Login() -> Element {
     }
 }
 
-/// Show the current account, server policy, and session controls.
+/// Show the current account and the server policy.
 #[component]
 pub(crate) fn AccountPage() -> Element {
-    let player: Player = use_context();
     let state: AppState = use_context();
-    let mut busy = use_signal(|| false);
-    let mut error = use_signal(|| None::<String>);
     let account = state
         .connection
         .read()
@@ -179,30 +194,6 @@ pub(crate) fn AccountPage() -> Element {
             h1 { "Account" }
             p { "{account.name}" }
             p { class: "muted", "{account.role}" }
-            if let Some(message) = error() {
-                p { role: "alert", class: "error", "{message}" }
-            }
-            Button {
-                r#type: "button", variant: ButtonVariant::Outline, disabled: busy() || player.busy(),
-                onclick: move |_| async move {
-                    if busy() { return; }
-                    let Some((revision, mut connection)) = state.snapshot() else {
-                        return;
-                    };
-                    busy.set(true);
-                    error.set(None);
-                    player.before_logout(state).await;
-                    let result = connection.sign_out().await;
-                    busy.set(false);
-                    if revision == *state.revision.peek() {
-                        match result {
-                            Ok(()) => state.update(connection, false),
-                            Err(source) => error.set(Some(source.to_string())),
-                        }
-                    }
-                },
-                if busy() { "Signing out…" } else { "Sign out" }
-            }
         }
         ServerInfo {}
     }

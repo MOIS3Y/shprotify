@@ -102,31 +102,40 @@ fn Shell() -> Element {
 #[component]
 fn Library() -> Element {
     use controls::sidebar::*;
-    use dioxus_icons::lucide::{Disc3, Search as SearchIcon, Users};
+    use dioxus_icons::lucide::{Disc3, LogIn, Search as SearchIcon, Users};
     let state: AppState = use_context();
     let account = state
         .connection
         .read()
         .as_ref()
         .and_then(|connection| connection.account().cloned());
-    use_context_provider(|| {
+    let player = use_context_provider(|| {
         player::Player::new(account.as_ref().map(|account| account.id))
     });
     let name = account.map(|account| account.name);
-
-    let initial = name
-        .as_deref()
-        .and_then(|name| name.chars().next())
-        .unwrap_or('?')
-        .to_ascii_uppercase();
+    let mut signing_out = use_signal(|| false);
+    let mut sign_out_error = use_signal(|| None::<String>);
+    let sign_out = use_callback(move |()| {
+        if *signing_out.peek() || player.busy() {
+            return;
+        }
+        signing_out.set(true);
+        sign_out_error.set(None);
+        spawn(async move {
+            if let Err(error) = state.sign_out(player).await {
+                sign_out_error.set(Some(error.to_string()));
+            }
+            signing_out.set(false);
+        });
+    });
 
     rsx! {
         div { class: "app-frame",
-        SidebarLayout {
+        SidebarProvider {
             a { class: "skip-link", href: "#content", "Skip to main content" }
             Sidebar {
                 SidebarHeader {
-                    Link { class: "sidebar-brand", to: Route::Home {},
+                    SidebarBrand {
                         img { src: asset!("/assets/logo.svg"), alt: "", width: "32", height: "32" }
                         span { "Shprotify" }
                     }
@@ -136,15 +145,15 @@ fn Library() -> Element {
                         SidebarGroup {
                             SidebarGroupLabel { "Library" }
                             SidebarMenu {
-                                SidebarLink { to: Route::Releases {},
+                                SidebarLink { to: Route::Releases {}, label: "Releases",
                                     Disc3 { size: "1rem" }
                                     span { "Releases" }
                                 }
-                                SidebarLink { to: Route::Artists {},
+                                SidebarLink { to: Route::Artists {}, label: "Artists",
                                     Users { size: "1rem" }
                                     span { "Artists" }
                                 }
-                                SidebarLink { to: Route::Search { q: String::new() },
+                                SidebarLink { to: Route::Search { q: String::new() }, label: "Search",
                                     SearchIcon { size: "1rem" }
                                     span { "Search" }
                                 }
@@ -155,16 +164,15 @@ fn Library() -> Element {
                 SidebarFooter {
                     nav { aria_label: "Account",
                         SidebarMenu {
-                            SidebarLink { to: Route::Account {}, large: true,
-                                if let Some(name) = &name {
-                                    span { class: "sidebar-avatar", aria_hidden: "true",
-                                        "{initial}"
-                                    }
-                                    span { class: "sidebar-account",
-                                        strong { "{name}" }
-                                        small { "Account" }
-                                    }
-                                } else {
+                            if let Some(name) = &name {
+                                SidebarAccount {
+                                    name: name.clone(),
+                                    disable_sign_out: signing_out() || player.busy(),
+                                    on_sign_out: sign_out,
+                                }
+                            } else {
+                                SidebarLink { to: Route::Account {}, label: "Sign in", large: true,
+                                    LogIn { size: "1rem" }
                                     span { class: "sidebar-account", strong { "Sign in" } }
                                 }
                             }
@@ -173,7 +181,13 @@ fn Library() -> Element {
                 }
             }
             SidebarInset { id: "content", class: "workspace", tabindex: "-1",
-                div { class: "workspace-content", Outlet::<Route> {} }
+                header { class: "workspace-header", SidebarTrigger {} }
+                div { class: "workspace-content",
+                    if let Some(message) = sign_out_error.read().as_ref() {
+                        p { class: "error", role: "alert", "Could not sign out. {message}" }
+                    }
+                    Outlet::<Route> {}
+                }
             }
         }
         if name.is_some() { player::PlayerBar {} }
