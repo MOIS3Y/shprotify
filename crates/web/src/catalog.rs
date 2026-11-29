@@ -1,0 +1,555 @@
+//! Catalog views, paginated queries and authenticated artwork.
+
+use std::future::Future;
+
+use dioxus::{hooks::UseResourceState, prelude::*};
+use dioxus_icons::lucide::{Disc3, LayoutGrid, Table2, UserRound};
+use shprotify_core::{
+    ArtistSummary, Connection, EntityKind, Error, Release, Track,
+};
+
+use crate::{
+    Route,
+    browser::ImageUrl,
+    controls::{
+        button::{Button, ButtonVariant},
+        card::{Card, CardDescription, CardHeader, CardTitle},
+        pagination as styled_pagination,
+        skeleton::Skeleton,
+    },
+    player::{PlayActions, PlayRelease},
+    session::AppState,
+};
+
+const PAGE_SIZE: i64 = 24;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum CatalogLayout {
+    #[default]
+    Grid,
+    Table,
+}
+
+#[component]
+fn LayoutPicker(mut layout: Signal<CatalogLayout>) -> Element {
+    let grid = layout() == CatalogLayout::Grid;
+    rsx! {
+        div { class: "catalog-layout", role: "group", aria_label: "Catalog layout",
+            Button {
+                variant: if grid { ButtonVariant::Primary } else { ButtonVariant::Outline },
+                aria_pressed: grid,
+                onclick: move |_| layout.set(CatalogLayout::Grid),
+                LayoutGrid { size: "1rem" }
+                "Grid"
+            }
+            Button {
+                variant: if grid { ButtonVariant::Outline } else { ButtonVariant::Primary },
+                aria_pressed: !grid,
+                onclick: move |_| layout.set(CatalogLayout::Table),
+                Table2 { size: "1rem" }
+                "Table"
+            }
+        }
+    }
+}
+
+/// Browse paginated releases in a grid or a table.
+#[component]
+pub(crate) fn ReleaseList() -> Element {
+    rsx! { Releases { artist_id: None } }
+}
+
+#[component]
+fn Releases(artist_id: Option<i64>) -> Element {
+    let offset = use_signal(|| 0);
+    let layout = use_signal(CatalogLayout::default);
+    let query = use_catalog(move |connection, limit| {
+        let offset = offset();
+        async move {
+            match artist_id {
+                Some(id) => {
+                    connection.artist_releases(id, limit, offset).await
+                }
+                None => connection.releases(limit, offset).await,
+            }
+        }
+    });
+
+    rsx! {
+        section {
+            header { class: "catalog-toolbar",
+                if artist_id.is_some() {
+                    h2 { "Releases" }
+                } else {
+                    h1 { "Releases" }
+                }
+                LayoutPicker { layout }
+            }
+            {query_view(query, |page| rsx! {
+                if page.items.is_empty() {
+                    p { "No releases on this page." }
+                } else if layout() == CatalogLayout::Table {
+                    ReleaseTable { releases: page.items.clone() }
+                } else {
+                    div { class: "release-grid",
+                        for release in &page.items {
+                            ReleaseCard { key: "{release.id}", release: release.clone() }
+                        }
+                    }
+                }
+                Pagination { offset, limit: page.limit, has_more: page.has_more }
+            })}
+        }
+    }
+}
+
+#[component]
+fn ReleaseTable(releases: Vec<Release>) -> Element {
+    rsx! {
+        div { class: "table-frame", tabindex: "0", role: "region", aria_label: "Releases table",
+            table { class: "catalog-table", aria_label: "Releases",
+                thead {
+                    tr {
+                        th { scope: "col", "Title" }
+                        th { scope: "col", "Artist" }
+                        th { scope: "col", "Type" }
+                        th { scope: "col", class: "table-number", "Tracks" }
+                        th { scope: "col", class: "table-number", "Duration" }
+                    }
+                }
+                tbody {
+                    for release in &releases {
+                        tr { key: "{release.id}",
+                            td {
+                                Link { class: "table-title", to: Route::ReleaseDetail { id: release.id },
+                                    div { class: "table-artwork",
+                                        Cover {
+                                            kind: EntityKind::Release,
+                                            id: release.id,
+                                            available: release.artwork_url.is_some(),
+                                        }
+                                    }
+                                    span { "{release.title}" }
+                                }
+                            }
+                            td { {credits(&release.artists)} }
+                            td { "{release_type(&release.kind)}" }
+                            td { class: "table-number", "{release.track_count}" }
+                            td { class: "table-number",
+                                {duration(release.duration_ms).unwrap_or_else(|| "–".into())}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn ReleaseCard(release: Release) -> Element {
+    let names = release
+        .artists
+        .iter()
+        .map(|artist| artist.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    rsx! {
+        Link {
+            to: Route::ReleaseDetail { id: release.id },
+            class: "release-card",
+            Card {
+                Cover {
+                    kind: EntityKind::Release, id: release.id,
+                    available: release.artwork_url.is_some(),
+                }
+                CardHeader {
+                    CardTitle { "{release.title}" }
+                    CardDescription {
+                        if names.is_empty() { "Unknown artist" } else { "{names}" }
+                    }
+                    span { class: "release-format", "{release_type(&release.kind)} · {release.track_count} tracks" }
+                }
+            }
+        }
+    }
+}
+
+/// Browse paginated artists with release and recording counts.
+#[component]
+pub(crate) fn ArtistList() -> Element {
+    let offset = use_signal(|| 0);
+    let layout = use_signal(CatalogLayout::default);
+    let query = use_catalog(move |connection, limit| {
+        let offset = offset();
+        async move { connection.artists(limit, offset).await }
+    });
+    rsx! {
+        section {
+            header { class: "catalog-toolbar",
+                h1 { "Artists" }
+                LayoutPicker { layout }
+            }
+            {query_view(query, |page| rsx! {
+                if page.items.is_empty() {
+                    p { "No artists on this page." }
+                } else if layout() == CatalogLayout::Table {
+                    ArtistTable { artists: page.items.clone() }
+                } else {
+                    div { class: "artist-grid",
+                        for artist in &page.items {
+                            ArtistCard { key: "{artist.id}", artist: artist.clone() }
+                        }
+                    }
+                }
+                Pagination { offset, limit: page.limit, has_more: page.has_more }
+            })}
+        }
+    }
+}
+
+#[component]
+fn ArtistCard(artist: ArtistSummary) -> Element {
+    rsx! {
+        Link { class: "release-card artist-card", to: Route::ArtistDetail { id: artist.id },
+            Card {
+                div { class: "artist-portrait",
+                    Cover {
+                        kind: EntityKind::Artist, id: artist.id,
+                        available: artist.artwork_url.is_some(),
+                    }
+                }
+                CardHeader {
+                    CardTitle { "{artist.name}" }
+                    CardDescription {
+                        "Releases: {artist.release_count} · Recordings: {artist.recording_count}"
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn ArtistTable(artists: Vec<ArtistSummary>) -> Element {
+    rsx! {
+        div { class: "table-frame", tabindex: "0", role: "region", aria_label: "Artists table",
+            table { class: "catalog-table artist-table", aria_label: "Artists",
+                thead {
+                    tr {
+                        th { scope: "col", "Name" }
+                        th { scope: "col", class: "table-number", "Releases" }
+                        th { scope: "col", class: "table-number", "Recordings" }
+                    }
+                }
+                tbody {
+                    for artist in &artists {
+                        tr { key: "{artist.id}",
+                            td {
+                                Link { class: "table-title", to: Route::ArtistDetail { id: artist.id },
+                                    div { class: "table-artwork artist-portrait",
+                                        Cover {
+                                            kind: EntityKind::Artist, id: artist.id,
+                                            available: artist.artwork_url.is_some(),
+                                        }
+                                    }
+                                    span { "{artist.name}" }
+                                }
+                            }
+                            td { class: "table-number", "{artist.release_count}" }
+                            td { class: "table-number", "{artist.recording_count}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Show an artist and the releases and recordings that credit them.
+#[component]
+pub(crate) fn ArtistInfo(id: i64) -> Element {
+    let query = use_catalog(move |connection, _| async move {
+        connection.artist(id).await
+    });
+    rsx! {
+        section {
+            Link { to: Route::Artists {}, "Back to artists" }
+            {query_view(query, |artist| rsx! {
+                div { class: "release-detail",
+                    Cover {
+                        kind: EntityKind::Artist, id,
+                        available: artist.artwork_url.is_some(),
+                    }
+                    div {
+                        h1 { "{artist.name}" }
+                        p { class: "muted",
+                            "Releases: {artist.release_count} · Recordings: {artist.recording_count}"
+                        }
+                    }
+                }
+                if artist.release_count > 0 {
+                    Releases { artist_id: Some(id) }
+                }
+                if artist.recording_count > 0 {
+                    h2 { "Recordings" }
+                    ArtistRecordings { id }
+                }
+            })}
+        }
+    }
+}
+
+#[component]
+fn ArtistRecordings(id: i64) -> Element {
+    let offset = use_signal(|| 0);
+    let query = use_catalog(move |connection, limit| {
+        let offset = offset();
+        async move { connection.artist_recordings(id, limit, offset).await }
+    });
+    query_view(query, |page| {
+        rsx! {
+            if page.items.is_empty() {
+                p { "No recordings on this page." }
+            } else {
+                ul { class: "catalog-list artist-recordings", aria_label: "Recordings",
+                    for recording in &page.items {
+                        li { key: "{recording.id}",
+                            Link { class: "catalog-row", to: Route::RecordingDetail { id: recording.id },
+                                strong { "{recording.title}" }
+                                if let Some(length) = duration(recording.duration_ms) {
+                                    span { class: "muted row-meta", "{length}" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Pagination { offset, limit: page.limit, has_more: page.has_more }
+        }
+    })
+}
+
+/// Show a release, its credited artists, and its ordered track occurrences.
+#[component]
+pub(crate) fn Detail(id: i64) -> Element {
+    let query = use_catalog(move |connection, _| async move {
+        connection.release(id).await
+    });
+    rsx! {
+        section {
+            Link { to: Route::Releases {}, "Back to releases" }
+            {query_view(query, |release| rsx! {
+                div { class: "release-detail",
+                    Cover {
+                        kind: EntityKind::Release, id,
+                        available: release.artwork_url.is_some(),
+                    }
+                    div {
+                        h1 { "{release.title}" }
+                        p { class: "muted", {credits(&release.artists)} }
+                        p { class: "release-format", "{release_type(&release.kind)} · Tracks: {release.track_count}"
+                            if let Some(length) = duration(release.duration_ms) { " · {length}" }
+                        }
+                        PlayRelease { id, available: release.track_count > 0 }
+                    }
+                }
+                TrackList { id }
+            })}
+        }
+    }
+}
+
+#[component]
+fn TrackList(id: i64) -> Element {
+    let offset = use_signal(|| 0);
+    let query = use_catalog(move |connection, limit| {
+        let offset = offset();
+        async move { connection.release_tracks(id, limit, offset).await }
+    });
+    query_view(query, |page| {
+        rsx! {
+            if page.items.is_empty() {
+                p { "No tracks on this page." }
+            } else {
+                ul { class: "catalog-list tracklist", aria_label: "Tracks",
+                    for track in &page.items {
+                        TrackRow { key: "{track.id}", track: track.clone() }
+                    }
+                }
+            }
+            Pagination { offset, limit: page.limit, has_more: page.has_more }
+        }
+    })
+}
+
+#[component]
+fn TrackRow(track: Track) -> Element {
+    let length = duration(track.recording.duration_ms);
+    rsx! {
+        li { class: "track-entry",
+            Link {
+                to: Route::RecordingDetail { id: track.recording.id },
+                class: "catalog-row track-row",
+                span { class: "muted", "{track.disc_number}.{track.position}" }
+                strong { "{track.recording.title}" }
+                if let Some(length) = length {
+                    span { class: "muted row-meta", "{length}" }
+                }
+            }
+            PlayActions { recording_id: track.recording.id, available: track.recording.has_audio }
+        }
+    }
+}
+
+/// Show recording metadata and actions for its available audio.
+#[component]
+pub(crate) fn RecordingInfo(id: i64) -> Element {
+    let query = use_catalog(move |connection, _| async move {
+        connection.recording(id).await
+    });
+    query_view(query, |recording| {
+        rsx! {
+            section {
+                h1 { "{recording.title}" }
+                p { class: "muted", {credits(&recording.artists)} }
+                if let Some(length) = duration(recording.duration_ms) {
+                    p { "Duration: {length}" }
+                }
+                if !recording.has_audio {
+                    p { class: "muted", "No audio file is available." }
+                }
+            }
+        }
+    })
+}
+
+#[component]
+fn Cover(kind: EntityKind, id: i64, available: bool) -> Element {
+    let state: AppState = use_context();
+    let image = use_resource(move || async move {
+        if !available {
+            return None;
+        }
+        let (revision, connection) = state.snapshot()?;
+        state
+            .check(revision, connection.entity_artwork(kind, id).await)
+            .ok()
+            .and_then(ImageUrl::new)
+    });
+    rsx! {
+        div { class: "cover", aria_hidden: "true",
+            if let Some(Some(image)) = image.read().as_ref() {
+                img { src: image.as_str(), alt: "", decoding: "async" }
+            } else if kind == EntityKind::Artist {
+                UserRound { size: "38%" }
+            } else {
+                Disc3 { size: "38%" }
+            }
+        }
+    }
+}
+
+fn credits(artists: &[shprotify_core::Artist]) -> Element {
+    if artists.is_empty() {
+        return rsx! { "Unknown artist" };
+    }
+    rsx! {
+        for (index, artist) in artists.iter().enumerate() {
+            span { key: "{index}",
+                if index > 0 { ", " }
+                Link { to: Route::ArtistDetail { id: artist.id }, "{artist.name}" }
+            }
+        }
+    }
+}
+
+fn release_type(kind: &str) -> &str {
+    match kind {
+        "album" => "Album",
+        "single" => "Single",
+        "ep" => "EP",
+        "compilation" => "Compilation",
+        _ => "Release",
+    }
+}
+
+fn duration(milliseconds: Option<i64>) -> Option<String> {
+    let seconds = milliseconds? / 1000;
+    Some(format!("{}:{:02}", seconds / 60, seconds % 60))
+}
+
+/// Move the current query offset using its effective page size.
+#[component]
+pub(crate) fn Pagination(
+    mut offset: Signal<i64>,
+    limit: i64,
+    has_more: bool,
+) -> Element {
+    let current = offset();
+    if current == 0 && !has_more {
+        return rsx! {};
+    }
+    let previous = current.saturating_sub(limit).max(0);
+    let next = current.saturating_add(limit);
+    rsx! {
+        styled_pagination::Pagination {
+            page: current / limit.max(1) + 1,
+            has_previous: current > 0,
+            has_next: has_more,
+            on_previous: move |_| offset.set(previous),
+            on_next: move |_| offset.set(next),
+        }
+    }
+}
+
+/// Run a catalog read and pass its outcome to the current session guard.
+pub(crate) fn use_catalog<T, F>(
+    mut load: impl FnMut(Connection, i64) -> F + 'static,
+) -> Resource<Option<Result<T, Error>>>
+where
+    T: 'static,
+    F: Future<Output = Result<T, Error>> + 'static,
+{
+    let state: AppState = use_context();
+    use_resource(move || {
+        let request = state.snapshot().map(|(revision, connection)| {
+            let maximum = connection.capabilities().pagination.maximum.max(1);
+            (revision, load(connection, PAGE_SIZE.min(maximum)))
+        });
+        async move {
+            let (revision, request) = request?;
+            Some(state.check(revision, request.await))
+        }
+    })
+}
+
+/// Render loading and retryable error states shared by the catalog screens.
+pub(crate) fn query_view<T: 'static>(
+    mut query: Resource<Option<Result<T, Error>>>,
+    render: impl FnOnce(&T) -> Element,
+) -> Element {
+    if query.state()() != UseResourceState::Ready {
+        return rsx! {
+            div { role: "status", aria_label: "Loading catalog", class: "loading",
+                Skeleton {}
+                Skeleton {}
+            }
+        };
+    }
+    match query.read().as_ref().and_then(Option::as_ref) {
+        Some(Ok(data)) => render(data),
+        Some(Err(error)) => {
+            let message = match error {
+                Error::Http(response) => response.message().map(str::to_owned),
+                _ => None,
+            }
+            .unwrap_or_else(|| error.to_string());
+            rsx! {
+                p { role: "alert", class: "error", "{message}" }
+                Button { onclick: move |_| query.restart(), "Try again" }
+            }
+        }
+        None => rsx! {},
+    }
+}

@@ -13,6 +13,25 @@ You need the `nix-command` and `flakes` features. If they're off, add
 `experimental-features = nix-command flakes` to your `nix.conf`.
 [Nix settings](https://nix.dev/manual/nix/latest/command-ref/conf-file.html)
 
+## Built-in Web client
+
+Open `http://localhost:3000/` after starting the full package. Web and the
+versioned API share one HTTP port. A private catalog requires a Shprotify
+password. Reloading the tab restores the session from browser session storage.
+Sign out to clear it. Opening a fresh tab normally starts a new session.
+
+| Nix output | Contents |
+| --- | --- |
+| `nix build .#server` | API server built without the Dioxus CLI or WASM |
+| `nix build .#web` | Static browser client bundle |
+| `nix build .#shprotify` | Server with Web enabled by default |
+
+The default output, `nix run`, and the Docker image use the full package.
+Set `SHPROTIFY_CLIENTS__WEB__ENABLED=false` or `enabled = false` under `[clients.web]` in
+TOML to run in headless mode. To enable Web in the `server` package or
+replace the bundled client, set `enabled = true` and point `directory`
+at a bundle containing a readable `index.html`.
+
 ## Prepare a server folder
 
 To run without a container, make a folder for music, settings and data.

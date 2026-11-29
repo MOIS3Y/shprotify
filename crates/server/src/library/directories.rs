@@ -114,8 +114,8 @@ mod tests {
     /// Relative paths are interpreted against the process working directory.
     #[test]
     fn resolves_relative_paths_against_working_directory() {
-        let roots = prepare(&[PathBuf::from("examples")]).unwrap();
-        assert_eq!(roots, [fs::canonicalize("examples").unwrap()]);
+        let roots = prepare(&[PathBuf::from("src")]).unwrap();
+        assert_eq!(roots, [fs::canonicalize("src").unwrap()]);
     }
 
     /// Symlink roots resolve to targets and cannot introduce duplicate scans.

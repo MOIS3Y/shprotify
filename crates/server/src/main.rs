@@ -15,6 +15,7 @@ mod library;
 mod logging;
 mod playlists;
 mod providers;
+mod web;
 
 /// Delegate startup and report any error through the process exit status.
 #[tokio::main]

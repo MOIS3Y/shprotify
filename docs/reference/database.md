@@ -4,7 +4,7 @@ import { withBase } from 'vitepress'
 
 # Database schema
 
-The SQL files in `migrations/` define the SQLite schema. To produce the
+The SQL files in `crates/server/migrations/` define the SQLite schema. To produce the
 DBML and diagrams, a script applies the migrations to an empty database.
 The documentation can then be checked against the same SQL the server uses.
 
@@ -42,7 +42,7 @@ code enforce some relationships:
 
 ## Change the schema
 
-Add a SQL file under `migrations/` with the next version number. SQLx
+Add a SQL file under `crates/server/migrations/` with the next version number. SQLx
 checks the contents of applied migrations against their recorded checksums,
 so keep those files intact. Cover the change with a test beside the
 database module and [update DBML](./documentation.md#update-dbml).
@@ -51,5 +51,5 @@ The SQL also defines triggers, views for client reads and full-text search.
 Check the migration if a diagram leaves a write's effects unclear.
 
 ::: details Initial SQLite migration
-<<< ../../migrations/1_initial_schema.sql{sql}
+<<< ../../crates/server/migrations/1_initial_schema.sql{sql}
 :::

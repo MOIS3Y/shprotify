@@ -14,6 +14,25 @@
 `experimental-features = nix-command flakes` в свой `nix.conf`.
 [Настройки Nix](https://nix.dev/manual/nix/latest/command-ref/conf-file.html)
 
+## Встроенный Web-клиент
+
+Откройте `http://localhost:3000/` после запуска полной поставки.
+Web и версионный API используют один HTTP-порт. При закрытом каталоге
+войдите паролем Shprotify. При обновлении вкладки Web восстанавливает сессию из
+хранилища вкладки. Чтобы завершить сессию, выйдите через меню аккаунта.
+
+| Выход Nix | Содержимое |
+| --- | --- |
+| `nix build .#server` | Сервер с API, сборка без Dioxus CLI и WASM |
+| `nix build .#web` | Статические файлы браузерного клиента |
+| `nix build .#shprotify` | Сервер и Web, включённый по умолчанию |
+
+Выход по умолчанию, `nix run` и Docker-образ используют полную поставку.
+Для headless-режима задайте `SHPROTIFY_CLIENTS__WEB__ENABLED=false` или
+`enabled = false` в секции `[clients.web]` файла TOML. Чтобы включить Web в
+пакете `server` или заменить комплектный bundle, задайте `enabled = true`
+и `directory` с путём к bundle. В каталоге нужен читаемый `index.html`.
+
 ## Подготовьте папку сервера
 
 Для запуска без контейнера выделите папку под музыку, настройки и базу:

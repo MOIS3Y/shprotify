@@ -71,12 +71,12 @@ impl DiscoveryProviders {
 
     /// Public playlist search can complement Last.fm without a user account.
     pub(crate) fn playlists_enabled(&self) -> bool {
-        self.config.enabled && self.config.listenbrainz_enabled
+        self.config.enabled && self.config.listenbrainz.enabled
     }
 
     /// Last.fm is optional; personal feeds can remain entirely local.
     pub(crate) fn lastfm_enabled(&self) -> bool {
-        self.config.enabled && !self.config.lastfm_api_key.is_empty()
+        self.config.enabled && !self.config.lastfm.api_key.is_empty()
     }
 
     /// Validate configured capabilities before persisting a new external job.
@@ -87,13 +87,13 @@ impl DiscoveryProviders {
         match request {
             FeedRequest::Personal {} | FeedRequest::Rediscover {} => Ok(()),
             FeedRequest::NewReleases {}
-                if self.config.enabled && self.config.musicbrainz_enabled =>
+                if self.config.enabled && self.config.musicbrainz.enabled =>
             {
                 Ok(())
             }
             FeedRequest::Playlist { .. }
             | FeedRequest::PlaylistSearch { .. }
-                if self.config.enabled && self.config.listenbrainz_enabled =>
+                if self.config.enabled && self.config.listenbrainz.enabled =>
             {
                 Ok(())
             }
@@ -432,7 +432,7 @@ impl DiscoveryProviders {
             })
             .collect::<Result<_>>()?;
         form.extend([
-            ("api_key".into(), self.config.lastfm_api_key.clone()),
+            ("api_key".into(), self.config.lastfm.api_key.clone()),
             ("format".into(), "json".into()),
             ("limit".into(), "50".into()),
         ]);
@@ -706,14 +706,14 @@ mod tests {
             let task = tokio::spawn(async move {
                 axum::serve(listener, app).await.unwrap();
             });
-            let config = DiscoveryConfig {
+            let mut config = DiscoveryConfig {
                 enabled: true,
                 user_agent: "shprotify/test (test@example.org)".into(),
-                lastfm_api_key: "fixture-key".into(),
-                listenbrainz_enabled: true,
-                musicbrainz_enabled: true,
                 ..DiscoveryConfig::default()
             };
+            config.lastfm.api_key = "fixture-key".into();
+            config.listenbrainz.enabled = true;
+            config.musicbrainz.enabled = true;
             let mut client =
                 DiscoveryProviders::new(pool.clone(), config).unwrap();
             client.lastfm = format!("{base}/lastfm");

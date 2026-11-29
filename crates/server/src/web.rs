@@ -1,0 +1,105 @@
+//! Serve the optional Web bundle alongside the public API.
+
+use std::path::Path;
+
+use anyhow::{Context, Result, ensure};
+use axum::Router;
+use tower_http::services::{ServeDir, ServeFile};
+
+/// Register only supported client routes for direct browser navigation.
+///
+/// The index is served for the listed Web routes. The asset directories
+/// handle their own file lookup and 404 responses. Merge this router
+/// with the API router so unknown API paths retain the API error format.
+///
+/// # Errors
+///
+/// Returns an error if the index cannot be opened or is not a file.
+pub(crate) async fn router(directory: &Path) -> Result<Router> {
+    let index = directory.join("index.html");
+    let file = tokio::fs::File::open(&index)
+        .await
+        .with_context(|| format!("Failed to open {}", index.display()))?;
+    ensure!(
+        file.metadata().await?.is_file(),
+        "{} is not a file",
+        index.display()
+    );
+
+    let mut routes = Router::new();
+    for path in [
+        "/",
+        "/releases",
+        "/releases/{id}",
+        "/artists",
+        "/artists/{id}",
+        "/recordings/{id}",
+        "/search",
+        "/account",
+    ] {
+        routes = routes.route_service(path, ServeFile::new(&index));
+    }
+    Ok(routes
+        .nest_service("/assets", ServeDir::new(directory.join("assets")))
+        .nest_service("/wasm", ServeDir::new(directory.join("wasm"))))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode, header},
+    };
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn web_routes_preserve_api_errors_and_asset_404() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path();
+        assert!(super::router(path).await.is_err());
+
+        std::fs::write(path.join("index.html"), "web shell").unwrap();
+        std::fs::create_dir(path.join("assets")).unwrap();
+        std::fs::write(path.join("assets/site.css"), "body {}").unwrap();
+
+        let pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
+        let app = crate::api::router(
+            &crate::config::AuthConfig::default(),
+            &crate::config::DocsConfig::default(),
+            &pool,
+            crate::jobs::ScanService::new(pool.clone(), vec![]),
+        )
+        .merge(super::router(path).await.unwrap());
+
+        for (uri, status, content_type) in [
+            ("/", StatusCode::OK, "text/html"),
+            ("/releases/27", StatusCode::OK, "text/html"),
+            ("/artists", StatusCode::OK, "text/html"),
+            ("/artists/27", StatusCode::OK, "text/html"),
+            ("/recordings/27", StatusCode::OK, "text/html"),
+            ("/search?q=Kino", StatusCode::OK, "text/html"),
+            ("/assets/site.css", StatusCode::OK, "text/css"),
+            ("/assets/missing.css", StatusCode::NOT_FOUND, ""),
+            ("/wasm/missing.wasm", StatusCode::NOT_FOUND, ""),
+            ("/api/v1/missing", StatusCode::NOT_FOUND, "application/json"),
+            ("/openapi.json", StatusCode::NOT_FOUND, "application/json"),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status, "{uri}");
+            if !content_type.is_empty() {
+                assert_eq!(
+                    response.headers()[header::CONTENT_TYPE],
+                    content_type
+                );
+            }
+            let body = to_bytes(response.into_body(), 4096).await.unwrap();
+            if content_type == "text/html" {
+                assert_eq!(&body[..], b"web shell");
+            }
+        }
+    }
+}

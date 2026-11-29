@@ -1,0 +1,46 @@
+[package]
+name = "shprotify-web"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Dioxus Web client for Shprotify"
+repository = "https://github.com/MOIS3Y/shprotify"
+license = "GPL-3.0-only"
+keywords = ["dioxus", "music", "shprotify", "wasm"]
+categories = ["gui", "multimedia::audio", "wasm"]
+publish = false
+
+[dependencies]
+dioxus = { version = "=0.7.10", features = ["router", "web"] }
+dioxus-icons = "0.1.0"
+serde_json = "1"
+shprotify-core = { path = "../core", version = "0.1.0" }
+
+[dependencies.dioxus-primitives]
+git = "https://github.com/DioxusLabs/components"
+rev = "2551f9c4b4dfc305a75e03ac59a647b087899397"
+version = "0.0.1"
+default-features = false
+features = ["router"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gloo-timers = { version = "0.3", features = ["futures"] }
+js-sys = "0.3.107"
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4.80"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
+version = "0.3.107"
+features = [
+  "Blob",
+  "BlobPropertyBag",
+  "Document",
+  "Element",
+  "HtmlAudioElement",
+  "HtmlMediaElement",
+  "Location",
+  "Performance",
+  "Storage",
+  "Url",
+  "Window",
+]

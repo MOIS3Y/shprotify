@@ -1,0 +1,14 @@
+[package]
+name = "shprotify-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Shared client session and catalog state for Shprotify"
+repository = "https://github.com/MOIS3Y/shprotify"
+license = "GPL-3.0-only"
+keywords = ["music", "session", "shprotify"]
+categories = ["multimedia::audio"]
+publish = false
+
+[dependencies]
+shprotify-sdk = { path = "../sdk", version = "0.1.0" }

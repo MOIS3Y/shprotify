@@ -1,0 +1,386 @@
+//! Session, catalog, and playback state shared by Shprotify clients.
+//!
+//! [`Connection`] holds an SDK client, the server capabilities reported at
+//! connection time, and an optional password session. The caller owns
+//! persistent storage, decides when to clear expired credentials, and
+//! handles authorization errors from later requests.
+//!
+//! [`PlaybackOrder`] and [`Listening`] leave media decoding, device control,
+//! clocks, and persistence to the caller. They can be used in browser and
+//! native builds without depending on Dioxus.
+
+#![deny(missing_docs)]
+
+mod player;
+
+pub use player::{Listening, PlaybackOrder, Repeat};
+
+use shprotify_sdk::Client;
+pub use shprotify_sdk::{
+    Account, Artist, ArtistSummary, Artwork, AudioFile, Capabilities,
+    Credential, EntityKind, Error, MediaTicket, Page, PlaybackReport, Queue,
+    Recording, Release, ReleasePage, SearchPage, ServerAddress, Track,
+};
+
+/// A server connection and its current password session.
+#[derive(Clone)]
+pub struct Connection {
+    client: Client,
+    capabilities: Capabilities,
+    session: Option<(Credential, Account)>,
+}
+
+impl Connection {
+    /// Fetch public server policy and start signed out.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] if the transport fails to initialize or the server's
+    /// capabilities cannot be read or accepted.
+    pub async fn connect(address: ServerAddress) -> Result<Self, Error> {
+        let client = Client::new(address)?;
+        let capabilities = client.capabilities().await?;
+        Ok(Self {
+            client,
+            capabilities,
+            session: None,
+        })
+    }
+
+    /// Address this connection uses for API requests.
+    pub fn address(&self) -> &ServerAddress {
+        self.client.address()
+    }
+
+    /// Server policy learned when establishing the connection.
+    pub fn capabilities(&self) -> &Capabilities {
+        &self.capabilities
+    }
+
+    /// Report whether local policy and session state allow catalog requests.
+    ///
+    /// A session held locally may since have expired or been revoked.
+    /// Handle authorization errors from the server when browsing.
+    pub fn can_browse(&self) -> bool {
+        self.capabilities.public_catalog || self.session.is_some()
+    }
+
+    /// Issue a password session and verify the account before installing it.
+    ///
+    /// If account verification fails, Core attempts to revoke the new
+    /// credential. The previously installed session remains unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] if login or account verification fails.
+    pub async fn sign_in(
+        &mut self,
+        name: &str,
+        password: &str,
+    ) -> Result<(), Error> {
+        let credential = self.client.login(name, password).await?;
+        if let Err(error) = self.restore_session(credential.clone()).await {
+            let _ = self.client.logout(&credential).await;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Verify an existing credential with this server and install its account.
+    ///
+    /// Use a credential from [`Self::address`]. Failure leaves the current
+    /// session unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] if the server rejects the credential or the account
+    /// request fails.
+    pub async fn restore_session(
+        &mut self,
+        credential: Credential,
+    ) -> Result<(), Error> {
+        let account = self.client.account(&credential).await?;
+        self.session = Some((credential, account));
+        Ok(())
+    }
+
+    /// The authenticated identity, if present.
+    pub fn account(&self) -> Option<&Account> {
+        self.session.as_ref().map(|(_, account)| account)
+    }
+
+    /// Expiration as seconds since the Unix epoch.
+    pub fn expires_at(&self) -> Option<i64> {
+        self.credential().map(|credential| credential.expires_at)
+    }
+
+    /// Drop the local session and its account.
+    ///
+    /// To invalidate the credential on the server, use [`Self::sign_out`].
+    /// The caller owns cleanup of any saved copy.
+    pub fn clear_session(&mut self) {
+        self.session = None;
+    }
+
+    /// Revoke the session and clear it locally.
+    ///
+    /// Already signed-out connections succeed immediately. An HTTP 401 also
+    /// clears the session because the server no longer accepts it.
+    ///
+    /// # Errors
+    ///
+    /// Other server or transport errors leave the session in place and are
+    /// returned to the caller so that logout can be retried.
+    pub async fn sign_out(&mut self) -> Result<(), Error> {
+        if let Some(credential) = self.credential()
+            && let Err(error) = self.client.logout(credential).await
+            && !error.is_unauthorized()
+        {
+            return Err(error);
+        }
+        self.clear_session();
+        Ok(())
+    }
+
+    /// Read a page of releases with the current session, if present.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::releases`] for paging and request errors.
+    pub async fn releases(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<ReleasePage, Error> {
+        self.client.releases(self.credential(), limit, offset).await
+    }
+
+    /// Read a release by catalog ID.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::release`] for lookup and authorization errors.
+    pub async fn release(&self, id: i64) -> Result<Release, Error> {
+        self.client.release(self.credential(), id).await
+    }
+
+    /// Read artwork for a release.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::artwork`] for missing artwork and content types.
+    pub async fn artwork(&self, id: i64) -> Result<Artwork, Error> {
+        self.client.artwork(self.credential(), id).await
+    }
+
+    /// Read a page of artists with the current session, if present.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::artists`] for paging and request errors.
+    pub async fn artists(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Page<ArtistSummary>, Error> {
+        self.client.artists(self.credential(), limit, offset).await
+    }
+
+    /// Read an artist by catalog ID.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::artist`] for lookup and authorization errors.
+    pub async fn artist(&self, id: i64) -> Result<ArtistSummary, Error> {
+        self.client.artist(self.credential(), id).await
+    }
+
+    /// Read one page of the artist's credited releases.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::artist_releases`] for paging and request errors.
+    pub async fn artist_releases(
+        &self,
+        id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<ReleasePage, Error> {
+        self.client
+            .artist_releases(self.credential(), id, limit, offset)
+            .await
+    }
+
+    /// Read one page of the artist's credited recordings.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::artist_recordings`] for paging and request errors.
+    pub async fn artist_recordings(
+        &self,
+        id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Page<Recording>, Error> {
+        self.client
+            .artist_recordings(self.credential(), id, limit, offset)
+            .await
+    }
+
+    /// Read one page of track occurrences in release order.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::release_tracks`] for paging and request errors.
+    pub async fn release_tracks(
+        &self,
+        id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Page<Track>, Error> {
+        self.client
+            .release_tracks(self.credential(), id, limit, offset)
+            .await
+    }
+
+    /// Read a recording and its registered files.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::recording`] for lookup and authorization errors.
+    pub async fn recording(&self, id: i64) -> Result<Recording, Error> {
+        self.client.recording(self.credential(), id).await
+    }
+
+    /// Search the shared catalog with the current session, if present.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::search`] for query and request errors.
+    pub async fn search(
+        &self,
+        phrase: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<SearchPage, Error> {
+        self.client
+            .search(self.credential(), phrase, limit, offset)
+            .await
+    }
+
+    /// Read artwork for a catalog entity.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::entity_artwork`] for missing artwork and content types.
+    pub async fn entity_artwork(
+        &self,
+        kind: EntityKind,
+        id: i64,
+    ) -> Result<Artwork, Error> {
+        self.client
+            .entity_artwork(self.credential(), kind, id)
+            .await
+    }
+
+    /// Load the signed-in account's playback queue.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::SignInRequired`] when signed out. See
+    /// [`Client::queue`] for request errors.
+    pub async fn queue(&self) -> Result<Queue, Error> {
+        self.client.queue(self.playback_credential()?).await
+    }
+
+    /// Replace order and selection using the last observed queue version.
+    ///
+    /// `selection` is one-based. `offset` is in milliseconds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::SignInRequired`] when signed out. See
+    /// [`Client::replace_queue`] for queue conflicts and request errors.
+    pub async fn replace_queue(
+        &self,
+        version: i64,
+        ids: &[i64],
+        selection: Option<i64>,
+        offset: i64,
+    ) -> Result<Queue, Error> {
+        self.client
+            .replace_queue(
+                self.playback_credential()?,
+                version,
+                ids,
+                selection,
+                offset,
+            )
+            .await
+    }
+
+    /// Save a one-based queue occurrence and media offset in milliseconds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::SignInRequired`] when signed out. See
+    /// [`Client::save_position`] for queue conflicts and request errors.
+    pub async fn save_position(
+        &self,
+        version: i64,
+        selection: i64,
+        offset: i64,
+    ) -> Result<Queue, Error> {
+        self.client
+            .save_position(
+                self.playback_credential()?,
+                version,
+                selection,
+                offset,
+            )
+            .await
+    }
+
+    /// Request a browser media ticket for a recording and file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::SignInRequired`] when signed out. See
+    /// [`Client::media_ticket`] for ticket request errors.
+    pub async fn media_ticket(
+        &self,
+        recording: i64,
+        file: i64,
+    ) -> Result<MediaTicket, Error> {
+        self.client
+            .media_ticket(self.playback_credential()?, recording, file)
+            .await
+    }
+
+    /// Submit a finalized listening report for the signed-in account.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::SignInRequired`] when signed out. See
+    /// [`Client::report_playback`] for event conflicts and request errors.
+    pub async fn report_playback(
+        &self,
+        report: &PlaybackReport,
+    ) -> Result<(), Error> {
+        self.client
+            .report_playback(self.playback_credential()?, report)
+            .await
+    }
+
+    fn playback_credential(&self) -> Result<&Credential, Error> {
+        self.credential().ok_or(Error::SignInRequired)
+    }
+
+    /// Borrow the active server credential for caller-managed storage.
+    ///
+    /// Its serialized form contains the bearer token. Associate it with this
+    /// connection's address and remove saved copies at logout.
+    pub fn credential(&self) -> Option<&Credential> {
+        self.session.as_ref().map(|(credential, _)| credential)
+    }
+}

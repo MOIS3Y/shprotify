@@ -58,21 +58,28 @@ Use `false` to disable ListenBrainz or MusicBrainz.
 # Under environment for the shprotify service
 SHPROTIFY_DISCOVERY__ENABLED: "true"
 SHPROTIFY_DISCOVERY__USER_AGENT: "shprotify/0.1.0 (mailto:you@example.org)"
-SHPROTIFY_DISCOVERY__LASTFM_API_KEY: "YOUR_APPLICATION_KEY"
-SHPROTIFY_DISCOVERY__LISTENBRAINZ_ENABLED: "true"
-SHPROTIFY_DISCOVERY__MUSICBRAINZ_ENABLED: "true"
+SHPROTIFY_DISCOVERY__LASTFM__API_KEY: "YOUR_APPLICATION_KEY"
+SHPROTIFY_DISCOVERY__LISTENBRAINZ__ENABLED: "true"
+SHPROTIFY_DISCOVERY__MUSICBRAINZ__ENABLED: "true"
 ```
 ```toml [TOML]
 [discovery]
 enabled = true
 user_agent = "shprotify/0.1.0 (mailto:you@example.org)"
-lastfm_api_key = "YOUR_APPLICATION_KEY"
-listenbrainz_enabled = true
-musicbrainz_enabled = true
+
+[discovery.lastfm]
+api_key = "YOUR_APPLICATION_KEY"
+
+[discovery.listenbrainz]
+enabled = true
+
+[discovery.musicbrainz]
+enabled = true
 ```
 :::
 
-If you already have a `[discovery]` section, add the settings there.
+If you already have a `[discovery]` section, update its common settings
+and add the provider tables below it.
 [How to apply settings](./configuration.md)
 
 ## Create and refresh a feed

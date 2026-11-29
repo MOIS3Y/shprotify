@@ -1,0 +1,43 @@
+[package]
+name = "shprotify-sdk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Native and browser client for the Shprotify HTTP API"
+repository = "https://github.com/MOIS3Y/shprotify"
+license = "GPL-3.0-only"
+keywords = ["audio", "music", "sdk", "shprotify"]
+categories = ["api-bindings", "multimedia::audio"]
+publish = false
+
+[dependencies]
+http = "1"
+httpdate = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+url = "2"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies.reqwest]
+version = "0.13.5"
+default-features = false
+features = ["rustls"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3.107"
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4.80"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.web-sys]
+version = "0.3.107"
+features = [
+  "AbortSignal",
+  "Headers",
+  "Request",
+  "RequestCache",
+  "RequestCredentials",
+  "RequestInit",
+  "RequestRedirect",
+  "Response",
+  "Window",
+]

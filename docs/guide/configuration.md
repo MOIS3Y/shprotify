@@ -112,6 +112,18 @@ file is missing or unreadable, startup fails with an error.
 > - `SHPROTIFY_DOWNLOADS__DIRECTORY`
 > - `SHPROTIFY_LOGGING__FORMAT`
 
+## Built-in Web client
+
+Set `enabled` under `[clients.web]` or use
+`SHPROTIFY_CLIENTS__WEB__ENABLED`. The full Nix package and Docker enable
+Web by default. The API-only package and `cargo run` default to headless.
+
+For a separately built Web bundle, set `directory` in the same section
+or use `SHPROTIFY_CLIENTS__WEB__DIRECTORY`. Point it to a directory
+containing a readable `index.html`. Relative paths are resolved from the
+server process's working directory. The full package supplies its own
+bundle path by default.
+
 ## Complete reference
 
 The example below lists every setting with comments. Copy the settings

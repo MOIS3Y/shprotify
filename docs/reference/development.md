@@ -101,7 +101,7 @@ a month and proposes updates in pull requests.
 
 ## Publishing a release
 
-Set the desired version in `Cargo.toml` and update `Cargo.lock` if the
+Set the desired version in `crates/server/Cargo.toml` and update `Cargo.lock` if the
 version changed. With git-cliff installed, preview the release notes from
 the repository root using `git cliff --unreleased`.
 
@@ -113,7 +113,7 @@ git tag -a v0.1.0 -m "Shprotify 0.1.0"
 git push origin v0.1.0
 ```
 
-Actions checks the tag against `Cargo.toml`, tests the Linux amd64 image,
+Actions checks the tag against `crates/server/Cargo.toml`, tests the Linux amd64 image,
 pushes the versioned image to GHCR and creates a GitHub release with notes
 from git-cliff. The highest stable tag also updates the `latest` image.
 

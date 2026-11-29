@@ -425,7 +425,7 @@ def main() -> None:
     _ = parser.add_argument("--check", action="store_true")
     arguments = parser.parse_args()
     paths = sorted(
-        (ROOT / "migrations").glob("*.sql"),
+        (ROOT / "crates/server/migrations").glob("*.sql"),
         key=lambda path: int(path.name.split("_")[0]),
     )
     source = "\n".join(path.read_text() for path in paths)

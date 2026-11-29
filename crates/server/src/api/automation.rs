@@ -471,7 +471,7 @@ mod tests {
             request(&app, "GET", "/api/v1/automation", &bob, None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(global["import_policy"]["duplicates"], "reuse");
-        assert!(global["config"].get("lastfm_api_key").is_none());
+        assert!(global["config"].get("lastfm").is_none());
         let path = "/api/v1/metadata/recording/1/schedule";
         let body =
             json!({"version":0,"enabled":true,"interval_seconds":86400});

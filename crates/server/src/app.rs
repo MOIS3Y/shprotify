@@ -7,6 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use axum::Router;
 use clap::Parser;
 use tokio::{
     net::TcpListener,
@@ -56,6 +57,18 @@ pub(crate) async fn run() -> Result<()> {
     if matches!(cli.command, Some(Command::Scan)) {
         return scan_library(roots).await;
     }
+    let web = if config.clients.web.enabled {
+        let directory = config
+            .clients
+            .web
+            .directory
+            .as_deref()
+            .filter(|path| !path.as_os_str().is_empty())
+            .context("clients.web.directory is required when clients.web.enabled is true")?;
+        crate::web::router(directory).await?
+    } else {
+        Router::new()
+    };
     let shutdown = shutdown_signal()?;
     let database = db::connect(Path::new(&config.database.path)).await?;
     tracing::info!("SQLite database initialized; migrations applied");
@@ -163,6 +176,7 @@ pub(crate) async fn run() -> Result<()> {
             clients: config.client_settings(),
             removals: removals.clone(),
         },
+        web,
         shutdown,
     )
     .await;
@@ -206,6 +220,7 @@ async fn serve_http(
     config: &Config,
     database: &sqlx::SqlitePool,
     services: api::Services,
+    web: Router,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<()> {
     let address = config.http.bind;
@@ -224,7 +239,8 @@ async fn serve_http(
             &config.docs,
             database,
             services,
-        ),
+        )
+        .merge(web),
     )
     .with_graceful_shutdown(shutdown)
     .await

@@ -103,7 +103,7 @@ Dependabot раз в месяц проверяет входы Nix flake и ве�
 
 ## Публикация релиза
 
-Укажите нужную версию в `Cargo.toml` и обновите `Cargo.lock`, если
+Укажите нужную версию в `crates/server/Cargo.toml` и обновите `Cargo.lock`, если
 версия изменилась. Чтобы заранее посмотреть список изменений, выполните
 `git cliff --unreleased` из корня репозитория с установленным git-cliff.
 
@@ -115,7 +115,7 @@ git tag -a v0.1.0 -m "Shprotify 0.1.0"
 git push origin v0.1.0
 ```
 
-Actions сверяет тег с `Cargo.toml`, тестирует образ Linux amd64,
+Actions сверяет тег с `crates/server/Cargo.toml`, тестирует образ Linux amd64,
 публикует версионный образ в GHCR и создаёт релиз на GitHub со списком
 изменений от git-cliff. Самый новый по номеру стабильный тег также
 обновляет образ `latest`.

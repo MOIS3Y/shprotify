@@ -5,6 +5,8 @@
 # Override nested keys with SHPROTIFY_ and __, for example:
 # SHPROTIFY_HTTP__BIND=127.0.0.1:8080
 
+# --- HTTP server and diagnostics ---
+
 [http]
 # GET /api/v1/health reports liveness. SIGINT/SIGTERM stop the server.
 bind = "127.0.0.1:3000"
@@ -12,6 +14,29 @@ bind = "127.0.0.1:3000"
 # Exact canonical HTTP(S) origins, no wildcard/path/trailing slash; max 32.
 # Example: ["http://localhost:5173", "https://player.example.org"]
 cors_origins = []
+
+[logging]
+# Minimum severity: trace, debug, info, warn, error. RUST_LOG is not used.
+level = "info"
+# stderr output: pretty (terminal colors when available), json.
+format = "pretty"
+
+[docs]
+# Publish /docs and /openapi.json. Both are absent when disabled.
+# Change requires a restart; override with SHPROTIFY_DOCS__ENABLED=true.
+enabled = false
+
+# --- Built-in Web client ---
+
+[clients.web]
+# The full Nix package and Docker serve Web on the API port by default.
+# The server package and cargo run use headless mode by default.
+# Override with SHPROTIFY_CLIENTS__WEB__ENABLED=true or false.
+# enabled = false
+# Only set a path when using a separately built bundle with index.html.
+# directory = "dev/web"
+
+# --- Authentication and playback ---
 
 [auth]
 # Lifetime of new password sessions in seconds; default: 30 days.
@@ -28,6 +53,8 @@ session_ttl_seconds = 2592000
 # 1..3600 seconds. Parent logout/revocation/expiry immediately revokes links.
 # Renew on expiry; do not log or share these URLs. At most 100 active per user.
 ticket_ttl_seconds = 300
+
+# --- Database and music library ---
 
 [database]
 # Relative to the working directory, not to this configuration file.
@@ -56,16 +83,7 @@ directories = []
 # Example: directories = ["dev/music", "/mnt/music archive"]
 # Environment: SHPROTIFY_LIBRARY__DIRECTORIES='["/srv/music", "/mnt/archive"]'
 
-[logging]
-# Minimum severity: trace, debug, info, warn, error. RUST_LOG is not used.
-level = "info"
-# stderr output: pretty (terminal colors when available), json.
-format = "pretty"
-
-[docs]
-# Publish /docs and /openapi.json. Both are absent when disabled.
-# Change requires a restart; override with SHPROTIFY_DOCS__ENABLED=true.
-enabled = false
+# --- Metadata and discovery ---
 
 [metadata]
 # Explicit admin jobs only; normal scans never contact external services.
@@ -88,17 +106,27 @@ enabled = false
 # Application identity and operator contact; required when enabled.
 # Example: "shprotify/0.1.0 (mailto:operator@example.org)"
 user_agent = ""
-# Last.fm application API key, not a user's password/session/scrobbling key.
-# Environment: SHPROTIFY_DISCOVERY__LASTFM_API_KEY=...
-lastfm_api_key = ""
-# Public playlist search/import only; no ListenBrainz user token is required.
-listenbrainz_enabled = false
-# Recent-release metadata for exact artist MBIDs; separate from metadata jobs.
-musicbrainz_enabled = false
 # Public normalized response cache: 60..86400 seconds. Keys are never cached.
 cache_ttl_seconds = 3600
 # Per-account accepted-refresh interval: 1..3600 seconds; global worker limit 1.
 refresh_interval_seconds = 60
+
+[discovery.lastfm]
+# Last.fm application API key. An empty key disables the adapter.
+# User passwords, session keys and scrobbling keys are separate credentials.
+# Environment: SHPROTIFY_DISCOVERY__LASTFM__API_KEY=...
+api_key = ""
+
+[discovery.listenbrainz]
+# Public playlist search/import. No user token is required.
+enabled = false
+
+[discovery.musicbrainz]
+# Recent-release metadata for exact artist MBIDs.
+# Metadata jobs have their own settings under [metadata].
+enabled = false
+
+# --- Downloads and imports ---
 
 [downloads]
 # Experimental acquisition for any authenticated member/admin, off by default.
@@ -142,6 +170,8 @@ create_recordings = true
 # False rejects another file for an already populated recording.
 # Exact duplicates reused by the policy above do not create another file.
 allow_alternate_files = true
+
+# --- Scheduled jobs ---
 
 [automation]
 # One in-process dispatcher; all settings apply after a server restart.

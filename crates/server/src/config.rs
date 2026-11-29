@@ -48,6 +48,8 @@ pub(crate) struct Config {
     pub(crate) logging: LoggingConfig,
     /// Optional interactive API documentation and OpenAPI schema.
     pub(crate) docs: DocsConfig,
+    /// Client settings managed by this server.
+    pub(crate) clients: ClientsConfig,
 }
 
 /// Bounded opt-in acquisition; members never supply executable arguments.
@@ -162,12 +164,12 @@ pub(crate) struct DiscoveryConfig {
     pub(crate) enabled: bool,
     /// Meaningful application identity and operator contact.
     pub(crate) user_agent: String,
-    /// Last.fm application key; blank leaves its adapter disabled.
-    pub(crate) lastfm_api_key: String,
-    /// Enable fetching public ListenBrainz playlists by ID.
-    pub(crate) listenbrainz_enabled: bool,
-    /// Enable recent-release metadata queries for exact artist MBID seeds.
-    pub(crate) musicbrainz_enabled: bool,
+    /// Last.fm application credentials.
+    pub(crate) lastfm: LastFmDiscoveryConfig,
+    /// Public ListenBrainz playlists.
+    pub(crate) listenbrainz: DiscoveryProviderConfig,
+    /// Recent releases for exact MusicBrainz artist IDs.
+    pub(crate) musicbrainz: DiscoveryProviderConfig,
     /// Normalized public response lifetime, 60–86400 seconds.
     pub(crate) cache_ttl_seconds: u32,
     /// Minimum interval between accepted refreshes for one account, 1–3600.
@@ -180,13 +182,29 @@ impl Default for DiscoveryConfig {
         Self {
             enabled: false,
             user_agent: String::new(),
-            lastfm_api_key: String::new(),
-            listenbrainz_enabled: false,
-            musicbrainz_enabled: false,
+            lastfm: LastFmDiscoveryConfig::default(),
+            listenbrainz: DiscoveryProviderConfig::default(),
+            musicbrainz: DiscoveryProviderConfig::default(),
             cache_ttl_seconds: 3600,
             refresh_interval_seconds: 60,
         }
     }
+}
+
+/// Last.fm credentials for external discovery.
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LastFmDiscoveryConfig {
+    /// Application key. An empty key disables the adapter.
+    pub(crate) api_key: String,
+}
+
+/// Opt-in discovery provider with no application credentials.
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DiscoveryProviderConfig {
+    /// Allow requests when external discovery is enabled.
+    pub(crate) enabled: bool,
 }
 
 /// Opt-in external lookups; no network requests occur during normal scans.
@@ -259,6 +277,24 @@ impl Default for LibraryConfig {
 pub(crate) struct DocsConfig {
     /// Publish Swagger UI and its OpenAPI JSON together after a restart.
     pub(crate) enabled: bool,
+}
+
+/// Configuration for clients hosted by Shprotify.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ClientsConfig {
+    /// Built-in browser client.
+    pub(crate) web: WebConfig,
+}
+
+/// Static Web bundle settings.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WebConfig {
+    /// Serve the browser client on the same port as the API.
+    pub(crate) enabled: bool,
+    /// Directory containing the bundle, required when Web is enabled.
+    pub(crate) directory: Option<PathBuf>,
 }
 
 /// Address on which the HTTP server will listen.
@@ -351,8 +387,13 @@ impl Config {
     /// An explicit unreadable file is always an error. No file is searched
     /// for implicitly, and no directories or database files are created.
     pub(crate) fn load(path: Option<&Path>) -> Result<Self> {
-        let figment = Self::sources(path)?
-            .merge(Env::prefixed("SHPROTIFY_").split("__"));
+        let figment =
+            Self::sources_with_defaults(path, Self::package_defaults())?
+                .merge(
+                    Env::prefixed("SHPROTIFY_")
+                        .ignore(&["bundled_web_directory"])
+                        .split("__"),
+                );
         Self::extract(figment).with_context(|| match path {
             Some(path) => {
                 format!("Failed to load configuration {}", path.display())
@@ -361,13 +402,33 @@ impl Config {
         })
     }
 
+    /// The package wrapper supplies a default below TOML and env overrides.
+    fn package_defaults() -> Self {
+        let mut defaults = Self::default();
+        if let Some(directory) =
+            std::env::var_os("SHPROTIFY_BUNDLED_WEB_DIRECTORY")
+        {
+            defaults.clients.web.enabled = true;
+            defaults.clients.web.directory = Some(directory.into());
+        }
+        defaults
+    }
+
     /// Merge defaults with an optional file, leaving environment unapplied.
     ///
     /// Read the file explicitly so a missing or unreadable file cannot be
     /// silently replaced with defaults. TOML parsing errors are retained
     /// by Figment and reported during extraction.
+    #[cfg(test)]
     fn sources(path: Option<&Path>) -> Result<Figment> {
-        let mut figment = Figment::from(Serialized::defaults(Self::default()));
+        Self::sources_with_defaults(path, Self::default())
+    }
+
+    fn sources_with_defaults(
+        path: Option<&Path>,
+        defaults: Self,
+    ) -> Result<Figment> {
+        let mut figment = Figment::from(Serialized::defaults(defaults));
         if let Some(path) = path {
             let contents = fs::read_to_string(path).with_context(|| {
                 format!("Failed to read configuration {}", path.display())
@@ -430,13 +491,14 @@ impl Config {
             "discovery.user_agent must identify the app and operator contact"
         );
         ensure!(
-            config.discovery.lastfm_api_key.len() <= 255
+            config.discovery.lastfm.api_key.len() <= 255
                 && !config
                     .discovery
-                    .lastfm_api_key
+                    .lastfm
+                    .api_key
                     .chars()
                     .any(char::is_control),
-            "Invalid discovery.lastfm_api_key"
+            "Invalid discovery.lastfm.api_key"
         );
         ensure!(
             (60..=86400).contains(&config.discovery.cache_ttl_seconds)
@@ -606,6 +668,7 @@ mod tests {
         let config = Config::extract(Config::sources(None).unwrap()).unwrap();
         assert_eq!(config.http.bind.to_string(), "127.0.0.1:3000");
         assert_eq!(config.database.path, "shprotify.db");
+        assert!(!config.clients.web.enabled);
         assert_eq!(config.auth.session_ttl_seconds, 2_592_000);
         assert!(matches!(config.logging.level, LogLevel::Info));
         assert!(matches!(config.logging.format, LogFormat::Pretty));
@@ -698,7 +761,7 @@ mod tests {
     #[test]
     fn example_file_is_valid() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("examples/shprotify.toml");
+            .join("../../examples/shprotify.toml");
         let config =
             Config::extract(Config::sources(Some(&path)).unwrap()).unwrap();
         assert_eq!(config.database.path, "dev/shprotify.db");
@@ -709,7 +772,7 @@ mod tests {
     fn environment_overrides_file() {
         const CHILD: &str = "_SHPROTIFY_CONFIG_TEST_CHILD";
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("examples/shprotify.toml");
+            .join("../../examples/shprotify.toml");
 
         if std::env::var_os(CHILD).is_some() {
             let config = Config::load(Some(&path)).unwrap();
@@ -719,6 +782,14 @@ mod tests {
             assert!(matches!(config.logging.format, LogFormat::Json));
             assert!(config.docs.enabled);
             assert_eq!(config.auth.session_ttl_seconds, 3600);
+            assert!(!config.clients.web.enabled);
+            assert_eq!(config.discovery.lastfm.api_key, "fixture-key");
+            assert!(config.discovery.listenbrainz.enabled);
+            assert!(config.discovery.musicbrainz.enabled);
+            assert_eq!(
+                config.clients.web.directory.as_deref(),
+                Some(Path::new("/bundled"))
+            );
             assert_eq!(
                 config.library.directories,
                 [PathBuf::from("/music files"), PathBuf::from("/archive")]
@@ -738,6 +809,11 @@ mod tests {
             .args(["--exact", "config::tests::environment_overrides_file"])
             .env(CHILD, "1")
             .env("SHPROTIFY_HTTP__BIND", "127.0.0.1:9000")
+            .env("SHPROTIFY_BUNDLED_WEB_DIRECTORY", "/bundled")
+            .env("SHPROTIFY_CLIENTS__WEB__ENABLED", "false")
+            .env("SHPROTIFY_DISCOVERY__LASTFM__API_KEY", "fixture-key")
+            .env("SHPROTIFY_DISCOVERY__LISTENBRAINZ__ENABLED", "true")
+            .env("SHPROTIFY_DISCOVERY__MUSICBRAINZ__ENABLED", "true")
             .env("SHPROTIFY_DATABASE__PATH", "music files/test.db")
             .env("SHPROTIFY_LOGGING__LEVEL", "debug")
             .env("SHPROTIFY_LOGGING__FORMAT", "json")
@@ -750,6 +826,39 @@ mod tests {
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
+    }
+
+    /// Provider tables override their own defaults and validate credentials.
+    #[test]
+    fn loads_discovery_provider_settings() {
+        let config = from_toml(
+            "[discovery.lastfm]\napi_key = 'fixture-key'\n\
+             [discovery.musicbrainz]\nenabled = true",
+        )
+        .unwrap();
+        assert!(!config.discovery.enabled);
+        assert_eq!(config.discovery.lastfm.api_key, "fixture-key");
+        assert!(!config.discovery.listenbrainz.enabled);
+        assert!(config.discovery.musicbrainz.enabled);
+        let oversized = "x".repeat(256);
+        assert!(
+            from_toml(&format!("[discovery.lastfm]\napi_key = '{oversized}'"))
+                .is_err()
+        );
+    }
+
+    /// TOML can enable a separately built browser client.
+    #[test]
+    fn loads_web_client_settings() {
+        let config = from_toml(
+            "[clients.web]\nenabled = true\ndirectory = '/srv/shprotify/web'",
+        )
+        .unwrap();
+        assert!(config.clients.web.enabled);
+        assert_eq!(
+            config.clients.web.directory.as_deref(),
+            Some(Path::new("/srv/shprotify/web"))
+        );
     }
 
     /// Documentation can be enabled explicitly in TOML.

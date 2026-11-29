@@ -1,0 +1,744 @@
+//! Browser audio lifecycle and the versioned playback queue.
+
+use std::collections::VecDeque;
+
+use dioxus::prelude::*;
+use shprotify_core::{
+    Connection, Error, Listening, MediaTicket, PlaybackOrder, PlaybackReport,
+    Queue, Recording, Repeat,
+};
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::JsFuture;
+use web_sys::HtmlAudioElement;
+
+use crate::session::AppState;
+
+mod panel;
+pub(crate) use panel::{PlayActions, PlayRelease, PlayerBar};
+
+const AUDIO_ID: &str = "shprotify-audio";
+
+/// Account-scoped playback state shared by library actions and the audio bar.
+///
+/// Persistent queue state comes from the server. Media tickets are
+/// transient and pending listening reports are stored per account.
+#[derive(Clone, Copy)]
+pub(crate) struct Player {
+    queue: Signal<Option<Queue>>,
+    order: Signal<PlaybackOrder>,
+    loaded: Signal<Option<Loaded>>,
+    listening: Signal<Option<Listening>>,
+    reports: Signal<VecDeque<PlaybackReport>>,
+    account: Option<i64>,
+    media_error: Signal<bool>,
+    position: Signal<i64>,
+    duration: Signal<Option<i64>>,
+    playing: Signal<bool>,
+    busy: Signal<bool>,
+    notice: Signal<Option<String>>,
+    show_queue: Signal<bool>,
+}
+
+struct Loaded {
+    recording: i64,
+    file: i64,
+    expires_at: i64,
+    seek_on_load: Option<i64>,
+    play_on_load: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Load,
+    Play(i64),
+    Enqueue(i64),
+    Release(i64),
+    Select(i64),
+    Remove(i64),
+    Clear,
+    Toggle,
+    Move { previous: bool, ended: bool },
+    Seek(i64),
+    Retry,
+    Checkpoint,
+    SignOut,
+}
+
+impl Player {
+    /// Initialize audio and queue state and load unsent history for the user.
+    pub(crate) fn new(account: Option<i64>) -> Self {
+        Self {
+            queue: Signal::new(None),
+            order: Signal::new(PlaybackOrder::default()),
+            loaded: Signal::new(None),
+            listening: Signal::new(None),
+            reports: Signal::new(load_reports(account)),
+            account,
+            media_error: Signal::new(false),
+            position: Signal::new(0),
+            duration: Signal::new(None),
+            playing: Signal::new(false),
+            busy: Signal::new(false),
+            notice: Signal::new(None),
+            show_queue: Signal::new(false),
+        }
+    }
+
+    /// Whether an action currently holds the queue and audio controls.
+    pub(crate) fn busy(self) -> bool {
+        (self.busy)()
+    }
+
+    /// Pause audio and attempt to save the offset and history before logout.
+    pub(crate) async fn before_logout(self, app: AppState) {
+        self.run(app, Action::SignOut).await;
+    }
+
+    /// Serialize queue actions and apply credential checks to their results.
+    async fn run(mut self, app: AppState, action: Action) {
+        if *self.busy.peek() {
+            return;
+        }
+        let Some((revision, connection)) = app.snapshot() else {
+            return;
+        };
+        if connection.account().is_none() {
+            return;
+        }
+
+        self.busy.set(true);
+        if !matches!(action, Action::Checkpoint) {
+            self.notice.set(None);
+            self.media_error.set(false);
+        }
+        let result = self.execute(&connection, action).await;
+        if let Err(error) = &result {
+            if error.is_conflict() {
+                self.notice.set(Some(
+                    "The server changed playback state. Queue reloaded."
+                        .into(),
+                ));
+                if let Ok(queue) = connection.queue().await {
+                    self.stop();
+                    self.adopt(queue);
+                    self.order.write().reset();
+                }
+            } else {
+                self.notice.set(Some(message(error)));
+            }
+        }
+        let history = self.flush(&connection).await;
+        if let Err(error) = &history
+            && !error.is_unauthorized()
+            && self.notice.peek().is_none()
+        {
+            self.notice.set(Some(
+                "Listening history will retry automatically for this account."
+                    .into(),
+            ));
+        }
+        self.busy.set(false);
+        if result.as_ref().is_err_and(Error::is_unauthorized) {
+            let _ = app.check(revision, result);
+        } else {
+            let _ = app.check(revision, history);
+        }
+    }
+
+    async fn execute(
+        self,
+        connection: &Connection,
+        action: Action,
+    ) -> Result<(), Error> {
+        if self.queue.peek().is_none() || matches!(action, Action::Load) {
+            self.adopt(connection.queue().await?);
+        }
+        let queue = self.queue.peek().clone().unwrap_or_default();
+        match action {
+            Action::Load => Ok(()),
+            Action::Play(id) | Action::Enqueue(id) => {
+                self.add_or_play(
+                    connection,
+                    &queue,
+                    id,
+                    matches!(action, Action::Play(_)),
+                )
+                .await
+            }
+            Action::Release(id) => {
+                self.play_release(connection, &queue, id).await
+            }
+            Action::Select(position) => {
+                self.select(connection, &queue, position, 0).await
+            }
+            Action::Remove(position) => {
+                self.remove(connection, &queue, Some(position)).await
+            }
+            Action::Clear => self.remove(connection, &queue, None).await,
+            Action::Toggle => self.toggle(connection, &queue).await,
+            Action::Move { previous, ended } => {
+                self.advance(connection, &queue, previous, ended).await
+            }
+            Action::Seek(position) => {
+                self.seek(connection, &queue, position).await
+            }
+            Action::Retry => {
+                if self.loaded.peek().is_some() {
+                    self.renew(connection, *self.position.peek(), true).await
+                } else {
+                    self.toggle(connection, &queue).await
+                }
+            }
+            Action::Checkpoint => {
+                if self.loaded.peek().is_some() {
+                    self.checkpoint(connection, &queue).await?;
+                }
+                Ok(())
+            }
+            Action::SignOut => {
+                let loaded = self.loaded.peek().is_some();
+                self.finish();
+                if let Some(audio) = audio() {
+                    let _ = audio.pause();
+                }
+                if loaded {
+                    self.checkpoint(connection, &queue).await?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    async fn add_or_play(
+        mut self,
+        connection: &Connection,
+        queue: &Queue,
+        id: i64,
+        play: bool,
+    ) -> Result<(), Error> {
+        if play
+            && let Some(position) = queue
+                .current_position
+                .filter(|position| {
+                    queue.items.iter().any(|item| {
+                        item.position == *position && item.recording_id == id
+                    })
+                })
+                .or_else(|| {
+                    queue
+                        .items
+                        .iter()
+                        .find(|item| item.recording_id == id)
+                        .map(|item| item.position)
+                })
+        {
+            return self.select(connection, queue, position, 0).await;
+        }
+        if queue.items.len() >= connection.capabilities().collection_limit {
+            self.notice.set(Some("The playback queue is full.".into()));
+            return Ok(());
+        }
+        let mut ids: Vec<_> =
+            queue.items.iter().map(|item| item.recording_id).collect();
+        ids.push(id);
+        let offset = self.current_offset(queue);
+        let updated = connection
+            .replace_queue(queue.version, &ids, queue.current_position, offset)
+            .await?;
+        self.queue.set(Some(updated.clone()));
+        if play {
+            self.select(connection, &updated, ids.len() as i64, 0).await
+        } else {
+            self.notice.set(Some("Added to queue.".into()));
+            Ok(())
+        }
+    }
+
+    async fn remove(
+        mut self,
+        connection: &Connection,
+        queue: &Queue,
+        remove: Option<i64>,
+    ) -> Result<(), Error> {
+        let ids: Vec<_> = queue
+            .items
+            .iter()
+            .filter(|item| {
+                remove.is_some_and(|position| item.position != position)
+            })
+            .map(|item| item.recording_id)
+            .collect();
+        let selected = queue.current_position.zip(remove).and_then(
+            |(selected, removed)| {
+                if selected == removed {
+                    None
+                } else {
+                    Some(selected - i64::from(removed < selected))
+                }
+            },
+        );
+        let offset = if selected.is_some() {
+            self.current_offset(queue)
+        } else {
+            0
+        };
+        let updated = connection
+            .replace_queue(queue.version, &ids, selected, offset)
+            .await?;
+        if selected.is_none() {
+            self.stop();
+        }
+        self.order.write().reset();
+        self.queue.set(Some(updated));
+        if selected.is_none() {
+            self.position.set(0);
+        }
+        Ok(())
+    }
+
+    async fn play_release(
+        mut self,
+        connection: &Connection,
+        queue: &Queue,
+        id: i64,
+    ) -> Result<(), Error> {
+        let maximum = connection.capabilities().collection_limit;
+        let page_size =
+            connection.capabilities().pagination.maximum.clamp(1, 100);
+        let mut offset = 0;
+        let mut ids = Vec::new();
+        loop {
+            let page =
+                connection.release_tracks(id, page_size, offset).await?;
+            for track in page.items {
+                if compatible(&track.recording).is_some() {
+                    ids.push(track.recording.id);
+                }
+                if ids.len() > maximum {
+                    self.notice.set(Some(
+                        "This release exceeds the playback queue limit."
+                            .into(),
+                    ));
+                    return Ok(());
+                }
+            }
+            if !page.has_more {
+                break;
+            }
+            offset = page.offset + page.limit.max(1);
+        }
+        if ids.is_empty() {
+            self.notice.set(Some(
+                "No tracks in this release can play in this browser.".into(),
+            ));
+            return Ok(());
+        }
+        self.stop();
+        let updated = connection
+            .replace_queue(queue.version, &ids, Some(1), 0)
+            .await?;
+        self.adopt(updated.clone());
+        self.order.write().reset();
+        self.select(connection, &updated, 1, 0).await
+    }
+
+    async fn select(
+        mut self,
+        connection: &Connection,
+        queue: &Queue,
+        position: i64,
+        offset: i64,
+    ) -> Result<(), Error> {
+        let Some(item) =
+            queue.items.iter().find(|item| item.position == position)
+        else {
+            return Ok(());
+        };
+        let recording = connection.recording(item.recording_id).await?;
+        let Some(file) = compatible(&recording) else {
+            self.notice.set(Some(
+                "This recording has no audio this browser can play.".into(),
+            ));
+            return Ok(());
+        };
+        let ticket = connection.media_ticket(recording.id, file).await?;
+        self.stop();
+        let updated = if queue.current_position == Some(position)
+            && queue.position_ms == offset
+        {
+            queue.clone()
+        } else {
+            connection
+                .save_position(queue.version, position, offset)
+                .await?
+        };
+        self.adopt(updated);
+        self.order.write().selected(position);
+        self.duration.set(recording.duration_ms);
+        self.install(recording.id, file, ticket, offset, true);
+        Ok(())
+    }
+
+    async fn toggle(
+        self,
+        connection: &Connection,
+        queue: &Queue,
+    ) -> Result<(), Error> {
+        let Some(audio) = audio() else { return Ok(()) };
+        if !audio.paused() {
+            let _ = audio.pause();
+            return self.checkpoint(connection, queue).await;
+        }
+        let expired = self
+            .loaded
+            .peek()
+            .as_ref()
+            .map(|loaded| loaded.expires_at <= unix_seconds());
+        match expired {
+            Some(true) => {
+                self.renew(connection, self.current_offset(queue), true)
+                    .await
+            }
+            Some(false) => {
+                self.play_audio(audio).await;
+                Ok(())
+            }
+            None => {
+                if let Some(position) = queue
+                    .current_position
+                    .or_else(|| queue.items.first().map(|item| item.position))
+                {
+                    self.select(
+                        connection,
+                        queue,
+                        position,
+                        queue.position_ms,
+                    )
+                    .await?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    async fn advance(
+        self,
+        connection: &Connection,
+        queue: &Queue,
+        previous: bool,
+        ended: bool,
+    ) -> Result<(), Error> {
+        let Some(current) = queue.current_position else {
+            return Ok(());
+        };
+        let size = queue.items.len() as i64;
+        let mut order = self.order;
+        let next = if previous {
+            Some(if self.current_offset(queue) > 3000 {
+                current
+            } else {
+                order.peek().previous(current, size)
+            })
+        } else {
+            let entropy = (js_sys::Math::random() * u32::MAX as f64) as usize;
+            order.write().next(current, size, ended, entropy)
+        };
+        if ended {
+            self.finish();
+        }
+        if let Some(next) = next {
+            self.select(connection, queue, next, 0).await?;
+        } else if ended {
+            self.stop();
+            let mut position = self.position;
+            position.set(0);
+            self.checkpoint(connection, queue).await?;
+        }
+        Ok(())
+    }
+
+    async fn seek(
+        mut self,
+        connection: &Connection,
+        queue: &Queue,
+        position: i64,
+    ) -> Result<(), Error> {
+        let Some(expires_at) =
+            self.loaded.peek().as_ref().map(|loaded| loaded.expires_at)
+        else {
+            return Ok(());
+        };
+        let position =
+            position.clamp(0, self.duration.peek().unwrap_or(i64::MAX).max(0));
+        let was_playing = *self.playing.peek();
+        self.interrupt();
+        if expires_at <= unix_seconds() {
+            self.renew(connection, position, was_playing).await?;
+        } else if let Some(audio) = audio() {
+            audio.set_current_time(position as f64 / 1000.0);
+        }
+        self.position.set(position);
+        self.checkpoint(connection, queue).await
+    }
+
+    async fn renew(
+        self,
+        connection: &Connection,
+        offset: i64,
+        play: bool,
+    ) -> Result<(), Error> {
+        let Some((recording, file)) = self
+            .loaded
+            .peek()
+            .as_ref()
+            .map(|loaded| (loaded.recording, loaded.file))
+        else {
+            return Ok(());
+        };
+        let ticket = connection.media_ticket(recording, file).await?;
+        self.interrupt();
+        self.install(recording, file, ticket, offset, play);
+        Ok(())
+    }
+
+    fn install(
+        mut self,
+        recording: i64,
+        file: i64,
+        ticket: MediaTicket,
+        offset: i64,
+        play: bool,
+    ) {
+        let Some(audio) = audio() else { return };
+        self.position.set(offset);
+        self.loaded.set(Some(Loaded {
+            recording,
+            file,
+            expires_at: ticket.expires_at,
+            seek_on_load: Some(offset),
+            play_on_load: play,
+        }));
+        audio.set_src(&ticket.url);
+        audio.load();
+    }
+
+    /// Restore the pending seek after the browser has parsed the new source.
+    async fn metadata(mut self) {
+        let Some(audio) = audio() else { return };
+        let pending = self.loaded.write().as_mut().and_then(|loaded| {
+            loaded
+                .seek_on_load
+                .take()
+                .map(|offset| (offset, loaded.play_on_load))
+        });
+        if let Some((offset, play)) = pending {
+            if audio.duration().is_finite() && audio.duration() > 0.0 {
+                self.duration.set(Some(milliseconds(audio.duration())));
+            }
+            audio.set_current_time(offset as f64 / 1000.0);
+            if play {
+                self.play_audio(audio).await;
+            }
+        }
+    }
+
+    async fn play_audio(mut self, audio: HtmlAudioElement) {
+        let result = match audio.play() {
+            Ok(promise) => JsFuture::from(promise).await.map(drop),
+            Err(error) => Err(error),
+        };
+        if result.is_err() && audio.paused() {
+            self.notice.set(Some(
+                "Playback could not start. Press Play to retry.".into(),
+            ));
+        }
+    }
+
+    fn playing(mut self) {
+        let Some(recording) =
+            self.loaded.peek().as_ref().map(|loaded| loaded.recording)
+        else {
+            return;
+        };
+        if self.listening.peek().is_none() {
+            let id = format!(
+                "web-{}-{}",
+                js_sys::Date::now() as u64,
+                (js_sys::Math::random() * (1_u64 << 52) as f64) as u64
+            );
+            self.listening.set(Some(Listening::new(
+                id,
+                recording,
+                unix_seconds(),
+            )));
+        }
+        self.playing.set(true);
+        self.sample();
+    }
+
+    fn paused(mut self) {
+        self.playing.set(false);
+        self.interrupt();
+    }
+
+    fn sample(mut self) {
+        let Some(audio) = audio() else { return };
+        let value = milliseconds(audio.current_time());
+        if self
+            .loaded
+            .peek()
+            .as_ref()
+            .is_some_and(|loaded| loaded.seek_on_load.is_some())
+        {
+            return;
+        }
+        self.position.set(value);
+        if !audio.paused()
+            && !audio.seeking()
+            && let Some(listening) = self.listening.write().as_mut()
+        {
+            let clock = web_sys::window()
+                .and_then(|window| window.performance())
+                .map_or_else(js_sys::Date::now, |clock| clock.now());
+            listening.observe(value, clock as i64);
+        }
+    }
+
+    fn interrupt(mut self) {
+        if let Some(listening) = self.listening.write().as_mut() {
+            listening.interrupt();
+        }
+    }
+
+    fn finish(mut self) {
+        let listening = self.listening.write().take();
+        if let Some(report) =
+            listening.and_then(|event| event.finish(*self.duration.peek()))
+        {
+            self.reports.write().push_back(report);
+            self.persist_reports();
+        }
+    }
+
+    fn stop(mut self) {
+        self.finish();
+        self.loaded.set(None);
+        self.playing.set(false);
+        self.duration.set(None);
+        if let Some(audio) = audio() {
+            let _ = audio.pause();
+            let _ = audio.remove_attribute("src");
+            audio.load();
+        }
+    }
+
+    fn adopt(mut self, queue: Queue) {
+        self.position.set(queue.position_ms);
+        self.queue.set(Some(queue));
+    }
+
+    fn current_offset(self, queue: &Queue) -> i64 {
+        if queue.current_position.is_some() {
+            *self.position.peek()
+        } else {
+            0
+        }
+    }
+
+    async fn checkpoint(
+        mut self,
+        connection: &Connection,
+        queue: &Queue,
+    ) -> Result<(), Error> {
+        let offset = self.current_offset(queue);
+        if let Some(position) = queue.current_position
+            && offset != queue.position_ms
+        {
+            let updated = connection
+                .save_position(queue.version, position, offset)
+                .await?;
+            self.queue.set(Some(updated));
+        }
+        Ok(())
+    }
+
+    /// Keep the report queued until the server acknowledges its event ID.
+    async fn flush(mut self, connection: &Connection) -> Result<(), Error> {
+        loop {
+            let next = self.reports.peek().front().cloned();
+            let Some(report) = next else { return Ok(()) };
+            connection.report_playback(&report).await?;
+            self.reports.write().pop_front();
+            self.persist_reports();
+        }
+    }
+
+    fn persist_reports(self) {
+        if let Some((storage, key)) = report_storage(self.account) {
+            let reports = self.reports.peek();
+            if reports.is_empty() {
+                let _ = storage.remove_item(&key);
+            } else if let Ok(value) = serde_json::to_string(&*reports) {
+                let _ = storage.set_item(&key, &value);
+            }
+        }
+    }
+}
+
+fn report_storage(account: Option<i64>) -> Option<(web_sys::Storage, String)> {
+    let storage = web_sys::window()?.local_storage().ok()??;
+    Some((storage, format!("shprotify.playback-reports.{}", account?)))
+}
+
+fn load_reports(account: Option<i64>) -> VecDeque<PlaybackReport> {
+    report_storage(account)
+        .and_then(|(storage, key)| storage.get_item(&key).ok().flatten())
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .unwrap_or_default()
+}
+
+fn audio() -> Option<HtmlAudioElement> {
+    web_sys::window()?
+        .document()?
+        .get_element_by_id(AUDIO_ID)?
+        .dyn_into()
+        .ok()
+}
+
+fn compatible(recording: &Recording) -> Option<i64> {
+    let audio = audio()?;
+    recording.files.iter().find_map(|file| {
+        let mime = match file.format.as_str() {
+            "mp3" => "audio/mpeg",
+            "flac" => "audio/flac",
+            "mp4" => "audio/mp4",
+            "aac" => "audio/aac",
+            "wav" => "audio/wav",
+            "opus" => "audio/ogg; codecs=opus",
+            "vorbis" => "audio/ogg; codecs=vorbis",
+            _ => return None,
+        };
+        (!audio.can_play_type(mime).is_empty()).then_some(file.id)
+    })
+}
+
+fn unix_seconds() -> i64 {
+    (js_sys::Date::now() / 1000.0) as i64
+}
+
+fn milliseconds(value: f64) -> i64 {
+    (value.max(0.0) * 1000.0) as i64
+}
+
+fn stamp(value: i64) -> String {
+    let seconds = value / 1000;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+fn message(error: &Error) -> String {
+    match error {
+        Error::Http(response) => response.message().map(str::to_owned),
+        _ => None,
+    }
+    .unwrap_or_else(|| error.to_string())
+}

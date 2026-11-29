@@ -1,5 +1,5 @@
 {
-  description = "Self-hosted music server with a headless HTTP API";
+  description = "Self-hosted music streaming service";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -19,7 +19,7 @@
       let
         pkgs = nixpkgs.legacyPackages.${system};
         craneLib = crane.mkLib pkgs;
-        cargoManifest = fromTOML (builtins.readFile ./Cargo.toml);
+        cargoManifest = fromTOML (builtins.readFile ./crates/server/Cargo.toml);
         cargoPackage = cargoManifest.package;
         runtimeTools = with pkgs; [
           yt-dlp
@@ -40,10 +40,11 @@
                 craneLib.filterCargoSources path type
                 || path == toString ./LICENSE
                 || path == toString ./examples/shprotify.toml
-                || pkgs.lib.hasPrefix "${toString ./migrations}/" path
+                || pkgs.lib.hasPrefix "${toString ./crates/server/migrations}/" path
               );
           };
           strictDeps = true;
+          cargoExtraArgs = "--locked -p shprotify";
 
           meta = {
             description = cargoPackage.description;
@@ -58,7 +59,7 @@
           # TLS clients also initialize in offline provider tests.
           SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
         };
-        shprotify = craneLib.buildPackage (
+        server = craneLib.buildPackage (
           packageArgs
           // {
             nativeBuildInputs = [ pkgs.makeWrapper ];
@@ -72,6 +73,21 @@
             '';
           }
         );
+
+        web = import ./nix/web.nix { inherit pkgs craneLib; };
+
+        shprotify =
+          pkgs.runCommand "shprotify-${cargoPackage.version}"
+            {
+              nativeBuildInputs = [ pkgs.makeWrapper ];
+              inherit (server) meta;
+            }
+            ''
+              mkdir -p "$out/bin"
+              ln -s ${server}/share "$out/share"
+              makeWrapper ${server}/bin/shprotify "$out/bin/shprotify" \
+                --set SHPROTIFY_BUNDLED_WEB_DIRECTORY "${web}"
+            '';
 
         # Linux images reuse the wrapped package and its runtime closure.
         dockerImage = import ./nix/docker.nix {
@@ -90,13 +106,13 @@
           };
 
         checks = {
-          inherit shprotify;
+          inherit server;
           documentation = documentation;
 
           # The checked-in schema must match the installed server, offline.
           openapi = pkgs.runCommand "shprotify-openapi" { } ''
             ${pkgs.nodejs_24}/bin/node ${./docs/scripts/export-openapi.mjs} \
-              --binary ${shprotify}/bin/shprotify \
+              --binary ${server}/bin/shprotify \
               --output ${./docs/public/openapi.json} --check
             touch "$out"
           '';
@@ -120,7 +136,7 @@
           # Exercise installed files and startup without the source checkout.
           runtime = pkgs.runCommand "shprotify-runtime" { } ''
             ${pkgs.python3}/bin/python ${./nix/check-runtime.py} \
-              ${shprotify}/bin/shprotify
+              ${server}/bin/shprotify
             touch "$out"
           '';
 
@@ -130,7 +146,7 @@
                 nativeBuildInputs = [ pkgs.nixfmt ];
               }
               ''
-                nixfmt --check ${./flake.nix} ${./nix/docker.nix} ${./nix/docs.nix}
+                nixfmt --check ${./flake.nix} ${./nix/docker.nix} ${./nix/docs.nix} ${./nix/web.nix}
                 touch "$out"
               '';
 
@@ -152,6 +168,7 @@
       in
       {
         packages = {
+          inherit server web;
           default = shprotify;
           "${cargoPackage.name}" = shprotify;
           docs = documentation;
@@ -166,7 +183,9 @@
           "${cargoPackage.name}" = app;
         };
 
-        inherit checks;
+        checks = checks // {
+          inherit web;
+        };
 
         formatter = pkgs.nixfmt-tree;
 

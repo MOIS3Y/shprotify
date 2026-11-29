@@ -1,0 +1,394 @@
+//! Read models and requests for the public catalog.
+//!
+//! The API exposes different identifiers for a recording, a track's
+//! occurrence on a release, and an audio file. Browse results may contain
+//! the same recording at more than one track position.
+//!
+//! Catalog methods take an optional session. Omit it for anonymous reads
+//! when [`crate::Capabilities::public_catalog`] allows them. For a private
+//! catalog, a missing or unusable session normally produces HTTP 401.
+//! Lookup by ID may return HTTP 404.
+//!
+//! Paged methods take a nonnegative offset and a positive limit bounded by
+//! [`crate::PageLimits::maximum`]. Use the returned offset and limit to
+//! advance. [`Page::has_more`] indicates whether another page exists.
+//! Search returns [`SearchPage`], which omits a total and continuation flag.
+
+use http::{Method, StatusCode};
+use serde::{Deserialize, de::DeserializeOwned};
+
+use crate::{AudioFile, Client, Credential, Error};
+
+/// Artist credit as displayed in the catalog.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Artist {
+    /// Stable artist identifier.
+    pub id: i64,
+    /// Display name.
+    pub name: String,
+}
+
+/// A release and its display metadata.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Release {
+    /// Stable release identifier.
+    pub id: i64,
+    /// Display title.
+    pub title: String,
+    /// Ordered artist credits.
+    pub artists: Vec<Artist>,
+    /// Whether the API advertises an artwork resource.
+    pub artwork_url: Option<String>,
+    /// Number of tracks on the release.
+    pub track_count: i64,
+    /// Server classification, such as album, single, or compilation.
+    pub kind: String,
+    /// Total representative duration when every track has a duration.
+    pub duration_ms: Option<i64>,
+}
+
+/// A window into a paginated catalog resource.
+#[derive(Clone, Deserialize)]
+pub struct Page<T> {
+    /// Items in the endpoint’s documented order.
+    pub items: Vec<T>,
+    /// Effective page offset.
+    pub offset: i64,
+    /// Effective page size.
+    pub limit: i64,
+    /// Total items matching the query.
+    pub total: i64,
+    /// Whether a following page exists.
+    pub has_more: bool,
+}
+
+/// Image bytes and validated media type.
+pub struct Artwork {
+    /// Encoded image.
+    pub bytes: Vec<u8>,
+    /// Image MIME type.
+    pub media_type: String,
+}
+
+/// Paginated releases using the shared catalog page format.
+pub type ReleasePage = Page<Release>;
+
+/// Artist detail shared by the artist list and detail endpoints.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct ArtistSummary {
+    /// Stable artist identifier.
+    pub id: i64,
+    /// Current display name.
+    pub name: String,
+    /// Number of releases crediting the artist.
+    pub release_count: i64,
+    /// Number of recordings crediting the artist.
+    pub recording_count: i64,
+    /// Artwork reference, when available.
+    pub artwork_url: Option<String>,
+}
+
+/// Recording independent from its positions on releases.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Recording {
+    /// Stable recording identifier.
+    pub id: i64,
+    /// Current recording title.
+    pub title: String,
+    /// Ordered artist credits.
+    pub artists: Vec<Artist>,
+    /// Representative duration in milliseconds.
+    pub duration_ms: Option<i64>,
+    /// Whether the recording has an audio file.
+    pub has_audio: bool,
+    /// Registered files in the server's documented order.
+    pub files: Vec<AudioFile>,
+}
+
+/// A track occurrence at a position in a release.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Track {
+    /// Stable occurrence identifier.
+    pub id: i64,
+    /// One-based disc number.
+    pub disc_number: i64,
+    /// One-based position on its disc.
+    pub position: i64,
+    /// Display data for the associated recording.
+    pub recording: Recording,
+}
+
+/// Catalog namespaces shared by search and artwork.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntityKind {
+    /// Artist or group.
+    Artist,
+    /// Album or other release.
+    Release,
+    /// Recording.
+    Recording,
+}
+
+impl EntityKind {
+    fn path_segment(self) -> &'static str {
+        match self {
+            Self::Artist => "artist",
+            Self::Release => "release",
+            Self::Recording => "recording",
+        }
+    }
+}
+
+/// A ranked result from the shared search endpoint.
+#[derive(Clone, Deserialize)]
+pub struct SearchHit {
+    /// Stable identifier within the entity category.
+    pub id: i64,
+    /// Type of catalog identity.
+    pub kind: EntityKind,
+    /// Artist name or release or recording title.
+    pub title: String,
+}
+
+/// One page of ranked results. Search does not return a total count.
+#[derive(Clone, Deserialize)]
+pub struct SearchPage {
+    /// Matching identities in relevance order.
+    pub items: Vec<SearchHit>,
+    /// Effective page size.
+    pub limit: i64,
+    /// Effective starting offset.
+    pub offset: i64,
+}
+
+impl Client {
+    /// Load releases in the server's default order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] for rejected paging, authorization, transport, or
+    /// response errors.
+    pub async fn releases(
+        &self,
+        session: Option<&Credential>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<ReleasePage, Error> {
+        self.catalog_page("releases", session, limit, offset, None)
+            .await
+    }
+
+    /// Load a release by its stable catalog ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an HTTP 404 for an unknown release. Authorization, transport,
+    /// and response failures return [`Error`].
+    pub async fn release(
+        &self,
+        session: Option<&Credential>,
+        id: i64,
+    ) -> Result<Release, Error> {
+        self.get(&format!("releases/{id}"), session).await?.json()
+    }
+
+    /// Load an artist by stable catalog ID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an HTTP 404 for an unknown artist. Authorization, transport,
+    /// and response failures return [`Error`].
+    pub async fn artist(
+        &self,
+        session: Option<&Credential>,
+        id: i64,
+    ) -> Result<ArtistSummary, Error> {
+        self.get(&format!("artists/{id}"), session).await?.json()
+    }
+
+    /// Load a page of artists in the server's default order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] for rejected paging, authorization, transport, or
+    /// response errors.
+    pub async fn artists(
+        &self,
+        session: Option<&Credential>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Page<ArtistSummary>, Error> {
+        self.catalog_page("artists", session, limit, offset, None)
+            .await
+    }
+
+    /// Load a page of releases crediting the artist.
+    ///
+    /// # Errors
+    ///
+    /// Returns an HTTP 404 for an unknown artist. Paging, authorization,
+    /// transport, and response failures return [`Error`].
+    pub async fn artist_releases(
+        &self,
+        session: Option<&Credential>,
+        id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<ReleasePage, Error> {
+        self.catalog_page(
+            &format!("artists/{id}/releases"),
+            session,
+            limit,
+            offset,
+            None,
+        )
+        .await
+    }
+
+    /// Load a page of recordings crediting the artist.
+    ///
+    /// # Errors
+    ///
+    /// Returns an HTTP 404 for an unknown artist. Paging, authorization,
+    /// transport, and response failures return [`Error`].
+    pub async fn artist_recordings(
+        &self,
+        session: Option<&Credential>,
+        id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Page<Recording>, Error> {
+        self.catalog_page(
+            &format!("artists/{id}/recordings"),
+            session,
+            limit,
+            offset,
+            None,
+        )
+        .await
+    }
+
+    /// Load track occurrences in disc and position order.
+    ///
+    /// A shared recording can appear at multiple positions on the release.
+    ///
+    /// # Errors
+    ///
+    /// Returns an HTTP 404 for an unknown release. Paging, authorization,
+    /// transport, and response failures return [`Error`].
+    pub async fn release_tracks(
+        &self,
+        session: Option<&Credential>,
+        id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Page<Track>, Error> {
+        self.catalog_page(
+            &format!("releases/{id}/tracks"),
+            session,
+            limit,
+            offset,
+            None,
+        )
+        .await
+    }
+
+    /// Load a recording and its registered audio files.
+    ///
+    /// # Errors
+    ///
+    /// Returns an HTTP 404 for an unknown recording. Authorization,
+    /// transport, and response failures return [`Error`].
+    pub async fn recording(
+        &self,
+        session: Option<&Credential>,
+        id: i64,
+    ) -> Result<Recording, Error> {
+        self.get(&format!("recordings/{id}"), session).await?.json()
+    }
+
+    /// Search all catalog categories by a literal query string.
+    ///
+    /// The server ranks the hits. A page with fewer items than its effective
+    /// limit indicates that there are no further matches.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] for a rejected phrase or paging request, or for
+    /// authorization, transport, and response failures.
+    pub async fn search(
+        &self,
+        session: Option<&Credential>,
+        phrase: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<SearchPage, Error> {
+        self.catalog_page("search", session, limit, offset, Some(phrase))
+            .await
+    }
+
+    async fn catalog_page<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        session: Option<&Credential>,
+        limit: i64,
+        offset: i64,
+        phrase: Option<&str>,
+    ) -> Result<T, Error> {
+        let mut url = self.address.endpoint(path);
+        url.query_pairs_mut()
+            .append_pair("limit", &limit.to_string())
+            .append_pair("offset", &offset.to_string())
+            .extend_pairs(phrase.map(|phrase| ("q", phrase)));
+        self.transport
+            .send(
+                Method::GET,
+                url,
+                session.map(|s| s.access_token.as_str()),
+                None,
+            )
+            .await?
+            .json()
+    }
+
+    /// Fetch the stored artwork for a release.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::entity_artwork`] for missing artwork and content types.
+    pub async fn artwork(
+        &self,
+        session: Option<&Credential>,
+        id: i64,
+    ) -> Result<Artwork, Error> {
+        self.entity_artwork(session, EntityKind::Release, id).await
+    }
+
+    /// Fetch stored artwork by its entity type and catalog ID.
+    ///
+    /// The client builds a request on its configured server from the supplied
+    /// identity. Use the returned MIME type when presenting the image.
+    ///
+    /// # Errors
+    ///
+    /// Returns an HTTP 404 when the artwork is missing and
+    /// [`Error::InvalidArtwork`] for an unexpected content type. Other
+    /// request failures return [`Error`].
+    pub async fn entity_artwork(
+        &self,
+        session: Option<&Credential>,
+        kind: EntityKind,
+        id: i64,
+    ) -> Result<Artwork, Error> {
+        let response = self
+            .get(&format!("artwork/{}/{id}", kind.path_segment()), session)
+            .await?;
+        let media_type = response.media_type.clone().unwrap_or_default();
+        let bytes = response.expect_status(StatusCode::OK)?;
+        if !matches!(media_type.as_str(), "image/jpeg" | "image/png") {
+            return Err(Error::InvalidArtwork);
+        }
+        Ok(Artwork { bytes, media_type })
+    }
+}

@@ -12,8 +12,8 @@ pkgs.buildNpmPackage {
     fileset = pkgs.lib.fileset.unions [
       ../docs
       ../examples/shprotify.toml
-      ../migrations
-      ../Cargo.toml
+      ../crates/server/migrations
+      ../crates/server/Cargo.toml
     ];
   };
   postUnpack = ''

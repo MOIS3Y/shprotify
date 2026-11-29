@@ -1,0 +1,271 @@
+//! Versioned queues, browser media tickets, and listening reports.
+//!
+//! Read the [`Queue`] before writing and use the newest returned
+//! [`Queue::version`] as the precondition for the next write. The
+//! selection counts occurrences from one, including repeated recordings.
+//! Playback position is a media offset in milliseconds.
+//!
+//! The browser requests a [`MediaTicket`] for a particular recording and
+//! file. An HTML audio element can use that scoped URL for streaming and
+//! byte ranges. Obtain a fresh ticket after expiry, preserving the media
+//! position when replacing the source.
+//!
+//! Report listening time separately from playback position. Send the same
+//! [`PlaybackReport`] body and event ID when retrying an uncertain write.
+
+use http::{Method, StatusCode};
+use serde::{Deserialize, Serialize};
+
+use crate::{Client, Credential, Error, transport::Response};
+
+/// A registered file available for a recording.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct AudioFile {
+    /// Stable file identifier used to request media.
+    pub id: i64,
+    /// Server container/codec label.
+    pub format: String,
+}
+
+/// An authorized browser media URL with a short lifetime.
+pub struct MediaTicket {
+    /// Absolute URL with a scoped playback credential. Treat as sensitive.
+    pub url: String,
+    /// Expiration in Unix seconds.
+    pub expires_at: i64,
+}
+
+#[derive(Deserialize)]
+struct TicketResponse {
+    stream_url: String,
+    expires_at: i64,
+}
+
+/// The active user's queue, including its selected occurrence and offset.
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct Queue {
+    /// Optimistic concurrency version.
+    pub version: i64,
+    /// One-based occurrence number, when selected.
+    pub current_position: Option<i64>,
+    /// Saved media position in milliseconds.
+    pub position_ms: i64,
+    /// All occurrences in queue order.
+    pub items: Vec<QueueItem>,
+}
+
+/// One occurrence of a recording in the queue.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct QueueItem {
+    /// One-based occurrence number.
+    pub position: i64,
+    /// Stable catalog identity; it can occur multiple times.
+    pub recording_id: i64,
+    /// Current display title.
+    pub title: String,
+}
+
+/// A finalized listening event. Reuse its ID and body on retry.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct PlaybackReport {
+    /// Idempotency key for this play.
+    pub event_id: String,
+    /// Catalog recording identity.
+    pub recording_id: i64,
+    /// Time playback began in Unix seconds.
+    pub started_at: i64,
+    /// Actual listening time in milliseconds, excluding pauses and seeks.
+    pub listened_ms: i64,
+    /// Positive media duration in milliseconds, when known.
+    pub duration_ms: Option<i64>,
+}
+
+impl Client {
+    /// Read the authenticated account's queue and saved position.
+    ///
+    /// # Errors
+    ///
+    /// Returns an HTTP 401 for an unusable session. Other request and
+    /// response failures return [`Error`].
+    pub async fn queue(&self, session: &Credential) -> Result<Queue, Error> {
+        self.get("me/queue", Some(session)).await?.json()
+    }
+
+    /// Replace queue order and selection as one versioned write.
+    ///
+    /// `recording_ids` can contain repeated IDs. `selection` is an optional
+    /// one-based index in the replacement order. Pass a zero `position_ms`
+    /// when clearing the selection. The server advertises the maximum queue
+    /// length in [`crate::Capabilities::collection_limit`].
+    ///
+    /// # Errors
+    ///
+    /// Returns HTTP 409 for a stale version. Reload the queue before applying
+    /// another edit. Invalid IDs, bounds, and request failures return
+    /// [`Error`].
+    pub async fn replace_queue(
+        &self,
+        session: &Credential,
+        version: i64,
+        recording_ids: &[i64],
+        selection: Option<i64>,
+        position_ms: i64,
+    ) -> Result<Queue, Error> {
+        self.playback_request(
+            Method::PUT,
+            "me/queue",
+            session,
+            Some(serde_json::json!({
+                "version": version, "recording_ids": recording_ids,
+                "current_position": selection, "position_ms": position_ms,
+            })),
+        )
+        .await?
+        .json()
+    }
+
+    /// Save a selected occurrence and its media offset.
+    ///
+    /// `selection` is one-based within the supplied queue version.
+    /// `position_ms` is the media offset in milliseconds.
+    ///
+    /// # Errors
+    ///
+    /// Returns HTTP 409 for a stale version. An invalid occurrence or
+    /// offset, or a failed request, returns [`Error`].
+    pub async fn save_position(
+        &self,
+        session: &Credential,
+        version: i64,
+        selection: i64,
+        position_ms: i64,
+    ) -> Result<Queue, Error> {
+        self.playback_request(
+            Method::PUT,
+            "me/queue/playback",
+            session,
+            Some(serde_json::json!({
+                "version": version, "current_position": selection,
+                "position_ms": position_ms,
+            })),
+        )
+        .await?
+        .json()
+    }
+
+    /// Issue a scoped browser URL for a recording's audio file.
+    ///
+    /// The URL contains a short-lived media credential. Treat it as sensitive
+    /// and renew it when [`MediaTicket::expires_at`] is reached. The SDK
+    /// checks the returned path against the requested recording and file and
+    /// rebuilds the URL on the configured server address.
+    ///
+    /// # Errors
+    ///
+    /// Returns HTTP 401 for an unusable session or HTTP 404 for a missing
+    /// recording or file. An unexpected ticket response returns
+    /// [`Error::InvalidResponse`]. Other request failures return [`Error`].
+    pub async fn media_ticket(
+        &self,
+        session: &Credential,
+        recording: i64,
+        file: i64,
+    ) -> Result<MediaTicket, Error> {
+        let base = format!("recordings/{recording}/files/{file}");
+        let ticket: TicketResponse = self
+            .playback_request(
+                Method::POST,
+                &format!("{base}/playback-ticket"),
+                session,
+                None,
+            )
+            .await?
+            .json()?;
+        let media_path = format!("{base}/stream");
+        let query = ticket_query(&ticket.stream_url, &media_path).ok_or(
+            Error::InvalidResponse {
+                status: StatusCode::OK,
+            },
+        )?;
+        let mut url = self.address.endpoint(&media_path);
+        url.set_query(Some(query));
+        Ok(MediaTicket {
+            url: url.into(),
+            expires_at: ticket.expires_at,
+        })
+    }
+
+    /// Save a completed or skipped play to listening history.
+    ///
+    /// The server accepts an identical event again and returns success. Keep
+    /// the event ID and all other fields unchanged when retrying.
+    ///
+    /// # Errors
+    ///
+    /// Returns HTTP 409 if the same ID was saved with different data. Invalid
+    /// reports, authorization, and request failures return [`Error`].
+    pub async fn report_playback(
+        &self,
+        session: &Credential,
+        report: &PlaybackReport,
+    ) -> Result<(), Error> {
+        let body =
+            serde_json::to_value(report).map_err(|_| Error::EncodeRequest)?;
+        self.playback_request(Method::POST, "me/history", session, Some(body))
+            .await?
+            .expect_statuses(&[StatusCode::OK, StatusCode::CREATED])
+            .map(drop)
+    }
+
+    async fn playback_request(
+        &self,
+        method: Method,
+        path: &str,
+        session: &Credential,
+        body: Option<serde_json::Value>,
+    ) -> Result<Response, Error> {
+        self.transport
+            .send(
+                method,
+                self.address.endpoint(path),
+                Some(&session.access_token),
+                body.map(|body| body.to_string()),
+            )
+            .await
+    }
+}
+
+fn ticket_query<'a>(url: &'a str, media_path: &str) -> Option<&'a str> {
+    let (path, query) = url.split_once('?')?;
+    let token = query.strip_prefix("ticket=")?;
+    (path == format!("/api/v1/{media_path}")
+        && !token.is_empty()
+        && token
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+    .then_some(query)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ticket_query;
+
+    #[test]
+    fn accepts_only_the_requested_media_endpoint_and_ticket() {
+        let path = "recordings/2/files/4/stream";
+        assert_eq!(
+            ticket_query(
+                "/api/v1/recordings/2/files/4/stream?ticket=shm_abc",
+                path,
+            ),
+            Some("ticket=shm_abc")
+        );
+        for url in [
+            "//somewhere.invalid/api/v1/recordings/2/files/4/stream?ticket=x",
+            "/api/v1/recordings/2/files/3/stream?ticket=x",
+            "/api/v1/recordings/2/files/4/stream?ticket=x&token=y",
+        ] {
+            assert!(ticket_query(url, path).is_none());
+        }
+    }
+}

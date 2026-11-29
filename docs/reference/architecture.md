@@ -5,6 +5,15 @@ the shared catalog, serves audio files and manages personal collections.
 Any player can connect through the [HTTP API](./api.md). The player
 controls playback and decides how to present the library.
 
+## Crates
+
+| Path | Responsibility |
+| --- | --- |
+| `crates/server` | Axum, API, SQLite, background tasks, and Web hosting |
+| `crates/sdk` | HTTP client and public API types |
+| `crates/core` | Shared client session state on top of the SDK |
+| `crates/web` | Dioxus interface and browser integration |
+
 ## Follow a request
 
 When a player lists recordings, `api` checks the parameters and access
@@ -55,10 +64,14 @@ stored separately, using a hash of the file contents.
 
 ## How the server and site are built
 
-Nix and crane build and check the server. The Docker image uses the same
-package. Documentation builds separately as a static site with OpenAPI and
-the SQLite schema. Its tools are only needed to build the site.
-[Documentation and references](./documentation.md)
+Nix and crane build the server and static Web client separately. The full
+package and Docker combine their outputs. The Axum server serves the Web
+client on its HTTP port. Headless mode serves the API.
 
-Shprotify exposes a versioned API and a list of server capabilities.
-Players are separate applications and work with the original audio formats.
+The built-in client and external applications use the same versioned API.
+The SDK and session state are independent of Dioxus and server internals.
+External players work with the original audio formats.
+
+Documentation builds separately as a static site with OpenAPI and the
+SQLite schema. Its tools are only needed to build the site.
+[Documentation and references](./documentation.md)

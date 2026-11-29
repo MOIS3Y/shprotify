@@ -1,0 +1,230 @@
+//! Playback decisions and listening measurement independent of the renderer.
+
+use shprotify_sdk::PlaybackReport;
+
+/// How automatic advancement handles the end of a track.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Repeat {
+    /// Stop when the queue has finished.
+    #[default]
+    Off,
+    /// Start a new traversal when the queue has finished.
+    All,
+    /// Play the current occurrence again when it ends.
+    One,
+}
+
+/// Traversal state for a queue with one-based occurrence numbers.
+#[derive(Default)]
+pub struct PlaybackOrder {
+    /// Repeat mode.
+    pub repeat: Repeat,
+    shuffle: bool,
+    visited: Vec<i64>,
+}
+
+impl PlaybackOrder {
+    /// Whether shuffle is active.
+    pub fn shuffle(&self) -> bool {
+        self.shuffle
+    }
+
+    /// Switch traversal modes and start a fresh shuffle cycle.
+    pub fn set_shuffle(&mut self, shuffle: bool) {
+        self.shuffle = shuffle;
+        self.reset();
+    }
+
+    /// Clear shuffle history after the queue order changes.
+    pub fn reset(&mut self) {
+        self.visited.clear();
+    }
+
+    /// Record a played or manually selected occurrence.
+    pub fn selected(&mut self, position: i64) {
+        if self.shuffle && !self.visited.contains(&position) {
+            self.visited.push(position);
+        }
+    }
+
+    /// Previous occurrence in playback order, or the current item to restart.
+    pub fn previous(&self, current: i64, size: i64) -> i64 {
+        if self.shuffle {
+            return self
+                .visited
+                .iter()
+                .position(|position| *position == current)
+                .and_then(|index| index.checked_sub(1))
+                .map_or(current, |index| self.visited[index]);
+        }
+        match (current, self.repeat) {
+            (1, Repeat::All) => size,
+            (1, _) => 1,
+            _ => current - 1,
+        }
+    }
+
+    /// Choose the next one-based occurrence, if another should play.
+    ///
+    /// Use `natural_end` for an automatic transition after the media ends.
+    /// [`Repeat::One`] applies to that transition only. The caller supplies
+    /// entropy for shuffle, then records the chosen occurrence with
+    /// [`Self::selected`] once playback starts.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use shprotify_core::{PlaybackOrder, Repeat};
+    ///
+    /// let mut order = PlaybackOrder::default();
+    /// assert_eq!(order.next(1, 2, true, 0), Some(2));
+    /// assert_eq!(order.next(2, 2, true, 0), None);
+    /// order.repeat = Repeat::All;
+    /// assert_eq!(order.next(2, 2, true, 0), Some(1));
+    /// ```
+    pub fn next(
+        &mut self,
+        current: i64,
+        size: i64,
+        natural_end: bool,
+        entropy: usize,
+    ) -> Option<i64> {
+        if size <= 0 {
+            return None;
+        }
+        if natural_end && self.repeat == Repeat::One {
+            return Some(current);
+        }
+        if !self.shuffle {
+            return if current < size {
+                Some(current + 1)
+            } else if self.repeat == Repeat::All {
+                Some(1)
+            } else {
+                None
+            };
+        }
+
+        self.selected(current);
+        if let Some(index) = self.visited.iter().position(|p| *p == current)
+            && let Some(next) = self.visited.get(index + 1)
+        {
+            return Some(*next);
+        }
+        let mut available: Vec<_> = (1..=size)
+            .filter(|position| !self.visited.contains(position))
+            .collect();
+        if available.is_empty() && self.repeat == Repeat::All {
+            self.reset();
+            available
+                .extend((1..=size).filter(|p| *p != current || size == 1));
+        }
+        if available.is_empty() {
+            return None;
+        }
+        Some(available[entropy % available.len()])
+    }
+}
+
+/// Accumulate observed media progress without counting seeks or pauses.
+pub struct Listening {
+    report: PlaybackReport,
+    sample: Option<(i64, i64)>,
+}
+
+impl Listening {
+    /// Begin one play with a caller-generated idempotency key.
+    pub fn new(id: String, recording: i64, started_at: i64) -> Self {
+        Self {
+            report: PlaybackReport {
+                event_id: id,
+                recording_id: recording,
+                started_at,
+                listened_ms: 0,
+                duration_ms: None,
+            },
+            sample: None,
+        }
+    }
+
+    /// Forget the baseline at a discontinuity such as pause or seek.
+    pub fn interrupt(&mut self) {
+        self.sample = None;
+    }
+
+    /// Sample media position and monotonic clock time in milliseconds.
+    ///
+    /// Call while media is actively playing. Interrupt the baseline on pauses,
+    /// seeks, and other discontinuities. Samples with implausible media jumps
+    /// are ignored, and accounted time is bounded by elapsed clock time.
+    pub fn observe(&mut self, position: i64, clock: i64) {
+        if let Some((previous, then)) = self.sample.replace((position, clock))
+        {
+            let progress = position.saturating_sub(previous);
+            let elapsed = clock.saturating_sub(then);
+            if elapsed > 0
+                && progress > 0
+                && progress <= elapsed.saturating_add(250)
+            {
+                self.report.listened_ms = self
+                    .report
+                    .listened_ms
+                    .saturating_add(progress.min(elapsed));
+            }
+        }
+    }
+
+    /// Finalize a report with positive listening time.
+    ///
+    /// If `duration` is a positive media length in milliseconds, include it
+    /// and cap listening time at that duration. Retain the returned report
+    /// unchanged while retrying its submission.
+    pub fn finish(mut self, duration: Option<i64>) -> Option<PlaybackReport> {
+        if let Some(duration) = duration.filter(|duration| *duration > 0) {
+            self.report.duration_ms = Some(duration);
+            self.report.listened_ms = self.report.listened_ms.min(duration);
+        }
+        (self.report.listened_ms > 0).then_some(self.report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shuffle_visits_each_occurrence_and_repeat_one_only_handles_end() {
+        let mut order = PlaybackOrder::default();
+        order.set_shuffle(true);
+        assert_eq!(order.next(1, 3, true, 0), Some(2));
+        assert_eq!(order.next(2, 3, true, 0), Some(3));
+        assert_eq!(order.next(3, 3, true, 0), None);
+        order.repeat = Repeat::One;
+        assert_eq!(order.next(3, 3, true, 0), Some(3));
+        assert_eq!(order.next(3, 3, false, 0), None);
+    }
+
+    #[test]
+    fn shuffle_previous_and_next_follow_already_played_order() {
+        let mut order = PlaybackOrder::default();
+        order.set_shuffle(true);
+        for position in [1, 3, 2] {
+            order.selected(position);
+        }
+        assert_eq!(order.previous(2, 3), 3);
+        order.selected(3);
+        assert_eq!(order.previous(3, 3), 1);
+        assert_eq!(order.next(3, 3, false, 1), Some(2));
+    }
+
+    #[test]
+    fn listening_uses_playing_time_after_seeks_and_pauses() {
+        let mut playback = Listening::new("event".into(), 7, 1);
+        playback.observe(0, 100);
+        playback.observe(1000, 1100);
+        playback.interrupt();
+        playback.observe(45000, 1600);
+        playback.observe(45500, 2100);
+        assert_eq!(playback.finish(Some(46000)).unwrap().listened_ms, 1500);
+    }
+}

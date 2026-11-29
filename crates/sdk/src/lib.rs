@@ -1,0 +1,230 @@
+//! Native and browser access to the Shprotify HTTP API.
+//!
+//! A [`Client`] uses one [`ServerAddress`] for API requests. Read
+//! [`Client::capabilities`] for server policy and page limits before
+//! browsing. Public catalog reads can omit a session. Use [`Client::login`]
+//! to obtain a [`Credential`] for private catalog reads and account actions.
+//!
+//! Native builds use reqwest and the system trust roots. Browser builds use
+//! Fetch with ambient credentials disabled. Both reject redirects and use
+//! a 15-second request deadline, including the response body. On a different
+//! origin, the server must allow the browser origin through CORS.
+//!
+//! Keep each credential with the address that issued it. For playback in
+//! an HTML audio element, use [`Client::media_ticket`] for a scoped URL.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use shprotify_sdk::{Client, ReleasePage};
+//!
+//! async fn first_releases(
+//!     address: &str,
+//!     name: &str,
+//!     password: &str,
+//! ) -> Result<ReleasePage, Box<dyn std::error::Error>> {
+//!     let client = Client::new(address.parse()?)?;
+//!     let policy = client.capabilities().await?;
+//!     let session = client.login(name, password).await?;
+//!     let releases = client
+//!         .releases(Some(&session), policy.pagination.default, 0)
+//!         .await;
+//!     client.logout(&session).await?;
+//!     Ok(releases?)
+//! }
+//! ```
+
+#![deny(missing_docs)]
+
+mod address;
+mod catalog;
+mod error;
+mod playback;
+mod transport;
+
+pub use address::{InvalidServerAddress, ServerAddress};
+pub use catalog::{
+    Artist, ArtistSummary, Artwork, EntityKind, Page, Recording, Release,
+    ReleasePage, SearchHit, SearchPage, Track,
+};
+pub use error::{ApiError, Error, RetryAfter};
+pub use playback::{AudioFile, MediaTicket, PlaybackReport, Queue, QueueItem};
+
+use http::Method;
+use serde::{Deserialize, Serialize};
+use transport::{Response, Transport};
+
+const API_VERSION: &str = "v1";
+
+/// A connection bound to one server address.
+#[derive(Clone)]
+pub struct Client {
+    address: ServerAddress,
+    transport: Transport,
+}
+
+/// Server identity and feature policy available before sign-in.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Capabilities {
+    /// Allow catalog reads without a session.
+    pub public_catalog: bool,
+    /// Advertised API namespace.
+    pub api_version: String,
+    /// Server release version.
+    pub server_version: String,
+    /// Catalog page limits.
+    pub pagination: PageLimits,
+    /// Maximum IDs in a batch lookup.
+    pub batch_limit: usize,
+    /// Maximum items in a persisted queue or playlist.
+    pub collection_limit: usize,
+    /// Lifetime of a newly issued media URL in seconds.
+    pub playback_ticket_ttl_seconds: u32,
+    /// Whether the acquisition provider is enabled.
+    pub downloads_enabled: bool,
+    /// Whether interval automation is enabled.
+    pub automation_enabled: bool,
+}
+
+/// Server limits for catalog pagination.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PageLimits {
+    /// Page size used when omitted.
+    pub default: i64,
+    /// Largest accepted page size.
+    pub maximum: i64,
+}
+
+/// Current account identity.
+#[derive(Clone, Deserialize)]
+pub struct Account {
+    /// Stable account identifier.
+    pub id: i64,
+    /// Normalized sign-in name.
+    pub name: String,
+    /// Current permission role.
+    pub role: String,
+}
+
+/// An opaque password session returned by the server.
+/// Its serialized form includes the bearer credential.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Credential {
+    access_token: String,
+    /// Expiration as seconds since the Unix epoch.
+    pub expires_at: i64,
+}
+
+impl Client {
+    /// Initialize the transport for an explicit HTTP(S) address.
+    ///
+    /// Initialization does not send a request. Call [`Self::capabilities`]
+    /// to check the address and API version.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ClientInit`] if the native client or browser
+    /// transport cannot be initialized.
+    pub fn new(address: ServerAddress) -> Result<Self, Error> {
+        Ok(Self {
+            address,
+            transport: Transport::new()?,
+        })
+    }
+
+    /// Return the address used by all requests from this client.
+    pub fn address(&self) -> &ServerAddress {
+        &self.address
+    }
+
+    /// Fetch public server policy and check the API namespace.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::UnsupportedApi`] if the advertised version differs
+    /// from the client's. Request and response failures return [`Error`].
+    pub async fn capabilities(&self) -> Result<Capabilities, Error> {
+        let capabilities: Capabilities =
+            self.get("capabilities", None).await?.json()?;
+        if capabilities.api_version != API_VERSION {
+            return Err(Error::UnsupportedApi(capabilities.api_version));
+        }
+        Ok(capabilities)
+    }
+
+    /// Issue a password session at this client's address.
+    ///
+    /// The server validates the account name and password. On success, retain
+    /// the returned bearer credential and its absolute expiry together.
+    ///
+    /// # Errors
+    ///
+    /// Returns an HTTP 401 for rejected credentials. Request and response
+    /// failures otherwise return [`Error`].
+    pub async fn login(
+        &self,
+        name: &str,
+        password: &str,
+    ) -> Result<Credential, Error> {
+        let json = serde_json::json!({ "name": name, "password": password });
+        self.transport
+            .send(
+                Method::POST,
+                self.address.endpoint("auth/login"),
+                None,
+                Some(json.to_string()),
+            )
+            .await?
+            .json()
+    }
+
+    /// Load the current identity for a password session.
+    ///
+    /// Use this to verify a newly issued or saved credential. The account role
+    /// is read from the server when this method is called.
+    ///
+    /// # Errors
+    ///
+    /// Returns an HTTP 401 for an expired, revoked, or unknown credential.
+    /// Other request and response failures return [`Error`].
+    pub async fn account(
+        &self,
+        session: &Credential,
+    ) -> Result<Account, Error> {
+        self.get("me", Some(session)).await?.json()
+    }
+
+    /// Revoke a password session on the server.
+    ///
+    /// # Errors
+    ///
+    /// Returns an HTTP 401 if the credential is already unusable. The caller
+    /// may discard its saved credential in that case. Other request failures
+    /// return [`Error`].
+    pub async fn logout(&self, session: &Credential) -> Result<(), Error> {
+        self.transport
+            .send(
+                Method::POST,
+                self.address.endpoint("auth/logout"),
+                Some(&session.access_token),
+                None,
+            )
+            .await?
+            .no_content()
+    }
+
+    async fn get(
+        &self,
+        path: &str,
+        session: Option<&Credential>,
+    ) -> Result<Response, Error> {
+        self.transport
+            .send(
+                Method::GET,
+                self.address.endpoint(path),
+                session.map(|s| s.access_token.as_str()),
+                None,
+            )
+            .await
+    }
+}

@@ -7,7 +7,7 @@ import { Parser } from '@dbml/core'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const schema = JSON.parse(await readFile(resolve(root, 'public/openapi.json'), 'utf8'))
-const manifest = await readFile(resolve(root, '../Cargo.toml'), 'utf8')
+const manifest = await readFile(resolve(root, '../crates/server/Cargo.toml'), 'utf8')
 const version = manifest.match(/^version\s*=\s*"([^"]+)"/m)?.[1]
 assert.equal(schema.info.version, version, 'OpenAPI/package version differs')
 
