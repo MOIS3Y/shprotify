@@ -337,7 +337,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 
 .artist-recordings, .tracklist { max-width: none; }
 .tracklist { margin-block-start: 1.5rem; }
-.track-row > :first-child { min-width: 2rem; font-variant-numeric: tabular-nums; }
+.track-number { min-width: 2rem; font-variant-numeric: tabular-nums; }
 
 .search-form {
   display: grid;
@@ -357,9 +357,15 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   border-block-end: 1px solid var(--line);
+  border-inline-start: 2px solid transparent;
 }
 
 .track-entry .catalog-row { border: 0; }
+.track-entry[aria-current="true"] {
+  background: var(--primary-color-3);
+  border-inline-start-color: var(--accent);
+}
+.track-entry[aria-current="true"] strong { color: var(--accent); }
 .track-actions { display: flex; align-items: center; gap: .2rem; }
 
 .player-bar {
@@ -376,6 +382,17 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 
 .player-track { display: flex; align-items: center; min-width: 0; gap: .65rem; }
+.player-track-copy { min-width: 0; }
+.player-track-copy strong, .player-track-meta { display: block; }
+.player-track-meta {
+  overflow: hidden;
+  color: var(--muted-ink);
+  font-size: .75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.player-track-meta a { color: inherit; text-decoration: none; }
+.player-track-meta a:hover { text-decoration: underline; }
 .player-track strong, .queue-item strong {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -392,6 +409,13 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   border-radius: .5rem;
   background: var(--primary-color-5);
   color: var(--accent);
+}
+
+.player-track .cover {
+  box-sizing: border-box;
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
 }
 
 .player-center { display: grid; gap: .3rem; min-width: 0; }

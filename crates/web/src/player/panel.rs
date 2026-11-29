@@ -7,14 +7,25 @@ use dioxus_icons::lucide::{
     AudioLines, ListMusic, ListPlus, Pause, Play, Repeat as RepeatIcon,
     Repeat1, Shuffle, SkipBack, SkipForward, X,
 };
+use shprotify_core::EntityKind;
 
-use crate::{Route, controls::button::Button, session::AppState};
+use crate::{
+    Route,
+    catalog::{Cover, credits},
+    controls::button::Button,
+    session::AppState,
+};
 
 use super::{AUDIO_ID, Action, Player, Repeat, audio, stamp, unix_seconds};
 
-/// Show play and enqueue actions for a recording the user can access.
+/// Show enqueue and playback controls, toggling the selected recording.
 #[component]
-pub(crate) fn PlayActions(recording_id: i64, available: bool) -> Element {
+pub(crate) fn PlayActions(
+    recording_id: i64,
+    release_id: Option<i64>,
+    available: bool,
+    current: bool,
+) -> Element {
     let player: Player = use_context();
     let app: AppState = use_context();
     if !available {
@@ -28,18 +39,34 @@ pub(crate) fn PlayActions(recording_id: i64, available: bool) -> Element {
     if !signed_in {
         return rsx! { Link { to: Route::Account {}, "Sign in to play" } };
     }
+    let playing = current && (player.playing)();
+    let label = if playing { "Pause track" } else { "Play track" };
+    let action = if current {
+        Action::Toggle
+    } else {
+        Action::Play {
+            recording: recording_id,
+            release: release_id,
+        }
+    };
     rsx! {
         div { class: "track-actions",
             button {
-                class: "icon-button", aria_label: "Play track", title: "Play track",
+                class: "icon-button", aria_label: label, title: label,
                 disabled: player.busy(),
-                onclick: move |_| async move { player.run(app, Action::Play(recording_id)).await },
-                Play { size: "1rem" }
+                onclick: move |_| async move { player.run(app, action).await },
+                if playing {
+                    Pause { size: "1rem" }
+                } else {
+                    Play { size: "1rem" }
+                }
             }
             button {
                 class: "icon-button", aria_label: "Add to queue", title: "Add to queue",
                 disabled: player.busy(),
-                onclick: move |_| async move { player.run(app, Action::Enqueue(recording_id)).await },
+                onclick: move |_| async move {
+                    player.run(app, Action::Enqueue { recording: recording_id, release: release_id }).await
+                },
                 ListPlus { size: "1rem" }
             }
         }
@@ -111,7 +138,10 @@ pub(crate) fn PlayerBar() -> Element {
             .iter()
             .find(|item| Some(item.position) == queue.current_position)
     });
-    let title = current.map_or("Nothing playing", |item| item.title.as_str());
+    let sources = player.release_sources.read();
+    let release_id = current.and_then(|item| {
+        sources.get(item.position as usize - 1).copied().flatten()
+    });
     let position = scrub().unwrap_or_else(|| (player.position)());
     let duration = (player.duration)();
     let playing = (player.playing)();
@@ -169,9 +199,18 @@ pub(crate) fn PlayerBar() -> Element {
                     }
                 }
             }
-            div { class: "player-track",
-                span { class: "player-mark", aria_hidden: "true", AudioLines { size: "1.1rem" } }
-                strong { title: "{title}", "{title}" }
+            if let Some(item) = current {
+                NowPlaying {
+                    key: "{item.recording_id}-{release_id:?}",
+                    id: item.recording_id,
+                    title: item.title.clone(),
+                    release_id,
+                }
+            } else {
+                div { class: "player-track",
+                    span { class: "player-mark", aria_hidden: "true", AudioLines { size: "1.1rem" } }
+                    strong { "Nothing playing" }
+                }
             }
             div { class: "player-center",
                 div { class: "transport",
@@ -234,6 +273,62 @@ pub(crate) fn PlayerBar() -> Element {
                     class: "icon-button", aria_label: "Queue", aria_expanded: show_queue, title: "Queue",
                     onclick: move |_| player.show_queue.set(!show_queue),
                     ListMusic { size: "1.1rem" }
+                }
+            }
+        }
+    }
+}
+
+/// Display the selected recording and its known release context.
+#[component]
+fn NowPlaying(id: i64, title: String, release_id: Option<i64>) -> Element {
+    let app: AppState = use_context();
+    let recording = use_resource(move || async move {
+        let (revision, connection) = app.snapshot()?;
+        app.check(revision, connection.recording(id).await).ok()
+    });
+    let release = use_resource(move || async move {
+        let (revision, connection) = app.snapshot()?;
+        if let Some(source) = release_id {
+            return app.check(revision, connection.release(source).await).ok();
+        }
+        // Restored queues carry recording IDs. A unique match is unambiguous.
+        let page = app
+            .check(revision, connection.recording_releases(id, 1, 0).await)
+            .ok()?;
+        if page.total == 1 {
+            page.items.into_iter().next()
+        } else {
+            None
+        }
+    });
+    let recording = recording.read();
+    let release = release.read();
+    let artists = recording
+        .as_ref()
+        .and_then(Option::as_ref)
+        .map(|recording| recording.artists.as_slice())
+        .filter(|artists| !artists.is_empty());
+    let release = release.as_ref().and_then(Option::as_ref);
+    rsx! {
+        div { class: "player-track",
+            if let Some(release) = release.filter(|release| release.artwork_url.is_some()) {
+                Cover { kind: EntityKind::Release, id: release.id, available: true }
+            } else {
+                span { class: "player-mark", aria_hidden: "true", AudioLines { size: "1.1rem" } }
+            }
+            div { class: "player-track-copy",
+                strong { title: "{title}", "{title}" }
+                if artists.is_some() || release.is_some() {
+                    div { class: "player-track-meta",
+                        if let Some(artists) = artists {
+                            {credits(artists)}
+                        }
+                        if let Some(release) = release {
+                            if artists.is_some() { " · " }
+                            Link { to: Route::ReleaseDetail { id: release.id }, "{release.title}" }
+                        }
+                    }
                 }
             }
         }

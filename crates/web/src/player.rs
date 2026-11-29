@@ -25,6 +25,8 @@ const AUDIO_ID: &str = "shprotify-audio";
 #[derive(Clone, Copy)]
 pub(crate) struct Player {
     queue: Signal<Option<Queue>>,
+    /// Release chosen in this tab for each one-based queue occurrence.
+    release_sources: Signal<Vec<Option<i64>>>,
     order: Signal<PlaybackOrder>,
     loaded: Signal<Option<Loaded>>,
     listening: Signal<Option<Listening>>,
@@ -50,14 +52,23 @@ struct Loaded {
 #[derive(Clone, Copy)]
 enum Action {
     Load,
-    Play(i64),
-    Enqueue(i64),
+    Play {
+        recording: i64,
+        release: Option<i64>,
+    },
+    Enqueue {
+        recording: i64,
+        release: Option<i64>,
+    },
     Release(i64),
     Select(i64),
     Remove(i64),
     Clear,
     Toggle,
-    Move { previous: bool, ended: bool },
+    Move {
+        previous: bool,
+        ended: bool,
+    },
     Seek(i64),
     Retry,
     Checkpoint,
@@ -69,6 +80,7 @@ impl Player {
     pub(crate) fn new(account: Option<i64>) -> Self {
         Self {
             queue: Signal::new(None),
+            release_sources: Signal::new(Vec::new()),
             order: Signal::new(PlaybackOrder::default()),
             loaded: Signal::new(None),
             listening: Signal::new(None),
@@ -87,6 +99,18 @@ impl Player {
     /// Whether an action currently holds the queue and audio controls.
     pub(crate) fn busy(self) -> bool {
         (self.busy)()
+    }
+
+    /// The selected recording, including when playback is paused.
+    pub(crate) fn current_recording(self) -> Option<i64> {
+        let queue = self.queue.read();
+        let queue = queue.as_ref()?;
+        let position = queue.current_position?;
+        queue
+            .items
+            .iter()
+            .find(|item| item.position == position)
+            .map(|item| item.recording_id)
     }
 
     /// Pause audio and attempt to save the offset and history before logout.
@@ -120,6 +144,7 @@ impl Player {
                 ));
                 if let Ok(queue) = connection.queue().await {
                     self.stop();
+                    self.release_sources.write().clear();
                     self.adopt(queue);
                     self.order.write().reset();
                 }
@@ -156,12 +181,14 @@ impl Player {
         let queue = self.queue.peek().clone().unwrap_or_default();
         match action {
             Action::Load => Ok(()),
-            Action::Play(id) | Action::Enqueue(id) => {
+            Action::Play { recording, release }
+            | Action::Enqueue { recording, release } => {
                 self.add_or_play(
                     connection,
                     &queue,
-                    id,
-                    matches!(action, Action::Play(_)),
+                    recording,
+                    release,
+                    matches!(action, Action::Play { .. }),
                 )
                 .await
             }
@@ -214,6 +241,7 @@ impl Player {
         connection: &Connection,
         queue: &Queue,
         id: i64,
+        release: Option<i64>,
         play: bool,
     ) -> Result<(), Error> {
         if play
@@ -232,7 +260,15 @@ impl Player {
                         .map(|item| item.position)
                 })
         {
-            return self.select(connection, queue, position, 0).await;
+            self.select(connection, queue, position, 0).await?;
+            if release.is_some() {
+                let mut sources = self.release_sources.write();
+                sources.resize(queue.items.len(), None);
+                if let Some(source) = sources.get_mut(position as usize - 1) {
+                    *source = release;
+                }
+            }
+            return Ok(());
         }
         if queue.items.len() >= connection.capabilities().collection_limit {
             self.notice.set(Some("The playback queue is full.".into()));
@@ -245,6 +281,11 @@ impl Player {
         let updated = connection
             .replace_queue(queue.version, &ids, queue.current_position, offset)
             .await?;
+        {
+            let mut sources = self.release_sources.write();
+            sources.resize(queue.items.len(), None);
+            sources.push(release);
+        }
         self.queue.set(Some(updated.clone()));
         if play {
             self.select(connection, &updated, ids.len() as i64, 0).await
@@ -285,6 +326,21 @@ impl Player {
         let updated = connection
             .replace_queue(queue.version, &ids, selected, offset)
             .await?;
+        {
+            let mut sources = self.release_sources.write();
+            sources.resize(queue.items.len(), None);
+            if let Some(position) = remove {
+                if let Some(index) = queue
+                    .items
+                    .iter()
+                    .position(|item| item.position == position)
+                {
+                    sources.remove(index);
+                }
+            } else {
+                sources.clear();
+            }
+        }
         if selected.is_none() {
             self.stop();
         }
@@ -337,6 +393,7 @@ impl Player {
         let updated = connection
             .replace_queue(queue.version, &ids, Some(1), 0)
             .await?;
+        self.release_sources.set(vec![Some(id); ids.len()]);
         self.adopt(updated.clone());
         self.order.write().reset();
         self.select(connection, &updated, 1, 0).await

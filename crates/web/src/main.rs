@@ -6,6 +6,8 @@ mod browser;
 mod catalog;
 #[cfg(target_arch = "wasm32")]
 mod controls;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod pagination;
 #[cfg(target_arch = "wasm32")]
 mod player;
 #[cfg(target_arch = "wasm32")]

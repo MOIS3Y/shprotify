@@ -5,7 +5,7 @@ use std::future::Future;
 use dioxus::{hooks::UseResourceState, prelude::*};
 use dioxus_icons::lucide::{Disc3, LayoutGrid, Table2, UserRound};
 use shprotify_core::{
-    ArtistSummary, Connection, EntityKind, Error, Release, Track,
+    ArtistSummary, Connection, EntityKind, Error, Recording, Release,
 };
 
 use crate::{
@@ -17,7 +17,7 @@ use crate::{
         pagination as styled_pagination,
         skeleton::Skeleton,
     },
-    player::{PlayActions, PlayRelease},
+    player::{PlayActions, PlayRelease, Player},
     session::AppState,
 };
 
@@ -97,7 +97,7 @@ fn Releases(artist_id: Option<i64>) -> Element {
                         }
                     }
                 }
-                Pagination { offset, limit: page.limit, has_more: page.has_more }
+                Pagination { offset, limit: page.limit, total: page.total }
             })}
         }
     }
@@ -202,7 +202,7 @@ pub(crate) fn ArtistList() -> Element {
                         }
                     }
                 }
-                Pagination { offset, limit: page.limit, has_more: page.has_more }
+                Pagination { offset, limit: page.limit, total: page.total }
             })}
         }
     }
@@ -314,18 +314,11 @@ fn ArtistRecordings(id: i64) -> Element {
             } else {
                 ul { class: "catalog-list artist-recordings", aria_label: "Recordings",
                     for recording in &page.items {
-                        li { key: "{recording.id}",
-                            Link { class: "catalog-row", to: Route::RecordingDetail { id: recording.id },
-                                strong { "{recording.title}" }
-                                if let Some(length) = duration(recording.duration_ms) {
-                                    span { class: "muted row-meta", "{length}" }
-                                }
-                            }
-                        }
+                        TrackRow { key: "{recording.id}", recording: recording.clone() }
                     }
                 }
             }
-            Pagination { offset, limit: page.limit, has_more: page.has_more }
+            Pagination { offset, limit: page.limit, total: page.total }
         }
     })
 }
@@ -374,30 +367,50 @@ fn TrackList(id: i64) -> Element {
             } else {
                 ul { class: "catalog-list tracklist", aria_label: "Tracks",
                     for track in &page.items {
-                        TrackRow { key: "{track.id}", track: track.clone() }
+                        TrackRow {
+                            key: "{track.id}",
+                            recording: track.recording.clone(),
+                            release_id: id,
+                            number: format!("{}.{}", track.disc_number, track.position),
+                        }
                     }
                 }
             }
-            Pagination { offset, limit: page.limit, has_more: page.has_more }
+            Pagination { offset, limit: page.limit, total: page.total }
         }
     })
 }
 
 #[component]
-fn TrackRow(track: Track) -> Element {
-    let length = duration(track.recording.duration_ms);
+fn TrackRow(
+    recording: Recording,
+    release_id: Option<i64>,
+    number: Option<String>,
+) -> Element {
+    let player: Player = use_context();
+    let recording_id = recording.id;
+    let current = player.current_recording() == Some(recording_id);
+    let length = duration(recording.duration_ms);
     rsx! {
         li { class: "track-entry",
+            aria_current: current.then_some("true"),
             Link {
-                to: Route::RecordingDetail { id: track.recording.id },
-                class: "catalog-row track-row",
-                span { class: "muted", "{track.disc_number}.{track.position}" }
-                strong { "{track.recording.title}" }
+                to: Route::RecordingDetail { id: recording_id },
+                class: "catalog-row",
+                if let Some(number) = number {
+                    span { class: "muted track-number", "{number}" }
+                }
+                strong { "{recording.title}" }
                 if let Some(length) = length {
                     span { class: "muted row-meta", "{length}" }
                 }
             }
-            PlayActions { recording_id: track.recording.id, available: track.recording.has_audio }
+            PlayActions {
+                recording_id,
+                release_id,
+                available: recording.has_audio,
+                current,
+            }
         }
     }
 }
@@ -424,8 +437,9 @@ pub(crate) fn RecordingInfo(id: i64) -> Element {
     })
 }
 
+/// Render a catalog cover fetched with the current session.
 #[component]
-fn Cover(kind: EntityKind, id: i64, available: bool) -> Element {
+pub(crate) fn Cover(kind: EntityKind, id: i64, available: bool) -> Element {
     let state: AppState = use_context();
     let image = use_resource(move || async move {
         if !available {
@@ -450,7 +464,8 @@ fn Cover(kind: EntityKind, id: i64, available: bool) -> Element {
     }
 }
 
-fn credits(artists: &[shprotify_core::Artist]) -> Element {
+/// Render ordered, linked artist credits.
+pub(crate) fn credits(artists: &[shprotify_core::Artist]) -> Element {
     if artists.is_empty() {
         return rsx! { "Unknown artist" };
     }
@@ -484,21 +499,23 @@ fn duration(milliseconds: Option<i64>) -> Option<String> {
 pub(crate) fn Pagination(
     mut offset: Signal<i64>,
     limit: i64,
-    has_more: bool,
+    total: Option<i64>,
+    #[props(default)] has_more: bool,
 ) -> Element {
-    let current = offset();
-    if current == 0 && !has_more {
+    let limit = limit.max(1);
+    let page = (offset() / limit).saturating_add(1);
+    let last = total.map_or_else(
+        || page.saturating_add(i64::from(has_more)),
+        |total| total.saturating_sub(1).max(0) / limit + 1,
+    );
+    if page == 1 && last == 1 {
         return rsx! {};
     }
-    let previous = current.saturating_sub(limit).max(0);
-    let next = current.saturating_add(limit);
     rsx! {
         styled_pagination::Pagination {
-            page: current / limit.max(1) + 1,
-            has_previous: current > 0,
-            has_next: has_more,
-            on_previous: move |_| offset.set(previous),
-            on_next: move |_| offset.set(next),
+            page,
+            last,
+            on_page: move |number: i64| offset.set((number - 1).saturating_mul(limit)),
         }
     }
 }

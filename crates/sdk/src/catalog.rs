@@ -246,6 +246,29 @@ impl Client {
         .await
     }
 
+    /// Load a page of releases containing the recording.
+    ///
+    /// # Errors
+    ///
+    /// Returns an HTTP 404 for an unknown recording. Paging, authorization,
+    /// transport, and response failures return [`Error`].
+    pub async fn recording_releases(
+        &self,
+        session: Option<&Credential>,
+        id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<ReleasePage, Error> {
+        self.catalog_page(
+            &format!("recordings/{id}/releases"),
+            session,
+            limit,
+            offset,
+            None,
+        )
+        .await
+    }
+
     /// Load a page of recordings crediting the artist.
     ///
     /// # Errors

@@ -7,6 +7,8 @@
 
 .dx-pagination-content {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
   padding: 0;
   margin: 0;
@@ -34,9 +36,9 @@
 }
 
 .dx-pagination-link[data-size="icon"] {
-  width: 2rem;
+  min-width: 2rem;
   height: 2rem;
-  padding: 0;
+  padding: 0 0.25rem;
 }
 
 .dx-pagination-ellipsis {
@@ -46,7 +48,6 @@
   color: var(--secondary-color-4);
 }
 
-.dx-pagination-link[data-size="icon"],
 .dx-pagination-ellipsis {
   width: 2rem;
   height: 2rem;

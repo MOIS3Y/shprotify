@@ -1,19 +1,19 @@
 //! Styled Dioxus pagination slots with buttons for in-page data changes.
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{ChevronLeft, ChevronRight};
+use dioxus_icons::lucide::{ChevronLeft, ChevronRight, Ellipsis};
+
+use crate::pagination::{PageItem, page_items};
 
 #[css_module("/src/controls/pagination/style.css")]
 struct Styles;
 
-/// Render the current page and invoke callbacks for available transitions.
+/// Render numbered pages and emit the selected one-based page.
 #[component]
 pub(crate) fn Pagination(
     page: i64,
-    has_previous: bool,
-    has_next: bool,
-    on_previous: EventHandler<()>,
-    on_next: EventHandler<()>,
+    last: i64,
+    on_page: EventHandler<i64>,
 ) -> Element {
     rsx! {
         nav { class: format!("{} catalog-pagination", Styles::dx_pagination),
@@ -25,16 +25,41 @@ pub(crate) fn Pagination(
                         class: Styles::dx_pagination_link,
                         "data-slot": "pagination-link", "data-size": "default",
                         "data-kind": "previous", "data-active": "false",
-                        aria_label: "Previous page", disabled: !has_previous,
-                        onclick: move |_| on_previous.call(()),
+                        aria_label: "Previous page", disabled: page <= 1,
+                        onclick: move |_| on_page.call((page - 1).min(last)),
                         ChevronLeft { size: "1rem" }
                         span { class: Styles::dx_pagination_label, "Previous" }
                     }
                 }
-                li { "data-slot": "pagination-item",
-                    span { class: Styles::dx_pagination_link,
-                        "data-slot": "pagination-link", "data-size": "default",
-                        "data-active": "true", aria_current: "page", "Page {page}"
+                for item in page_items(page, last) {
+                    match item {
+                        PageItem::Number(number) => rsx! {
+                            li { key: "{number}", "data-slot": "pagination-item",
+                                if number == page {
+                                    span { class: Styles::dx_pagination_link,
+                                        "data-slot": "pagination-link", "data-size": "icon",
+                                        "data-active": "true", aria_current: "page",
+                                        "{number}"
+                                    }
+                                } else {
+                                    button {
+                                        class: Styles::dx_pagination_link,
+                                        "data-slot": "pagination-link", "data-size": "icon",
+                                        "data-active": "false", aria_label: "Page {number}",
+                                        onclick: move |_| on_page.call(number),
+                                        "{number}"
+                                    }
+                                }
+                            }
+                        },
+                        PageItem::Gap(before) => rsx! {
+                            li { key: "gap-{before}", "data-slot": "pagination-item",
+                                span { class: Styles::dx_pagination_ellipsis,
+                                    "data-slot": "pagination-ellipsis", aria_hidden: "true",
+                                    Ellipsis { size: "1rem" }
+                                }
+                            }
+                        },
                     }
                 }
                 li { "data-slot": "pagination-item",
@@ -42,8 +67,8 @@ pub(crate) fn Pagination(
                         class: Styles::dx_pagination_link,
                         "data-slot": "pagination-link", "data-size": "default",
                         "data-kind": "next", "data-active": "false",
-                        aria_label: "Next page", disabled: !has_next,
-                        onclick: move |_| on_next.call(()),
+                        aria_label: "Next page", disabled: page >= last,
+                        onclick: move |_| on_page.call(page.saturating_add(1)),
                         span { class: Styles::dx_pagination_label, "Next" }
                         ChevronRight { size: "1rem" }
                     }

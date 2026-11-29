@@ -211,6 +211,22 @@ impl Connection {
             .await
     }
 
+    /// Read one page of releases containing the recording.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::recording_releases`] for paging and request errors.
+    pub async fn recording_releases(
+        &self,
+        id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<ReleasePage, Error> {
+        self.client
+            .recording_releases(self.credential(), id, limit, offset)
+            .await
+    }
+
     /// Read one page of the artist's credited recordings.
     ///
     /// # Errors
