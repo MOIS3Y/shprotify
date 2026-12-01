@@ -51,6 +51,7 @@ pub(super) fn router(
     OpenApiRouter::new()
         .routes(routes!(get_profile))
         .routes(routes!(get_rediscover))
+        .routes(routes!(get_unheard))
         .routes(routes!(set_preferences))
         .routes(routes!(create_feed, list_feeds))
         .routes(routes!(get_feed))
@@ -88,6 +89,29 @@ async fn get_rediscover(
 ) -> Result<Response, ApiError> {
     let items = db::taste::rediscover(&state.pool, user.id).await?;
     Ok(private(Json(RediscoverMix { items })))
+}
+
+/// Live Unheard mix from the signed-in account's catalog.
+#[derive(Serialize, ToSchema)]
+struct UnheardMix {
+    /// Up to 40 recordings with audio, no full play, and no dislike.
+    items: Vec<RecordingSummary>,
+}
+
+/// Read a rotating selection of unheard recordings across main artists.
+#[utoipa::path(get, path = "/me/discovery/unheard", tag = "Discovery",
+    operation_id = "get_unheard",
+    security(("personal_key" = [])), responses(
+        (status = 200, body = UnheardMix, description = "Unheard mix"),
+        (status = 401, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn get_unheard(
+    CurrentUser(user): CurrentUser,
+    State(state): State<DiscoveryState>,
+) -> Result<Response, ApiError> {
+    let items = db::taste::unheard(&state.pool, user.id).await?;
+    Ok(private(Json(UnheardMix { items })))
 }
 
 /// Query filters apply to the complete collection before pagination.
@@ -878,6 +902,74 @@ mod tests {
         f.service.close().await;
     }
 
+    #[tokio::test]
+    async fn unheard_rotates_artists_and_filters_by_account() {
+        let f = Fixture::new().await;
+        sqlx::raw_sql(
+            "INSERT INTO recordings (id,title) VALUES
+                 (4,'Disliked'),(5,'Missing audio'),(6,'Familiar'),
+                 (7,'Also familiar'),(8,'Unfamiliar'),(9,'Pending removal');
+             INSERT INTO recording_artists VALUES
+                 (4,1,0),(6,1,0),(7,1,0),(8,2,0),(9,2,0);
+             INSERT INTO audio_files (recording_id,path,format) VALUES
+                 (1,'/music/one.flac','flac'), (2,'/music/two.flac','flac'),
+                 (3,'/music/three.flac','flac'), (4,'/music/four.flac','flac'),
+                 (6,'/music/six.flac','flac'), (7,'/music/seven.flac','flac'),
+                 (8,'/music/eight.flac','flac'), (9,'/music/nine.flac','flac');
+             INSERT INTO file_removals (recording_id,file_id,path,remove_file)
+                 SELECT recording_id,id,path,0 FROM audio_files
+                 WHERE recording_id=9;
+             INSERT INTO recording_reactions VALUES
+                 (1,1,'like',CURRENT_TIMESTAMP),
+                 (1,4,'dislike',CURRENT_TIMESTAMP);
+             INSERT INTO playback_events
+                 (user_id,event_id,recording_id,started_at,listened_ms,kind)
+                 VALUES (1,'short',3,unixepoch(),1000,'short'),
+                        (1,'old-full',2,1,1000,'full'),
+                        (2,'other-full',1,unixepoch(),1000,'full');",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let path = "/api/v1/me/discovery/unheard";
+        let ids = |body: Value| {
+            body["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["id"].as_i64().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let (status, headers, body) =
+            request(&f.app, "GET", path, Some(&f.alice), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+        assert_eq!(ids(body), [1, 3, 6, 8, 7]);
+
+        let (_, _, other) =
+            request(&f.app, "GET", path, Some(&f.bob), None).await;
+        assert_eq!(ids(other), [2, 3, 4, 8, 6, 7]);
+        let (status, _, _) = request(
+            &f.app,
+            "POST",
+            "/api/v1/me/history",
+            Some(&f.alice),
+            Some(json!({
+                "event_id": "new-full",
+                "recording_id": 1,
+                "started_at": 1,
+                "listened_ms": 15000,
+                "duration_ms": 22000
+            })),
+        )
+        .await;
+        assert!(matches!(status, 200 | 201));
+        let (_, _, updated) =
+            request(&f.app, "GET", path, Some(&f.alice), None).await;
+        assert_eq!(ids(updated), [6, 3, 7, 8]);
+        f.service.close().await;
+    }
+
     /// The full local workflow needs no external credentials or audio files.
     #[tokio::test]
     async fn generates_offline_personal_feed_and_keeps_feedback_private() {
@@ -1078,6 +1170,7 @@ mod tests {
         for (method, suffix) in [
             ("GET", "/profile"),
             ("GET", "/rediscover"),
+            ("GET", "/unheard"),
             ("PUT", "/preferences"),
             ("POST", "/feeds"),
             ("GET", "/feeds"),
@@ -1157,7 +1250,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 17);
+        assert_eq!(count, 18);
         f.service.close().await;
         f.pool.close().await;
     }

@@ -526,6 +526,15 @@ impl Connection {
         self.client.rediscover(self.require_credential()?).await
     }
 
+    /// Read the signed-in account's Unheard mix.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::unheard`] for request errors.
+    pub async fn unheard(&self) -> Result<Vec<Recording>, Error> {
+        self.client.unheard(self.require_credential()?).await
+    }
+
     /// Choose a batch for the signed-in account's local radio.
     ///
     /// # Errors

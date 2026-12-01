@@ -65,6 +65,8 @@ enum Route {
     ForYou {},
     #[route("/for-you/rediscover")]
     Rediscover {},
+    #[route("/for-you/unheard")]
+    Unheard {},
     #[route("/history")]
     History {},
     #[route("/playlists")]
@@ -422,5 +424,11 @@ fn ForYou() -> Element {
 #[cfg(target_arch = "wasm32")]
 #[component]
 fn Rediscover() -> Element {
-    rsx! { for_you::RediscoverPage {} }
+    rsx! { for_you::MixPage { mix: player::Mix::Rediscover } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn Unheard() -> Element {
+    rsx! { for_you::MixPage { mix: player::Mix::Unheard } }
 }

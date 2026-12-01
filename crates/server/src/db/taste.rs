@@ -275,6 +275,71 @@ pub(crate) async fn rediscover(
     sqlx::query_as(query).bind(user).fetch_all(pool).await
 }
 
+/// Return up to 40 unheard recordings with audio for the current account.
+///
+/// Give each main artist one slot before repeating artists. After that,
+/// artists with a positive signal get two slots per round.
+pub(crate) async fn unheard(
+    pool: &SqlitePool,
+    user: i64,
+) -> Result<Vec<crate::library::browse::RecordingSummary>, sqlx::Error> {
+    sqlx::query_as(
+        "WITH played AS (
+            SELECT DISTINCT recording_id FROM playback_events
+            WHERE user_id = ?1 AND kind = 'full'
+        ), signals AS (
+            SELECT p.recording_id, 1 AS weight FROM played p
+            WHERE NOT EXISTS (
+                SELECT 1 FROM recording_reactions v
+                WHERE v.user_id = ?1 AND v.recording_id = p.recording_id
+                    AND v.reaction = 'dislike'
+            )
+            UNION ALL
+            SELECT recording_id, 8 FROM recording_reactions
+            WHERE user_id = ?1 AND reaction = 'like'
+        ), affinity AS (
+            SELECT a.artist_id, SUM(s.weight) AS weight
+            FROM signals s JOIN recording_artists a
+                ON a.recording_id = s.recording_id AND a.position = 0
+            GROUP BY a.artist_id
+        ), eligible AS (
+            SELECT r.id, COALESCE(f.weight, 0) AS weight,
+                ROW_NUMBER() OVER (
+                    PARTITION BY a.artist_id
+                    ORDER BY v.reaction IS 'like' DESC, r.id
+                ) AS artist_position
+            FROM recordings r
+            LEFT JOIN recording_artists a
+                ON a.recording_id = r.id AND a.position = 0
+            LEFT JOIN affinity f ON f.artist_id = a.artist_id
+            LEFT JOIN recording_reactions v
+                ON v.user_id = ?1 AND v.recording_id = r.id
+            LEFT JOIN played p ON p.recording_id = r.id
+            WHERE p.recording_id IS NULL AND v.reaction IS NOT 'dislike'
+                AND EXISTS (
+                    SELECT 1 FROM audio_files af WHERE af.recording_id = r.id
+                    AND NOT EXISTS (
+                        SELECT 1 FROM file_removals d
+                        WHERE d.file_id = af.id AND d.status = 'pending'
+                    )
+                )
+        ), picked AS MATERIALIZED (
+            SELECT id, weight, artist_position,
+                CASE WHEN artist_position = 1 THEN 0
+                     WHEN weight > 0 THEN artist_position / 2
+                     ELSE artist_position - 1 END AS round
+            FROM eligible
+            ORDER BY round, artist_position, weight DESC, id
+            LIMIT 40
+        )
+        SELECT r.* FROM picked p JOIN client_recordings r ON r.id = p.id
+        ORDER BY p.round, p.artist_position, p.weight DESC, p.id",
+    )
+    .bind(user)
+    .fetch_all(pool)
+    .await
+}
+
 /// Bounded candidate pool; SQL first favors related artists before rotation.
 pub(crate) async fn local(
     pool: &SqlitePool,

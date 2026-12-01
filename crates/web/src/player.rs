@@ -51,6 +51,8 @@ pub(crate) struct Player {
 pub(crate) enum Mix {
     /// Favorites without a counted play in the last 30 days.
     Rediscover,
+    /// Library tracks without a counted play.
+    Unheard,
 }
 
 struct Loaded {

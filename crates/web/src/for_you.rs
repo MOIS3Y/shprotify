@@ -2,14 +2,15 @@
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
-    ArrowLeft, ArrowRight, History, Pause, Play, Radio, Square,
+    ArrowLeft, ArrowRight, CircleQuestionMark, History, Pause, Play, Radio,
+    Square,
 };
 use dioxus_primitives::tabs::{TabContent, TabList, TabTrigger, Tabs};
-use shprotify_core::{EntityKind, Error, Recording};
+use shprotify_core::{Error, Recording};
 
 use crate::{
     Route,
-    catalog::{Cover, query_view, recording_table, use_catalog},
+    catalog::{query_view, recording_table, use_catalog},
     controls::{
         button::{Button, ButtonVariant},
         card::Card,
@@ -19,9 +20,32 @@ use crate::{
     session::AppState,
 };
 
-const REDISCOVER: &str = "Rediscover";
-const MIX_DESCRIPTION: &str =
-    "Favorites without a counted play in the last 30 days.";
+impl Mix {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Rediscover => "Rediscover",
+            Self::Unheard => "Unheard",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Self::Rediscover => {
+                "Favorites without a counted play in the last 30 days."
+            }
+            Self::Unheard => {
+                "Library tracks without a counted play in your history."
+            }
+        }
+    }
+
+    fn route(self) -> Route {
+        match self {
+            Self::Rediscover => Route::Rediscover {},
+            Self::Unheard => Route::Unheard {},
+        }
+    }
+}
 
 #[component]
 pub(crate) fn ForYouPage() -> Element {
@@ -45,7 +69,10 @@ pub(crate) fn ForYouPage() -> Element {
                         WaveCard {}
                         section { class: "mix-shelf",
                             h2 { "Mixes" }
-                            RediscoverPreview {}
+                            div { class: "mix-grid",
+                                MixPreview { mix: Mix::Rediscover }
+                                MixPreview { mix: Mix::Unheard }
+                            }
                         }
                     }
                 }
@@ -87,36 +114,47 @@ fn WaveCard() -> Element {
     }
 }
 
-fn use_rediscover() -> Resource<Option<Result<Vec<Recording>, Error>>> {
+fn use_mix(mix: Mix) -> Resource<Option<Result<Vec<Recording>, Error>>> {
     let favorites: Favorites = use_context();
+    let player: Player = use_context();
     use_catalog(move |connection, _| {
         favorites.revision();
-        async move { connection.rediscover().await }
+        if mix == Mix::Unheard {
+            player.history_revision();
+        }
+        async move {
+            match mix {
+                Mix::Rediscover => connection.rediscover().await,
+                Mix::Unheard => connection.unheard().await,
+            }
+        }
     })
 }
 
 #[component]
-fn RediscoverPreview() -> Element {
-    let query = use_rediscover();
+fn MixPreview(mix: Mix) -> Element {
+    let query = use_mix(mix);
+    let title = mix.title();
+    let description = mix.description();
     rsx! {
         Card { class: "mix-preview",
             {query_view(query, |tracks| {
-                let artwork = tracks.iter().find_map(mix_artwork);
                 rsx! {
                     div { class: "mix-preview-art", aria_hidden: "true",
-                        if let Some((kind, id)) = artwork {
-                            Cover { key: "{kind:?}-{id}", kind, id, available: true }
-                        } else {
-                            History { size: "2.25rem" }
+                        match mix {
+                            Mix::Rediscover => rsx! { History { size: "2.25rem" } },
+                            Mix::Unheard => rsx! {
+                                CircleQuestionMark { size: "2.25rem" }
+                            },
                         }
                     }
                     div { class: "mix-preview-copy",
-                        h3 { "{REDISCOVER}" }
-                        p { "{MIX_DESCRIPTION}" }
+                        h3 { "{title}" }
+                        p { "{description}" }
                         if tracks.is_empty() {
                             p { class: "muted", "No tracks in this mix yet." }
                         } else {
-                            Link { class: "for-you-link", to: Route::Rediscover {},
+                            Link { class: "for-you-link", to: mix.route(),
                                 "View mix"
                                 ArrowRight { size: "1rem" }
                             }
@@ -124,28 +162,14 @@ fn RediscoverPreview() -> Element {
                     }
                 }
             })}
-            PlayMixButton { query, compact: true }
+            PlayMixButton { mix, query, compact: true }
         }
     }
 }
 
-/// A recording can point to its own art or to a release cover.
-fn mix_artwork(recording: &Recording) -> Option<(EntityKind, i64)> {
-    let (kind, id) = recording
-        .artwork_url
-        .as_deref()?
-        .strip_prefix("/api/v1/artwork/")?
-        .split_once('/')?;
-    let kind = match kind {
-        "recording" => EntityKind::Recording,
-        "release" => EntityKind::Release,
-        _ => return None,
-    };
-    Some((kind, id.parse().ok()?))
-}
-
 #[component]
-pub(crate) fn RediscoverPage() -> Element {
+pub(crate) fn MixPage(mix: Mix) -> Element {
+    let title = mix.title();
     let app: AppState = use_context();
     let signed_in = app
         .connection
@@ -159,9 +183,9 @@ pub(crate) fn RediscoverPage() -> Element {
                 "For You"
             }
             if signed_in {
-                RediscoverTracks {}
+                MixTracks { mix }
             } else {
-                h1 { "{REDISCOVER}" }
+                h1 { "{title}" }
                 Link { to: Route::Account {}, "Sign in to see this mix" }
             }
         }
@@ -169,8 +193,10 @@ pub(crate) fn RediscoverPage() -> Element {
 }
 
 #[component]
-fn RediscoverTracks() -> Element {
-    let query = use_rediscover();
+fn MixTracks(mix: Mix) -> Element {
+    let query = use_mix(mix);
+    let title = mix.title();
+    let description = mix.description();
     use_favorite_ids(move || {
         query
             .read()
@@ -184,16 +210,16 @@ fn RediscoverTracks() -> Element {
     rsx! {
         header { class: "mix-heading",
             div {
-                h1 { "{REDISCOVER}" }
-                p { "{MIX_DESCRIPTION}" }
+                h1 { "{title}" }
+                p { "{description}" }
             }
-            PlayMixButton { query }
+            PlayMixButton { mix, query }
         }
         {query_view(query, |tracks| rsx! {
             if tracks.is_empty() {
                 p { class: "muted", "No tracks in this mix yet." }
             } else {
-                {recording_table(tracks, REDISCOVER)}
+                {recording_table(tracks, title)}
             }
         })}
     }
@@ -202,13 +228,14 @@ fn RediscoverTracks() -> Element {
 /// Use the same mix playback state from either entry point.
 #[component]
 fn PlayMixButton(
+    mix: Mix,
     query: Resource<Option<Result<Vec<Recording>, Error>>>,
     #[props(default)] compact: bool,
 ) -> Element {
     let app: AppState = use_context();
     let player: Player = use_context();
-    let active = player.mix_active(Mix::Rediscover);
-    let playing = player.mix_playing(Mix::Rediscover);
+    let active = player.mix_active(mix);
+    let playing = player.mix_playing(mix);
     let has_tracks = query.state()() == UseResourceState::Ready
         && query
             .read()
@@ -229,7 +256,6 @@ fn PlayMixButton(
     rsx! {
         Button {
             variant: if compact { ButtonVariant::Ghost } else { ButtonVariant::Primary },
-            class: compact.then_some("mix-preview-play"),
             "data-size": if compact { "icon" } else { "default" },
             aria_label: label,
             title: compact.then_some(label),
@@ -240,7 +266,7 @@ fn PlayMixButton(
                     .and_then(|result| result.as_ref().ok())
                     .map(|tracks| Player::mix_ids(tracks))
                     .unwrap_or_default();
-                player.toggle_mix(app, Mix::Rediscover, &ids).await;
+                player.toggle_mix(app, mix, &ids).await;
             },
             if playing { Pause { size: "1rem" } }
             else { Play { size: "1rem" } }

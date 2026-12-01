@@ -4087,6 +4087,22 @@
         ],
         "description": "A track occurrence retains its original fields and gains its recording\ncard."
       },
+      "UnheardMix": {
+        "description": "Live Unheard mix from the signed-in account's catalog.",
+        "properties": {
+          "items": {
+            "description": "Up to 40 recordings with audio, no full play, and no dislike.",
+            "items": {
+              "$ref": "#/components/schemas/RecordingSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "User": {
         "description": "Public account identity without credential information.",
         "properties": {
@@ -6511,6 +6527,38 @@
           }
         ],
         "summary": "Read the local Rediscover mix without creating a feed or a fetch job.",
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
+    "/api/v1/me/discovery/unheard": {
+      "get": {
+        "operationId": "get_unheard",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnheardMix"
+                }
+              }
+            },
+            "description": "Unheard mix"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Read a rotating selection of unheard recordings across main artists.",
         "tags": [
           "Discovery"
         ]
