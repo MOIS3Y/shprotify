@@ -538,6 +538,28 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 .track-entry[aria-current="true"] strong { color: var(--accent); }
 .track-actions { display: flex; align-items: center; gap: .2rem; }
 
+.recording-detail { display: grid; gap: 1.5rem; max-width: 48rem; }
+.recording-header {
+  display: grid;
+  justify-items: start;
+  gap: .65rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+
+.recording-header h1, .recording-header p, .recording-detail h2 { margin: 0; }
+.recording-meta, .recording-header .track-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.recording-header .track-actions { margin-block-start: .25rem; }
+.recording-release-title { display: grid; min-width: 0; gap: .15rem; }
+
 .player-bar {
   position: relative;
   z-index: 2;

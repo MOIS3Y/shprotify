@@ -13,6 +13,8 @@ pub enum ButtonVariant {
     Primary,
     /// Bordered button for a secondary action.
     Outline,
+    /// Transparent button for an inline action.
+    Ghost,
 }
 
 impl ButtonVariant {
@@ -20,6 +22,7 @@ impl ButtonVariant {
         match self {
             Self::Primary => "primary",
             Self::Outline => "outline",
+            Self::Ghost => "ghost",
         }
     }
 }

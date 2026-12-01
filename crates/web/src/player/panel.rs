@@ -12,7 +12,7 @@ use shprotify_core::EntityKind;
 use crate::{
     Route,
     catalog::{Cover, credits},
-    controls::button::Button,
+    controls::button::{Button, ButtonVariant},
     session::AppState,
 };
 
@@ -25,6 +25,7 @@ pub(crate) fn PlayActions(
     release_id: Option<i64>,
     available: bool,
     current: bool,
+    #[props(default)] show_labels: bool,
 ) -> Element {
     let player: Player = use_context();
     let app: AppState = use_context();
@@ -41,6 +42,12 @@ pub(crate) fn PlayActions(
     }
     let playing = current && (player.playing)();
     let label = if playing { "Pause track" } else { "Play track" };
+    let size = if show_labels { "default" } else { "icon-sm" };
+    let (play_variant, queue_variant) = if show_labels {
+        (ButtonVariant::Primary, ButtonVariant::Outline)
+    } else {
+        (ButtonVariant::Ghost, ButtonVariant::Ghost)
+    };
     let action = if current {
         Action::Toggle
     } else {
@@ -51,8 +58,9 @@ pub(crate) fn PlayActions(
     };
     rsx! {
         div { class: "track-actions",
-            button {
-                class: "icon-button", aria_label: label, title: label,
+            Button {
+                variant: play_variant, "data-size": size,
+                aria_label: label, title: label,
                 disabled: player.busy(),
                 onclick: move |_| async move { player.run(app, action).await },
                 if playing {
@@ -60,14 +68,17 @@ pub(crate) fn PlayActions(
                 } else {
                     Play { size: "1rem" }
                 }
+                if show_labels { "{label}" }
             }
-            button {
-                class: "icon-button", aria_label: "Add to queue", title: "Add to queue",
+            Button {
+                variant: queue_variant, "data-size": size,
+                aria_label: "Add to queue", title: "Add to queue",
                 disabled: player.busy(),
                 onclick: move |_| async move {
                     player.run(app, Action::Enqueue { recording: recording_id, release: release_id }).await
                 },
                 ListPlus { size: "1rem" }
+                if show_labels { "Add to queue" }
             }
         }
     }

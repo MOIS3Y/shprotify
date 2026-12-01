@@ -3,7 +3,9 @@
 use std::future::Future;
 
 use dioxus::{hooks::UseResourceState, prelude::*};
-use dioxus_icons::lucide::{Disc3, LayoutGrid, Table2, UserRound};
+use dioxus_icons::lucide::{
+    ChevronRight, Disc3, LayoutGrid, Table2, UserRound,
+};
 use shprotify_core::{
     ArtistSummary, Connection, EntityKind, Error, Recording, Release,
 };
@@ -481,26 +483,81 @@ fn TrackRow(
     }
 }
 
-/// Show recording metadata and actions for its available audio.
+/// Show recording metadata, playback actions, and related releases.
 #[component]
 pub(crate) fn RecordingInfo(id: i64) -> Element {
+    let player: Player = use_context();
     let query = use_catalog(move |connection, _| async move {
         connection.recording(id).await
     });
     query_view(query, |recording| {
         rsx! {
-            section {
-                h1 { "{recording.title}" }
-                p { class: "muted", {credits(&recording.artists)} }
-                if let Some(length) = duration(recording.duration_ms) {
-                    p { "Duration: {length}" }
+            section { class: "recording-detail",
+                header { class: "recording-header",
+                    h1 { "{recording.title}" }
+                    p { class: "muted recording-meta",
+                        span { {credits(&recording.artists)} }
+                        if let Some(length) = duration(recording.duration_ms) {
+                            span { aria_hidden: "true", "·" }
+                            span { "{length}" }
+                        }
+                    }
+                    PlayActions {
+                        recording_id: id,
+                        available: recording.has_audio,
+                        current: player.current_recording() == Some(id),
+                        show_labels: true,
+                    }
                 }
-                if !recording.has_audio {
-                    p { class: "muted", "No audio file is available." }
-                }
+                RecordingReleases { id }
             }
         }
     })
+}
+
+#[component]
+fn RecordingReleases(id: i64) -> Element {
+    let offset = use_signal(|| 0);
+    let query = use_catalog(move |connection, limit| {
+        let offset = offset();
+        async move { connection.recording_releases(id, limit, offset).await }
+    });
+    rsx! {
+        section { aria_labelledby: "recording-releases",
+            h2 { id: "recording-releases", "Appears on" }
+            {query_view(query, |page| rsx! {
+                if page.items.is_empty() {
+                    p { class: "muted", "This recording is not part of a release." }
+                } else {
+                    ul { class: "catalog-list",
+                        for release in &page.items {
+                            li { key: "{release.id}",
+                                Link {
+                                    to: Route::ReleaseDetail { id: release.id },
+                                    class: "catalog-row",
+                                    div { class: "table-artwork",
+                                        Cover {
+                                            kind: EntityKind::Release,
+                                            id: release.id,
+                                            available: release.artwork_url.is_some(),
+                                        }
+                                    }
+                                    div { class: "recording-release-title",
+                                        strong { "{release.title}" }
+                                        span { class: "release-format", "{release_type(&release.kind)}" }
+                                    }
+                                    span { class: "muted row-meta", aria_hidden: "true",
+                                        ChevronRight { size: "1rem" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Pagination { offset, limit: page.limit, total: page.total }
+            })}
+        }
+    }
 }
 
 /// Render a catalog cover fetched with the current session.
