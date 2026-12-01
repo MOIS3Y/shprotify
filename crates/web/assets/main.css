@@ -7,6 +7,7 @@
   --line: light-dark(#dce1df, #2a2d2c);
   --link: light-dark(#205f49, #a2ddc1);
   --accent: light-dark(#25654f, #92d5ad);
+  --dislike-ink: light-dark(#931d33, #ffadba);
   background: var(--paper);
   color: var(--ink);
   font: 15px/1.5 system-ui, sans-serif;
@@ -548,6 +549,10 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   color: var(--accent);
   fill: currentColor;
 }
+.favorite-toggle[data-disliked="true"] svg {
+  color: var(--dislike-ink);
+  stroke-width: 2.5;
+}
 
 .tracks-page { container: tracks / inline-size; }
 .tracks-table { min-width: 0; overflow-wrap: anywhere; }
@@ -683,6 +688,11 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 .player-center { display: grid; gap: .3rem; min-width: 0; }
 .transport, .player-extra { display: flex; align-items: center; gap: .3rem; }
 .transport { justify-content: center; }
+.transport button.dislike-toggle[data-style="ghost"][aria-pressed="true"] {
+  color: var(--dislike-ink);
+  background-color: color-mix(in srgb, currentColor 14%, transparent);
+}
+.transport .dislike-toggle[aria-pressed="true"] svg { stroke-width: 2.5; }
 .player-extra { justify-content: end; }
 .icon-button {
   display: inline-grid;

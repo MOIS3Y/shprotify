@@ -531,6 +531,25 @@ impl Connection {
             .await
     }
 
+    /// Choose a local radio batch after the last recording in the queue.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::wave_tracks_after`] for request errors.
+    pub async fn wave_tracks_after(
+        &self,
+        request: &WaveRequest<'_>,
+        after_recording_id: Option<i64>,
+    ) -> Result<Vec<WaveTrack>, Error> {
+        self.client
+            .wave_tracks_after(
+                self.require_credential()?,
+                request,
+                after_recording_id,
+            )
+            .await
+    }
+
     /// Load the signed-in account's playback queue.
     ///
     /// # Errors

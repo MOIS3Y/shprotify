@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{Heart, ThumbsDown};
+use dioxus_icons::lucide::{Heart, HeartOff};
 use dioxus_primitives::toast::{ToastOptions, use_toast};
 use shprotify_core::{Error, Page, Reaction};
 
@@ -177,6 +177,7 @@ pub(crate) fn use_favorite_ids(mut ids: impl FnMut() -> Vec<i64> + 'static) {
 pub(crate) fn FavoriteButton(
     id: i64,
     #[props(default = true)] load: bool,
+    #[props(default = true)] show_dislike: bool,
 ) -> Element {
     let app: AppState = use_context();
     let favorites: Favorites = use_context();
@@ -189,14 +190,15 @@ pub(crate) fn FavoriteButton(
         return rsx! {};
     }
 
-    let liked = favorites
-        .reactions
-        .read()
-        .get(&id)
-        .map(|&reaction| reaction == Some(Reaction::Like));
-    let title = match liked {
-        Some(true) => "Remove from favorites",
-        Some(false) => "Add to favorites",
+    let reaction = favorites.reactions.read().get(&id).copied();
+    let liked = reaction.map(|reaction| reaction == Some(Reaction::Like));
+    let disliked = show_dislike && reaction == Some(Some(Reaction::Dislike));
+    let title = match reaction {
+        Some(Some(Reaction::Like)) => "Remove from favorites",
+        Some(Some(Reaction::Dislike)) if disliked => {
+            "Disliked. Add to favorites"
+        }
+        Some(_) => "Add to favorites",
         None => "Check favorite status",
     };
     let label = if liked.is_some() { "Favorite" } else { title };
@@ -205,24 +207,28 @@ pub(crate) fn FavoriteButton(
             class: "favorite-toggle",
             variant: ButtonVariant::Ghost,
             "data-size": "icon-sm",
+            "data-disliked": disliked.then_some("true"),
             aria_label: label,
+            "aria-description": disliked.then_some("Disliked"),
             aria_pressed: liked.map(|liked| liked.to_string()),
             title,
             disabled: favorites.pending.read().contains(&id),
             onclick: move |_| favorites.toggle.call((id, Reaction::Like)),
-            Heart { size: "1rem" }
+            if disliked { HeartOff { size: "1rem" } }
+            else { Heart { size: "1rem" } }
         }
     }
 }
 
-/// Toggle a negative reaction to the current recording in the wave.
+/// Toggle a negative reaction to the recording selected in the player.
 #[component]
-pub(crate) fn WaveDislikeButton(id: i64) -> Element {
+pub(crate) fn DislikeButton(id: i64) -> Element {
     let favorites: Favorites = use_context();
     let reaction = favorites.reactions.read().get(&id).copied();
     let disliked = reaction == Some(Some(Reaction::Dislike));
     rsx! {
         Button {
+            class: "dislike-toggle",
             variant: ButtonVariant::Ghost,
             "data-size": "icon-sm",
             aria_label: "Dislike",
@@ -230,7 +236,7 @@ pub(crate) fn WaveDislikeButton(id: i64) -> Element {
             title: if disliked { "Undo dislike" } else { "Dislike this track" },
             disabled: reaction.is_none() || favorites.is_pending(id),
             onclick: move |_| favorites.toggle.call((id, Reaction::Dislike)),
-            ThumbsDown { size: "1rem" }
+            HeartOff { size: "1rem" }
         }
     }
 }

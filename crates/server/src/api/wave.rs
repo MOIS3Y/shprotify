@@ -1,7 +1,7 @@
 //! Bounded, account-scoped batches of playable recordings for personal radio.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -59,6 +59,9 @@ struct WaveRequest {
     /// Distinct recent selections, newest first. Eligible as a fallback.
     #[schema(max_items = 100)]
     recent_ids: Vec<i64>,
+    /// Last queued recording. Its primary artist guides the first transition.
+    #[schema(minimum = 1)]
+    after_recording_id: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -76,7 +79,9 @@ struct WaveTrack {
 }
 
 /// Choose tracks from the local catalog using this account's listening
-/// history and reactions. The request does not modify playback or history.
+/// history and reactions. Prefer a different primary artist among fresh
+/// candidates, including at the boundary with an existing queue. The request
+/// does not modify playback or history.
 #[utoipa::path(post, path = "/me/wave/next", tag = "Recommendations",
     operation_id = "next_wave_tracks", request_body = WaveRequest,
     security(("personal_key" = [])), responses(
@@ -95,6 +100,7 @@ async fn next_wave_tracks(
 ) -> Result<Response, ApiError> {
     let Json(input) = input?;
     if !(1..=20).contains(&input.limit)
+        || input.after_recording_id.is_some_and(|id| id <= 0)
         || input.formats.len() > 32
         || input.formats.iter().any(|format| {
             format.is_empty()
@@ -133,23 +139,18 @@ async fn next_wave_tracks(
             &recent,
         )
         .await?;
-        for chunk in candidates.chunks(24) {
-            let files =
-                db::wave::files(&state.pool, chunk, &input.formats).await?;
-            let roots = state.roots.clone();
-            let ordered = chunk.to_vec();
-            let remaining = input.limit - items.len();
-            items.extend(
-                tokio::task::spawn_blocking(move || {
-                    available(&roots, &ordered, files, remaining)
-                })
-                .await
-                .map_err(anyhow::Error::from)?,
-            );
-            if items.len() == input.limit {
-                break;
-            }
-        }
+        let previous_artist = match input.after_recording_id {
+            Some(id) => db::wave::primary_artist(&state.pool, id).await?,
+            None => None,
+        };
+        items = arrange(
+            &state,
+            &input.formats,
+            &candidates,
+            input.limit,
+            previous_artist,
+        )
+        .await?;
     }
     Ok((
         [(header::CACHE_CONTROL, "private, no-store")],
@@ -158,32 +159,96 @@ async fn next_wave_tracks(
         .into_response())
 }
 
+/// Keep the score order as the tie-breaker within each recency tier.
+/// Buffer verified tracks when a different artist might still be available.
+async fn arrange(
+    state: &WaveState,
+    formats: &[String],
+    candidates: &[db::wave::Candidate],
+    limit: usize,
+    mut previous_artist: Option<i64>,
+) -> Result<Vec<WaveTrack>, ApiError> {
+    let (fresh, cooldown) =
+        candidates.split_at(candidates.partition_point(|track| track.fresh));
+    let mut items = Vec::with_capacity(limit);
+    for (prefer_variety, mut unverified) in [(true, fresh), (false, cooldown)]
+    {
+        let mut ready = VecDeque::new();
+        while items.len() < limit {
+            let alternative = |artist| {
+                !prefer_variety
+                    || previous_artist.is_none()
+                    || previous_artist != artist
+            };
+            let next = ready
+                .iter()
+                .position(|&(artist, _)| alternative(artist))
+                .or_else(|| {
+                    (!unverified
+                        .iter()
+                        .any(|track| alternative(track.artist_id)))
+                    .then_some(0)
+                });
+            if let Some((artist, track)) =
+                next.and_then(|index| ready.remove(index))
+            {
+                previous_artist = artist;
+                items.push(track);
+            } else if !unverified.is_empty() {
+                let needed = limit - items.len();
+                let batch = if ready.is_empty() { needed } else { 24 };
+                // Deferred tracks all share the previous artist.
+                ready.truncate(needed);
+                let (chunk, rest) =
+                    unverified.split_at(unverified.len().min(batch));
+                unverified = rest;
+                let ids: Vec<_> = chunk.iter().map(|track| track.id).collect();
+                let files =
+                    db::wave::files(&state.pool, &ids, formats).await?;
+                let ordered = chunk.to_vec();
+                let roots = state.roots.clone();
+                ready.extend(
+                    tokio::task::spawn_blocking(move || {
+                        available(&roots, &ordered, files)
+                    })
+                    .await
+                    .map_err(anyhow::Error::from)?,
+                );
+            } else {
+                break;
+            }
+        }
+    }
+    Ok(items)
+}
+
 /// Try alternate encodings if a registered source is missing or inaccessible.
 fn available(
     roots: &[PathBuf],
-    ordered: &[i64],
+    ordered: &[db::wave::Candidate],
     files: Vec<(i64, i64, String)>,
-    limit: usize,
-) -> Vec<WaveTrack> {
+) -> Vec<(Option<i64>, WaveTrack)> {
     let mut paths = HashMap::<_, Vec<_>>::new();
     for (recording, file, path) in files {
         paths.entry(recording).or_default().push((file, path));
     }
     ordered
         .iter()
-        .filter_map(|recording| {
+        .filter_map(|candidate| {
             let file_id =
-                paths.get(recording)?.iter().find_map(|(id, path)| {
+                paths.get(&candidate.id)?.iter().find_map(|(id, path)| {
                     audio::open(roots, Path::new(path))
                         .is_ok_and(|audio| audio.size > 0)
                         .then_some(*id)
                 })?;
-            Some(WaveTrack {
-                recording_id: *recording,
-                file_id,
-            })
+            Some((
+                candidate.artist_id,
+                WaveTrack {
+                    recording_id: candidate.id,
+                    file_id,
+                },
+            ))
         })
-        .take(limit)
         .collect()
 }
 
@@ -271,6 +336,24 @@ mod tests {
             excluded: &[i64],
             recent: &[i64],
         ) -> (StatusCode, Value) {
+            self.batch_after(token, limit, excluded, recent, None).await
+        }
+
+        async fn batch_after(
+            &self,
+            token: Option<&str>,
+            limit: usize,
+            excluded: &[i64],
+            recent: &[i64],
+            after: Option<i64>,
+        ) -> (StatusCode, Value) {
+            let mut body = json!({
+                "limit": limit, "formats": ["flac"],
+                "exclude_ids": excluded, "recent_ids": recent
+            });
+            if let Some(after) = after {
+                body["after_recording_id"] = json!(after);
+            }
             let mut request = Request::post("/me/wave/next")
                 .header(header::CONTENT_TYPE, "application/json");
             if let Some(token) = token {
@@ -280,15 +363,7 @@ mod tests {
             let response = self
                 .router
                 .clone()
-                .oneshot(
-                    request
-                        .body(Body::from(
-                            json!({"limit": limit, "formats": ["flac"],
-                    "exclude_ids": excluded, "recent_ids": recent})
-                            .to_string(),
-                        ))
-                        .unwrap(),
-                )
+                .oneshot(request.body(Body::from(body.to_string())).unwrap())
                 .await
                 .unwrap();
             let status = response.status();
@@ -339,6 +414,58 @@ mod tests {
         );
         assert_eq!(
             f.batch(Some(&f.alice), 21, &[], &[]).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+
+    #[tokio::test]
+    async fn wave_switches_artists_after_the_queue_tail() {
+        let f = Fixture::new().await;
+        sqlx::query(
+            "INSERT INTO recording_reactions VALUES
+            (1,2,'like',CURRENT_TIMESTAMP)",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        // Track 2 otherwise ranks first. Track 4 has an alternate playable file.
+        let (status, batch) = f
+            .batch_after(Some(&f.alice), 2, &[1, 3, 5, 6], &[], Some(1))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            batch["items"],
+            json!([
+                {"recording_id": 4, "file_id": 5},
+                {"recording_id": 2, "file_id": 2}
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn wave_prefers_fresh_tracks_even_from_the_same_artist() {
+        let f = Fixture::new().await;
+        let (_, batch) = f
+            .batch_after(Some(&f.alice), 2, &[1, 3, 5, 6], &[4], Some(1))
+            .await;
+        assert_eq!(batch["items"][0]["recording_id"], 2);
+        assert_eq!(batch["items"][1]["recording_id"], 4);
+    }
+
+    #[tokio::test]
+    async fn wave_uses_the_same_artist_when_other_tracks_cannot_play() {
+        let f = Fixture::new().await;
+        let (status, batch) = f
+            .batch_after(Some(&f.alice), 2, &[3, 4, 5, 6], &[], Some(1))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        let items = batch["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|track| {
+            [json!(1), json!(2)].contains(&track["recording_id"])
+        }));
+        assert_eq!(
+            f.batch_after(Some(&f.alice), 2, &[], &[], Some(0)).await.0,
             StatusCode::UNPROCESSABLE_ENTITY
         );
     }

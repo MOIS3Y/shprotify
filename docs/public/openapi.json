@@ -4141,6 +4141,15 @@
       "WaveRequest": {
         "additionalProperties": false,
         "properties": {
+          "after_recording_id": {
+            "description": "Last queued recording. Its primary artist guides the first transition.",
+            "format": "int64",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "exclude_ids": {
             "description": "Positive IDs to omit, for example recordings already queued.",
             "items": {
@@ -8152,7 +8161,7 @@
             "personal_key": []
           }
         ],
-        "summary": "Choose tracks from the local catalog using this account's listening\nhistory and reactions. The request does not modify playback or history.",
+        "summary": "Choose tracks from the local catalog using this account's listening\nhistory and reactions. Prefer a different primary artist among fresh\ncandidates, including at the boundary with an existing queue. The request\ndoes not modify playback or history.",
         "tags": [
           "Recommendations"
         ]

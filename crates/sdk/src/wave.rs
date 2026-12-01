@@ -43,6 +43,35 @@ impl Client {
         session: &Credential,
         request: &WaveRequest<'_>,
     ) -> Result<Vec<WaveTrack>, Error> {
+        self.wave_tracks_after(session, request, None).await
+    }
+
+    /// Choose a wave batch after the last recording already in the queue.
+    ///
+    /// The server uses the tail recording's main artist to guide the first
+    /// transition. Pass `None` if there is no queue to continue.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access, invalid input or request failures.
+    pub async fn wave_tracks_after(
+        &self,
+        session: &Credential,
+        request: &WaveRequest<'_>,
+        after_recording_id: Option<i64>,
+    ) -> Result<Vec<WaveTrack>, Error> {
+        #[derive(Serialize)]
+        struct Continuation<'a> {
+            #[serde(flatten)]
+            request: &'a WaveRequest<'a>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            after_recording_id: Option<i64>,
+        }
+
+        let request = Continuation {
+            request,
+            after_recording_id,
+        };
         let batch: WaveBatch = self
             .transport
             .send(
@@ -50,7 +79,7 @@ impl Client {
                 self.address.endpoint("me/wave/next"),
                 Some(&session.access_token),
                 Some(
-                    serde_json::to_string(request)
+                    serde_json::to_string(&request)
                         .map_err(|_| Error::EncodeRequest)?,
                 ),
             )

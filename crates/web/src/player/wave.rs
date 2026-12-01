@@ -237,11 +237,12 @@ impl Player {
             exclude_ids: &exclude,
             recent_ids: &recent,
         };
-        match connection.wave_tracks(&request).await {
+        let tail = upcoming.last().copied().or(current);
+        match connection.wave_tracks_after(&request, tail).await {
             Ok(tracks) if tracks.is_empty() && upcoming.is_empty() => {
                 // A library with a single eligible track can keep playing.
                 request.exclude_ids = &[];
-                connection.wave_tracks(&request).await
+                connection.wave_tracks_after(&request, tail).await
             }
             Err(error) if !upcoming.is_empty() && !error.is_unauthorized() => {
                 self.notice.set(Some(

@@ -2,6 +2,28 @@
 
 use sqlx::{SqlitePool, types::Json};
 
+/// Ranked recording and the catalog metadata used to arrange the queue.
+#[derive(Clone, Copy, sqlx::FromRow)]
+pub(crate) struct Candidate {
+    pub(crate) id: i64,
+    pub(crate) artist_id: Option<i64>,
+    pub(crate) fresh: bool,
+}
+
+/// Resolve the main credit for the last recording in the existing queue.
+pub(crate) async fn primary_artist(
+    pool: &SqlitePool,
+    recording: i64,
+) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT artist_id FROM recording_artists
+         WHERE recording_id = ? AND position = 0",
+    )
+    .bind(recording)
+    .fetch_optional(pool)
+    .await
+}
+
 /// Score eligible recordings, spacing out repeats, artists and releases.
 ///
 /// The first two days form a cooldown. Once fresh choices run out, fall back
@@ -13,8 +35,8 @@ pub(crate) async fn candidates(
     formats: &[String],
     excluded: &[i64],
     recent: &[i64],
-) -> Result<Vec<i64>, sqlx::Error> {
-    sqlx::query_scalar(
+) -> Result<Vec<Candidate>, sqlx::Error> {
+    sqlx::query_as(
         "WITH plays AS (
             SELECT recording_id, MAX(started_at) AS last_played,
                 MIN(8.0, SUM(CASE WHEN kind = 'full' THEN
@@ -81,7 +103,8 @@ pub(crate) async fn candidates(
             ) - 1 AS rank
             FROM diverse
         )
-        SELECT id FROM ranked ORDER BY (cooldown > 0), cooldown,
+        SELECT id, artist_id, cooldown = 0 AS fresh FROM ranked
+        ORDER BY (cooldown > 0), cooldown,
             CASE WHEN familiar THEN rank + rank / 3 ELSE rank * 4 + 3 END,
             id",
     )

@@ -13,7 +13,7 @@ use crate::{
     Route,
     catalog::{Cover, credits},
     controls::button::{Button, ButtonVariant},
-    favorites::{FavoriteButton, Favorites, WaveDislikeButton},
+    favorites::{DislikeButton, FavoriteButton, Favorites},
     session::AppState,
 };
 
@@ -248,6 +248,9 @@ pub(crate) fn PlayerBar() -> Element {
             }
             div { class: "player-center",
                 div { class: "transport",
+                    if let Some(item) = current {
+                        DislikeButton { key: "dislike-{item.recording_id}", id: item.recording_id }
+                    }
                     button {
                         class: "icon-button", aria_label: "Shuffle", aria_pressed: shuffle, title: "Shuffle",
                         disabled: wave,
@@ -287,10 +290,7 @@ pub(crate) fn PlayerBar() -> Element {
                         else { RepeatIcon { size: "1rem" } }
                     }
                     if let Some(item) = current {
-                        FavoriteButton { key: "{item.recording_id}", id: item.recording_id }
-                        if wave {
-                            WaveDislikeButton { key: "dislike-{item.recording_id}", id: item.recording_id }
-                        }
+                        FavoriteButton { key: "{item.recording_id}", id: item.recording_id, show_dislike: false }
                     }
                 }
                 div { class: "player-positions",
