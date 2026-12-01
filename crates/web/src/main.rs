@@ -15,6 +15,8 @@ mod pagination;
 #[cfg(target_arch = "wasm32")]
 mod player;
 #[cfg(target_arch = "wasm32")]
+mod playlists;
+#[cfg(target_arch = "wasm32")]
 mod search;
 #[cfg(target_arch = "wasm32")]
 mod session;
@@ -54,6 +56,14 @@ enum Route {
     Tracks {},
     #[route("/favorites")]
     Favorites {},
+    #[route("/playlists")]
+    Playlists {},
+    #[route("/playlists/new")]
+    CreatePlaylist {},
+    #[route("/playlists/:id")]
+    PlaylistDetail { id: i64 },
+    #[route("/playlists/:id/edit")]
+    EditPlaylist { id: i64 },
     #[route("/recordings/:id")]
     RecordingDetail { id: i64 },
     #[route("/search?:q")]
@@ -131,7 +141,7 @@ fn Shell() -> Element {
 fn Library() -> Element {
     use controls::sidebar::*;
     use dioxus_icons::lucide::{
-        Disc3, Heart, LogIn, Music2, Search as SearchIcon, Users,
+        Disc3, Heart, ListMusic, LogIn, Music2, Search as SearchIcon, Users,
     };
     let state: AppState = use_context();
     let account = state
@@ -143,6 +153,7 @@ fn Library() -> Element {
         player::Player::new(account.as_ref().map(|account| account.id))
     });
     favorites::provide_favorites();
+    use_context_provider(playlists::PlaylistUi::new);
     let is_admin = account
         .as_ref()
         .is_some_and(|account| account.role == "admin");
@@ -196,6 +207,10 @@ fn Library() -> Element {
                                         Heart { size: "1rem" }
                                         span { "Favorites" }
                                     }
+                                    SidebarLink { to: Route::Playlists {}, label: "Playlists",
+                                        ListMusic { size: "1rem" }
+                                        span { "Playlists" }
+                                    }
                                 }
                                 SidebarLink { to: Route::Search { q: String::new() }, label: "Search",
                                     SearchIcon { size: "1rem" }
@@ -236,6 +251,7 @@ fn Library() -> Element {
             }
         }
         if name.is_some() { player::PlayerBar {} }
+        playlists::PlaylistPicker {}
         }
     }
 }
@@ -316,6 +332,30 @@ fn Tracks() -> Element {
 #[component]
 fn Favorites() -> Element {
     rsx! { favorites::FavoritesPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn Playlists() -> Element {
+    rsx! { playlists::PlaylistsPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn CreatePlaylist() -> Element {
+    rsx! { playlists::CreatePlaylistPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn PlaylistDetail(id: i64) -> Element {
+    rsx! { playlists::PlaylistPage { key: "{id}", id } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn EditPlaylist(id: i64) -> Element {
+    rsx! { playlists::EditPlaylistPage { key: "{id}", id } }
 }
 
 #[cfg(target_arch = "wasm32")]

@@ -1,0 +1,239 @@
+//! Account-owned playlists and versioned track order.
+
+use http::{Method, StatusCode};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::json;
+
+use crate::{Client, Credential, Error};
+
+const PLAYLISTS: &str = "me/playlists";
+
+/// Metadata for a playlist owned by the authenticated account.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Playlist {
+    /// Stable playlist identifier.
+    pub id: i64,
+    /// Display name.
+    pub name: String,
+    /// Optional description as plain text, or an empty string.
+    pub description: String,
+    /// Whether authenticated members may read the published playlist.
+    pub is_public: bool,
+    /// Version shared by metadata and track edits.
+    pub version: i64,
+    /// Creation timestamp in UTC.
+    pub created_at: String,
+    /// Last effective edit timestamp in UTC.
+    pub updated_at: String,
+}
+
+/// A page of the account's playlists in ascending ID order.
+#[derive(Deserialize)]
+pub struct PlaylistPage {
+    /// Owned playlists.
+    pub items: Vec<Playlist>,
+    /// Effective page size.
+    pub limit: i64,
+    /// Number of skipped playlists.
+    pub offset: i64,
+}
+
+/// One occurrence in a playlist, independent of other uses of the same track.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct PlaylistTrack {
+    /// One-based position in this version of the playlist.
+    pub position: i64,
+    /// Shared recording identifier.
+    pub recording_id: i64,
+    /// Current catalog title.
+    pub title: String,
+}
+
+/// A page of occurrences from one playlist version.
+#[derive(Deserialize)]
+pub struct PlaylistTrackPage {
+    /// Version of the read snapshot.
+    pub version: i64,
+    /// Occurrences in playlist order.
+    pub items: Vec<PlaylistTrack>,
+    /// Effective page size.
+    pub limit: i64,
+    /// Number of skipped occurrences.
+    pub offset: i64,
+}
+
+impl Client {
+    /// List owned playlists.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access, invalid paging, or request failures.
+    pub async fn playlists(
+        &self,
+        session: &Credential,
+        limit: i64,
+        offset: i64,
+    ) -> Result<PlaylistPage, Error> {
+        self.playlist_page(PLAYLISTS, session, limit, offset).await
+    }
+
+    /// Create an empty private playlist.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access, invalid metadata, or request
+    /// failures.
+    pub async fn create_playlist(
+        &self,
+        session: &Credential,
+        name: &str,
+        description: &str,
+    ) -> Result<Playlist, Error> {
+        self.transport
+            .send(
+                Method::POST,
+                self.address.endpoint(PLAYLISTS),
+                Some(&session.access_token),
+                Some(
+                    json!({"name": name, "description": description})
+                        .to_string(),
+                ),
+            )
+            .await?
+            .json_status(StatusCode::CREATED)
+    }
+
+    /// Read metadata for an owned playlist.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a missing playlist, denied access, or request
+    /// failures.
+    pub async fn playlist(
+        &self,
+        session: &Credential,
+        id: i64,
+    ) -> Result<Playlist, Error> {
+        self.get(&format!("{PLAYLISTS}/{id}"), Some(session))
+            .await?
+            .json()
+    }
+
+    /// Edit playlist metadata using the version last read by the caller.
+    ///
+    /// # Errors
+    ///
+    /// Returns HTTP 409 for a stale version, or an error for rejected
+    /// metadata, denied access, or request failures.
+    pub async fn edit_playlist(
+        &self,
+        session: &Credential,
+        id: i64,
+        version: i64,
+        name: &str,
+        description: &str,
+    ) -> Result<Playlist, Error> {
+        self.transport
+            .send(
+                Method::PUT,
+                self.address.endpoint(&format!("{PLAYLISTS}/{id}")),
+                Some(&session.access_token),
+                Some(
+                    json!({
+                        "version": version,
+                        "name": name,
+                        "description": description,
+                    })
+                    .to_string(),
+                ),
+            )
+            .await?
+            .json()
+    }
+
+    /// Delete an owned playlist using its current version.
+    ///
+    /// # Errors
+    ///
+    /// Returns HTTP 409 for a stale version, or an error for denied access,
+    /// a missing playlist, or request failures.
+    pub async fn delete_playlist(
+        &self,
+        session: &Credential,
+        id: i64,
+        version: i64,
+    ) -> Result<(), Error> {
+        let mut url = self.address.endpoint(&format!("{PLAYLISTS}/{id}"));
+        url.query_pairs_mut()
+            .append_pair("version", &version.to_string());
+        self.transport
+            .send(Method::DELETE, url, Some(&session.access_token), None)
+            .await?
+            .no_content()
+    }
+
+    /// Read one page of playlist occurrences and its snapshot version.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access, invalid paging, or request failures.
+    pub async fn playlist_tracks(
+        &self,
+        session: &Credential,
+        id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<PlaylistTrackPage, Error> {
+        self.playlist_page(
+            &format!("{PLAYLISTS}/{id}/tracks"),
+            session,
+            limit,
+            offset,
+        )
+        .await
+    }
+
+    /// Replace the entire order if the supplied version is still current.
+    ///
+    /// # Errors
+    ///
+    /// Returns HTTP 409 for stale versions, or an error for rejected input
+    /// or request failures.
+    pub async fn replace_playlist_tracks(
+        &self,
+        session: &Credential,
+        id: i64,
+        version: i64,
+        ids: &[i64],
+    ) -> Result<Playlist, Error> {
+        self.transport
+            .send(
+                Method::PUT,
+                self.address.endpoint(&format!("{PLAYLISTS}/{id}/tracks")),
+                Some(&session.access_token),
+                Some(
+                    json!({"version": version, "recording_ids": ids})
+                        .to_string(),
+                ),
+            )
+            .await?
+            .json()
+    }
+
+    async fn playlist_page<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        session: &Credential,
+        limit: i64,
+        offset: i64,
+    ) -> Result<T, Error> {
+        let mut url = self.address.endpoint(path);
+        url.query_pairs_mut()
+            .append_pair("limit", &limit.to_string())
+            .append_pair("offset", &offset.to_string());
+        self.transport
+            .send(Method::GET, url, Some(&session.access_token), None)
+            .await?
+            .json()
+    }
+}

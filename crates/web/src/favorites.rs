@@ -142,11 +142,24 @@ pub(crate) fn use_page_favorites<T: 'static>(
     query: Resource<Option<Result<Page<T>, Error>>>,
     recording_id: impl Fn(&T) -> i64 + 'static,
 ) {
+    use_favorite_ids(move || {
+        query
+            .read()
+            .as_ref()
+            .and_then(Option::as_ref)
+            .and_then(|result| result.as_ref().ok())
+            .map(|page| page.items.iter().map(&recording_id).collect())
+            .unwrap_or_default()
+    });
+}
+
+/// Load reactions when a visible collection changes.
+pub(crate) fn use_favorite_ids(mut ids: impl FnMut() -> Vec<i64> + 'static) {
     let app: AppState = use_context();
     let favorites: Favorites = use_context();
     use_effect(move || {
-        if let Some(Some(Ok(page))) = query.read().as_ref() {
-            let ids: Vec<_> = page.items.iter().map(&recording_id).collect();
+        let ids = ids();
+        if !ids.is_empty() {
             spawn(async move { favorites.load(app, &ids).await });
         }
     });

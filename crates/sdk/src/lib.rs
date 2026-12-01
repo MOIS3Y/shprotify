@@ -41,6 +41,7 @@ mod catalog;
 mod error;
 mod favorites;
 mod playback;
+mod playlists;
 mod scans;
 mod transport;
 mod users;
@@ -55,6 +56,9 @@ pub use favorites::{
     Favorite, FavoritePage, Reaction, ReactionBatch, ReactionState,
 };
 pub use playback::{AudioFile, MediaTicket, PlaybackReport, Queue, QueueItem};
+pub use playlists::{
+    Playlist, PlaylistPage, PlaylistTrack, PlaylistTrackPage,
+};
 pub use scans::{ScanIssue, ScanJob, ScanPage, ScanStatus};
 pub use users::{AccountPage, AccountRole};
 

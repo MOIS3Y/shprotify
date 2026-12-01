@@ -12,8 +12,10 @@
 #![deny(missing_docs)]
 
 mod player;
+mod playlists;
 
 pub use player::{Listening, PlaybackOrder, Repeat};
+pub use playlists::PlaylistSnapshot;
 
 use shprotify_sdk::Client;
 pub use shprotify_sdk::{
@@ -22,6 +24,9 @@ pub use shprotify_sdk::{
     MediaTicket, Page, PlaybackReport, Queue, Reaction, ReactionBatch,
     ReactionState, Recording, RecordingBatch, Release, ReleasePage, ScanIssue,
     ScanJob, ScanPage, ScanStatus, SearchPage, ServerAddress, Track,
+};
+pub use shprotify_sdk::{
+    Playlist, PlaylistPage, PlaylistTrack, PlaylistTrackPage,
 };
 
 /// A server connection and its current password session.

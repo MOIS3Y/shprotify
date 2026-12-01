@@ -20,7 +20,8 @@ use crate::{
         skeleton::Skeleton,
     },
     favorites::{FavoriteButton, use_page_favorites},
-    player::{PlayActions, PlayRelease, Player},
+    player::{PlayActions, PlayRelease, Player, PlaylistPosition},
+    playlists::AddToPlaylist,
     session::AppState,
 };
 
@@ -423,6 +424,19 @@ pub(crate) fn recording_table(
     recordings: &[Recording],
     label: &str,
 ) -> Element {
+    recording_rows(
+        recordings.iter().map(|recording| (recording.id, recording)),
+        label,
+        None,
+    )
+}
+
+/// Render playlist occurrences by position so repeated recordings stay distinct.
+pub(crate) fn recording_rows<'a>(
+    recordings: impl Iterator<Item = (i64, &'a Recording)>,
+    label: &str,
+    playlist: Option<(i64, i64)>,
+) -> Element {
     let player: Player = consume_context();
     let current_id = player.current_recording();
     rsx! {
@@ -437,8 +451,8 @@ pub(crate) fn recording_table(
                     }
                 } }
                 tbody {
-                    for recording in recordings {
-                        {recording_table_row(recording, current_id)}
+                    for (key, recording) in recordings {
+                        {recording_table_row(key, recording, current_id, playlist)}
                     }
                 }
             }
@@ -447,14 +461,16 @@ pub(crate) fn recording_table(
 }
 
 fn recording_table_row(
+    key: i64,
     recording: &Recording,
     current_id: Option<i64>,
+    playlist: Option<(i64, i64)>,
 ) -> Element {
     let id = recording.id;
-    let current = current_id == Some(id);
+    let current = playlist.is_none() && current_id == Some(id);
     let length = duration(recording.duration_ms);
     rsx! {
-        tr { key: "{id}", aria_current: current.then_some("true"),
+        tr { key: "{key}", aria_current: current.then_some("true"),
             td {
                 Link { to: Route::RecordingDetail { id }, class: "table-title",
                     "{recording.title}"
@@ -474,7 +490,11 @@ fn recording_table_row(
                         recording_id: id,
                         available: recording.has_audio,
                         current,
+                        playlist: playlist.map(|(id, version)| PlaylistPosition {
+                            id, version, position: key,
+                        }),
                     }
+                    AddToPlaylist { id }
                 }
             }
         }
@@ -572,6 +592,7 @@ fn TrackRow(
                     available: recording.has_audio,
                     current,
                 }
+                AddToPlaylist { id: recording_id }
             }
         }
     }
@@ -604,6 +625,7 @@ pub(crate) fn RecordingInfo(id: i64) -> Element {
                             show_labels: true,
                         }
                         FavoriteButton { id }
+                        AddToPlaylist { id }
                     }
                 }
                 RecordingReleases { id }
@@ -709,7 +731,8 @@ fn release_type(kind: &str) -> &str {
     }
 }
 
-fn duration(milliseconds: Option<i64>) -> Option<String> {
+/// Format an optional duration from milliseconds as minutes and seconds.
+pub(crate) fn duration(milliseconds: Option<i64>) -> Option<String> {
     let seconds = milliseconds? / 1000;
     Some(format!("{}:{:02}", seconds / 60, seconds % 60))
 }

@@ -178,6 +178,12 @@ pub(crate) fn SidebarLink(
                 Route::Home {} | Route::ReleaseDetail { .. }
             ) | (Route::Artists {}, Route::ArtistDetail { .. })
                 | (Route::Tracks {}, Route::RecordingDetail { .. })
+                | (
+                    Route::Playlists {},
+                    Route::CreatePlaylist {}
+                        | Route::PlaylistDetail { .. }
+                        | Route::EditPlaylist { .. }
+                )
                 | (Route::Search { .. }, Route::Search { .. })
         );
     rsx! {

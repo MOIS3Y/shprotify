@@ -3,6 +3,7 @@
 pub(crate) mod alert_dialog;
 pub(crate) mod button;
 pub(crate) mod card;
+pub(crate) mod checkbox;
 pub(crate) mod input;
 pub(crate) mod pagination;
 pub(crate) mod sidebar;

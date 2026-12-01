@@ -1,6 +1,6 @@
 //! Browser audio lifecycle and the versioned playback queue.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use dioxus::prelude::*;
 use shprotify_core::{
@@ -49,6 +49,17 @@ struct Loaded {
     play_on_load: bool,
 }
 
+/// A selected occurrence from the playlist version shown to the user.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PlaylistPosition {
+    /// Playlist to play.
+    pub(crate) id: i64,
+    /// Version in which the user selected the occurrence.
+    pub(crate) version: i64,
+    /// One-based position in that version.
+    pub(crate) position: i64,
+}
+
 #[derive(Clone, Copy)]
 enum Action {
     Load,
@@ -61,6 +72,10 @@ enum Action {
         release: Option<i64>,
     },
     Release(i64),
+    Playlist {
+        id: i64,
+        start: Option<PlaylistPosition>,
+    },
     Select(i64),
     Remove(i64),
     Clear,
@@ -116,6 +131,11 @@ impl Player {
     /// Pause audio and attempt to save the offset and history before logout.
     pub(crate) async fn before_logout(self, app: AppState) {
         self.run(app, Action::SignOut).await;
+    }
+
+    /// Replace the queue with the playlist's playable occurrences.
+    pub(crate) async fn start_playlist(self, app: AppState, id: i64) {
+        self.run(app, Action::Playlist { id, start: None }).await;
     }
 
     /// Serialize queue actions and apply credential checks to their results.
@@ -194,6 +214,9 @@ impl Player {
             }
             Action::Release(id) => {
                 self.play_release(connection, &queue, id).await
+            }
+            Action::Playlist { id, start } => {
+                self.play_playlist(connection, &queue, id, start).await
             }
             Action::Select(position) => {
                 self.select(connection, &queue, position, 0).await
@@ -389,14 +412,82 @@ impl Player {
             ));
             return Ok(());
         }
-        self.stop();
+        self.start_collection(connection, queue, &ids, Some(id), 1)
+            .await
+    }
+
+    async fn play_playlist(
+        mut self,
+        connection: &Connection,
+        queue: &Queue,
+        id: i64,
+        selected: Option<PlaylistPosition>,
+    ) -> Result<(), Error> {
+        let playlist = connection.playlist_snapshot(id).await?;
+        if selected.is_some_and(|start| start.version != playlist.version) {
+            return Err(Error::PlaylistChanged);
+        }
+        let position = selected.map(|start| start.position);
+        let mut seen = HashSet::new();
+        let unique: Vec<_> = playlist
+            .tracks
+            .iter()
+            .map(|track| track.recording_id)
+            .filter(|id| seen.insert(*id))
+            .collect();
+        let mut playable = HashSet::new();
+        let batch_size = connection.capabilities().batch_limit.clamp(1, 100);
+        for batch in unique.chunks(batch_size) {
+            let recordings = connection.recording_batch(batch).await?;
+            playable.extend(
+                recordings
+                    .items
+                    .iter()
+                    .filter(|recording| compatible(recording).is_some())
+                    .map(|recording| recording.id),
+            );
+        }
+        let mut start = position.is_none().then_some(1);
+        let mut ids = Vec::new();
+        for track in playlist.tracks {
+            if playable.contains(&track.recording_id) {
+                ids.push(track.recording_id);
+                if position == Some(track.position) {
+                    start = Some(ids.len() as i64);
+                }
+            }
+        }
+        let Some(start) = start.filter(|_| !ids.is_empty()) else {
+            self.notice.set(Some(
+                if position.is_some() {
+                    "The selected playlist track cannot play in this browser."
+                } else {
+                    "No tracks in this playlist can play in this browser."
+                }
+                .into(),
+            ));
+            return Ok(());
+        };
+        self.start_collection(connection, queue, &ids, None, start)
+            .await
+    }
+
+    async fn start_collection(
+        mut self,
+        connection: &Connection,
+        queue: &Queue,
+        ids: &[i64],
+        release: Option<i64>,
+        position: i64,
+    ) -> Result<(), Error> {
         let updated = connection
-            .replace_queue(queue.version, &ids, Some(1), 0)
+            .replace_queue(queue.version, ids, Some(position), 0)
             .await?;
-        self.release_sources.set(vec![Some(id); ids.len()]);
+        self.stop();
+        self.release_sources.set(vec![release; ids.len()]);
         self.adopt(updated.clone());
         self.order.write().reset();
-        self.select(connection, &updated, 1, 0).await
+        self.select(connection, &updated, position, 0).await
     }
 
     async fn select(

@@ -17,7 +17,10 @@ use crate::{
     session::AppState,
 };
 
-use super::{AUDIO_ID, Action, Player, Repeat, audio, stamp, unix_seconds};
+use super::{
+    AUDIO_ID, Action, Player, PlaylistPosition, Repeat, audio, stamp,
+    unix_seconds,
+};
 
 /// Show enqueue and playback controls, toggling the selected recording.
 #[component]
@@ -26,6 +29,7 @@ pub(crate) fn PlayActions(
     release_id: Option<i64>,
     available: bool,
     current: bool,
+    playlist: Option<PlaylistPosition>,
     #[props(default)] show_labels: bool,
 ) -> Element {
     let player: Player = use_context();
@@ -42,14 +46,25 @@ pub(crate) fn PlayActions(
         return rsx! { Link { to: Route::Account {}, "Sign in to play" } };
     }
     let playing = current && (player.playing)();
-    let label = if playing { "Pause track" } else { "Play track" };
+    let label = if playlist.is_some() {
+        "Play from this track"
+    } else if playing {
+        "Pause track"
+    } else {
+        "Play track"
+    };
     let size = if show_labels { "default" } else { "icon-sm" };
     let (play_variant, queue_variant) = if show_labels {
         (ButtonVariant::Primary, ButtonVariant::Outline)
     } else {
         (ButtonVariant::Ghost, ButtonVariant::Ghost)
     };
-    let action = if current {
+    let action = if let Some(position) = playlist {
+        Action::Playlist {
+            id: position.id,
+            start: Some(position),
+        }
+    } else if current {
         Action::Toggle
     } else {
         Action::Play {
