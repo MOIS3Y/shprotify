@@ -4,7 +4,10 @@ use std::path::PathBuf;
 
 use sqlx::SqlitePool;
 
-use crate::jobs::{ScanIssue, ScanJob, StartError};
+use crate::{
+    jobs::{ScanIssue, ScanJob, StartError},
+    library::browse::Order,
+};
 
 /// Atomically admit one scan and capture the configured canonical roots.
 pub(crate) async fn create(
@@ -62,17 +65,32 @@ pub(crate) async fn find(
         .await
 }
 
-/// Read history in stable ascending ID order using validated bounds.
+/// Read history and count all jobs from the same database snapshot.
 pub(crate) async fn list(
     pool: &SqlitePool,
     limit: i64,
     offset: i64,
-) -> Result<Vec<ScanJob>, sqlx::Error> {
-    sqlx::query_as("SELECT * FROM library_scans ORDER BY id LIMIT ? OFFSET ?")
+    order: Order,
+) -> Result<(Vec<ScanJob>, i64), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let total = sqlx::query_scalar("SELECT COUNT(*) FROM library_scans")
+        .fetch_one(&mut *tx)
+        .await?;
+    let query = match order {
+        Order::Asc => {
+            "SELECT * FROM library_scans ORDER BY id LIMIT ? OFFSET ?"
+        }
+        Order::Desc => {
+            "SELECT * FROM library_scans ORDER BY id DESC LIMIT ? OFFSET ?"
+        }
+    };
+    let items = sqlx::query_as(query)
         .bind(limit)
         .bind(offset)
-        .fetch_all(pool)
-        .await
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok((items, total))
 }
 
 /// Record a failed probe, invalidate its old observation, and count the error.
@@ -211,7 +229,9 @@ mod tests {
         let new = find(&pool, new.id).await.unwrap().unwrap();
         assert_eq!(new.status, ScanStatus::Completed);
         assert_eq!(new.skipped, 5);
-        assert_eq!(list(&pool, 1, 1).await.unwrap()[0].id, new.id);
+        let (items, total) = list(&pool, 1, 1, Order::Asc).await.unwrap();
+        assert_eq!(items[0].id, new.id);
+        assert_eq!(total, 2);
         pool.close().await;
     }
 }

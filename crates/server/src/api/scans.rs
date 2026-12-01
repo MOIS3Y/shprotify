@@ -17,6 +17,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use crate::{
     db,
     jobs::{ScanIssue, ScanJob, ScanService, StartError},
+    library::browse::Order,
 };
 
 use super::{
@@ -59,7 +60,34 @@ struct ScanOptions {
     force: bool,
 }
 
-/// Bounded history in ascending job ID order.
+/// Select a bounded history page and its job ID ordering.
+#[derive(Deserialize, IntoParams)]
+#[serde(default, deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+struct ScanHistoryQuery {
+    /// Maximum items to return.
+    #[param(minimum = 1, maximum = 100, default = 50)]
+    limit: i64,
+    /// Number of jobs to skip.
+    #[param(minimum = 0, default = 0)]
+    offset: i64,
+    /// Order by job ID. Use `desc` for the latest jobs first.
+    #[param(default = "asc")]
+    order: Order,
+}
+
+impl Default for ScanHistoryQuery {
+    fn default() -> Self {
+        let Pagination { limit, offset } = Pagination::default();
+        Self {
+            limit,
+            offset,
+            order: Order::Asc,
+        }
+    }
+}
+
+/// Bounded history in the requested job ID order.
 #[derive(Serialize, ToSchema)]
 struct ScanPage {
     /// Persisted jobs, including completed and interrupted work.
@@ -68,6 +96,8 @@ struct ScanPage {
     limit: i64,
     /// Number of skipped jobs.
     offset: i64,
+    /// Total number of persisted jobs, including any running scan.
+    total: i64,
 }
 
 /// Bounded per-entry error report in ascending issue ID order.
@@ -171,7 +201,7 @@ async fn get_scan(
 /// Requires the administrator role.
 #[utoipa::path(
     get, path = "/library/scans", tag = "Admin: Library",
-    operation_id = "list_library_scans", params(Pagination),
+    operation_id = "list_library_scans", params(ScanHistoryQuery),
     security(("personal_key" = [])),
     responses(
         (status = 200, body = ScanPage, description = "Scan history"),
@@ -184,16 +214,21 @@ async fn get_scan(
 async fn list_scans(
     _admin: crate::auth::Admin,
     State(state): State<ScanState>,
-    query: Result<Query<Pagination>, QueryRejection>,
+    query: Result<Query<ScanHistoryQuery>, QueryRejection>,
 ) -> Result<Json<ScanPage>, ApiError> {
-    let Query(page) =
-        query.map_err(|_| ApiError::BadRequest("Invalid query"))?;
-    page.validate()?;
-    let items = db::scans::list(&state.pool, page.limit, page.offset).await?;
+    let Query(ScanHistoryQuery {
+        limit,
+        offset,
+        order,
+    }) = query.map_err(|_| ApiError::BadRequest("Invalid query"))?;
+    Pagination { limit, offset }.validate()?;
+    let (items, total) =
+        db::scans::list(&state.pool, limit, offset, order).await?;
     Ok(Json(ScanPage {
         items,
-        limit: page.limit,
-        offset: page.offset,
+        limit,
+        offset,
+        total,
     }))
 }
 
@@ -302,7 +337,10 @@ mod tests {
         let path = "/api/v1/library/scans";
         let (status, _, empty) = request(&app, "GET", path).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(empty, json!({"items": [], "limit": 50, "offset": 0}));
+        assert_eq!(
+            empty,
+            json!({"items": [], "limit": 50, "offset": 0, "total": 0}),
+        );
         let (status, headers, job) = request(&app, "POST", path).await;
         assert_eq!(status, StatusCode::ACCEPTED);
         assert_eq!(job["status"], "running");
@@ -325,6 +363,7 @@ mod tests {
         let (_, _, history) =
             request(&app, "GET", &format!("{path}?limit=1")).await;
         assert_eq!(history["items"][0], result);
+        assert_eq!(history["total"], 1);
         let (file, recording): (i64, i64) =
             sqlx::query_as("SELECT id, recording_id FROM audio_files")
                 .fetch_one(&pool)
@@ -398,6 +437,12 @@ mod tests {
                 );
             }
         }
+        assert_eq!(
+            request(&app, "GET", &format!("{path}?order=invalid"))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST,
+        );
         for target in [format!("{path}/bad"), format!("{path}/bad/errors")] {
             assert_eq!(
                 request(&app, "GET", &target).await.0,
@@ -447,6 +492,9 @@ mod tests {
         let properties =
             &schema["components"]["schemas"]["ScanJob"]["properties"];
         assert_eq!(properties["unchanged"]["type"], "integer");
+        let total = &schema["components"]["schemas"]["ScanPage"]["properties"]
+            ["total"];
+        assert_eq!(total["type"], "integer");
         assert!(schema["paths"]["/api/v1/library/scans/{id}/errors"]
             ["get"]["responses"]["404"].is_object());
         assert!(
@@ -458,6 +506,44 @@ mod tests {
             json!(["running", "completed", "failed", "interrupted"])
         );
         assert!(schema["components"]["schemas"]["AudioTags"].is_object());
+    }
+
+    /// Existing clients keep ascending order; recent history can reverse it.
+    #[tokio::test]
+    async fn lists_recent_scans_in_descending_id_order() {
+        let directory = tempfile::tempdir().unwrap();
+        let pool = db::connect(&directory.path().join("library.db"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO library_scans(status, roots, force) VALUES
+                ('completed', '[]', 0), ('failed', '[]', 0),
+                ('running', '[]', 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let service = ScanService::new(pool.clone(), vec![]);
+        let app = crate::api::router(
+            &crate::config::AuthConfig::default(),
+            &DocsConfig::default(),
+            &pool,
+            service,
+        );
+        let app = crate::api::tests::with_admin(app, &pool).await;
+        for (query, expected) in [
+            ("?limit=1", json!(1)),
+            ("?limit=1&order=desc", json!(3)),
+            ("?limit=1&order=desc&offset=1", json!(2)),
+            ("?limit=1&order=desc&offset=3", Value::Null),
+        ] {
+            let (status, _, page) =
+                request(&app, "GET", &format!("/api/v1/library/scans{query}"))
+                    .await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(page["items"][0]["id"], expected);
+            assert_eq!(page["total"], 3);
+        }
     }
 
     /// Query-selected force bypasses persisted snapshots through the full API.

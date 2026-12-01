@@ -40,6 +40,7 @@ mod address;
 mod catalog;
 mod error;
 mod playback;
+mod scans;
 mod transport;
 mod users;
 
@@ -50,6 +51,7 @@ pub use catalog::{
 };
 pub use error::{ApiError, Error, RetryAfter};
 pub use playback::{AudioFile, MediaTicket, PlaybackReport, Queue, QueueItem};
+pub use scans::{ScanIssue, ScanJob, ScanPage, ScanStatus};
 pub use users::{AccountPage, AccountRole};
 
 use http::Method;

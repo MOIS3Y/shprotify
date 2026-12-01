@@ -19,8 +19,8 @@ use shprotify_sdk::Client;
 pub use shprotify_sdk::{
     Account, AccountPage, AccountRole, Artist, ArtistSummary, Artwork,
     AudioFile, Capabilities, Credential, EntityKind, Error, MediaTicket, Page,
-    PlaybackReport, Queue, Recording, Release, ReleasePage, SearchPage,
-    ServerAddress, Track,
+    PlaybackReport, Queue, Recording, Release, ReleasePage, ScanIssue,
+    ScanJob, ScanPage, ScanStatus, SearchPage, ServerAddress, Track,
 };
 
 /// A server connection and its current password session.
@@ -155,6 +155,62 @@ impl Connection {
     ) -> Result<AccountPage, Error> {
         self.client
             .accounts(self.require_credential()?, limit, offset)
+            .await
+    }
+
+    /// Request a library scan with the current administrator session.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::start_library_scan`] for admission and request errors.
+    pub async fn start_library_scan(
+        &self,
+        force: bool,
+    ) -> Result<ScanJob, Error> {
+        self.client
+            .start_library_scan(self.require_credential()?, force)
+            .await
+    }
+
+    /// Read recent scans with the current administrator session.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::library_scans`] for paging and request errors.
+    pub async fn library_scans(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<ScanPage<ScanJob>, Error> {
+        self.client
+            .library_scans(self.require_credential()?, limit, offset)
+            .await
+    }
+
+    /// Read a scan's current status with the administrator session.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::library_scan`] for authorization and lookup errors.
+    pub async fn library_scan(&self, id: i64) -> Result<ScanJob, Error> {
+        self.client
+            .library_scan(self.require_credential()?, id)
+            .await
+    }
+
+    /// Read a scan's issues with the current administrator session.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::library_scan_issues`] for paging and request errors.
+    pub async fn library_scan_issues(
+        &self,
+        id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<ScanPage<ScanIssue>, Error> {
+        self.client
+            .library_scan_issues(self.require_credential()?, id, limit, offset)
             .await
     }
 

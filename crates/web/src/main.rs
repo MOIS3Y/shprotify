@@ -1,6 +1,8 @@
 //! Launch the embedded browser client.
 
 #[cfg(target_arch = "wasm32")]
+mod admin;
+#[cfg(target_arch = "wasm32")]
 mod browser;
 #[cfg(target_arch = "wasm32")]
 mod catalog;
@@ -58,6 +60,10 @@ enum Route {
     CreateUser {},
     #[route("/users/:id/edit")]
     EditUser { id: i64 },
+    #[route("/server")]
+    Server {},
+    #[route("/server/scans")]
+    ServerScans {},
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -255,6 +261,18 @@ fn CreateUser() -> Element {
 #[component]
 fn EditUser(id: i64) -> Element {
     rsx! { users::EditUserPage { key: "{id}", id } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn Server() -> Element {
+    rsx! { admin::ServerPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn ServerScans() -> Element {
+    rsx! { admin::ScanHistoryPage {} }
 }
 
 #[cfg(target_arch = "wasm32")]

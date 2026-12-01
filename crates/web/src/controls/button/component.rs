@@ -15,6 +15,8 @@ pub enum ButtonVariant {
     Outline,
     /// Transparent button for an inline action.
     Ghost,
+    /// Text button styled as a link.
+    Link,
 }
 
 impl ButtonVariant {
@@ -23,6 +25,7 @@ impl ButtonVariant {
             Self::Primary => "primary",
             Self::Outline => "outline",
             Self::Ghost => "ghost",
+            Self::Link => "link",
         }
     }
 }

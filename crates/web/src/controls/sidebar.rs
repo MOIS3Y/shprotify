@@ -2,7 +2,7 @@
 
 use dioxus::{core::use_drop, prelude::*};
 use dioxus_icons::lucide::{
-    ChevronUp, LogOut, PanelLeft, UserRound, Users, X,
+    ChevronUp, LogOut, PanelLeft, Server, UserRound, Users, X,
 };
 use dioxus_primitives::{
     dialog::{DialogContent, DialogRoot, DialogTitle},
@@ -218,6 +218,8 @@ pub(crate) fn SidebarAccount(
             | Route::Users {}
             | Route::CreateUser {}
             | Route::EditUser { .. }
+            | Route::Server {}
+            | Route::ServerScans {}
     );
     let initial = name
         .chars()
@@ -295,11 +297,21 @@ pub(crate) fn SidebarAccount(
                             Users { size: "1rem" }
                             "Users"
                         }
+                        DropdownMenuItem::<()> {
+                            class: "sidebar-account-item",
+                            index: 2usize, value: (),
+                            on_select: move |()| {
+                                state.close_drawer();
+                                navigator.push(Route::Server {});
+                            },
+                            Server { size: "1rem" }
+                            "Server"
+                        }
                     }
                     div { class: "sidebar-account-divider", aria_hidden: "true" }
                     DropdownMenuItem::<()> {
                         class: "sidebar-account-item",
-                        index: if is_admin { 2usize } else { 1usize },
+                        index: if is_admin { 3usize } else { 1usize },
                         value: (), disabled: disable_sign_out,
                         on_select: move |()| {
                             state.close_drawer();

@@ -30,6 +30,11 @@
   height: 1rem;
 }
 
+.dx-button[data-size="inline"] {
+  font: inherit;
+  font-variant-numeric: inherit;
+}
+
 .dx-button[data-size="xs"] {
   height: 1.5rem;
   padding: 0 0.5rem;
@@ -195,6 +200,7 @@
 .dx-button[data-style="link"] {
   background-color: transparent;
   color: var(--secondary-color-2);
+  cursor: pointer;
   text-decoration: none;
   text-underline-offset: 0.25rem;
 }
