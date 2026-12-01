@@ -41,6 +41,7 @@ mod catalog;
 mod error;
 mod playback;
 mod transport;
+mod users;
 
 pub use address::{InvalidServerAddress, ServerAddress};
 pub use catalog::{
@@ -49,6 +50,7 @@ pub use catalog::{
 };
 pub use error::{ApiError, Error, RetryAfter};
 pub use playback::{AudioFile, MediaTicket, PlaybackReport, Queue, QueueItem};
+pub use users::{AccountPage, AccountRole};
 
 use http::Method;
 use serde::{Deserialize, Serialize};

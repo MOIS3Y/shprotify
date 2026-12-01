@@ -14,6 +14,8 @@ mod player;
 mod search;
 #[cfg(target_arch = "wasm32")]
 mod session;
+#[cfg(target_arch = "wasm32")]
+mod users;
 
 #[cfg(target_arch = "wasm32")]
 use dioxus::prelude::*;
@@ -50,6 +52,12 @@ enum Route {
     Search { q: String },
     #[route("/account")]
     Account {},
+    #[route("/users")]
+    Users {},
+    #[route("/users/new")]
+    CreateUser {},
+    #[route("/users/:id/edit")]
+    EditUser { id: i64 },
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -66,16 +74,18 @@ fn App() -> Element {
     rsx! {
         document::Stylesheet { href: asset!("/assets/dx-components-theme.css") }
         document::Stylesheet { href: asset!("/assets/main.css") }
-        if let Some(Err(error)) = startup.read().as_ref() {
-            main { class: "center", role: "alert",
-                h1 { "Shprotify" }
-                p { "{error}" }
-                controls::button::Button { onclick: move |_| startup.restart(), "Try again" }
+        controls::toast::ToastProvider {
+            if let Some(Err(error)) = startup.read().as_ref() {
+                main { class: "center", role: "alert",
+                    h1 { "Shprotify" }
+                    p { "{error}" }
+                    controls::button::Button { onclick: move |_| startup.restart(), "Try again" }
+                }
+            } else if state.connection.read().is_none() {
+                main { class: "center", role: "status", "Connecting to Shprotify…" }
+            } else {
+                Router::<Route> {}
             }
-        } else if state.connection.read().is_none() {
-            main { class: "center", role: "status", "Connecting to Shprotify…" }
-        } else {
-            Router::<Route> {}
         }
     }
 }
@@ -112,6 +122,9 @@ fn Library() -> Element {
     let player = use_context_provider(|| {
         player::Player::new(account.as_ref().map(|account| account.id))
     });
+    let is_admin = account
+        .as_ref()
+        .is_some_and(|account| account.role == "admin");
     let name = account.map(|account| account.name);
     let mut signing_out = use_signal(|| false);
     let mut sign_out_error = use_signal(|| None::<String>);
@@ -167,6 +180,7 @@ fn Library() -> Element {
                             if let Some(name) = &name {
                                 SidebarAccount {
                                     name: name.clone(),
+                                    is_admin,
                                     disable_sign_out: signing_out() || player.busy(),
                                     on_sign_out: sign_out,
                                 }
@@ -217,6 +231,24 @@ fn ReleaseDetail(id: i64) -> Element {
 #[component]
 fn Account() -> Element {
     rsx! { AccountPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn Users() -> Element {
+    rsx! { users::UsersPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn CreateUser() -> Element {
+    rsx! { users::CreateUserPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn EditUser(id: i64) -> Element {
+    rsx! { users::EditUserPage { key: "{id}", id } }
 }
 
 #[cfg(target_arch = "wasm32")]

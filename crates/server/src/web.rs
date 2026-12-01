@@ -36,6 +36,9 @@ pub(crate) async fn router(directory: &Path) -> Result<Router> {
         "/recordings/{id}",
         "/search",
         "/account",
+        "/users",
+        "/users/new",
+        "/users/{id}/edit",
     ] {
         routes = routes.route_service(path, ServeFile::new(&index));
     }
@@ -78,6 +81,9 @@ mod tests {
             ("/artists/27", StatusCode::OK, "text/html"),
             ("/recordings/27", StatusCode::OK, "text/html"),
             ("/search?q=Kino", StatusCode::OK, "text/html"),
+            ("/users", StatusCode::OK, "text/html"),
+            ("/users/new", StatusCode::OK, "text/html"),
+            ("/users/2/edit", StatusCode::OK, "text/html"),
             ("/assets/site.css", StatusCode::OK, "text/css"),
             ("/assets/missing.css", StatusCode::NOT_FOUND, ""),
             ("/wasm/missing.wasm", StatusCode::NOT_FOUND, ""),

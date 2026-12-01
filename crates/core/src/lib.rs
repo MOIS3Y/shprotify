@@ -17,9 +17,10 @@ pub use player::{Listening, PlaybackOrder, Repeat};
 
 use shprotify_sdk::Client;
 pub use shprotify_sdk::{
-    Account, Artist, ArtistSummary, Artwork, AudioFile, Capabilities,
-    Credential, EntityKind, Error, MediaTicket, Page, PlaybackReport, Queue,
-    Recording, Release, ReleasePage, SearchPage, ServerAddress, Track,
+    Account, AccountPage, AccountRole, Artist, ArtistSummary, Artwork,
+    AudioFile, Capabilities, Credential, EntityKind, Error, MediaTicket, Page,
+    PlaybackReport, Queue, Recording, Release, ReleasePage, SearchPage,
+    ServerAddress, Track,
 };
 
 /// A server connection and its current password session.
@@ -140,6 +141,89 @@ impl Connection {
         }
         self.clear_session();
         Ok(())
+    }
+
+    /// List accounts with the current administrator session.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::accounts`] for authorization, paging, and request errors.
+    pub async fn accounts(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<AccountPage, Error> {
+        self.client
+            .accounts(self.require_credential()?, limit, offset)
+            .await
+    }
+
+    /// Read one account with the current administrator session.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::managed_account`] for authorization and lookup errors.
+    pub async fn managed_account(&self, id: i64) -> Result<Account, Error> {
+        self.client
+            .managed_account(self.require_credential()?, id)
+            .await
+    }
+
+    /// Create an account using the current administrator session.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::create_account`] for validation and request errors.
+    pub async fn create_account(
+        &self,
+        name: &str,
+        password: &str,
+        role: AccountRole,
+    ) -> Result<Account, Error> {
+        self.client
+            .create_account(self.require_credential()?, name, password, role)
+            .await
+    }
+
+    /// Change the target account's role.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::set_account_role`] for request errors.
+    pub async fn set_account_role(
+        &self,
+        id: i64,
+        role: AccountRole,
+    ) -> Result<Account, Error> {
+        self.client
+            .set_account_role(self.require_credential()?, id, role)
+            .await
+    }
+
+    /// Reset the target account's password and revoke its sessions.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::reset_account_password`] for request errors.
+    pub async fn reset_account_password(
+        &self,
+        id: i64,
+        password: &str,
+    ) -> Result<Account, Error> {
+        self.client
+            .reset_account_password(self.require_credential()?, id, password)
+            .await
+    }
+
+    /// Revoke all password sessions for the target account.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::revoke_account_sessions`] for request errors.
+    pub async fn revoke_account_sessions(&self, id: i64) -> Result<(), Error> {
+        self.client
+            .revoke_account_sessions(self.require_credential()?, id)
+            .await
     }
 
     /// Read a page of releases with the current session, if present.
@@ -306,7 +390,7 @@ impl Connection {
     /// Returns [`Error::SignInRequired`] when signed out. See
     /// [`Client::queue`] for request errors.
     pub async fn queue(&self) -> Result<Queue, Error> {
-        self.client.queue(self.playback_credential()?).await
+        self.client.queue(self.require_credential()?).await
     }
 
     /// Replace order and selection using the last observed queue version.
@@ -326,7 +410,7 @@ impl Connection {
     ) -> Result<Queue, Error> {
         self.client
             .replace_queue(
-                self.playback_credential()?,
+                self.require_credential()?,
                 version,
                 ids,
                 selection,
@@ -349,7 +433,7 @@ impl Connection {
     ) -> Result<Queue, Error> {
         self.client
             .save_position(
-                self.playback_credential()?,
+                self.require_credential()?,
                 version,
                 selection,
                 offset,
@@ -369,7 +453,7 @@ impl Connection {
         file: i64,
     ) -> Result<MediaTicket, Error> {
         self.client
-            .media_ticket(self.playback_credential()?, recording, file)
+            .media_ticket(self.require_credential()?, recording, file)
             .await
     }
 
@@ -384,11 +468,11 @@ impl Connection {
         report: &PlaybackReport,
     ) -> Result<(), Error> {
         self.client
-            .report_playback(self.playback_credential()?, report)
+            .report_playback(self.require_credential()?, report)
             .await
     }
 
-    fn playback_credential(&self) -> Result<&Credential, Error> {
+    fn require_credential(&self) -> Result<&Credential, Error> {
         self.credential().ok_or(Error::SignInRequired)
     }
 

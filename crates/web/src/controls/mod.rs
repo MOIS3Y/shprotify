@@ -1,8 +1,11 @@
 //! Styled controls from the Dioxus Components registry.
 
+pub(crate) mod alert_dialog;
 pub(crate) mod button;
 pub(crate) mod card;
 pub(crate) mod input;
 pub(crate) mod pagination;
 pub(crate) mod sidebar;
 pub(crate) mod skeleton;
+pub(crate) mod switch;
+pub(crate) mod toast;

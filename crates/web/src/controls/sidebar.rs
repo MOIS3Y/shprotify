@@ -1,7 +1,9 @@
 //! Responsive navigation built from the Dioxus Sidebar and Dialog slots.
 
 use dioxus::{core::use_drop, prelude::*};
-use dioxus_icons::lucide::{ChevronUp, LogOut, PanelLeft, UserRound, X};
+use dioxus_icons::lucide::{
+    ChevronUp, LogOut, PanelLeft, UserRound, Users, X,
+};
 use dioxus_primitives::{
     dialog::{DialogContent, DialogRoot, DialogTitle},
     dioxus_attributes::attributes,
@@ -203,13 +205,20 @@ pub(crate) fn SidebarLink(
 #[component]
 pub(crate) fn SidebarAccount(
     name: String,
+    is_admin: bool,
     disable_sign_out: bool,
     on_sign_out: EventHandler<()>,
 ) -> Element {
     let state: SidebarState = use_context();
     let navigator = use_navigator();
     let mut open = use_signal(|| false);
-    let active = use_route::<Route>() == (Route::Account {});
+    let active = matches!(
+        use_route::<Route>(),
+        Route::Account {}
+            | Route::Users {}
+            | Route::CreateUser {}
+            | Route::EditUser { .. }
+    );
     let initial = name
         .chars()
         .next()
@@ -275,10 +284,23 @@ pub(crate) fn SidebarAccount(
                         UserRound { size: "1rem" }
                         "Account"
                     }
+                    if is_admin {
+                        DropdownMenuItem::<()> {
+                            class: "sidebar-account-item",
+                            index: 1usize, value: (),
+                            on_select: move |()| {
+                                state.close_drawer();
+                                navigator.push(Route::Users {});
+                            },
+                            Users { size: "1rem" }
+                            "Users"
+                        }
+                    }
                     div { class: "sidebar-account-divider", aria_hidden: "true" }
                     DropdownMenuItem::<()> {
                         class: "sidebar-account-item",
-                        index: 1usize, value: (), disabled: disable_sign_out,
+                        index: if is_admin { 2usize } else { 1usize },
+                        value: (), disabled: disable_sign_out,
                         on_select: move |()| {
                             state.close_drawer();
                             on_sign_out.call(());

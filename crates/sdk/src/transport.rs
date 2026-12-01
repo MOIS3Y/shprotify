@@ -29,10 +29,17 @@ pub(crate) struct Response {
 impl Response {
     /// Decode the JSON body of an HTTP 200 response.
     pub(crate) fn json<T: DeserializeOwned>(self) -> Result<T, Error> {
-        let body = self.expect_status(StatusCode::OK)?;
-        serde_json::from_slice(&body).map_err(|_| Error::InvalidResponse {
-            status: StatusCode::OK,
-        })
+        self.json_status(StatusCode::OK)
+    }
+
+    /// Decode JSON for an endpoint with an explicit success status.
+    pub(crate) fn json_status<T: DeserializeOwned>(
+        self,
+        status: StatusCode,
+    ) -> Result<T, Error> {
+        let body = self.expect_status(status)?;
+        serde_json::from_slice(&body)
+            .map_err(|_| Error::InvalidResponse { status })
     }
 
     /// Check that a write returned HTTP 204.
@@ -69,5 +76,24 @@ impl Response {
             self.body.as_deref().ok(),
         )
         .into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_a_created_response_with_its_explicit_status() {
+        let response = Response {
+            status: StatusCode::CREATED,
+            media_type: None,
+            retry_after: None,
+            body: Ok(b"42".to_vec()),
+        };
+        assert_eq!(
+            response.json_status::<u32>(StatusCode::CREATED).unwrap(),
+            42
+        );
     }
 }
