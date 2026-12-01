@@ -517,6 +517,15 @@ impl Connection {
             .await
     }
 
+    /// Read the signed-in account's Rediscover mix.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::rediscover`] for request errors.
+    pub async fn rediscover(&self) -> Result<Vec<Recording>, Error> {
+        self.client.rediscover(self.require_credential()?).await
+    }
+
     /// Choose a batch for the signed-in account's local radio.
     ///
     /// # Errors

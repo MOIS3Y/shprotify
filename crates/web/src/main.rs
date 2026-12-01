@@ -11,6 +11,8 @@ mod controls;
 #[cfg(target_arch = "wasm32")]
 mod favorites;
 #[cfg(target_arch = "wasm32")]
+mod for_you;
+#[cfg(target_arch = "wasm32")]
 mod history;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod pagination;
@@ -24,8 +26,6 @@ mod search;
 mod session;
 #[cfg(target_arch = "wasm32")]
 mod users;
-#[cfg(target_arch = "wasm32")]
-mod wave;
 
 #[cfg(target_arch = "wasm32")]
 use dioxus::prelude::*;
@@ -60,8 +60,11 @@ enum Route {
     Tracks {},
     #[route("/favorites")]
     Favorites {},
-    #[route("/wave")]
-    Wave {},
+    #[redirect("/wave", || Route::ForYou {})]
+    #[route("/for-you")]
+    ForYou {},
+    #[route("/for-you/rediscover")]
+    Rediscover {},
     #[route("/history")]
     History {},
     #[route("/playlists")]
@@ -223,9 +226,9 @@ fn Library() -> Element {
                             SidebarGroup {
                                 SidebarGroupLabel { "Collections" }
                                 SidebarMenu {
-                                    SidebarLink { to: Route::Wave {}, label: "My Wave",
+                                    SidebarLink { to: Route::ForYou {}, label: "For You",
                                         Radio { size: "1rem" }
-                                        span { "My Wave" }
+                                        span { "For You" }
                                     }
                                     SidebarLink { to: Route::Favorites {}, label: "Favorites",
                                         Heart { size: "1rem" }
@@ -412,6 +415,12 @@ fn Search(q: String) -> Element {
 
 #[cfg(target_arch = "wasm32")]
 #[component]
-fn Wave() -> Element {
-    rsx! { wave::WavePage {} }
+fn ForYou() -> Element {
+    rsx! { for_you::ForYouPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn Rediscover() -> Element {
+    rsx! { for_you::RediscoverPage {} }
 }

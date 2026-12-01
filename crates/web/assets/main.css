@@ -1137,24 +1137,149 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .playlist-edit-actions p { width: 100%; }
 
-.wave-card[data-slot="card"] {
+.for-you-page {
   display: grid;
-  max-width: 40rem;
-  padding: clamp(1.25rem, 3vw, 2rem);
-  gap: 1.5rem;
+  min-width: 0;
+  gap: 1.15rem;
 }
+.for-you-page > h1 { margin: 0; }
+.for-you-tabs {
+  display: flex;
+  gap: .85rem;
+  margin-block-end: 1.25rem;
+  border-block-end: 1px solid var(--line);
+}
+.for-you-tabs [role="tab"] {
+  margin-block-end: -1px;
+  padding: .5rem .3rem .65rem;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  background: transparent;
+  color: var(--muted-ink);
+  font: inherit;
+  font-size: .9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.for-you-tabs [role="tab"][aria-selected="true"] {
+  border-block-end-color: var(--accent);
+  color: var(--ink);
+}
+.for-you-tabs [role="tab"]:focus-visible,
+.for-you-panel:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.for-you-panel:not([hidden]) { display: grid; gap: clamp(1.5rem, 3vw, 2.25rem); }
 
-.wave-card [data-slot="card-header"] { padding: 0; gap: .6rem; }
-.wave-card h1 { margin: 0; font-size: clamp(1.75rem, 4vw, 2.25rem); }
-.wave-symbol {
+.for-you-wave[data-slot="card"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(8rem, 32%);
+  position: relative;
+  isolation: isolate;
+  align-items: center;
+  overflow: hidden;
+  padding: clamp(1.3rem, 4vw, 2.65rem);
+  gap: .5rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: linear-gradient(112deg, var(--panel) 30%,
+    color-mix(in srgb, var(--accent) 15%, var(--panel)));
+  color: var(--ink);
+}
+.for-you-wave-copy { z-index: 1; }
+.for-you-wave h2 {
+  margin: 0;
+  font-size: clamp(2.2rem, 5vw, 3.65rem);
+  font-weight: 700;
+  letter-spacing: -.055em;
+  line-height: 1.05;
+}
+.for-you-wave p { max-width: 29rem; margin: .7rem 0 1.2rem; color: var(--muted-ink); }
+.for-you-wave-art {
+  position: relative;
   display: grid;
   place-items: center;
-  width: 3rem;
-  height: 3rem;
-  margin-bottom: .35rem;
-  border-radius: .75rem;
-  background: var(--primary-color-5);
+  min-height: 9rem;
+  color: var(--accent);
+  pointer-events: none;
+}
+.for-you-wave-art::before {
+  position: absolute;
+  z-index: -1;
+  width: min(42vw, 24rem);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle,
+    transparent 0 1.1rem, color-mix(in srgb, var(--accent) 24%, transparent) 1.1rem 1.18rem);
+  mask-image: radial-gradient(circle, transparent 17%, #000 28%, transparent 71%);
+  content: "";
+}
+
+.mix-shelf { display: grid; gap: .7rem; }
+.mix-shelf h2 { margin: 0; font-size: 1.14rem; }
+.mix-preview[data-slot="card"] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  max-width: 34rem;
+  min-width: 0;
+  padding: .8rem;
+  gap: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--panel);
+}
+.mix-preview > .loading { flex: 1; min-width: 0; }
+.mix-preview-art {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: clamp(4.4rem, 15vw, 6.5rem);
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: .65rem;
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel));
   color: var(--accent);
 }
-.wave-actions { display: flex; }
+.mix-preview-art > .cover { width: 100%; }
+.mix-preview-copy { flex: 1; min-width: 0; }
+.mix-preview .mix-preview-play {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+}
+.mix-preview h3 { margin: 0; font-size: 1.02rem; }
+.mix-preview p { margin: .2rem 0 .45rem; color: var(--muted-ink); }
+.for-you-link {
+  display: inline-flex;
+  width: fit-content;
+  min-height: 1.9rem;
+  align-items: center;
+  gap: .4rem;
+  font-size: .87rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.for-you-link:hover { text-decoration: underline; }
+.mix-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: .8rem;
+}
+.mix-heading h1 { margin: 0; }
+.mix-heading p { margin: .35rem 0 0; color: var(--muted-ink); }
+
+@media (max-width: 515px) {
+  .for-you-wave[data-slot="card"] { grid-template-columns: minmax(0, 1fr); }
+  .for-you-wave-art {
+    position: absolute;
+    top: .7rem;
+    right: .6rem;
+    width: 5rem;
+    min-height: 5rem;
+    opacity: .46;
+  }
+  .for-you-wave-art svg { width: 2rem; height: 2rem; }
+  .for-you-wave h2 { padding-inline-end: 3rem; }
+}
 .icon-button.wave-indicator { color: var(--accent); }

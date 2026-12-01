@@ -312,7 +312,7 @@ pub(crate) fn PlayerBar() -> Element {
             }
             div { class: "player-extra",
                 if wave {
-                    Link { class: "icon-button wave-indicator", to: Route::Wave {},
+                    Link { class: "icon-button wave-indicator", to: Route::ForYou {},
                         aria_label: "My Wave is active", title: "My Wave is active",
                         Radio { size: "1rem" }
                     }

@@ -2934,6 +2934,22 @@
         ],
         "type": "object"
       },
+      "RediscoverMix": {
+        "description": "Live Rediscover mix from the signed-in account's catalog.",
+        "properties": {
+          "items": {
+            "description": "Up to 40 favorites with audio and no full play in the last 30 days.",
+            "items": {
+              "$ref": "#/components/schemas/RecordingSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "RegisterFile": {
         "additionalProperties": false,
         "description": "Declared file metadata; no bytes are uploaded and no file is accessed.",
@@ -6463,6 +6479,38 @@
           }
         ],
         "summary": "Read explicit and inferred preferences without contacting providers.",
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
+    "/api/v1/me/discovery/rediscover": {
+      "get": {
+        "operationId": "get_rediscover",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RediscoverMix"
+                }
+              }
+            },
+            "description": "Rediscover mix"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Read the local Rediscover mix without creating a feed or a fetch job.",
         "tags": [
           "Discovery"
         ]

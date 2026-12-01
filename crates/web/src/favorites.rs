@@ -102,6 +102,11 @@ pub(crate) fn provide_favorites() {
 }
 
 impl Favorites {
+    /// Recompute dynamic favorites-based collections after a saved reaction.
+    pub(crate) fn revision(self) -> u64 {
+        (self.revision)()
+    }
+
     /// Whether a reaction to the recording is still being written.
     pub(crate) fn is_pending(self, id: i64) -> bool {
         self.pending.read().contains(&id)

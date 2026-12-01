@@ -91,6 +91,8 @@ pub struct ArtistSummary {
 /// Recording independent from its positions on releases.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Recording {
+    /// Relative URL of a recording cover or its first associated release cover.
+    pub artwork_url: Option<String>,
     /// Stable recording identifier.
     pub id: i64,
     /// Current recording title.

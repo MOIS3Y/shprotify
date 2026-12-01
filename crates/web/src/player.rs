@@ -28,6 +28,7 @@ const AUDIO_ID: &str = "shprotify-audio";
 pub(crate) struct Player {
     queue: Signal<Option<Queue>>,
     wave: Signal<Option<Wave>>,
+    mix: Signal<Option<Mix>>,
     /// Release chosen in this tab for each one-based queue occurrence.
     release_sources: Signal<Vec<Option<i64>>>,
     order: Signal<PlaybackOrder>,
@@ -43,6 +44,13 @@ pub(crate) struct Player {
     busy: Signal<bool>,
     notice: Signal<Option<String>>,
     show_queue: Signal<bool>,
+}
+
+/// Source of a dynamic mix's queue in the current tab.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mix {
+    /// Favorites without a counted play in the last 30 days.
+    Rediscover,
 }
 
 struct Loaded {
@@ -65,9 +73,10 @@ pub(crate) struct PlaylistPosition {
 }
 
 #[derive(Clone, Copy)]
-enum Action {
+enum Action<'a> {
     Load,
     ToggleWave,
+    ToggleMix(Mix, &'a [i64]),
     Play {
         recording: i64,
         release: Option<i64>,
@@ -101,6 +110,7 @@ impl Player {
         Self {
             queue: Signal::new(None),
             wave: Signal::new(None),
+            mix: Signal::new(None),
             release_sources: Signal::new(Vec::new()),
             order: Signal::new(PlaybackOrder::default()),
             loaded: Signal::new(None),
@@ -150,8 +160,37 @@ impl Player {
         self.run(app, Action::Playlist { id, start: None }).await;
     }
 
+    /// Pick the displayed mix's recordings that this browser can play.
+    pub(crate) fn mix_ids(recordings: &[Recording]) -> Vec<i64> {
+        recordings
+            .iter()
+            .filter(|track| compatible(track).is_some())
+            .map(|track| track.id)
+            .collect()
+    }
+
+    /// Whether this tab's current queue came from the requested mix.
+    pub(crate) fn mix_active(self, mix: Mix) -> bool {
+        *self.mix.read() == Some(mix)
+    }
+
+    /// Whether the current mix is actually playing.
+    pub(crate) fn mix_playing(self, mix: Mix) -> bool {
+        self.mix_active(mix) && (self.playing)()
+    }
+
+    /// Pause or resume this mix, or start a new queue in the displayed order.
+    pub(crate) async fn toggle_mix(
+        self,
+        app: AppState,
+        mix: Mix,
+        ids: &[i64],
+    ) {
+        self.run(app, Action::ToggleMix(mix, ids)).await;
+    }
+
     /// Serialize queue actions and apply credential checks to their results.
-    async fn run(mut self, app: AppState, action: Action) {
+    async fn run(mut self, app: AppState, action: Action<'_>) {
         if *self.busy.peek() {
             return;
         }
@@ -176,6 +215,7 @@ impl Player {
                 ));
                 if let Ok(queue) = connection.queue().await {
                     self.wave.set(None);
+                    self.mix.set(None);
                     self.stop();
                     self.release_sources.write().clear();
                     self.adopt(queue);
@@ -206,7 +246,7 @@ impl Player {
     async fn execute(
         mut self,
         connection: &Connection,
-        action: Action,
+        action: Action<'_>,
     ) -> Result<(), Error> {
         if self.queue.peek().is_none() || matches!(action, Action::Load) {
             self.adopt(connection.queue().await?);
@@ -214,6 +254,21 @@ impl Player {
         let queue = self.queue.peek().clone().unwrap_or_default();
         match action {
             Action::Load => Ok(()),
+            Action::ToggleMix(mix, _) if *self.mix.peek() == Some(mix) => {
+                self.toggle(connection, &queue).await
+            }
+            Action::ToggleMix(_, []) => {
+                self.notice.set(Some(
+                    "No tracks in this mix can play in this browser.".into(),
+                ));
+                Ok(())
+            }
+            Action::ToggleMix(mix, ids) => {
+                self.start_collection(connection, &queue, ids, None, 1)
+                    .await?;
+                self.mix.set(Some(mix));
+                Ok(())
+            }
             Action::ToggleWave => {
                 if self.wave.peek().is_some() {
                     self.stop_wave(connection, &queue).await
@@ -240,7 +295,6 @@ impl Player {
                 self.play_playlist(connection, &queue, id, start).await
             }
             Action::Select(position) => {
-                self.wave.set(None);
                 self.select(connection, &queue, position, 0).await
             }
             Action::Remove(position) => {
@@ -306,6 +360,7 @@ impl Player {
                 })
         {
             self.select(connection, queue, position, 0).await?;
+            self.mix.set(None);
             if release.is_some() {
                 let mut sources = self.release_sources.write();
                 sources.resize(queue.items.len(), None);
@@ -326,6 +381,7 @@ impl Player {
         let updated = connection
             .replace_queue(queue.version, &ids, queue.current_position, offset)
             .await?;
+        self.mix.set(None);
         {
             let mut sources = self.release_sources.write();
             sources.resize(queue.items.len(), None);
@@ -371,6 +427,7 @@ impl Player {
         let updated = connection
             .replace_queue(queue.version, &ids, selected, offset)
             .await?;
+        self.mix.set(None);
         {
             let mut sources = self.release_sources.write();
             sources.resize(queue.items.len(), None);
@@ -508,6 +565,7 @@ impl Player {
             .await?;
         self.stop();
         self.wave.set(None);
+        self.mix.set(None);
         self.release_sources.set(vec![release; ids.len()]);
         self.adopt(updated.clone());
         self.order.write().reset();
@@ -603,7 +661,7 @@ impl Player {
     }
 
     async fn advance(
-        self,
+        mut self,
         connection: &Connection,
         queue: &Queue,
         previous: bool,
@@ -638,6 +696,7 @@ impl Player {
             self.select(connection, queue, next, 0).await?;
         } else if ended {
             self.stop();
+            self.mix.set(None);
             let mut position = self.position;
             position.set(0);
             self.checkpoint(connection, queue).await?;

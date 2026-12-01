@@ -38,6 +38,7 @@
 
 mod address;
 mod catalog;
+mod discovery;
 mod error;
 mod favorites;
 mod history;

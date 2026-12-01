@@ -82,6 +82,7 @@ impl Player {
         let updated = connection
             .replace_queue(queue.version, &ids, Some(1), 0)
             .await?;
+        self.mix.set(None);
         self.stop();
         self.adopt(updated.clone());
         self.release_sources.write().clear();

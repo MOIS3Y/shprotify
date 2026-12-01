@@ -249,6 +249,32 @@ fn add_seed(
     }
 }
 
+// Keep the dynamic mix and the persisted Rediscover feed in sync.
+macro_rules! rediscover_filter {
+    () => {
+        "v.reaction='like' AND NOT EXISTS (
+            SELECT 1 FROM playback_events h WHERE h.user_id=v.user_id
+            AND h.recording_id=r.id AND h.kind='full'
+            AND h.started_at>=unixepoch()-2592000)"
+    };
+}
+
+/// Resolve the current account's Rediscover mix in a single snapshot.
+pub(crate) async fn rediscover(
+    pool: &SqlitePool,
+    user: i64,
+) -> Result<Vec<crate::library::browse::RecordingSummary>, sqlx::Error> {
+    let query = concat!(
+        "SELECT r.* FROM recording_reactions v
+        JOIN client_recordings r ON r.id=v.recording_id
+        WHERE v.user_id=? AND ",
+        rediscover_filter!(),
+        " AND r.has_audio
+        ORDER BY v.changed_at DESC, v.recording_id DESC LIMIT 40"
+    );
+    sqlx::query_as(query).bind(user).fetch_all(pool).await
+}
+
 /// Bounded candidate pool; SQL first favors related artists before rotation.
 pub(crate) async fn local(
     pool: &SqlitePool,
@@ -256,7 +282,7 @@ pub(crate) async fn local(
     profile: &Profile,
     rediscover: bool,
 ) -> Result<Vec<Suggestion>, sqlx::Error> {
-    let rows: Vec<LocalRow> = sqlx::query_as(
+    let query = concat!(
         "SELECT r.id,r.title,m.mbid, \
         COALESCE((SELECT json_group_array(json_object( \
           'name',c.name,'mbid',c.mbid)) FROM (SELECT a.name,am.mbid \
@@ -268,10 +294,9 @@ pub(crate) async fn local(
           ON m.entity_type='recording' AND m.entity_id=r.id \
         LEFT JOIN recording_reactions v ON v.recording_id=r.id \
           AND v.user_id=? WHERE COALESCE(v.reaction,'')<>'dislike' \
-          AND (?=0 OR (v.reaction='like' AND NOT EXISTS( \
-            SELECT 1 FROM playback_events h WHERE h.user_id=? \
-            AND h.recording_id=r.id AND h.kind='full' \
-            AND h.started_at>=unixepoch()-2592000))) \
+          AND (?=0 OR (",
+        rediscover_filter!(),
+        ")) \
           AND (?=1 OR (COALESCE(v.reaction,'')<>'like' AND NOT EXISTS( \
             SELECT 1 FROM playback_events h WHERE h.user_id=? \
             AND h.recording_id=r.id AND h.kind='full' \
@@ -281,17 +306,17 @@ pub(crate) async fn local(
           JOIN artists a ON a.id=ra.artist_id JOIN json_each(?) j \
           ON a.name=json_extract(j.value,'$.name') \
           WHERE ra.recording_id=r.id),0) DESC, \
-          ((r.id*1103515245+?+unixepoch()/86400)%2147483647) LIMIT 1000",
-    )
-    .bind(user)
-    .bind(rediscover)
-    .bind(user)
-    .bind(rediscover)
-    .bind(user)
-    .bind(Json(&profile.artists))
-    .bind(user)
-    .fetch_all(pool)
-    .await?;
+          ((r.id*1103515245+?+unixepoch()/86400)%2147483647) LIMIT 1000"
+    );
+    let rows: Vec<LocalRow> = sqlx::query_as(query)
+        .bind(user)
+        .bind(rediscover)
+        .bind(rediscover)
+        .bind(user)
+        .bind(Json(&profile.artists))
+        .bind(user)
+        .fetch_all(pool)
+        .await?;
     Ok(rows
         .into_iter()
         .map(|r| Suggestion {

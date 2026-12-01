@@ -12,6 +12,7 @@ use crate::{
     },
     discovery::{FeedRequest, Feedback, Preferences, Profile, Recommendation},
     jobs::discovery::DiscoveryService,
+    library::browse::RecordingSummary,
 };
 use axum::{
     Json,
@@ -49,6 +50,7 @@ pub(super) fn router(
 ) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(get_profile))
+        .routes(routes!(get_rediscover))
         .routes(routes!(set_preferences))
         .routes(routes!(create_feed, list_feeds))
         .routes(routes!(get_feed))
@@ -63,6 +65,29 @@ pub(super) fn router(
         .routes(routes!(export_playlist))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .with_state(DiscoveryState { pool, service })
+}
+
+/// Live Rediscover mix from the signed-in account's catalog.
+#[derive(Serialize, ToSchema)]
+struct RediscoverMix {
+    /// Up to 40 favorites with audio and no full play in the last 30 days.
+    items: Vec<RecordingSummary>,
+}
+
+/// Read the local Rediscover mix without creating a feed or a fetch job.
+#[utoipa::path(get, path = "/me/discovery/rediscover", tag = "Discovery",
+    operation_id = "get_rediscover",
+    security(("personal_key" = [])), responses(
+        (status = 200, body = RediscoverMix, description = "Rediscover mix"),
+        (status = 401, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn get_rediscover(
+    CurrentUser(user): CurrentUser,
+    State(state): State<DiscoveryState>,
+) -> Result<Response, ApiError> {
+    let items = db::taste::rediscover(&state.pool, user.id).await?;
+    Ok(private(Json(RediscoverMix { items })))
 }
 
 /// Query filters apply to the complete collection before pagination.
@@ -814,6 +839,45 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn rediscover_returns_only_the_accounts_eligible_favorites() {
+        let f = Fixture::new().await;
+        sqlx::raw_sql(
+            "INSERT INTO recordings (id,title) VALUES (4,'Disliked');
+             INSERT INTO audio_files (recording_id,path,format) VALUES
+                 (1,'/music/one.flac','flac'), (2,'/music/two.flac','flac'),
+                 (4,'/music/four.flac','flac');
+             INSERT INTO recording_reactions VALUES
+                 (1,1,'like',CURRENT_TIMESTAMP),(1,2,'like',CURRENT_TIMESTAMP),
+                 (1,3,'like',CURRENT_TIMESTAMP),
+                 (1,4,'dislike',CURRENT_TIMESTAMP);
+             INSERT INTO playback_events
+                 (user_id,event_id,recording_id,started_at,listened_ms,kind)
+                 VALUES (1,'short',1,unixepoch(),1000,'short'),
+                        (1,'full',2,unixepoch(),1000,'full'),
+                        (2,'other',1,unixepoch(),1000,'full');",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let path = "/api/v1/me/discovery/rediscover";
+        assert_eq!(request(&f.app, "GET", path, None, None).await.0, 401);
+
+        let (status, headers, body) =
+            request(&f.app, "GET", path, Some(&f.alice), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+        let items = body["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], 1);
+        assert_eq!(items[0]["files"][0]["format"], "flac");
+
+        let (_, _, other) =
+            request(&f.app, "GET", path, Some(&f.bob), None).await;
+        assert_eq!(other["items"], json!([]));
+        f.service.close().await;
+    }
+
     /// The full local workflow needs no external credentials or audio files.
     #[tokio::test]
     async fn generates_offline_personal_feed_and_keeps_feedback_private() {
@@ -1013,6 +1077,7 @@ mod tests {
         let root = "/api/v1/me/discovery";
         for (method, suffix) in [
             ("GET", "/profile"),
+            ("GET", "/rediscover"),
             ("PUT", "/preferences"),
             ("POST", "/feeds"),
             ("GET", "/feeds"),
@@ -1092,7 +1157,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 16);
+        assert_eq!(count, 17);
         f.service.close().await;
         f.pool.close().await;
     }
