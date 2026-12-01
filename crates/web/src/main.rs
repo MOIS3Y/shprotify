@@ -195,7 +195,7 @@ fn Library() -> Element {
                     }
                 }
                 SidebarContent {
-                    nav { aria_label: "Library",
+                    nav { aria_label: "Main",
                         SidebarGroup {
                             SidebarGroupLabel { "Library" }
                             SidebarMenu {
@@ -212,6 +212,17 @@ fn Library() -> Element {
                                     span { "Tracks" }
                                 }
                                 if name.is_some() {
+                                    SidebarLink { to: Route::History {}, label: "History",
+                                        HistoryIcon { size: "1rem" }
+                                        span { "History" }
+                                    }
+                                }
+                            }
+                        }
+                        if name.is_some() {
+                            SidebarGroup {
+                                SidebarGroupLabel { "Collections" }
+                                SidebarMenu {
                                     SidebarLink { to: Route::Wave {}, label: "My Wave",
                                         Radio { size: "1rem" }
                                         span { "My Wave" }
@@ -224,11 +235,11 @@ fn Library() -> Element {
                                         ListMusic { size: "1rem" }
                                         span { "Playlists" }
                                     }
-                                    SidebarLink { to: Route::History {}, label: "History",
-                                        HistoryIcon { size: "1rem" }
-                                        span { "History" }
-                                    }
                                 }
+                            }
+                        }
+                        SidebarGroup {
+                            SidebarMenu {
                                 SidebarLink { to: Route::Search { q: String::new() }, label: "Search",
                                     SearchIcon { size: "1rem" }
                                     span { "Search" }
