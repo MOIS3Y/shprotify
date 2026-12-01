@@ -83,9 +83,29 @@ pub(crate) async fn set(
     Ok(result)
 }
 
-/// List current likes newest first; recording ID descending breaks time ties.
-pub(crate) async fn favorites(
+/// Read a page of likes and its total from a single snapshot.
+pub(crate) async fn favorites_page(
     pool: &SqlitePool,
+    user: i64,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<Favorite>, i64), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let total = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM recording_reactions \
+         WHERE user_id = ? AND reaction = 'like'",
+    )
+    .bind(user)
+    .fetch_one(&mut *tx)
+    .await?;
+    let items = favorites(&mut *tx, user, limit, offset).await?;
+    tx.commit().await?;
+    Ok((items, total))
+}
+
+/// List current likes newest first; recording ID descending breaks time ties.
+pub(crate) async fn favorites<'e>(
+    executor: impl sqlx::SqliteExecutor<'e>,
     user: i64,
     limit: i64,
     offset: i64,
@@ -100,7 +120,7 @@ pub(crate) async fn favorites(
     .bind(user)
     .bind(limit)
     .bind(offset)
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await
 }
 

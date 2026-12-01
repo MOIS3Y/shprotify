@@ -53,6 +53,8 @@ struct FavoritePage {
     limit: i64,
     /// Number of entries skipped.
     offset: i64,
+    /// Total current likes for the authenticated account.
+    total: i64,
 }
 
 /// Read the authenticated identity without credential information.
@@ -166,13 +168,14 @@ async fn favorites(
     let Query(page) =
         query.map_err(|_| ApiError::BadRequest("Invalid query"))?;
     page.validate()?;
-    let items =
-        db::reactions::favorites(&pool, user.id, page.limit, page.offset)
+    let (items, total) =
+        db::reactions::favorites_page(&pool, user.id, page.limit, page.offset)
             .await?;
     Ok(Json(FavoritePage {
         items,
         limit: page.limit,
         offset: page.offset,
+        total,
     }))
 }
 
@@ -326,6 +329,7 @@ mod tests {
         )
         .await;
         assert_eq!(empty["items"], json!([]));
+        assert_eq!(empty["total"], 0);
         let (_, neutral) =
             request(&app, "GET", path, Some(&alice_key), None).await;
         assert!(neutral["reaction"].is_null());
@@ -356,10 +360,22 @@ mod tests {
         )
         .await;
         assert_eq!(favorites["items"].as_array().unwrap().len(), 1);
+        assert_eq!(favorites["total"], 1);
+        let (_, next_page) = request(
+            &app,
+            "GET",
+            "/api/v1/me/favorites?limit=1&offset=1",
+            Some(&alice_key),
+            None,
+        )
+        .await;
+        assert_eq!(next_page["items"], json!([]));
+        assert_eq!(next_page["total"], 1);
         let (_, bob) =
             request(&app, "GET", "/api/v1/me/favorites", Some(&bob_key), None)
                 .await;
         assert_eq!(bob["items"], json!([]));
+        assert_eq!(bob["total"], 0);
         assert_eq!(
             request(
                 &app,

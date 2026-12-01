@@ -1,0 +1,135 @@
+//! Account-scoped reactions and the favorites collection.
+
+use http::Method;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{Client, Credential, Error};
+
+/// An explicit assessment of a recording.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reaction {
+    /// Include the recording in favorites.
+    Like,
+    /// Mark a negative preference.
+    Dislike,
+}
+
+/// The current account's assessment of a recording.
+#[derive(Deserialize)]
+pub struct ReactionState {
+    /// Stable recording identifier.
+    pub recording_id: i64,
+    /// Current assessment, if any.
+    pub reaction: Option<Reaction>,
+    /// UTC timestamp of the assessment, if any.
+    pub changed_at: Option<String>,
+}
+
+/// Results of a bounded reaction lookup in request order.
+#[derive(Deserialize)]
+pub struct ReactionBatch {
+    /// Assessments of existing recordings, including neutral states.
+    pub items: Vec<ReactionState>,
+    /// Requested IDs missing from the catalog.
+    pub missing_ids: Vec<i64>,
+}
+
+/// A liked recording listed in a favorites page.
+#[derive(Deserialize)]
+pub struct Favorite {
+    /// Stable recording identifier.
+    pub recording_id: i64,
+    /// Current title in the catalog.
+    pub title: String,
+    /// UTC time when this recording was last added to favorites.
+    pub added_at: String,
+}
+
+/// A page of favorites ordered by most recently added.
+#[derive(Deserialize)]
+pub struct FavoritePage {
+    /// Liked recordings.
+    pub items: Vec<Favorite>,
+    /// Effective page size.
+    pub limit: i64,
+    /// Number of favorites skipped.
+    pub offset: i64,
+    /// Total favorites when supplied by the server.
+    pub total: Option<i64>,
+}
+
+impl Client {
+    /// Read one page of favorites for an authenticated account.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for rejected paging, credentials, or request failures.
+    pub async fn favorites(
+        &self,
+        session: &Credential,
+        limit: i64,
+        offset: i64,
+    ) -> Result<FavoritePage, Error> {
+        let mut url = self.address.endpoint("me/favorites");
+        url.query_pairs_mut()
+            .append_pair("limit", &limit.to_string())
+            .append_pair("offset", &offset.to_string());
+        self.transport
+            .send(Method::GET, url, Some(&session.access_token), None)
+            .await?
+            .json()
+    }
+
+    /// Read reactions for up to 100 distinct positive recording IDs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid IDs, credentials, or request failures.
+    pub async fn recording_reactions(
+        &self,
+        session: &Credential,
+        ids: &[i64],
+    ) -> Result<ReactionBatch, Error> {
+        self.transport
+            .send(
+                Method::POST,
+                self.address.endpoint("me/recordings/reactions"),
+                Some(&session.access_token),
+                Some(json!({"recording_ids": ids}).to_string()),
+            )
+            .await?
+            .json()
+    }
+
+    /// Replace a recording's reaction, or clear it by passing `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access, a missing recording, or request
+    /// failures.
+    pub async fn set_recording_reaction(
+        &self,
+        session: &Credential,
+        id: i64,
+        reaction: Option<Reaction>,
+    ) -> Result<ReactionState, Error> {
+        let (method, body) = match reaction {
+            Some(reaction) => {
+                (Method::PUT, Some(json!({"reaction": reaction}).to_string()))
+            }
+            None => (Method::DELETE, None),
+        };
+        self.transport
+            .send(
+                method,
+                self.address
+                    .endpoint(&format!("me/recordings/{id}/reaction")),
+                Some(&session.access_token),
+                body,
+            )
+            .await?
+            .json()
+    }
+}

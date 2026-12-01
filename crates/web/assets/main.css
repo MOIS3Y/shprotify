@@ -537,6 +537,17 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .track-entry[aria-current="true"] strong { color: var(--accent); }
 .track-actions { display: flex; align-items: center; gap: .2rem; }
+.recording-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem;
+}
+.track-entry > .recording-actions { flex-wrap: nowrap; }
+.favorite-toggle[aria-pressed="true"] svg {
+  color: var(--accent);
+  fill: currentColor;
+}
 
 .tracks-page { container: tracks / inline-size; }
 .tracks-table { min-width: 0; overflow-wrap: anywhere; }
@@ -550,7 +561,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .tracks-table tr[aria-current="true"] .table-title { color: var(--accent); }
 .tracks-table .track-controls-cell { width: 1%; text-align: end; }
-.track-controls-cell .track-actions { justify-content: end; }
+.track-controls-cell .recording-actions { flex-wrap: nowrap; justify-content: end; }
 .track-artist-inline { display: none; }
 
 @container tracks (max-width: 34rem) {
@@ -591,7 +602,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   gap: .5rem;
 }
 
-.recording-header .track-actions { margin-block-start: .25rem; }
+.recording-header .recording-actions { margin-block-start: .25rem; }
 .recording-release-title { display: grid; min-width: 0; gap: .15rem; }
 
 .player-bar {

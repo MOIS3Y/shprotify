@@ -8,6 +8,8 @@ mod browser;
 mod catalog;
 #[cfg(target_arch = "wasm32")]
 mod controls;
+#[cfg(target_arch = "wasm32")]
+mod favorites;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod pagination;
 #[cfg(target_arch = "wasm32")]
@@ -50,6 +52,8 @@ enum Route {
     ArtistDetail { id: i64 },
     #[route("/tracks")]
     Tracks {},
+    #[route("/favorites")]
+    Favorites {},
     #[route("/recordings/:id")]
     RecordingDetail { id: i64 },
     #[route("/search?:q")]
@@ -127,7 +131,7 @@ fn Shell() -> Element {
 fn Library() -> Element {
     use controls::sidebar::*;
     use dioxus_icons::lucide::{
-        Disc3, LogIn, Music2, Search as SearchIcon, Users,
+        Disc3, Heart, LogIn, Music2, Search as SearchIcon, Users,
     };
     let state: AppState = use_context();
     let account = state
@@ -138,6 +142,7 @@ fn Library() -> Element {
     let player = use_context_provider(|| {
         player::Player::new(account.as_ref().map(|account| account.id))
     });
+    favorites::provide_favorites();
     let is_admin = account
         .as_ref()
         .is_some_and(|account| account.role == "admin");
@@ -185,6 +190,12 @@ fn Library() -> Element {
                                 SidebarLink { to: Route::Tracks {}, label: "Tracks",
                                     Music2 { size: "1rem" }
                                     span { "Tracks" }
+                                }
+                                if name.is_some() {
+                                    SidebarLink { to: Route::Favorites {}, label: "Favorites",
+                                        Heart { size: "1rem" }
+                                        span { "Favorites" }
+                                    }
                                 }
                                 SidebarLink { to: Route::Search { q: String::new() }, label: "Search",
                                     SearchIcon { size: "1rem" }
@@ -299,6 +310,12 @@ fn ArtistDetail(id: i64) -> Element {
 #[component]
 fn Tracks() -> Element {
     rsx! { catalog::TracksPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn Favorites() -> Element {
+    rsx! { favorites::FavoritesPage {} }
 }
 
 #[cfg(target_arch = "wasm32")]

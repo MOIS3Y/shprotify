@@ -13,6 +13,7 @@ use crate::{
     Route,
     catalog::{Cover, credits},
     controls::button::{Button, ButtonVariant},
+    favorites::FavoriteButton,
     session::AppState,
 };
 
@@ -260,6 +261,9 @@ pub(crate) fn PlayerBar() -> Element {
                         },
                         if repeat == Repeat::One { Repeat1 { size: "1rem" } }
                         else { RepeatIcon { size: "1rem" } }
+                    }
+                    if let Some(item) = current {
+                        FavoriteButton { key: "{item.recording_id}", id: item.recording_id }
                     }
                 }
                 div { class: "player-positions",

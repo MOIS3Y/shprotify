@@ -18,8 +18,9 @@ pub use player::{Listening, PlaybackOrder, Repeat};
 use shprotify_sdk::Client;
 pub use shprotify_sdk::{
     Account, AccountPage, AccountRole, Artist, ArtistSummary, Artwork,
-    AudioFile, Capabilities, Credential, EntityKind, Error, MediaTicket, Page,
-    PlaybackReport, Queue, Recording, Release, ReleasePage, ScanIssue,
+    AudioFile, Capabilities, Credential, EntityKind, Error, FavoritePage,
+    MediaTicket, Page, PlaybackReport, Queue, Reaction, ReactionBatch,
+    ReactionState, Recording, RecordingBatch, Release, ReleasePage, ScanIssue,
     ScanJob, ScanPage, ScanStatus, SearchPage, ServerAddress, Track,
 };
 
@@ -421,6 +422,62 @@ impl Connection {
     /// See [`Client::recording`] for lookup and authorization errors.
     pub async fn recording(&self, id: i64) -> Result<Recording, Error> {
         self.client.recording(self.credential(), id).await
+    }
+
+    /// Resolve a batch of recording summaries in request order.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::recording_batch`] for request errors.
+    pub async fn recording_batch(
+        &self,
+        ids: &[i64],
+    ) -> Result<RecordingBatch, Error> {
+        self.client.recording_batch(self.credential(), ids).await
+    }
+
+    /// Read one page of favorites for the current account.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::favorites`] for request errors.
+    pub async fn favorites(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<FavoritePage, Error> {
+        self.client
+            .favorites(self.require_credential()?, limit, offset)
+            .await
+    }
+
+    /// Read the current account's reactions for a batch of recordings.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::recording_reactions`] for request errors.
+    pub async fn recording_reactions(
+        &self,
+        ids: &[i64],
+    ) -> Result<ReactionBatch, Error> {
+        self.client
+            .recording_reactions(self.require_credential()?, ids)
+            .await
+    }
+
+    /// Replace or clear the current account's reaction to a recording.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::set_recording_reaction`] for details.
+    pub async fn set_recording_reaction(
+        &self,
+        id: i64,
+        reaction: Option<Reaction>,
+    ) -> Result<ReactionState, Error> {
+        self.client
+            .set_recording_reaction(self.require_credential()?, id, reaction)
+            .await
     }
 
     /// Search the shared catalog with the current session, if present.

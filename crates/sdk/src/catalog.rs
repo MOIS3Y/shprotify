@@ -105,6 +105,15 @@ pub struct Recording {
     pub files: Vec<AudioFile>,
 }
 
+/// Recording details resolved in the requested ID order.
+#[derive(Deserialize)]
+pub struct RecordingBatch {
+    /// Full summaries of existing recordings.
+    pub items: Vec<Recording>,
+    /// Requested recording IDs missing from the catalog.
+    pub missing_ids: Vec<i64>,
+}
+
 /// A track occurrence at a position in a release.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Track {
@@ -351,6 +360,30 @@ impl Client {
         id: i64,
     ) -> Result<Recording, Error> {
         self.get(&format!("recordings/{id}"), session).await?.json()
+    }
+
+    /// Resolve summaries for up to 100 distinct positive IDs in one request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid IDs, denied access, or request failures.
+    pub async fn recording_batch(
+        &self,
+        session: Option<&Credential>,
+        ids: &[i64],
+    ) -> Result<RecordingBatch, Error> {
+        let ids = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        let mut url = self.address.endpoint("recordings/batch");
+        url.query_pairs_mut().append_pair("ids", &ids);
+        self.transport
+            .send(
+                Method::GET,
+                url,
+                session.map(|s| s.access_token.as_str()),
+                None,
+            )
+            .await?
+            .json()
     }
 
     /// Search all catalog categories by a literal query string.

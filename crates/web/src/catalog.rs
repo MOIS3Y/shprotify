@@ -19,6 +19,7 @@ use crate::{
         pagination as styled_pagination,
         skeleton::Skeleton,
     },
+    favorites::{FavoriteButton, use_page_favorites},
     player::{PlayActions, PlayRelease, Player},
     session::AppState,
 };
@@ -375,6 +376,7 @@ fn ArtistRecordings(id: i64) -> Element {
         let offset = offset();
         async move { connection.artist_recordings(id, limit, offset).await }
     });
+    use_page_favorites(query, |recording| recording.id);
     query_view(query, |page| {
         rsx! {
             if page.items.is_empty() {
@@ -399,6 +401,7 @@ pub(crate) fn TracksPage() -> Element {
         let start = offset();
         async move { connection.recordings(limit, start).await }
     });
+    use_page_favorites(query, |recording| recording.id);
 
     rsx! {
         section { class: "tracks-page",
@@ -407,7 +410,7 @@ pub(crate) fn TracksPage() -> Element {
                 if page.items.is_empty() {
                     p { "No tracks found." }
                 } else {
-                    {recording_table(&page.items)}
+                    {recording_table(&page.items, "Tracks")}
                     Pagination { offset, limit: page.limit, total: page.total }
                 }
             })}
@@ -415,12 +418,16 @@ pub(crate) fn TracksPage() -> Element {
     }
 }
 
-fn recording_table(recordings: &[Recording]) -> Element {
+/// Render recordings with the shared playback and favorites controls.
+pub(crate) fn recording_table(
+    recordings: &[Recording],
+    label: &str,
+) -> Element {
     let player: Player = consume_context();
     let current_id = player.current_recording();
     rsx! {
         div { class: "table-frame",
-            table { class: "catalog-table tracks-table", aria_label: "Tracks",
+            table { class: "catalog-table tracks-table", aria_label: label,
                 thead { tr {
                     th { scope: "col", "Title" }
                     th { scope: "col", class: "track-artist-cell", "Artist" }
@@ -461,10 +468,13 @@ fn recording_table_row(
                 {length.as_deref().unwrap_or("–")}
             }
             td { class: "track-controls-cell",
-                PlayActions {
-                    recording_id: id,
-                    available: recording.has_audio,
-                    current,
+                div { class: "recording-actions",
+                    FavoriteButton { id, load: false }
+                    PlayActions {
+                        recording_id: id,
+                        available: recording.has_audio,
+                        current,
+                    }
                 }
             }
         }
@@ -508,6 +518,7 @@ fn TrackList(id: i64) -> Element {
         let offset = offset();
         async move { connection.release_tracks(id, limit, offset).await }
     });
+    use_page_favorites(query, |track| track.recording.id);
     query_view(query, |page| {
         rsx! {
             if page.items.is_empty() {
@@ -553,11 +564,14 @@ fn TrackRow(
                     span { class: "muted row-meta", "{length}" }
                 }
             }
-            PlayActions {
-                recording_id,
-                release_id,
-                available: recording.has_audio,
-                current,
+            div { class: "recording-actions",
+                FavoriteButton { id: recording_id, load: false }
+                PlayActions {
+                    recording_id,
+                    release_id,
+                    available: recording.has_audio,
+                    current,
+                }
             }
         }
     }
@@ -582,11 +596,14 @@ pub(crate) fn RecordingInfo(id: i64) -> Element {
                             span { "{length}" }
                         }
                     }
-                    PlayActions {
-                        recording_id: id,
-                        available: recording.has_audio,
-                        current: player.current_recording() == Some(id),
-                        show_labels: true,
+                    div { class: "recording-actions",
+                        PlayActions {
+                            recording_id: id,
+                            available: recording.has_audio,
+                            current: player.current_recording() == Some(id),
+                            show_labels: true,
+                        }
+                        FavoriteButton { id }
                     }
                 }
                 RecordingReleases { id }

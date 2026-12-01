@@ -39,6 +39,7 @@
 mod address;
 mod catalog;
 mod error;
+mod favorites;
 mod playback;
 mod scans;
 mod transport;
@@ -46,10 +47,13 @@ mod users;
 
 pub use address::{InvalidServerAddress, ServerAddress};
 pub use catalog::{
-    Artist, ArtistSummary, Artwork, EntityKind, Page, Recording, Release,
-    ReleasePage, SearchHit, SearchPage, Track,
+    Artist, ArtistSummary, Artwork, EntityKind, Page, Recording,
+    RecordingBatch, Release, ReleasePage, SearchHit, SearchPage, Track,
 };
 pub use error::{ApiError, Error, RetryAfter};
+pub use favorites::{
+    Favorite, FavoritePage, Reaction, ReactionBatch, ReactionState,
+};
 pub use playback::{AudioFile, MediaTicket, PlaybackReport, Queue, QueueItem};
 pub use scans::{ScanIssue, ScanJob, ScanPage, ScanStatus};
 pub use users::{AccountPage, AccountRole};
