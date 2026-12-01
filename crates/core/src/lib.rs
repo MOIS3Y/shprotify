@@ -367,6 +367,21 @@ impl Connection {
             .await
     }
 
+    /// Read one page of catalog recordings ordered by title.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::recordings`] for paging and request errors.
+    pub async fn recordings(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Page<Recording>, Error> {
+        self.client
+            .recordings(self.credential(), limit, offset)
+            .await
+    }
+
     /// Read one page of the artist's credited recordings.
     ///
     /// # Errors

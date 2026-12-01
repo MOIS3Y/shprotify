@@ -538,6 +538,40 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 .track-entry[aria-current="true"] strong { color: var(--accent); }
 .track-actions { display: flex; align-items: center; gap: .2rem; }
 
+.tracks-page { container: tracks / inline-size; }
+.tracks-table { min-width: 0; overflow-wrap: anywhere; }
+.tracks-table .table-title { display: block; }
+.tracks-table tr > td:first-child {
+  border-inline-start: 2px solid transparent;
+}
+.tracks-table tr[aria-current="true"] { background: var(--primary-color-3); }
+.tracks-table tr[aria-current="true"] > td:first-child {
+  border-inline-start-color: var(--accent);
+}
+.tracks-table tr[aria-current="true"] .table-title { color: var(--accent); }
+.tracks-table .track-controls-cell { width: 1%; text-align: end; }
+.track-controls-cell .track-actions { justify-content: end; }
+.track-artist-inline { display: none; }
+
+@container tracks (max-width: 34rem) {
+  .tracks-table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .tracks-table .track-artist-cell { display: none; }
+  .tracks-table td { padding-inline: .5rem; }
+  .tracks-table .track-controls-cell { min-width: 4.25rem; }
+  .track-artist-inline {
+    display: block;
+    margin-block-start: .2rem;
+    font-size: .8125rem;
+  }
+}
+
 .recording-detail { display: grid; gap: 1.5rem; max-width: 48rem; }
 .recording-header {
   display: grid;

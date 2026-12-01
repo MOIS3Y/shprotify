@@ -391,6 +391,86 @@ fn ArtistRecordings(id: i64) -> Element {
     })
 }
 
+/// Browse the library's recordings by title.
+#[component]
+pub(crate) fn TracksPage() -> Element {
+    let offset = use_signal(|| 0);
+    let query = use_catalog(move |connection, limit| {
+        let start = offset();
+        async move { connection.recordings(limit, start).await }
+    });
+
+    rsx! {
+        section { class: "tracks-page",
+            header { class: "catalog-toolbar", h1 { "Tracks" } }
+            {query_view(query, |page| rsx! {
+                if page.items.is_empty() {
+                    p { "No tracks found." }
+                } else {
+                    {recording_table(&page.items)}
+                    Pagination { offset, limit: page.limit, total: page.total }
+                }
+            })}
+        }
+    }
+}
+
+fn recording_table(recordings: &[Recording]) -> Element {
+    let player: Player = consume_context();
+    let current_id = player.current_recording();
+    rsx! {
+        div { class: "table-frame",
+            table { class: "catalog-table tracks-table", aria_label: "Tracks",
+                thead { tr {
+                    th { scope: "col", "Title" }
+                    th { scope: "col", class: "track-artist-cell", "Artist" }
+                    th { scope: "col", class: "table-number", "Duration" }
+                    th { scope: "col", class: "track-controls-cell",
+                        "Playback"
+                    }
+                } }
+                tbody {
+                    for recording in recordings {
+                        {recording_table_row(recording, current_id)}
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn recording_table_row(
+    recording: &Recording,
+    current_id: Option<i64>,
+) -> Element {
+    let id = recording.id;
+    let current = current_id == Some(id);
+    let length = duration(recording.duration_ms);
+    rsx! {
+        tr { key: "{id}", aria_current: current.then_some("true"),
+            td {
+                Link { to: Route::RecordingDetail { id }, class: "table-title",
+                    "{recording.title}"
+                }
+                div { class: "track-artist-inline muted",
+                    {credits(&recording.artists)}
+                }
+            }
+            td { class: "track-artist-cell", {credits(&recording.artists)} }
+            td { class: "table-number muted",
+                {length.as_deref().unwrap_or("–")}
+            }
+            td { class: "track-controls-cell",
+                PlayActions {
+                    recording_id: id,
+                    available: recording.has_audio,
+                    current,
+                }
+            }
+        }
+    }
+}
+
 /// Show a release, its credited artists, and its ordered track occurrences.
 #[component]
 pub(crate) fn Detail(id: i64) -> Element {

@@ -48,6 +48,8 @@ enum Route {
     Artists {},
     #[route("/artists/:id")]
     ArtistDetail { id: i64 },
+    #[route("/tracks")]
+    Tracks {},
     #[route("/recordings/:id")]
     RecordingDetail { id: i64 },
     #[route("/search?:q")]
@@ -124,7 +126,9 @@ fn Shell() -> Element {
 #[component]
 fn Library() -> Element {
     use controls::sidebar::*;
-    use dioxus_icons::lucide::{Disc3, LogIn, Search as SearchIcon, Users};
+    use dioxus_icons::lucide::{
+        Disc3, LogIn, Music2, Search as SearchIcon, Users,
+    };
     let state: AppState = use_context();
     let account = state
         .connection
@@ -177,6 +181,10 @@ fn Library() -> Element {
                                 SidebarLink { to: Route::Artists {}, label: "Artists",
                                     Users { size: "1rem" }
                                     span { "Artists" }
+                                }
+                                SidebarLink { to: Route::Tracks {}, label: "Tracks",
+                                    Music2 { size: "1rem" }
+                                    span { "Tracks" }
                                 }
                                 SidebarLink { to: Route::Search { q: String::new() }, label: "Search",
                                     SearchIcon { size: "1rem" }
@@ -285,6 +293,12 @@ fn Artists() -> Element {
 #[component]
 fn ArtistDetail(id: i64) -> Element {
     rsx! { catalog::ArtistInfo { key: "{id}", id } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn Tracks() -> Element {
+    rsx! { catalog::TracksPage {} }
 }
 
 #[cfg(target_arch = "wasm32")]

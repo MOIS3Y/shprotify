@@ -269,6 +269,28 @@ impl Client {
         .await
     }
 
+    /// Load a page of recordings ordered by title.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] for rejected paging, authorization, transport, or
+    /// response errors.
+    pub async fn recordings(
+        &self,
+        session: Option<&Credential>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Page<Recording>, Error> {
+        self.catalog_page(
+            "recordings",
+            session,
+            limit,
+            offset,
+            Some(("sort", "title")),
+        )
+        .await
+    }
+
     /// Load a page of recordings crediting the artist.
     ///
     /// # Errors
@@ -347,8 +369,14 @@ impl Client {
         limit: i64,
         offset: i64,
     ) -> Result<SearchPage, Error> {
-        self.catalog_page("search", session, limit, offset, Some(phrase))
-            .await
+        self.catalog_page(
+            "search",
+            session,
+            limit,
+            offset,
+            Some(("q", phrase)),
+        )
+        .await
     }
 
     async fn catalog_page<T: DeserializeOwned>(
@@ -357,13 +385,13 @@ impl Client {
         session: Option<&Credential>,
         limit: i64,
         offset: i64,
-        phrase: Option<&str>,
+        query_pair: Option<(&str, &str)>,
     ) -> Result<T, Error> {
         let mut url = self.address.endpoint(path);
         url.query_pairs_mut()
             .append_pair("limit", &limit.to_string())
             .append_pair("offset", &offset.to_string())
-            .extend_pairs(phrase.map(|phrase| ("q", phrase)));
+            .extend_pairs(query_pair);
         self.transport
             .send(
                 Method::GET,
