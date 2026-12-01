@@ -1222,12 +1222,18 @@
             "description": "Number of entries skipped.",
             "format": "int64",
             "type": "integer"
+          },
+          "total": {
+            "description": "Total current likes for the authenticated account.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
           "items",
           "limit",
-          "offset"
+          "offset",
+          "total"
         ],
         "type": "object"
       },
@@ -1649,12 +1655,18 @@
             "description": "Number of events skipped.",
             "format": "int64",
             "type": "integer"
+          },
+          "total": {
+            "description": "Total events belonging to the authenticated account.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
           "items",
           "limit",
-          "offset"
+          "offset",
+          "total"
         ],
         "type": "object"
       },
@@ -3502,7 +3514,7 @@
         "type": "object"
       },
       "ScanPage": {
-        "description": "Bounded history in ascending job ID order.",
+        "description": "Bounded history in the requested job ID order.",
         "properties": {
           "items": {
             "description": "Persisted jobs, including completed and interrupted work.",
@@ -3520,12 +3532,18 @@
             "description": "Number of skipped jobs.",
             "format": "int64",
             "type": "integer"
+          },
+          "total": {
+            "description": "Total number of persisted jobs, including any running scan.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
           "items",
           "limit",
-          "offset"
+          "offset",
+          "total"
         ],
         "type": "object"
       },
@@ -4102,6 +4120,84 @@
           "items",
           "limit",
           "offset"
+        ],
+        "type": "object"
+      },
+      "WaveBatch": {
+        "properties": {
+          "items": {
+            "description": "Ordered candidates, possibly empty if no eligible audio is available.",
+            "items": {
+              "$ref": "#/components/schemas/WaveTrack"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "WaveRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "exclude_ids": {
+            "description": "Positive IDs to omit, for example recordings already queued.",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "formats": {
+            "description": "Catalog format labels understood by the requesting player.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "limit": {
+            "description": "Maximum number of distinct recordings to return.",
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "recent_ids": {
+            "description": "Distinct recent selections, newest first. Eligible as a fallback.",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "required": [
+          "limit",
+          "formats",
+          "exclude_ids",
+          "recent_ids"
+        ],
+        "type": "object"
+      },
+      "WaveTrack": {
+        "properties": {
+          "file_id": {
+            "description": "Compatible source available at selection time.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "recording_id": {
+            "description": "Catalog recording chosen for this batch.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "recording_id",
+          "file_id"
         ],
         "type": "object"
       },
@@ -5109,7 +5205,7 @@
         "operationId": "list_library_scans",
         "parameters": [
           {
-            "description": "Maximum items to return; between 1 and 100, default 50.",
+            "description": "Maximum items to return.",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -5122,7 +5218,7 @@
             }
           },
           {
-            "description": "Number of resources to skip; nonnegative, default zero.",
+            "description": "Number of jobs to skip.",
             "in": "query",
             "name": "offset",
             "required": false,
@@ -5131,6 +5227,16 @@
               "format": "int64",
               "minimum": 0,
               "type": "integer"
+            }
+          },
+          {
+            "description": "Order by job ID. Use `desc` for the latest jobs first.",
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Order",
+              "default": "asc"
             }
           }
         ],
@@ -7995,6 +8101,60 @@
         "summary": "Read page reactions in one request; no recording or preference is changed.",
         "tags": [
           "Favorites"
+        ]
+      }
+    },
+    "/api/v1/me/wave/next": {
+      "post": {
+        "operationId": "next_wave_tracks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaveBatch"
+                }
+              }
+            },
+            "description": "Playable suggestions"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Choose tracks from the local catalog using this account's listening\nhistory and reactions. The request does not modify playback or history.",
+        "tags": [
+          "Recommendations"
         ]
       }
     },
@@ -11191,6 +11351,10 @@
     {
       "description": "Owned playlists and playlists published in the instance.",
       "name": "Playlists"
+    },
+    {
+      "description": "Personal radio from playable local recordings.",
+      "name": "Recommendations"
     },
     {
       "description": "Preferences, feeds, decisions, wishlist and feed schedules.",

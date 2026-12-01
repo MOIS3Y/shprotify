@@ -46,6 +46,7 @@ mod playlists;
 mod scans;
 mod transport;
 mod users;
+mod wave;
 
 pub use address::{InvalidServerAddress, ServerAddress};
 pub use catalog::{
@@ -63,6 +64,7 @@ pub use playlists::{
 };
 pub use scans::{ScanIssue, ScanJob, ScanPage, ScanStatus};
 pub use users::{AccountPage, AccountRole};
+pub use wave::{WaveRequest, WaveTrack};
 
 use http::Method;
 use serde::{Deserialize, Serialize};

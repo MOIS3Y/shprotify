@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::Heart;
+use dioxus_icons::lucide::{Heart, ThumbsDown};
 use dioxus_primitives::toast::{ToastOptions, use_toast};
 use shprotify_core::{Error, Page, Reaction};
 
@@ -16,38 +16,39 @@ use crate::{
 
 #[derive(Clone, Copy)]
 pub(crate) struct Favorites {
-    likes: Signal<HashMap<i64, bool>>,
+    reactions: Signal<HashMap<i64, Option<Reaction>>>,
     pending: Signal<HashSet<i64>>,
     revision: Signal<u64>,
-    toggle: Callback<i64>,
+    toggle: Callback<(i64, Reaction)>,
 }
 
 /// Keep reads and writes shared across the catalog and player for one session.
 pub(crate) fn provide_favorites() {
-    let mut likes = use_signal(HashMap::<i64, bool>::new);
+    let mut reactions = use_signal(HashMap::<i64, Option<Reaction>>::new);
     let mut pending = use_signal(HashSet::<i64>::new);
     let mut revision = use_signal(|| 0u64);
     let app: AppState = use_context();
     let toast = use_toast();
 
     // Spawn in the library scope so navigating away cannot strand a write.
-    let toggle = use_callback(move |id: i64| {
+    let toggle = use_callback(move |(id, target): (i64, Reaction)| {
         if !pending.write().insert(id) {
             return;
         }
-        let liked = likes.peek().get(&id).copied();
+        let known = reactions.peek().get(&id).copied();
         spawn(async move {
             let result = if let Some((session, connection)) = app.snapshot() {
-                let response = match liked {
-                    Some(liked) => {
-                        let reaction = (!liked).then_some(Reaction::Like);
+                let response = match known {
+                    Some(current) => {
+                        let reaction =
+                            (current != Some(target)).then_some(target);
                         app.check(
                             session,
                             connection
                                 .set_recording_reaction(id, reaction)
                                 .await,
                         )
-                        .map(|state| state.reaction == Some(Reaction::Like))
+                        .map(|state| state.reaction)
                     }
                     None => app
                         .check(
@@ -55,9 +56,10 @@ pub(crate) fn provide_favorites() {
                             connection.recording_reactions(&[id]).await,
                         )
                         .map(|batch| {
-                            batch.items.iter().any(|state| {
-                                state.reaction == Some(Reaction::Like)
-                            })
+                            batch
+                                .items
+                                .first()
+                                .and_then(|state| state.reaction)
                         }),
                 };
                 if session != *app.revision.peek() {
@@ -70,9 +72,9 @@ pub(crate) fn provide_favorites() {
 
             pending.write().remove(&id);
             match result {
-                Ok(liked_now) => {
-                    likes.write().insert(id, liked_now);
-                    if liked.is_some() {
+                Ok(reaction) => {
+                    reactions.write().insert(id, reaction);
+                    if known.is_some() {
                         *revision.write() += 1;
                     }
                 }
@@ -83,7 +85,7 @@ pub(crate) fn provide_favorites() {
                     }
                     .map_or_else(|| error.to_string(), str::to_owned);
                     toast.error(
-                        "Could not update favorites".into(),
+                        "Could not update reaction".into(),
                         ToastOptions::new().description(message),
                     );
                 }
@@ -92,7 +94,7 @@ pub(crate) fn provide_favorites() {
     });
 
     use_context_provider(|| Favorites {
-        likes,
+        reactions,
         pending,
         revision,
         toggle,
@@ -100,7 +102,12 @@ pub(crate) fn provide_favorites() {
 }
 
 impl Favorites {
-    /// Fill unknown hearts from the server in bounded batches.
+    /// Whether a reaction to the recording is still being written.
+    pub(crate) fn is_pending(self, id: i64) -> bool {
+        self.pending.read().contains(&id)
+    }
+
+    /// Fill unknown reactions from the server in bounded batches.
     pub(crate) async fn load(mut self, app: AppState, ids: &[i64]) {
         let Some((session, connection)) = app.snapshot() else {
             return;
@@ -109,11 +116,11 @@ impl Favorites {
             return;
         }
         let unknown: Vec<_> = {
-            let likes = self.likes.peek();
+            let reactions = self.reactions.peek();
             let mut seen = HashSet::new();
             ids.iter()
                 .copied()
-                .filter(|id| !likes.contains_key(id) && seen.insert(*id))
+                .filter(|id| !reactions.contains_key(id) && seen.insert(*id))
                 .collect()
         };
         for chunk in
@@ -125,12 +132,12 @@ impl Favorites {
                 return;
             }
             if let Ok(batch) = response {
-                let mut likes = self.likes.write();
+                let mut reactions = self.reactions.write();
                 for state in batch.items {
                     // A concurrent write may already have confirmed this ID.
-                    likes
+                    reactions
                         .entry(state.recording_id)
-                        .or_insert(state.reaction == Some(Reaction::Like));
+                        .or_insert(state.reaction);
                 }
             }
         }
@@ -182,7 +189,11 @@ pub(crate) fn FavoriteButton(
         return rsx! {};
     }
 
-    let liked = favorites.likes.read().get(&id).copied();
+    let liked = favorites
+        .reactions
+        .read()
+        .get(&id)
+        .map(|&reaction| reaction == Some(Reaction::Like));
     let title = match liked {
         Some(true) => "Remove from favorites",
         Some(false) => "Add to favorites",
@@ -198,8 +209,28 @@ pub(crate) fn FavoriteButton(
             aria_pressed: liked.map(|liked| liked.to_string()),
             title,
             disabled: favorites.pending.read().contains(&id),
-            onclick: move |_| favorites.toggle.call(id),
+            onclick: move |_| favorites.toggle.call((id, Reaction::Like)),
             Heart { size: "1rem" }
+        }
+    }
+}
+
+/// Toggle a negative reaction to the current recording in the wave.
+#[component]
+pub(crate) fn WaveDislikeButton(id: i64) -> Element {
+    let favorites: Favorites = use_context();
+    let reaction = favorites.reactions.read().get(&id).copied();
+    let disliked = reaction == Some(Some(Reaction::Dislike));
+    rsx! {
+        Button {
+            variant: ButtonVariant::Ghost,
+            "data-size": "icon-sm",
+            aria_label: "Dislike",
+            aria_pressed: disliked,
+            title: if disliked { "Undo dislike" } else { "Dislike this track" },
+            disabled: reaction.is_none() || favorites.is_pending(id),
+            onclick: move |_| favorites.toggle.call((id, Reaction::Dislike)),
+            ThumbsDown { size: "1rem" }
         }
     }
 }
@@ -246,10 +277,9 @@ fn FavoriteTracks() -> Element {
                 connection.recording_batch(&ids).await?.items
             };
             if !ids.is_empty() && *favorites.revision.peek() == revision {
-                favorites
-                    .likes
-                    .write()
-                    .extend(ids.into_iter().map(|id| (id, true)));
+                favorites.reactions.write().extend(
+                    ids.into_iter().map(|id| (id, Some(Reaction::Like))),
+                );
             }
             Ok((page, recordings))
         }

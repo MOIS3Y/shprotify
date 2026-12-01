@@ -14,7 +14,9 @@ use web_sys::HtmlAudioElement;
 use crate::session::AppState;
 
 mod panel;
+mod wave;
 pub(crate) use panel::{PlayActions, PlayRelease, PlayerBar};
+use wave::Wave;
 
 const AUDIO_ID: &str = "shprotify-audio";
 
@@ -25,6 +27,7 @@ const AUDIO_ID: &str = "shprotify-audio";
 #[derive(Clone, Copy)]
 pub(crate) struct Player {
     queue: Signal<Option<Queue>>,
+    wave: Signal<Option<Wave>>,
     /// Release chosen in this tab for each one-based queue occurrence.
     release_sources: Signal<Vec<Option<i64>>>,
     order: Signal<PlaybackOrder>,
@@ -64,6 +67,7 @@ pub(crate) struct PlaylistPosition {
 #[derive(Clone, Copy)]
 enum Action {
     Load,
+    ToggleWave,
     Play {
         recording: i64,
         release: Option<i64>,
@@ -96,6 +100,7 @@ impl Player {
     pub(crate) fn new(account: Option<i64>) -> Self {
         Self {
             queue: Signal::new(None),
+            wave: Signal::new(None),
             release_sources: Signal::new(Vec::new()),
             order: Signal::new(PlaybackOrder::default()),
             loaded: Signal::new(None),
@@ -170,6 +175,7 @@ impl Player {
                         .into(),
                 ));
                 if let Ok(queue) = connection.queue().await {
+                    self.wave.set(None);
                     self.stop();
                     self.release_sources.write().clear();
                     self.adopt(queue);
@@ -198,7 +204,7 @@ impl Player {
     }
 
     async fn execute(
-        self,
+        mut self,
         connection: &Connection,
         action: Action,
     ) -> Result<(), Error> {
@@ -208,8 +214,16 @@ impl Player {
         let queue = self.queue.peek().clone().unwrap_or_default();
         match action {
             Action::Load => Ok(()),
+            Action::ToggleWave => {
+                if self.wave.peek().is_some() {
+                    self.stop_wave(connection, &queue).await
+                } else {
+                    self.start_wave(connection, &queue).await
+                }
+            }
             Action::Play { recording, release }
             | Action::Enqueue { recording, release } => {
+                self.wave.set(None);
                 self.add_or_play(
                     connection,
                     &queue,
@@ -226,6 +240,7 @@ impl Player {
                 self.play_playlist(connection, &queue, id, start).await
             }
             Action::Select(position) => {
+                self.wave.set(None);
                 self.select(connection, &queue, position, 0).await
             }
             Action::Remove(position) => {
@@ -372,6 +387,7 @@ impl Player {
             }
         }
         if selected.is_none() {
+            self.wave.set(None);
             self.stop();
         }
         self.order.write().reset();
@@ -491,6 +507,7 @@ impl Player {
             .replace_queue(queue.version, ids, Some(position), 0)
             .await?;
         self.stop();
+        self.wave.set(None);
         self.release_sources.set(vec![release; ids.len()]);
         self.adopt(updated.clone());
         self.order.write().reset();
@@ -510,7 +527,13 @@ impl Player {
             return Ok(());
         };
         let recording = connection.recording(item.recording_id).await?;
-        let Some(file) = compatible(&recording) else {
+        let wave_file = self
+            .wave
+            .peek()
+            .as_ref()
+            .and_then(|wave| wave.file(recording.id))
+            .filter(|id| recording.files.iter().any(|file| file.id == *id));
+        let Some(file) = wave_file.or_else(|| compatible(&recording)) else {
             self.notice.set(Some(
                 "This recording has no audio this browser can play.".into(),
             ));
@@ -529,6 +552,9 @@ impl Player {
         };
         self.adopt(updated);
         self.order.write().selected(position);
+        if let Some(wave) = self.wave.write().as_mut() {
+            wave.selected(recording.id);
+        }
         self.duration.set(recording.duration_ms);
         self.install(recording.id, file, ticket, offset, true);
         Ok(())
@@ -586,6 +612,13 @@ impl Player {
         let Some(current) = queue.current_position else {
             return Ok(());
         };
+        if self.wave.peek().is_some() {
+            return if previous {
+                self.rewind_wave(connection, queue, current).await
+            } else {
+                self.advance_wave(connection, queue, ended).await
+            };
+        }
         let size = queue.items.len() as i64;
         let mut order = self.order;
         let next = if previous {
@@ -868,21 +901,36 @@ fn audio() -> Option<HtmlAudioElement> {
         .ok()
 }
 
+/// Bind catalog format labels to the browser's native support probe.
+const AUDIO_FORMATS: &[(&str, &str)] = &[
+    ("mp3", "audio/mpeg"),
+    ("flac", "audio/flac"),
+    ("mp4", "audio/mp4"),
+    ("aac", "audio/aac"),
+    ("wav", "audio/wav"),
+    ("opus", "audio/ogg; codecs=opus"),
+    ("vorbis", "audio/ogg; codecs=vorbis"),
+];
+
+fn supported_formats() -> Vec<&'static str> {
+    let Some(audio) = audio() else {
+        return Vec::new();
+    };
+    AUDIO_FORMATS
+        .iter()
+        .filter_map(|&(format, mime)| {
+            (!audio.can_play_type(mime).is_empty()).then_some(format)
+        })
+        .collect()
+}
+
 fn compatible(recording: &Recording) -> Option<i64> {
-    let audio = audio()?;
-    recording.files.iter().find_map(|file| {
-        let mime = match file.format.as_str() {
-            "mp3" => "audio/mpeg",
-            "flac" => "audio/flac",
-            "mp4" => "audio/mp4",
-            "aac" => "audio/aac",
-            "wav" => "audio/wav",
-            "opus" => "audio/ogg; codecs=opus",
-            "vorbis" => "audio/ogg; codecs=vorbis",
-            _ => return None,
-        };
-        (!audio.can_play_type(mime).is_empty()).then_some(file.id)
-    })
+    let formats = supported_formats();
+    recording
+        .files
+        .iter()
+        .find(|file| formats.contains(&file.format.as_str()))
+        .map(|file| file.id)
 }
 
 fn unix_seconds() -> i64 {

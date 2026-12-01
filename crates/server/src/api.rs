@@ -26,6 +26,7 @@ mod search;
 mod sessions;
 mod streaming;
 mod users;
+mod wave;
 
 use axum::{Json, Router};
 use serde::Serialize;
@@ -132,6 +133,7 @@ pub(crate) fn router_with_services(
         .merge(audio_files::router(pool.clone()))
         .merge(search::router(pool.clone()))
         .merge(clients::catalog(pool.clone()));
+    let media_roots = std::sync::Arc::new(media_roots);
     let catalog = clients::protect(
         catalog,
         pool.clone(),
@@ -160,13 +162,14 @@ pub(crate) fn router_with_services(
         ))
         .merge(streaming::router(
             pool.clone(),
-            std::sync::Arc::new(media_roots),
+            media_roots.clone(),
             client_settings.ticket_ttl_seconds,
         ))
         .merge(sessions::router(pool.clone(), *auth))
         .merge(personal::router(pool.clone()))
         .merge(history::router(pool.clone()))
         .merge(queue::router(pool.clone()))
+        .merge(wave::router(pool.clone(), media_roots))
         .merge(playlists::router(pool.clone()))
         .merge(users::router(pool.clone()))
         .merge(duplicates::router(pool.clone()))

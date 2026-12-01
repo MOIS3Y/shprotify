@@ -30,6 +30,7 @@ pub(crate) mod search;
 pub(crate) mod sessions;
 pub(crate) mod taste;
 pub(crate) mod users;
+pub(crate) mod wave;
 
 use std::{path::Path, time::Duration};
 

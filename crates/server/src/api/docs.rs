@@ -77,6 +77,8 @@ HEAD responses have no body, including error responses."
             "Completed playback facts and personal history."),
         (name = "Playlists", description =
             "Owned playlists and playlists published in the instance."),
+        (name = "Recommendations", description =
+            "Personal radio from playable local recordings."),
         (name = "Discovery", description =
             "Preferences, feeds, decisions, wishlist and feed schedules."),
         (name = "Downloads", description =
@@ -304,7 +306,7 @@ mod tests {
             content["properties"]["error"]["$ref"],
             "#/components/schemas/ErrorBody"
         );
-        assert_eq!(schema["paths"].as_object().unwrap().len(), 84);
+        assert_eq!(schema["paths"].as_object().unwrap().len(), 85);
         assert!(schema["paths"].get("/health").is_none());
     }
 
@@ -382,6 +384,7 @@ mod tests {
                 "Admin: Enrichment",
             ),
             ("/me/discovery/feeds/{id}/schedule", "put", "Discovery"),
+            ("/me/wave/next", "post", "Recommendations"),
             ("/metadata/{kind}/{id}/schedule", "put", "Admin: Automation"),
         ] {
             assert_eq!(

@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use dioxus::{core::use_drop, prelude::*};
 use dioxus_icons::lucide::{
-    AudioLines, ListMusic, ListPlus, Pause, Play, Repeat as RepeatIcon,
+    AudioLines, ListMusic, ListPlus, Pause, Play, Radio, Repeat as RepeatIcon,
     Repeat1, Shuffle, SkipBack, SkipForward, X,
 };
 use shprotify_core::EntityKind;
@@ -13,7 +13,7 @@ use crate::{
     Route,
     catalog::{Cover, credits},
     controls::button::{Button, ButtonVariant},
-    favorites::FavoriteButton,
+    favorites::{FavoriteButton, Favorites, WaveDislikeButton},
     session::AppState,
 };
 
@@ -132,6 +132,7 @@ pub(crate) fn PlayRelease(id: i64, available: bool) -> Element {
 pub(crate) fn PlayerBar() -> Element {
     let mut player: Player = use_context();
     let app: AppState = use_context();
+    let favorites: Favorites = use_context();
     let mounted_audio =
         use_hook(|| Rc::new(RefCell::new(None::<web_sys::HtmlAudioElement>)));
     use_drop({
@@ -173,6 +174,9 @@ pub(crate) fn PlayerBar() -> Element {
     let duration = (player.duration)();
     let playing = (player.playing)();
     let busy = player.busy();
+    let wave = player.wave_active();
+    let reaction_pending = wave
+        && current.is_some_and(|item| favorites.is_pending(item.recording_id));
     let show_queue = (player.show_queue)();
     let repeat_label = match repeat {
         Repeat::Off => "Repeat off",
@@ -190,7 +194,10 @@ pub(crate) fn PlayerBar() -> Element {
                 ontimeupdate: move |_| player.sample(),
                 onseeking: move |_| player.interrupt(),
                 onended: move |_| async move {
-                    while *player.busy.peek() {
+                    while *player.busy.peek()
+                        || (player.wave_active() && player.current_recording()
+                            .is_some_and(|id| favorites.is_pending(id)))
+                    {
                         gloo_timers::future::TimeoutFuture::new(25).await;
                     }
                     if audio().is_some_and(|audio| audio.ended()) {
@@ -243,12 +250,13 @@ pub(crate) fn PlayerBar() -> Element {
                 div { class: "transport",
                     button {
                         class: "icon-button", aria_label: "Shuffle", aria_pressed: shuffle, title: "Shuffle",
+                        disabled: wave,
                         onclick: move |_| player.order.write().set_shuffle(!shuffle),
                         Shuffle { size: "1rem" }
                     }
                     button {
                         class: "icon-button", aria_label: "Previous track", title: "Previous track",
-                        disabled: busy || current.is_none(),
+                        disabled: busy || reaction_pending || current.is_none(),
                         onclick: move |_| async move { player.run(app, Action::Move { previous: true, ended: false }).await },
                         SkipBack { size: "1.05rem" }
                     }
@@ -262,13 +270,14 @@ pub(crate) fn PlayerBar() -> Element {
                     }
                     button {
                         class: "icon-button", aria_label: "Next track", title: "Next track",
-                        disabled: busy || current.is_none(),
+                        disabled: busy || reaction_pending || current.is_none(),
                         onclick: move |_| async move { player.run(app, Action::Move { previous: false, ended: false }).await },
                         SkipForward { size: "1.05rem" }
                     }
                     button {
                         class: "icon-button", aria_label: repeat_label, title: repeat_label,
                         aria_pressed: repeat != Repeat::Off,
+                        disabled: wave,
                         onclick: move |_| player.order.write().repeat = match repeat {
                             Repeat::Off => Repeat::All,
                             Repeat::All => Repeat::One,
@@ -279,6 +288,9 @@ pub(crate) fn PlayerBar() -> Element {
                     }
                     if let Some(item) = current {
                         FavoriteButton { key: "{item.recording_id}", id: item.recording_id }
+                        if wave {
+                            WaveDislikeButton { key: "dislike-{item.recording_id}", id: item.recording_id }
+                        }
                     }
                 }
                 div { class: "player-positions",
@@ -299,6 +311,12 @@ pub(crate) fn PlayerBar() -> Element {
                 }
             }
             div { class: "player-extra",
+                if wave {
+                    Link { class: "icon-button wave-indicator", to: Route::Wave {},
+                        aria_label: "My Wave is active", title: "My Wave is active",
+                        Radio { size: "1rem" }
+                    }
+                }
                 button {
                     class: "icon-button", aria_label: "Queue", aria_expanded: show_queue, title: "Queue",
                     onclick: move |_| player.show_queue.set(!show_queue),

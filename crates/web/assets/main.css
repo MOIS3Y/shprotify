@@ -1126,3 +1126,25 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   margin-block-start: 1rem;
 }
 .playlist-edit-actions p { width: 100%; }
+
+.wave-card[data-slot="card"] {
+  display: grid;
+  max-width: 40rem;
+  padding: clamp(1.25rem, 3vw, 2rem);
+  gap: 1.5rem;
+}
+
+.wave-card [data-slot="card-header"] { padding: 0; gap: .6rem; }
+.wave-card h1 { margin: 0; font-size: clamp(1.75rem, 4vw, 2.25rem); }
+.wave-symbol {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  margin-bottom: .35rem;
+  border-radius: .75rem;
+  background: var(--primary-color-5);
+  color: var(--accent);
+}
+.wave-actions { display: flex; }
+.icon-button.wave-indicator { color: var(--accent); }

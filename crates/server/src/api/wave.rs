@@ -1,0 +1,393 @@
+//! Bounded, account-scoped batches of playable recordings for personal radio.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use axum::{
+    Json,
+    extract::{DefaultBodyLimit, FromRef, State, rejection::JsonRejection},
+    http::header,
+    response::{IntoResponse, Response},
+};
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
+use utoipa::ToSchema;
+use utoipa_axum::{router::OpenApiRouter, routes};
+
+use super::error::{ApiError, ErrorResponse};
+use crate::{audio, auth::CurrentUser, db};
+
+/// Share the same filesystem roots as authenticated audio streaming.
+#[derive(Clone)]
+struct WaveState {
+    pool: SqlitePool,
+    roots: Arc<Vec<PathBuf>>,
+}
+
+impl FromRef<WaveState> for SqlitePool {
+    fn from_ref(state: &WaveState) -> Self {
+        state.pool.clone()
+    }
+}
+
+/// Mount the authenticated recommendation endpoint.
+pub(super) fn router(
+    pool: SqlitePool,
+    roots: Arc<Vec<PathBuf>>,
+) -> OpenApiRouter {
+    OpenApiRouter::new()
+        .routes(routes!(next_wave_tracks))
+        .layer(DefaultBodyLimit::max(8192))
+        .with_state(WaveState { pool, roots })
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct WaveRequest {
+    /// Maximum number of distinct recordings to return.
+    #[schema(minimum = 1, maximum = 20)]
+    limit: usize,
+    /// Catalog format labels understood by the requesting player.
+    #[schema(max_items = 32)]
+    formats: Vec<String>,
+    /// Positive IDs to omit, for example recordings already queued.
+    #[schema(max_items = 100)]
+    exclude_ids: Vec<i64>,
+    /// Distinct recent selections, newest first. Eligible as a fallback.
+    #[schema(max_items = 100)]
+    recent_ids: Vec<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct WaveBatch {
+    /// Ordered candidates, possibly empty if no eligible audio is available.
+    items: Vec<WaveTrack>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct WaveTrack {
+    /// Catalog recording chosen for this batch.
+    recording_id: i64,
+    /// Compatible source available at selection time.
+    file_id: i64,
+}
+
+/// Choose tracks from the local catalog using this account's listening
+/// history and reactions. The request does not modify playback or history.
+#[utoipa::path(post, path = "/me/wave/next", tag = "Recommendations",
+    operation_id = "next_wave_tracks", request_body = WaveRequest,
+    security(("personal_key" = [])), responses(
+        (status = 200, body = WaveBatch, description = "Playable suggestions"),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 413, response = ErrorResponse),
+        (status = 415, response = ErrorResponse),
+        (status = 422, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn next_wave_tracks(
+    CurrentUser(user): CurrentUser,
+    State(state): State<WaveState>,
+    input: Result<Json<WaveRequest>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(input) = input?;
+    if !(1..=20).contains(&input.limit)
+        || input.formats.len() > 32
+        || input.formats.iter().any(|format| {
+            format.is_empty()
+                || format.len() > 32
+                || !format.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'-' | b'_')
+                })
+        })
+        || [&input.exclude_ids, &input.recent_ids]
+            .iter()
+            .any(|ids| ids.len() > 100 || ids.iter().any(|&id| id <= 0))
+    {
+        return Err(ApiError::Validation(
+            "Invalid wave limit, audio formats or recording IDs",
+        ));
+    }
+    let mut items = Vec::new();
+    if !input.formats.is_empty() && !state.roots.is_empty() {
+        let recent =
+            input
+                .recent_ids
+                .into_iter()
+                .fold(Vec::new(), |mut unique, id| {
+                    if !unique.contains(&id) {
+                        unique.push(id);
+                    }
+                    unique
+                });
+        let candidates = db::wave::candidates(
+            &state.pool,
+            user.id,
+            &input.formats,
+            &input.exclude_ids,
+            &recent,
+        )
+        .await?;
+        for chunk in candidates.chunks(24) {
+            let files =
+                db::wave::files(&state.pool, chunk, &input.formats).await?;
+            let roots = state.roots.clone();
+            let ordered = chunk.to_vec();
+            let remaining = input.limit - items.len();
+            items.extend(
+                tokio::task::spawn_blocking(move || {
+                    available(&roots, &ordered, files, remaining)
+                })
+                .await
+                .map_err(anyhow::Error::from)?,
+            );
+            if items.len() == input.limit {
+                break;
+            }
+        }
+    }
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(WaveBatch { items }),
+    )
+        .into_response())
+}
+
+/// Try alternate encodings if a registered source is missing or inaccessible.
+fn available(
+    roots: &[PathBuf],
+    ordered: &[i64],
+    files: Vec<(i64, i64, String)>,
+    limit: usize,
+) -> Vec<WaveTrack> {
+    let mut paths = HashMap::<_, Vec<_>>::new();
+    for (recording, file, path) in files {
+        paths.entry(recording).or_default().push((file, path));
+    }
+    ordered
+        .iter()
+        .filter_map(|recording| {
+            let file_id =
+                paths.get(recording)?.iter().find_map(|(id, path)| {
+                    audio::open(roots, Path::new(path))
+                        .is_ok_and(|audio| audio.size > 0)
+                        .then_some(*id)
+                })?;
+            Some(WaveTrack {
+                recording_id: *recording,
+                file_id,
+            })
+        })
+        .take(limit)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{
+        Router,
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        router: Router,
+        pool: SqlitePool,
+        alice: String,
+        bob: String,
+    }
+
+    impl Fixture {
+        async fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            let pool = db::connect(&root.join("catalog.db")).await.unwrap();
+            let alice = crate::auth::token().unwrap();
+            let bob = crate::auth::token().unwrap();
+            for (name, token) in [("alice", &alice), ("bob", &bob)] {
+                db::users::create(&pool, name, &crate::auth::digest(token))
+                    .await
+                    .unwrap();
+            }
+            sqlx::raw_sql(
+                "INSERT INTO artists (id, name) VALUES (1,'A'),(2,'B'),(3,'C');
+                 INSERT INTO recordings (id,title) VALUES
+                    (1,'One'),(2,'Two'),(3,'Three'),(4,'Four'),(5,'Five'),
+                    (6,'Six'),(7,'Seven');
+                 INSERT INTO recording_artists VALUES
+                    (1,1,0),(2,1,0),(3,2,0),(4,2,0),(5,3,0),(6,3,0);",
+            ).execute(&pool).await.unwrap();
+            for (file, id, format, exists) in [
+                (1, 1, "flac", true),
+                (2, 2, "flac", true),
+                (3, 3, "flac", true),
+                (4, 4, "flac", false),
+                (5, 4, "flac", true),
+                (6, 5, "mp3", true),
+                (7, 6, "flac", true),
+                (8, 7, "flac", false),
+            ] {
+                let path = root.join(format!("audio-{file}"));
+                if exists {
+                    std::fs::write(&path, b"fixture").unwrap();
+                }
+                sqlx::query(
+                    "INSERT INTO audio_files
+                    (id,recording_id,path,format) VALUES (?,?,?,?)",
+                )
+                .bind(file)
+                .bind(id)
+                .bind(path.to_str().unwrap())
+                .bind(format)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            let router = router(pool.clone(), Arc::new(vec![root]))
+                .split_for_parts()
+                .0;
+            Self {
+                _dir: dir,
+                router,
+                pool,
+                alice,
+                bob,
+            }
+        }
+
+        async fn batch(
+            &self,
+            token: Option<&str>,
+            limit: usize,
+            excluded: &[i64],
+            recent: &[i64],
+        ) -> (StatusCode, Value) {
+            let mut request = Request::post("/me/wave/next")
+                .header(header::CONTENT_TYPE, "application/json");
+            if let Some(token) = token {
+                request = request
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"));
+            }
+            let response = self
+                .router
+                .clone()
+                .oneshot(
+                    request
+                        .body(Body::from(
+                            json!({"limit": limit, "formats": ["flac"],
+                    "exclude_ids": excluded, "recent_ids": recent})
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            if status.is_success() {
+                assert_eq!(
+                    response.headers()[header::CACHE_CONTROL],
+                    "private, no-store"
+                );
+            }
+            let bytes = to_bytes(response.into_body(), 8192).await.unwrap();
+            (status, serde_json::from_slice(&bytes).unwrap())
+        }
+    }
+
+    #[tokio::test]
+    async fn cold_start_diversifies_and_checks_the_actual_source() {
+        let f = Fixture::new().await;
+        assert_eq!(
+            f.batch(None, 3, &[], &[]).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let (status, batch) = f.batch(Some(&f.alice), 5, &[], &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        let items = batch["items"].as_array().unwrap();
+        let ids: Vec<_> = items
+            .iter()
+            .map(|track| track["recording_id"].as_i64().unwrap())
+            .collect();
+        let artist = |id| if id == 6 { 3 } else { (id + 1) / 2 };
+        assert_eq!(
+            ids[..3]
+                .iter()
+                .map(|&id| artist(id))
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            3
+        );
+        assert!(
+            ids.contains(&1)
+                && ids.contains(&2)
+                && ids.contains(&3)
+                && ids.contains(&4)
+                && ids.contains(&6)
+        );
+        assert_eq!(
+            items.iter().find(|item| item["recording_id"] == 4).unwrap()["file_id"],
+            5
+        );
+        assert_eq!(
+            f.batch(Some(&f.alice), 21, &[], &[]).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+
+    #[tokio::test]
+    async fn a_counted_play_lifts_other_recordings_by_the_same_artist() {
+        let f = Fixture::new().await;
+        sqlx::query(
+            "INSERT INTO playback_events
+                (user_id,event_id,recording_id,started_at,listened_ms,kind)
+                VALUES (1,'played',1,unixepoch(),120000,'full')",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+
+        let (_, batch) = f.batch(Some(&f.alice), 5, &[], &[]).await;
+        let items = batch["items"].as_array().unwrap();
+        assert_eq!(items.first().unwrap()["recording_id"], 2);
+        assert_eq!(items.last().unwrap()["recording_id"], 1);
+    }
+
+    #[tokio::test]
+    async fn signals_are_private_and_repeats_relax_without_allowing_dislikes()
+    {
+        let f = Fixture::new().await;
+        sqlx::raw_sql(
+            "INSERT INTO recording_reactions VALUES
+                (1,1,'like',CURRENT_TIMESTAMP),
+                (1,4,'dislike',CURRENT_TIMESTAMP);
+             INSERT INTO playback_events
+                (user_id,event_id,recording_id,started_at,listened_ms,kind)
+                VALUES (1,'played',3,unixepoch(),1000,'short');",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let (_, alice) = f.batch(Some(&f.alice), 5, &[6], &[2, 2]).await;
+        let ids: Vec<_> = alice["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|track| track["recording_id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(ids, [1, 3, 2]);
+        let (_, bob) = f.batch(Some(&f.bob), 1, &[1, 2, 3, 6], &[]).await;
+        assert_eq!(bob["items"][0]["recording_id"], 4);
+        let (_, exhausted) =
+            f.batch(Some(&f.alice), 2, &[1, 2, 3, 6], &[]).await;
+        assert_eq!(exhausted["items"], json!([]));
+    }
+}

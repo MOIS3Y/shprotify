@@ -27,7 +27,7 @@ pub use shprotify_sdk::{
 };
 pub use shprotify_sdk::{
     HistoryPage, PlaybackEvent, PlaybackKind, Playlist, PlaylistPage,
-    PlaylistTrack, PlaylistTrackPage,
+    PlaylistTrack, PlaylistTrackPage, WaveRequest, WaveTrack,
 };
 
 /// A server connection and its current password session.
@@ -514,6 +514,20 @@ impl Connection {
     ) -> Result<Artwork, Error> {
         self.client
             .entity_artwork(self.credential(), kind, id)
+            .await
+    }
+
+    /// Choose a batch for the signed-in account's local radio.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::wave_tracks`] for request errors.
+    pub async fn wave_tracks(
+        &self,
+        request: &WaveRequest<'_>,
+    ) -> Result<Vec<WaveTrack>, Error> {
+        self.client
+            .wave_tracks(self.require_credential()?, request)
             .await
     }
 

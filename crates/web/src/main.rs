@@ -24,6 +24,8 @@ mod search;
 mod session;
 #[cfg(target_arch = "wasm32")]
 mod users;
+#[cfg(target_arch = "wasm32")]
+mod wave;
 
 #[cfg(target_arch = "wasm32")]
 use dioxus::prelude::*;
@@ -58,6 +60,8 @@ enum Route {
     Tracks {},
     #[route("/favorites")]
     Favorites {},
+    #[route("/wave")]
+    Wave {},
     #[route("/history")]
     History {},
     #[route("/playlists")]
@@ -145,7 +149,7 @@ fn Shell() -> Element {
 fn Library() -> Element {
     use controls::sidebar::*;
     use dioxus_icons::lucide::{
-        Disc3, Heart, History as HistoryIcon, ListMusic, LogIn, Music2,
+        Disc3, Heart, History as HistoryIcon, ListMusic, LogIn, Music2, Radio,
         Search as SearchIcon, Users,
     };
     let state: AppState = use_context();
@@ -208,6 +212,10 @@ fn Library() -> Element {
                                     span { "Tracks" }
                                 }
                                 if name.is_some() {
+                                    SidebarLink { to: Route::Wave {}, label: "My Wave",
+                                        Radio { size: "1rem" }
+                                        span { "My Wave" }
+                                    }
                                     SidebarLink { to: Route::Favorites {}, label: "Favorites",
                                         Heart { size: "1rem" }
                                         span { "Favorites" }
@@ -389,4 +397,10 @@ fn Search(q: String) -> Element {
             search::SearchResults { key: "{phrase}", phrase }
         }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn Wave() -> Element {
+    rsx! { wave::WavePage {} }
 }
