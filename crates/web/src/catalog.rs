@@ -7,7 +7,7 @@ use dioxus_icons::lucide::{
     ChevronRight, Disc3, LayoutGrid, Table2, UserRound,
 };
 use shprotify_core::{
-    ArtistSummary, Connection, EntityKind, Error, Recording, Release,
+    Artist, ArtistSummary, Connection, EntityKind, Error, Recording, Release,
 };
 
 use crate::{
@@ -471,32 +471,47 @@ fn recording_table_row(
     let length = duration(recording.duration_ms);
     rsx! {
         tr { key: "{key}", aria_current: current.then_some("true"),
-            td {
-                Link { to: Route::RecordingDetail { id }, class: "table-title",
-                    "{recording.title}"
-                }
-                div { class: "track-artist-inline muted",
-                    {credits(&recording.artists)}
-                }
-            }
+            td { {recording_title(id, &recording.title, &recording.artists)} }
             td { class: "track-artist-cell", {credits(&recording.artists)} }
             td { class: "table-number muted",
                 {length.as_deref().unwrap_or("–")}
             }
             td { class: "track-controls-cell",
-                div { class: "recording-actions",
-                    FavoriteButton { id, load: false }
-                    PlayActions {
-                        recording_id: id,
-                        available: recording.has_audio,
-                        current,
-                        playlist: playlist.map(|(id, version)| PlaylistPosition {
-                            id, version, position: key,
-                        }),
-                    }
-                    AddToPlaylist { id }
-                }
+                {recording_actions(
+                    id, recording.has_audio, current,
+                    playlist.map(|(id, version)| PlaylistPosition {
+                        id, version, position: key,
+                    }),
+                )}
             }
+        }
+    }
+}
+
+/// Render the primary track link and the narrow layout's artist credits.
+pub(crate) fn recording_title(
+    id: i64,
+    title: &str,
+    artists: &[Artist],
+) -> Element {
+    rsx! {
+        Link { to: Route::RecordingDetail { id }, class: "table-title", "{title}" }
+        div { class: "track-artist-inline muted", {credits(artists)} }
+    }
+}
+
+/// Render the shared actions for a recording table row.
+pub(crate) fn recording_actions(
+    id: i64,
+    available: bool,
+    current: bool,
+    playlist: Option<PlaylistPosition>,
+) -> Element {
+    rsx! {
+        div { class: "recording-actions",
+            FavoriteButton { id, load: false }
+            PlayActions { recording_id: id, available, current, playlist }
+            AddToPlaylist { id }
         }
     }
 }

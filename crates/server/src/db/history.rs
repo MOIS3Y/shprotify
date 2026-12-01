@@ -115,14 +115,21 @@ async fn read(
     .await
 }
 
-/// Read a bounded page by playback start, newest first; ID breaks time ties.
+/// Read history newest first and count events from the same snapshot.
 pub(crate) async fn list(
     pool: &SqlitePool,
     user: i64,
     limit: i64,
     offset: i64,
-) -> Result<Vec<PlaybackEvent>, sqlx::Error> {
-    sqlx::query_as(
+) -> Result<(Vec<PlaybackEvent>, i64), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let total = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM playback_events WHERE user_id = ?",
+    )
+    .bind(user)
+    .fetch_one(&mut *tx)
+    .await?;
+    let items = sqlx::query_as(
         "SELECT h.id, h.event_id, h.recording_id, r.title, h.started_at, \
         h.listened_ms, h.duration_ms, h.kind, h.received_at \
         FROM playback_events h JOIN recordings r ON r.id = h.recording_id \
@@ -132,8 +139,10 @@ pub(crate) async fn list(
     .bind(user)
     .bind(limit)
     .bind(offset)
-    .fetch_all(pool)
-    .await
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok((items, total))
 }
 
 #[cfg(test)]
@@ -217,7 +226,7 @@ mod tests {
         let saved = find(&pool, 1, first.event.id).await.unwrap().unwrap();
         assert_eq!(saved.event_id, "same");
         assert_eq!(saved.received_at, first.event.received_at);
-        assert_eq!(list(&pool, 1, 50, 0).await.unwrap().len(), 1);
+        assert_eq!(list(&pool, 1, 50, 0).await.unwrap().0.len(), 1);
         pool.close().await;
     }
 
@@ -230,11 +239,14 @@ mod tests {
             .await
             .unwrap();
         let tie = record(&pool, 1, input("same-time", 100)).await.unwrap();
-        assert_eq!(list(&pool, 1, 1, 0).await.unwrap()[0].id, tie.event.id);
-        assert_eq!(list(&pool, 1, 1, 1).await.unwrap()[0].id, first.event.id);
-        assert_eq!(list(&pool, 1, 1, 2).await.unwrap()[0].started_at, 1);
-        assert!(list(&pool, 1, 50, 3).await.unwrap().is_empty());
-        assert!(list(&pool, 2, 50, 0).await.unwrap().is_empty());
+        assert_eq!(list(&pool, 1, 1, 0).await.unwrap().0[0].id, tie.event.id);
+        assert_eq!(
+            list(&pool, 1, 1, 1).await.unwrap().0[0].id,
+            first.event.id
+        );
+        assert_eq!(list(&pool, 1, 1, 2).await.unwrap().0[0].started_at, 1);
+        assert!(list(&pool, 1, 50, 3).await.unwrap().0.is_empty());
+        assert!(list(&pool, 2, 50, 0).await.unwrap().0.is_empty());
         assert!(matches!(
             record(&pool, 1, input("future", i64::MAX)).await,
             Err(HistoryError::FutureTimestamp)
@@ -246,7 +258,7 @@ mod tests {
             record(&pool, 1, missing).await,
             Err(HistoryError::MissingRecording)
         ));
-        assert_eq!(list(&pool, 1, 50, 0).await.unwrap().len(), 3);
+        assert_eq!(list(&pool, 1, 50, 0).await.unwrap().0.len(), 3);
         let reactions: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM recording_reactions")
                 .fetch_one(&pool)
@@ -257,7 +269,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        assert!(list(&pool, 1, 50, 0).await.unwrap().is_empty());
+        assert!(list(&pool, 1, 50, 0).await.unwrap().0.is_empty());
         let recordings: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM recordings")
                 .fetch_one(&pool)

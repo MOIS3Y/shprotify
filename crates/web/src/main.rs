@@ -10,6 +10,8 @@ mod catalog;
 mod controls;
 #[cfg(target_arch = "wasm32")]
 mod favorites;
+#[cfg(target_arch = "wasm32")]
+mod history;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod pagination;
 #[cfg(target_arch = "wasm32")]
@@ -56,6 +58,8 @@ enum Route {
     Tracks {},
     #[route("/favorites")]
     Favorites {},
+    #[route("/history")]
+    History {},
     #[route("/playlists")]
     Playlists {},
     #[route("/playlists/new")]
@@ -141,7 +145,8 @@ fn Shell() -> Element {
 fn Library() -> Element {
     use controls::sidebar::*;
     use dioxus_icons::lucide::{
-        Disc3, Heart, ListMusic, LogIn, Music2, Search as SearchIcon, Users,
+        Disc3, Heart, History as HistoryIcon, ListMusic, LogIn, Music2,
+        Search as SearchIcon, Users,
     };
     let state: AppState = use_context();
     let account = state
@@ -210,6 +215,10 @@ fn Library() -> Element {
                                     SidebarLink { to: Route::Playlists {}, label: "Playlists",
                                         ListMusic { size: "1rem" }
                                         span { "Playlists" }
+                                    }
+                                    SidebarLink { to: Route::History {}, label: "History",
+                                        HistoryIcon { size: "1rem" }
+                                        span { "History" }
                                     }
                                 }
                                 SidebarLink { to: Route::Search { q: String::new() }, label: "Search",
@@ -332,6 +341,12 @@ fn Tracks() -> Element {
 #[component]
 fn Favorites() -> Element {
     rsx! { favorites::FavoritesPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn History() -> Element {
+    rsx! { history::HistoryPage {} }
 }
 
 #[cfg(target_arch = "wasm32")]

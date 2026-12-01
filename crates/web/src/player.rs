@@ -31,6 +31,7 @@ pub(crate) struct Player {
     loaded: Signal<Option<Loaded>>,
     listening: Signal<Option<Listening>>,
     reports: Signal<VecDeque<PlaybackReport>>,
+    history_revision: Signal<u64>,
     account: Option<i64>,
     media_error: Signal<bool>,
     position: Signal<i64>,
@@ -100,6 +101,7 @@ impl Player {
             loaded: Signal::new(None),
             listening: Signal::new(None),
             reports: Signal::new(load_reports(account)),
+            history_revision: Signal::new(0),
             account,
             media_error: Signal::new(false),
             position: Signal::new(0),
@@ -126,6 +128,11 @@ impl Player {
             .iter()
             .find(|item| item.position == position)
             .map(|item| item.recording_id)
+    }
+
+    /// Observe changes after the server acknowledges a listening report.
+    pub(crate) fn history_revision(self) -> u64 {
+        (self.history_revision)()
     }
 
     /// Pause audio and attempt to save the offset and history before logout.
@@ -812,13 +819,21 @@ impl Player {
 
     /// Keep the report queued until the server acknowledges its event ID.
     async fn flush(mut self, connection: &Connection) -> Result<(), Error> {
-        loop {
+        let mut saved = false;
+        let result = loop {
             let next = self.reports.peek().front().cloned();
-            let Some(report) = next else { return Ok(()) };
-            connection.report_playback(&report).await?;
+            let Some(report) = next else { break Ok(()) };
+            if let Err(error) = connection.report_playback(&report).await {
+                break Err(error);
+            }
             self.reports.write().pop_front();
             self.persist_reports();
+            saved = true;
+        };
+        if saved {
+            *self.history_revision.write() += 1;
         }
+        result
     }
 
     fn persist_reports(self) {

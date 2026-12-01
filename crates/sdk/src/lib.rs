@@ -40,6 +40,7 @@ mod address;
 mod catalog;
 mod error;
 mod favorites;
+mod history;
 mod playback;
 mod playlists;
 mod scans;
@@ -55,6 +56,7 @@ pub use error::{ApiError, Error, RetryAfter};
 pub use favorites::{
     Favorite, FavoritePage, Reaction, ReactionBatch, ReactionState,
 };
+pub use history::{HistoryPage, PlaybackEvent, PlaybackKind};
 pub use playback::{AudioFile, MediaTicket, PlaybackReport, Queue, QueueItem};
 pub use playlists::{
     Playlist, PlaylistPage, PlaylistTrack, PlaylistTrackPage,

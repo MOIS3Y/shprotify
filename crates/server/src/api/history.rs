@@ -62,6 +62,8 @@ struct HistoryPage {
     limit: i64,
     /// Number of events skipped.
     offset: i64,
+    /// Total events belonging to the authenticated account.
+    total: i64,
 }
 
 /// Report one stopped/finished playback, never an HTTP download or seek.
@@ -141,12 +143,13 @@ async fn list_history(
     let Query(page) = query
         .map_err(|_| ApiError::BadRequest("Invalid pagination parameters"))?;
     page.validate()?;
-    let items =
+    let (items, total) =
         db::history::list(&pool, user.id, page.limit, page.offset).await?;
     Ok(private_response(Json(HistoryPage {
         items,
         limit: page.limit,
         offset: page.offset,
+        total,
     })))
 }
 
@@ -395,6 +398,7 @@ mod tests {
         .await
         .2;
         assert_eq!(page["items"], json!([event]));
+        assert_eq!(page["total"], 2);
         let page = request(
             &fixture.app,
             "GET",
@@ -441,6 +445,7 @@ mod tests {
             db::history::list(&fixture.pool, 1, 50, 0)
                 .await
                 .unwrap()
+                .0
                 .len(),
             3
         );
@@ -564,6 +569,7 @@ mod tests {
             db::history::list(&fixture.pool, 1, 50, 0)
                 .await
                 .unwrap()
+                .0
                 .is_empty()
         );
         fixture.pool.close().await;

@@ -563,6 +563,22 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 .tracks-table .track-controls-cell { width: 1%; text-align: end; }
 .track-controls-cell .recording-actions { flex-wrap: nowrap; justify-content: end; }
 .track-artist-inline { display: none; }
+.history-inline { display: none; }
+.history-date-cell { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.history-listened {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  font-variant-numeric: tabular-nums;
+}
+.history-kind {
+  padding: .12rem .45rem;
+  border-radius: 1rem;
+  background: var(--primary-color-4);
+  color: var(--muted-ink);
+  font-size: .75rem;
+}
+.history-kind[data-counted="true"] { color: var(--accent); }
 
 @container tracks (max-width: 34rem) {
   .tracks-table thead {
@@ -574,6 +590,15 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
     white-space: nowrap;
   }
   .tracks-table .track-artist-cell { display: none; }
+  .history-table .history-date-cell, .history-table .history-listened-cell { display: none; }
+  .history-inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .5rem;
+    margin-block-start: .2rem;
+    font-size: .75rem;
+  }
   .tracks-table td { padding-inline: .5rem; }
   .tracks-table .track-controls-cell { min-width: 4.25rem; }
   .track-artist-inline {

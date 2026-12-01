@@ -26,7 +26,8 @@ pub use shprotify_sdk::{
     ScanJob, ScanPage, ScanStatus, SearchPage, ServerAddress, Track,
 };
 pub use shprotify_sdk::{
-    Playlist, PlaylistPage, PlaylistTrack, PlaylistTrackPage,
+    HistoryPage, PlaybackEvent, PlaybackKind, Playlist, PlaylistPage,
+    PlaylistTrack, PlaylistTrackPage,
 };
 
 /// A server connection and its current password session.
@@ -602,6 +603,21 @@ impl Connection {
     ) -> Result<(), Error> {
         self.client
             .report_playback(self.require_credential()?, report)
+            .await
+    }
+
+    /// Read one page of recent playback events for the signed-in account.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns paging or request errors.
+    pub async fn history(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<HistoryPage, Error> {
+        self.client
+            .history(self.require_credential()?, limit, offset)
             .await
     }
 
