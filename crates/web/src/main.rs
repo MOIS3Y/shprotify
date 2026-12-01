@@ -72,6 +72,12 @@ fn App() -> Element {
         Ok::<_, String>(())
     });
     rsx! {
+        document::Link {
+            rel: "icon",
+            r#type: "image/svg+xml",
+            sizes: "any",
+            href: asset!("/assets/logo.svg"),
+        }
         document::Stylesheet { href: asset!("/assets/dx-components-theme.css") }
         document::Stylesheet { href: asset!("/assets/main.css") }
         controls::toast::ToastProvider {
