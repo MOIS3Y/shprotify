@@ -253,6 +253,11 @@ pub(crate) struct RecordingDetail {
     #[serde(flatten)]
     #[sqlx(flatten)]
     pub(crate) recording: RecordingSummary,
+    /// Normalized genre labels imported from source tags.
+    #[sqlx(json)]
+    pub(crate) genres: Vec<String>,
+    /// First documented release year of this recording, when known.
+    pub(crate) first_release_year: Option<u16>,
     /// Confirmed MusicBrainz recording ID, when linked in the catalog.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) mbid: Option<String>,
@@ -267,6 +272,8 @@ pub(crate) struct ReleaseSummary {
     pub(crate) title: String,
     /// Album/single/EP/compilation/other classification.
     pub(crate) kind: ReleaseKind,
+    /// Year of this release edition, when known.
+    pub(crate) release_year: Option<u16>,
     /// Existing ordered artist-ID contract.
     #[sqlx(json)]
     pub(crate) artist_ids: Vec<i64>,

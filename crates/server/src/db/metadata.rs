@@ -26,7 +26,16 @@ pub(crate) enum MetadataError {
 }
 
 /// Joined editable fields before loading ordered credits and artwork.
-type MetadataRow = (i64, Option<String>, String, String, Option<String>);
+type MetadataRow = (
+    i64,
+    Option<String>,
+    String,
+    String,
+    Option<String>,
+    Option<Json<Vec<String>>>,
+    Option<u16>,
+    Option<u16>,
+);
 /// Pending suggestion together with its target and optional encoded image.
 type CandidateRow = (String, i64, String, Json<Proposal>, Option<Vec<u8>>);
 /// Revision attribution and JSON snapshot read from one audit row.
@@ -40,17 +49,19 @@ async fn read(
 ) -> Result<Metadata, MetadataError> {
     let row: Option<MetadataRow> = sqlx::query_as(match kind {
         EntityKind::Artist => {
-            "SELECT m.version,m.mbid,m.source,a.name,NULL \
+            "SELECT m.version,m.mbid,m.source,a.name,NULL,NULL,NULL,NULL \
                 FROM catalog_metadata m JOIN artists a ON a.id=m.entity_id \
                 WHERE m.entity_type='artist' AND m.entity_id=?"
         }
         EntityKind::Release => {
-            "SELECT m.version,m.mbid,m.source,r.title,r.kind \
+            "SELECT m.version,m.mbid,m.source,r.title,r.kind, \
+                NULL,NULL,r.release_year \
                 FROM catalog_metadata m JOIN releases r ON r.id=m.entity_id \
                 WHERE m.entity_type='release' AND m.entity_id=?"
         }
         EntityKind::Recording => {
-            "SELECT m.version,m.mbid,m.source,r.title,NULL \
+            "SELECT m.version,m.mbid,m.source,r.title,NULL, \
+                COALESCE(r.genres, '[]'),r.first_release_year,NULL \
                 FROM catalog_metadata m JOIN recordings r \
                 ON r.id=m.entity_id WHERE m.entity_type='recording' \
                 AND m.entity_id=?"
@@ -59,8 +70,16 @@ async fn read(
     .bind(id)
     .fetch_optional(&mut *c)
     .await?;
-    let (version, mbid, source, name, release_kind) =
-        row.ok_or(MetadataError::NotFound)?;
+    let (
+        version,
+        mbid,
+        source,
+        name,
+        release_kind,
+        genres,
+        first_release_year,
+        release_year,
+    ) = row.ok_or(MetadataError::NotFound)?;
     let artist_ids = match kind {
         EntityKind::Artist => Vec::new(),
         _ => {
@@ -102,6 +121,9 @@ async fn read(
         name,
         artist_ids,
         release_kind,
+        genres: genres.map(|value| value.0),
+        first_release_year,
+        release_year,
         mbid,
         source,
         artwork_digest,
@@ -215,6 +237,44 @@ async fn write(
             .bind(id)
             .execute(&mut *c)
             .await?;
+    }
+    match kind {
+        EntityKind::Release => {
+            if let Some(year) = input.release_year {
+                sqlx::query(
+                    "UPDATE releases SET release_year=?, release_year_edited=1 \
+                     WHERE id=? AND release_year IS NOT ?",
+                )
+                .bind(year)
+                .bind(id)
+                .bind(year)
+                .execute(&mut *c)
+                .await?;
+            }
+        }
+        EntityKind::Recording => {
+            if let Some(genres) = &input.genres {
+                sqlx::query(
+                    "UPDATE recordings SET genres=? WHERE id=? \
+                     AND COALESCE(genres, '[]') <> ?",
+                )
+                .bind(Json(genres))
+                .bind(id)
+                .bind(Json(genres))
+                .execute(&mut *c)
+                .await?;
+            }
+            if let Some(year) = input.first_release_year {
+                sqlx::query(
+                    "UPDATE recordings SET first_release_year=? WHERE id=?",
+                )
+                .bind(year)
+                .bind(id)
+                .execute(&mut *c)
+                .await?;
+            }
+        }
+        EntityKind::Artist => {}
     }
     if kind != EntityKind::Artist {
         sqlx::query(match kind {
@@ -538,9 +598,9 @@ pub(crate) async fn apply(
     let (kind, target, proposal, art) = candidate(&mut tx, id).await?;
     let old = editable(&mut tx, kind, target, policy.version).await?;
     let saved = if let Some(data) = art {
-        if policy.name || policy.credits {
+        if policy.name || policy.credits || policy.first_release_year {
             return Err(MetadataError::Invalid(
-                "Artwork candidates require name=false and credits=false",
+                "Artwork candidates cannot replace recording metadata",
             ));
         }
         let mime = match proposal.artwork_mime.as_deref() {
@@ -566,8 +626,21 @@ pub(crate) async fn apply(
             name: old.name.clone(),
             artist_ids: old.artist_ids.clone(),
             release_kind: old.release_kind,
+            genres: None,
+            first_release_year: None,
+            release_year: None,
             mbid: proposal.mbid.clone(),
         };
+        if policy.first_release_year {
+            let year = proposal
+                .recording_context
+                .as_ref()
+                .and_then(|context| context.first_release_year)
+                .ok_or(MetadataError::Invalid(
+                    "Candidate has no first release year",
+                ))?;
+            input.first_release_year = Some(Some(year));
+        }
         if policy.name {
             input.name = proposal
                 .name
@@ -800,6 +873,9 @@ mod tests {
             name: name.into(),
             artist_ids: vec![1],
             release_kind: None,
+            genres: None,
+            first_release_year: None,
+            release_year: None,
             mbid: id.map(str::to_owned),
         };
         input.validate(EntityKind::Recording).unwrap();
@@ -826,7 +902,13 @@ mod tests {
             mbid: Some(ID.into()),
             name: Some("External".into()),
             description: None,
-            recording_context: None,
+            recording_context: Some(
+                crate::library::enrichment::RecordingContext {
+                    first_release_year: Some(1989),
+                    duration_ms: None,
+                    releases: vec![],
+                },
+            ),
             artists: vec![ArtistCredit {
                 mbid: "12345678-1234-1234-1234-123456789abd".into(),
                 name: "Local".into(),
@@ -838,6 +920,7 @@ mod tests {
         let data = artwork.map(|art| {
             proposal.source = "embedded".into();
             proposal.mbid = None;
+            proposal.recording_context = None;
             proposal.name = None;
             proposal.artists.clear();
             proposal.artwork_digest = Some(art.digest);
@@ -871,6 +954,7 @@ mod tests {
             &pool,
             candidate,
             ApplyCandidate {
+                first_release_year: false,
                 version: 2,
                 name: false,
                 credits: false,
@@ -883,11 +967,13 @@ mod tests {
         assert_eq!(saved.artist_ids, vec![1]);
         assert_eq!(saved.mbid.as_deref(), Some(ID));
         assert_eq!(saved.version, 3);
+        assert_eq!(saved.first_release_year, None);
         assert!(matches!(
             apply(
                 &pool,
                 candidate,
                 ApplyCandidate {
+                    first_release_year: false,
                     version: 3,
                     name: true,
                     credits: true
@@ -902,6 +988,7 @@ mod tests {
             &pool,
             candidate,
             ApplyCandidate {
+                first_release_year: true,
                 version: 3,
                 name: true,
                 credits: true,
@@ -911,6 +998,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(saved.name, "External");
+        assert_eq!(saved.first_release_year, Some(1989));
         assert_ne!(saved.artist_ids, vec![1]);
         // Same display name did not merge with the manually created artist.
         let artists: i64 = sqlx::query_scalar("SELECT count(*) FROM artists")
@@ -962,6 +1050,7 @@ mod tests {
                 &pool,
                 candidate,
                 ApplyCandidate {
+                    first_release_year: false,
                     version: 1,
                     name: true,
                     credits: true
@@ -1041,6 +1130,7 @@ mod tests {
                 &pool,
                 candidate,
                 ApplyCandidate {
+                    first_release_year: false,
                     version: 1,
                     name: false,
                     credits: false
@@ -1054,6 +1144,7 @@ mod tests {
             &pool,
             candidate,
             ApplyCandidate {
+                first_release_year: false,
                 version: 2,
                 name: false,
                 credits: false,

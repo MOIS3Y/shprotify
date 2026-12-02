@@ -17,6 +17,13 @@ pub struct CatalogMetadata {
     pub artist_ids: Vec<i64>,
     /// Catalog classification, present for releases.
     pub release_kind: Option<String>,
+    /// Catalog genre labels, supplied for recordings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub genres: Option<Vec<String>>,
+    /// First documented release year of a recording.
+    pub first_release_year: Option<u16>,
+    /// Year of the release edition.
+    pub release_year: Option<u16>,
     /// Confirmed MusicBrainz identity, if known.
     pub mbid: Option<String>,
 }
@@ -79,6 +86,8 @@ pub struct MetadataProposal {
 /// Provider details accompanying a recording candidate.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct RecordingContext {
+    /// Earliest release year explicitly supplied for this recording.
+    pub first_release_year: Option<u16>,
     /// Recording duration in milliseconds, if supplied.
     pub duration_ms: Option<i64>,
     /// Sample of releases that include the recording.
@@ -128,6 +137,8 @@ pub struct MetadataJobDetails {
 pub struct ApplyMetadata {
     /// Last observed metadata version.
     pub version: i64,
+    /// Use the candidate's documented first release year, if available.
+    pub first_release_year: bool,
     /// Replace the display name or title.
     pub name: bool,
     /// Replace the artist credits.

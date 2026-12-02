@@ -181,6 +181,12 @@ fn SourceTagValues(recording_id: i64, file_id: i64) -> Element {
                 ("Artist", tags.artist.clone()),
                 ("Album", tags.album.clone()),
                 ("Album artist", tags.album_artist.clone()),
+                ("Genre", Some(tags.genres.join("; "))),
+                ("Release year", tags.release_year.map(|n| n.to_string())),
+                (
+                    "Original release year",
+                    tags.original_release_year.map(|n| n.to_string()),
+                ),
                 ("Track number", tags.track_number.map(|n| n.to_string())),
                 ("Disc number", tags.disc_number.map(|n| n.to_string())),
                 ("MusicBrainz recording ID", tags.recording_mbid.clone()),

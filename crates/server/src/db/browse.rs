@@ -78,7 +78,9 @@ pub(crate) async fn recording(
     id: i64,
 ) -> Result<Option<RecordingDetail>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT r.*, m.mbid FROM client_recordings r \
+        "SELECT r.*, m.mbid, c.first_release_year, \
+         COALESCE(c.genres, '[]') AS genres FROM client_recordings r \
+         JOIN recordings c ON c.id=r.id \
          LEFT JOIN catalog_metadata m \
             ON m.entity_type='recording' AND m.entity_id=r.id \
          WHERE r.id=?",
@@ -109,7 +111,8 @@ pub(crate) async fn releases(
     .fetch_one(&mut *tx)
     .await?;
     let items = sqlx::query_as(
-        "SELECT * FROM client_releases r \
+        "SELECT r.*, (SELECT release_year FROM releases WHERE id=r.id) \
+        AS release_year FROM client_releases r \
         WHERE (?1 IS NULL OR EXISTS(SELECT 1 FROM release_artists a \
             WHERE a.release_id=r.id AND a.artist_id=?1)) \
         AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t \
@@ -142,10 +145,13 @@ pub(crate) async fn release(
     pool: &SqlitePool,
     id: i64,
 ) -> Result<Option<ReleaseSummary>, sqlx::Error> {
-    sqlx::query_as("SELECT * FROM client_releases WHERE id=?")
-        .bind(id)
-        .fetch_optional(pool)
-        .await
+    sqlx::query_as(
+        "SELECT r.*, c.release_year FROM client_releases r \
+         JOIN releases c ON c.id=r.id WHERE r.id=?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
 }
 
 /// Counts and artist cards share one read snapshot, including an empty page.

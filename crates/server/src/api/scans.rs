@@ -375,11 +375,19 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(tags["title"], "Source title");
         assert_eq!(tags["artist"], "Source artist");
+        assert_eq!(tags["genres"], json!(["Dream Pop; Synthpop; dream pop"]));
+        assert_eq!(tags["release_year"], 2024);
+        let (_, _, details) =
+            request(&app, "GET", &format!("/api/v1/recordings/{recording}"))
+                .await;
+        assert_eq!(details["genres"], json!(["Dream Pop", "Synthpop"]));
+        assert!(details["first_release_year"].is_null());
         assert_eq!(tags["track_number"], 7);
         let (_, _, releases) = request(&app, "GET", "/api/v1/releases").await;
         assert_eq!(releases["items"].as_array().unwrap().len(), 1);
         let release = &releases["items"][0];
         assert_eq!(release["title"], "Source album");
+        assert_eq!(release["release_year"], 2024);
         assert_eq!(release["artist_ids"], json!([]));
         let (_, _, tracks) = request(
             &app,

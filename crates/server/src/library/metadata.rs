@@ -12,7 +12,7 @@ use lofty::{
     file::{AudioFile, FileType, TaggedFileExt},
     prelude::Accessor,
     probe::Probe,
-    tag::ItemKey,
+    tag::{ItemKey, items::Timestamp},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -52,6 +52,13 @@ pub(crate) struct AudioTags {
     pub(crate) album: Option<String>,
     /// Album-level artist credit, if embedded.
     pub(crate) album_artist: Option<String>,
+    /// Genre values as stored in the selected tag.
+    #[serde(default)]
+    pub(crate) genres: Vec<String>,
+    /// Edition year from an explicit release date or the common date tag.
+    pub(crate) release_year: Option<u16>,
+    /// Original release year from the file, which may refer to the album.
+    pub(crate) original_release_year: Option<u16>,
     /// Track number within the disc.
     pub(crate) track_number: Option<u32>,
     /// Disc number within the release.
@@ -105,6 +112,11 @@ pub(crate) fn read_opened(
         artist: tag.artist().map(|value| value.into_owned()),
         album: tag.album().map(|value| value.into_owned()),
         album_artist: tag.get_string(ItemKey::AlbumArtist).map(str::to_owned),
+        genres: tag.get_strings(ItemKey::Genre).map(str::to_owned).collect(),
+        release_year: tag_year(tag, ItemKey::ReleaseDate)
+            .or_else(|| tag_year(tag, ItemKey::Year))
+            .or_else(|| tag_year(tag, ItemKey::RecordingDate)),
+        original_release_year: tag_year(tag, ItemKey::OriginalReleaseDate),
         track_number: tag.track(),
         disc_number: tag.disk(),
     });
@@ -140,6 +152,31 @@ pub(crate) fn read_opened(
                 .filter(|value| *value > 0),
         },
     }))
+}
+
+/// Extract the year of an explicit date tag, including year-only values.
+fn tag_year(tag: &lofty::tag::Tag, key: ItemKey) -> Option<u16> {
+    tag.get_strings(key)
+        .filter_map(|date| date.trim().parse::<Timestamp>().ok())
+        .map(|date| date.year)
+        .find(|&year| year > 0)
+}
+
+/// Normalize embedded genre labels for catalog display and future filtering.
+pub(crate) fn catalog_genres(values: &[String]) -> Vec<String> {
+    let mut genres = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for genre in values.iter().flat_map(|value| value.split(';')) {
+        if let Ok(genre) = super::validate_title(genre)
+            && seen.insert(genre.to_lowercase())
+        {
+            genres.push(genre.to_owned());
+            if genres.len() == 32 {
+                break;
+            }
+        }
+    }
+    genres
 }
 
 /// Keep multiple ID values as an invalid list instead of silently picking one.
@@ -236,6 +273,8 @@ pub(crate) mod tests {
         chunk(&mut info, b"IART", b"Source artist\0");
         chunk(&mut info, b"IPRD", b"Source album\0");
         chunk(&mut info, b"ITRK", b"7\0");
+        chunk(&mut info, b"IGNR", b"Dream Pop; Synthpop; dream pop\0");
+        chunk(&mut info, b"ICRD", b"2024-06-15\0");
         chunk(&mut chunks, b"LIST", &info);
         chunk(&mut chunks, b"data", &vec![0; 16000]);
         let mut bytes = b"RIFF".to_vec();

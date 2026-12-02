@@ -10,7 +10,7 @@ use sqlx::SqlitePool;
 use crate::library::{
     audio_files::NewAudioFile,
     file_state::FileState,
-    metadata::{AudioTags, ScannedFile},
+    metadata::{AudioTags, ScannedFile, catalog_genres},
 };
 
 /// Invalid source metadata can be isolated; storage failures stop the job.
@@ -38,7 +38,6 @@ pub(crate) async fn store(
     scan_id: i64,
     source: ScannedFile,
 ) -> Result<(), IndexError> {
-    let tags = serde_json::to_string(&source.tags)?;
     let input =
         NewAudioFile::new(&source.path, &source.format, source.properties)
             .map_err(IndexError::Invalid)?;
@@ -112,13 +111,12 @@ pub(crate) async fn store(
     .bind(file_id)
     .execute(&mut *transaction)
     .await?;
-    sqlx::query(
-        "INSERT INTO audio_file_tags (file_id, tags) VALUES (?, ?) \
-         ON CONFLICT(file_id) DO UPDATE SET tags = excluded.tags",
+    store_source_tags(&mut transaction, file_id, &source.tags).await?;
+    super::matching::fill_release_year(
+        &mut transaction,
+        &source.path,
+        &source.tags,
     )
-    .bind(file_id)
-    .bind(tags)
-    .execute(&mut *transaction)
     .await?;
     if let Some(state) = source.state {
         sqlx::query(
@@ -168,9 +166,38 @@ pub(crate) async fn store(
     Ok(())
 }
 
+/// Store file observations and seed missing recording genres atomically.
+pub(super) async fn store_source_tags(
+    connection: &mut sqlx::SqliteConnection,
+    file_id: i64,
+    source: &AudioTags,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO audio_file_tags (file_id, tags) VALUES (?, ?) \
+         ON CONFLICT(file_id) DO UPDATE SET tags = excluded.tags",
+    )
+    .bind(file_id)
+    .bind(sqlx::types::Json(source))
+    .execute(&mut *connection)
+    .await?;
+    let genres = catalog_genres(&source.genres);
+    if !genres.is_empty() {
+        sqlx::query(
+            "UPDATE recordings SET genres = ? WHERE genres IS NULL \
+             AND id = (SELECT recording_id FROM audio_files WHERE id = ?)",
+        )
+        .bind(sqlx::types::Json(genres))
+        .bind(file_id)
+        .execute(&mut *connection)
+        .await?;
+    }
+    Ok(())
+}
+
 /// Compare a current filesystem observation to the last committed audio probe.
 ///
-/// Legacy/manual files and failed imports have no snapshot and must be probed.
+/// Legacy snapshots without genre tags are probed once with the new reader.
+/// Manual files and failed imports have no snapshot and must be probed.
 /// This is a bounded lookup by the existing globally unique file path.
 pub(crate) async fn unchanged(
     pool: &SqlitePool,
@@ -180,7 +207,9 @@ pub(crate) async fn unchanged(
     Ok(sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM audio_file_states s \
          JOIN audio_files f ON f.id = s.file_id \
-         WHERE f.path = ? AND s.state = ?)",
+         JOIN audio_file_tags t ON t.file_id = f.id \
+         WHERE f.path = ? AND s.state = ? \
+         AND json_type(t.tags, '$.genres') = 'array')",
     )
     .bind(path)
     .bind(serde_json::to_string(state)?)
@@ -435,6 +464,77 @@ mod tests {
             .unwrap();
         assert_eq!(count, 1);
         pool.close().await;
+    }
+
+    /// Legacy snapshots are retried and explicit clears survive later scans.
+    #[tokio::test]
+    async fn backfills_legacy_tags_and_preserves_curated_fields() {
+        use crate::library::enrichment::{Correction, EntityKind};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("song.wav");
+        std::fs::write(&path, crate::library::metadata::tests::wave())
+            .unwrap();
+        let probe = || crate::library::metadata::read(&path).unwrap().unwrap();
+        let pool = db::connect(&directory.path().join("catalog.db"))
+            .await
+            .unwrap();
+        let job = db::scans::create(&pool, &[], false).await.unwrap();
+        let mut old = probe();
+        old.tags.genres.clear();
+        old.tags.release_year = None;
+        store(&pool, job.id, old).await.unwrap();
+        sqlx::query(
+            "UPDATE audio_file_tags SET tags=json_remove(tags, '$.genres')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let name = path.to_str().unwrap();
+        let state = FileState::read(&path).unwrap();
+        assert!(!unchanged(&pool, name, &state).await.unwrap());
+
+        store(&pool, job.id, probe()).await.unwrap();
+        assert!(unchanged(&pool, name, &state).await.unwrap());
+        let release = db::browse::release(&pool, 1).await.unwrap().unwrap();
+        assert_eq!(release.release_year, Some(2024));
+
+        sqlx::query(
+            "INSERT INTO users (id, name, role) \
+             VALUES (1, 'admin', 'admin')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (kind, body) in [
+            (
+                EntityKind::Release,
+                serde_json::json!({
+                    "version": 1, "name": "Source album", "artist_ids": [],
+                    "release_kind": "other", "release_year": null
+                }),
+            ),
+            (
+                EntityKind::Recording,
+                serde_json::json!({
+                    "version": 1, "name": "Source title", "artist_ids": [1],
+                    "genres": [], "first_release_year": 1989
+                }),
+            ),
+        ] {
+            let mut input: Correction = serde_json::from_value(body).unwrap();
+            input.validate(kind).unwrap();
+            db::metadata::correct(&pool, kind, 1, input, 1)
+                .await
+                .unwrap();
+        }
+        store(&pool, job.id, probe()).await.unwrap();
+        let release = db::browse::release(&pool, 1).await.unwrap().unwrap();
+        let recording =
+            db::browse::recording(&pool, 1).await.unwrap().unwrap();
+        assert_eq!(release.release_year, None);
+        assert!(recording.genres.is_empty());
+        assert_eq!(recording.first_release_year, Some(1989));
     }
 
     /// Probe observations commit with catalog changes and survive reopening.

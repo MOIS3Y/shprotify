@@ -44,6 +44,13 @@ pub(crate) struct Metadata {
     pub(crate) artist_ids: Vec<i64>,
     /// Present only for releases.
     pub(crate) release_kind: Option<ReleaseKind>,
+    /// Catalog genre labels, present only for recordings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) genres: Option<Vec<String>>,
+    /// First documented release year of this recording.
+    pub(crate) first_release_year: Option<u16>,
+    /// Year of this release edition.
+    pub(crate) release_year: Option<u16>,
     /// Confirmed MusicBrainz identity, if known.
     pub(crate) mbid: Option<String>,
     /// Last metadata edit origin; existing means unaudited baseline.
@@ -66,6 +73,14 @@ pub(crate) struct Correction {
     pub(crate) artist_ids: Vec<i64>,
     /// Required for a release; omitted/null for artists and recordings.
     pub(crate) release_kind: Option<ReleaseKind>,
+    /// Replace the recording genres. Omit to keep the catalog values.
+    pub(crate) genres: Option<Vec<String>>,
+    /// Omit to preserve the first release year, or send null to clear it.
+    #[serde(default, deserialize_with = "year_change")]
+    pub(crate) first_release_year: Option<Option<u16>>,
+    /// Omit to preserve the edition year, or send null to clear it.
+    #[serde(default, deserialize_with = "year_change")]
+    pub(crate) release_year: Option<Option<u16>>,
     /// MusicBrainz UUID, or omitted/null to clear the link.
     pub(crate) mbid: Option<String>,
 }
@@ -87,9 +102,45 @@ impl Correction {
         if (kind == EntityKind::Release) != self.release_kind.is_some() {
             return Err("release_kind is required only for releases");
         }
+        if (self.genres.is_some()
+            || self.first_release_year.flatten().is_some())
+            && kind != EntityKind::Recording
+        {
+            return Err("Genres and first release year require a recording");
+        }
+        if self.release_year.flatten().is_some() && kind != EntityKind::Release
+        {
+            return Err("Release year requires a release");
+        }
+        for year in [self.release_year, self.first_release_year]
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if !(1..=9999).contains(&year) {
+                return Err("Year must be between 1 and 9999");
+            }
+        }
+        if let Some(genres) = &mut self.genres {
+            if genres.len() > 32 {
+                return Err("At most 32 genres are supported");
+            }
+            for genre in &*genres {
+                super::validate_title(genre)?;
+            }
+            *genres = super::metadata::catalog_genres(genres);
+        }
         self.mbid = self.mbid.as_deref().map(mbid).transpose()?;
         Ok(())
     }
+}
+
+/// Distinguish an explicit clear from a field omitted by older clients.
+fn year_change<'de, D>(value: D) -> Result<Option<Option<u16>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::deserialize(value).map(Some)
 }
 
 /// Canonicalize a UUID-shaped MusicBrainz ID; never accept a URL or list.
@@ -122,6 +173,8 @@ pub(crate) struct ArtistCredit {
 /// Provider details that help distinguish recordings with the same title.
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
 pub(crate) struct RecordingContext {
+    /// Earliest release year explicitly supplied for this recording.
+    pub(crate) first_release_year: Option<u16>,
     /// Recording duration in milliseconds, when supplied by MusicBrainz.
     pub(crate) duration_ms: Option<i64>,
     /// A short sample of the releases that include this recording.
@@ -169,6 +222,9 @@ pub(crate) struct Proposal {
 pub(crate) struct ApplyCandidate {
     /// Current entity version; stale proposals cannot silently overwrite it.
     pub(crate) version: i64,
+    /// Use the candidate's documented first release year, if available.
+    #[serde(default)]
+    pub(crate) first_release_year: bool,
     /// Replace name/title using this candidate; false preserves manual text.
     pub(crate) name: bool,
     /// Replace credits using exact external IDs; false preserves local
@@ -197,6 +253,9 @@ mod tests {
             assert!(mbid(id).is_err());
         }
         let mut input = Correction {
+            genres: None,
+            first_release_year: None,
+            release_year: None,
             version: 1,
             name: " Name ".into(),
             artist_ids: vec![],

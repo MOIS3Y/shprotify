@@ -160,6 +160,9 @@ fn ManualMetadata(
 ) -> Element {
     let app: AppState = use_context();
     let mut draft = use_signal(|| metadata.clone());
+    let mut genres = use_signal(|| {
+        metadata.genres.as_deref().unwrap_or_default().join("; ")
+    });
     let credits = use_signal(|| {
         metadata
             .artist_ids
@@ -187,6 +190,17 @@ fn ManualMetadata(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
+    if metadata.genres.is_some() || !genres.read().is_empty() {
+        change.genres = Some(
+            genres
+                .read()
+                .split(';')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        );
+    }
     let can_save = change != metadata && !change.name.is_empty();
 
     rsx! {
@@ -225,6 +239,26 @@ fn ManualMetadata(
                     option { value: "ep", "EP" }
                     option { value: "compilation", "Compilation" }
                     option { value: "other", "Other" }
+                }
+            }
+            if kind == EntityKind::Release {
+                label { r#for: "metadata-release-year", "Release year" }
+                Input { id: "metadata-release-year", r#type: "number", min: "1", max: "9999",
+                    disabled: saving(),
+                    value: draft.read().release_year.map(|year| year.to_string()).unwrap_or_default(),
+                    oninput: move |event: FormEvent| draft.write().release_year = event.value().parse().ok(),
+                }
+            }
+            if kind == EntityKind::Recording {
+                label { r#for: "metadata-first-release-year", "First release year" }
+                Input { id: "metadata-first-release-year", r#type: "number", min: "1", max: "9999",
+                    disabled: saving(),
+                    value: draft.read().first_release_year.map(|year| year.to_string()).unwrap_or_default(),
+                    oninput: move |event: FormEvent| draft.write().first_release_year = event.value().parse().ok(),
+                }
+                label { r#for: "metadata-genres", "Genres (separate with semicolons)" }
+                Input { id: "metadata-genres", value: genres(), disabled: saving(),
+                    oninput: move |event: FormEvent| genres.set(event.value()),
                 }
             }
             if kind != EntityKind::Artist {
@@ -364,6 +398,7 @@ fn LookupMetadata(
     let mut selected = use_signal(|| None::<i64>);
     let mut import_name = use_signal(|| false);
     let mut import_credits = use_signal(|| false);
+    let mut import_year = use_signal(|| false);
     let mut error = use_signal(|| None::<(String, bool)>);
     let selection = selected();
     let can_import_credits = kind != EntityKind::Artist
@@ -373,6 +408,10 @@ fn LookupMetadata(
             })
         });
 
+    let candidate_year = found.read().as_ref().and_then(|items| {
+        let item = items.iter().find(|item| Some(item.id) == selection)?;
+        item.proposal.recording_context.as_ref()?.first_release_year
+    });
     rsx! {
         div { class: "metadata-fields",
             form { class: "metadata-fields",
@@ -388,6 +427,7 @@ fn LookupMetadata(
                     selected.set(None);
                     import_name.set(false);
                     import_credits.set(false);
+                    import_year.set(false);
                     spawn(async move {
                         let lookup = if looks_like_mbid(&input) {
                             MetadataLookup::MusicBrainzId(&input)
@@ -464,6 +504,7 @@ fn LookupMetadata(
                                         selected.set(Some(id));
                                         import_name.set(false);
                                         import_credits.set(false);
+                                        import_year.set(false);
                                     },
                                 }
                                 if let Some(url) = item.proposal.mbid.as_deref().and_then(|mbid| musicbrainz_url(kind, mbid)) {
@@ -497,6 +538,15 @@ fn LookupMetadata(
                             "Use the MusicBrainz artist credits"
                         }
                     }
+                    if let Some(year) = candidate_year {
+                        label {
+                            Checkbox { checked: if import_year() { CheckboxState::Checked } else { CheckboxState::Unchecked },
+                                disabled: saving(),
+                                on_checked_change: move |state: CheckboxState| import_year.set(state == CheckboxState::Checked),
+                            }
+                            "Use first release year ({year})"
+                        }
+                    }
                     div { class: "metadata-footer",
                         Button {
                             disabled: saving() || error.read().as_ref().is_some_and(|(_, conflict)| *conflict),
@@ -507,6 +557,7 @@ fn LookupMetadata(
                                 error.set(None);
                                 let options = ApplyMetadata {
                                     version: metadata.version,
+                                    first_release_year: candidate_year.is_some() && import_year(),
                                     name: import_name(),
                                     credits: can_import_credits && import_credits(),
                                 };

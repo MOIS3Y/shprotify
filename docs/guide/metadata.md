@@ -18,6 +18,15 @@ Changes are stored in the catalog. The tags and artwork in your audio
 files stay as they are. You can edit details, upload an image or extract
 one from a file with online lookup turned off.
 
+## Genres and release years
+
+A scan fills missing recording genres and edition years from file tags.
+Run a normal library scan after upgrading to pick up these tags from
+existing files. A recording can have multiple genres. Set its first
+release year in **Edit metadata** or select it when confirming a
+MusicBrainz match that supplies it. Edit an edition's year on the
+release page. Later scans preserve manual changes.
+
 ## Enable MusicBrainz lookup
 
 Replace `you@example.org` with your own contact address. Shprotify sends

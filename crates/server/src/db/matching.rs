@@ -84,6 +84,37 @@ pub(super) async fn attach(
     Ok(None)
 }
 
+/// Fill an edition year only for the existing directory-local match.
+pub(super) async fn fill_release_year(
+    connection: &mut SqliteConnection,
+    path: &str,
+    source: &AudioTags,
+) -> Result<(), sqlx::Error> {
+    let (Some(year), Ok(tags)) =
+        (source.release_year, MatchingTags::parse(source))
+    else {
+        return Ok(());
+    };
+    let (Some(title), Some(directory)) =
+        (tags.album, Path::new(path).parent().and_then(Path::to_str))
+    else {
+        return Ok(());
+    };
+    sqlx::query(
+        "UPDATE releases SET release_year = ? WHERE release_year IS NULL \
+         AND release_year_edited = 0 \
+         AND id = (SELECT release_id FROM scan_release_matches \
+         WHERE directory = ? AND source_title = ? AND album_credit = ?)",
+    )
+    .bind(year)
+    .bind(directory)
+    .bind(title)
+    .bind(tags.album_artist.as_deref().unwrap_or(""))
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 /// Reuse one source credit in this directory, keeping curated names intact.
 async fn artist(
     connection: &mut SqliteConnection,

@@ -545,7 +545,9 @@ pub(crate) fn Detail(id: i64) -> Element {
                     div {
                         h1 { "{release.title}" }
                         p { class: "muted", {credits(&release.artists)} }
-                        p { class: "release-format", "{release_type(&release.kind)} · Tracks: {release.track_count}"
+                        p { class: "release-format", "{release_type(&release.kind)}"
+                            if let Some(year) = release.release_year { " · {year}" }
+                            " · Tracks: {release.track_count}"
                             if let Some(length) = duration(release.duration_ms) { " · {length}" }
                         }
                         div { class: "recording-actions",
@@ -660,6 +662,12 @@ pub(crate) fn RecordingInfo(id: i64) -> Element {
                                 span { "{length}" }
                             }
                         }
+                        if let Some(year) = recording.first_release_year {
+                            p { class: "release-format", "First released in {year}" }
+                        }
+                        if !recording.genres.is_empty() {
+                            p { class: "release-format", {recording.genres.join(" · ")} }
+                        }
                         if let Some(url) = recording.mbid.as_deref().and_then(|mbid| musicbrainz_url(EntityKind::Recording, mbid)) {
                             a { class: "recording-musicbrainz-link",
                                 href: url,
@@ -736,7 +744,9 @@ fn RecordingReleases(id: i64) -> Element {
                                     }
                                     div { class: "recording-release-title",
                                         strong { "{release.title}" }
-                                        span { class: "release-format", "{release_type(&release.kind)}" }
+                                        span { class: "release-format", "{release_type(&release.kind)}"
+                                            if let Some(year) = release.release_year { " · {year}" }
+                                        }
                                     }
                                     span { class: "muted row-meta", aria_hidden: "true",
                                         ChevronRight { size: "1rem" }

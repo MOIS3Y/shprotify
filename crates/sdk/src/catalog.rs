@@ -43,6 +43,8 @@ pub struct Release {
     pub track_count: i64,
     /// Server classification, such as album, single, or compilation.
     pub kind: String,
+    /// Year of this release edition, when known.
+    pub release_year: Option<u16>,
     /// Total representative duration when every track has a duration.
     pub duration_ms: Option<i64>,
 }
@@ -105,6 +107,11 @@ pub struct Recording {
     pub has_audio: bool,
     /// Registered files in the server's documented order.
     pub files: Vec<AudioFile>,
+    /// Catalog genre labels, supplied by the detail endpoint.
+    #[serde(default)]
+    pub genres: Vec<String>,
+    /// First documented release year, supplied by the detail endpoint.
+    pub first_release_year: Option<u16>,
     /// Confirmed MusicBrainz recording ID, supplied by the detail endpoint.
     pub mbid: Option<String>,
 }
@@ -122,6 +129,13 @@ pub struct AudioTags {
     pub album: Option<String>,
     /// Embedded album artist credit.
     pub album_artist: Option<String>,
+    /// Genre values observed in the file.
+    #[serde(default)]
+    pub genres: Vec<String>,
+    /// Edition year observed in the file.
+    pub release_year: Option<u16>,
+    /// Original release year observed in the file.
+    pub original_release_year: Option<u16>,
     /// Embedded track number.
     pub track_number: Option<u32>,
     /// Embedded disc number.

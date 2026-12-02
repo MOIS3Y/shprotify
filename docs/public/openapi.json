@@ -42,6 +42,10 @@
             "description": "Replace credits using exact external IDs; false preserves local\ncredits.",
             "type": "boolean"
           },
+          "first_release_year": {
+            "description": "Use the candidate's documented first release year, if available.",
+            "type": "boolean"
+          },
           "name": {
             "description": "Replace name/title using this candidate; false preserves manual text.",
             "type": "boolean"
@@ -339,10 +343,35 @@
               "null"
             ]
           },
+          "genres": {
+            "description": "Genre values as stored in the selected tag.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "original_release_year": {
+            "description": "Original release year from the file, which may refer to the album.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "recording_mbid": {
             "description": "Explicit MusicBrainz recording identity, preserved as written.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "release_year": {
+            "description": "Edition year from an explicit release date or the common date tag.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -597,6 +626,25 @@
             },
             "type": "array"
           },
+          "first_release_year": {
+            "description": "Omit to preserve the first release year, or send null to clear it.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "genres": {
+            "description": "Replace the recording genres. Omit to keep the catalog values.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "mbid": {
             "description": "MusicBrainz UUID, or omitted/null to clear the link.",
             "type": [
@@ -617,6 +665,15 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "release_year": {
+            "description": "Omit to preserve the edition year, or send null to clear it.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "version": {
@@ -1993,6 +2050,25 @@
             "$ref": "#/components/schemas/EntityKind",
             "description": "Shared catalog namespace."
           },
+          "first_release_year": {
+            "description": "First documented release year of this recording.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "genres": {
+            "description": "Catalog genre labels, present only for recordings.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "mbid": {
             "description": "Confirmed MusicBrainz identity, if known.",
             "type": [
@@ -2013,6 +2089,15 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "release_year": {
+            "description": "Year of this release edition.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
             ]
           },
           "source": {
@@ -2971,6 +3056,15 @@
               "null"
             ]
           },
+          "first_release_year": {
+            "description": "Earliest release year explicitly supplied for this recording.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "releases": {
             "description": "A short sample of the releases that include this recording.",
             "items": {
@@ -2992,6 +3086,22 @@
           },
           {
             "properties": {
+              "first_release_year": {
+                "description": "First documented release year of this recording, when known.",
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "genres": {
+                "description": "Normalized genre labels imported from source tags.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "mbid": {
                 "description": "Confirmed MusicBrainz recording ID, when linked in the catalog.",
                 "type": [
@@ -3000,6 +3110,9 @@
                 ]
               }
             },
+            "required": [
+              "genres"
+            ],
             "type": "object"
           }
         ],
@@ -3322,6 +3435,15 @@
           "kind": {
             "$ref": "#/components/schemas/ReleaseKind",
             "description": "Album/single/EP/compilation/other classification."
+          },
+          "release_year": {
+            "description": "Year of this release edition, when known.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "title": {
             "description": "Curated release title.",

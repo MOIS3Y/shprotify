@@ -372,7 +372,10 @@ mod tests {
         crate::api::tests::assert_base(&fetched, &recording);
         let (_, _, page) =
             request(&app, "GET", "/api/v1/recordings?limit=1", None).await;
-        assert_eq!(page["items"], json!([fetched]));
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        crate::api::tests::assert_base(&fetched, &page["items"][0]);
+        assert_eq!(fetched["genres"], json!([]));
+        assert!(fetched["first_release_year"].is_null());
         let (_, _, releases) =
             request(&app, "GET", "/api/v1/releases", None).await;
         assert_eq!(releases["items"], json!([]));

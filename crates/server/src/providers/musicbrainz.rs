@@ -32,6 +32,9 @@ pub(crate) fn proposal(kind: EntityKind, value: &Value) -> Result<Proposal> {
         } else {
             None
         },
+        genres: None,
+        first_release_year: None,
+        release_year: None,
         mbid: Some(id.clone()),
     };
     let mut name = name;
@@ -95,6 +98,8 @@ pub(crate) fn proposal(kind: EntityKind, value: &Value) -> Result<Proposal> {
 
 /// Keep early, distinct release contexts from the same provider response.
 fn recording_context(value: &Value) -> Option<RecordingContext> {
+    let first_release_year =
+        value["first-release-date"].as_str().and_then(release_year);
     let duration_ms = value["length"].as_i64().filter(|&ms| ms > 0);
     let mut releases: Vec<_> = value["releases"]
         .as_array()
@@ -104,14 +109,7 @@ fn recording_context(value: &Value) -> Option<RecordingContext> {
             let title =
                 crate::library::ArtistName::parse(release["title"].as_str()?)
                     .ok()?;
-            let year = release["date"]
-                .as_str()
-                .and_then(|date| date.split('-').next())
-                .filter(|year| {
-                    year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit())
-                })
-                .and_then(|year| year.parse().ok())
-                .filter(|&year| year > 0);
+            let year = release["date"].as_str().and_then(release_year);
             let country = release["country"].as_str().filter(|country| {
                 country.len() == 2
                     && country.bytes().all(|b| b.is_ascii_uppercase())
@@ -133,12 +131,21 @@ fn recording_context(value: &Value) -> Option<RecordingContext> {
         ))
     });
     releases.truncate(3);
-    (duration_ms.is_some() || !releases.is_empty()).then_some(
-        RecordingContext {
-            duration_ms,
-            releases,
-        },
-    )
+    (first_release_year.is_some()
+        || duration_ms.is_some()
+        || !releases.is_empty())
+    .then_some(RecordingContext {
+        first_release_year,
+        duration_ms,
+        releases,
+    })
+}
+
+fn release_year(date: &str) -> Option<u16> {
+    date.parse::<lofty::tag::items::Timestamp>()
+        .ok()
+        .map(|date| date.year)
+        .filter(|&year| year > 0)
 }
 
 /// Escape Lucene syntax so caller text remains a literal search phrase.
@@ -280,6 +287,7 @@ mod tests {
             "id": "9e399e34-d090-4f39-ba5f-b4c8eb252d69",
             "title": "A Matter of Time",
             "length": 273000,
+            "first-release-date": "2011-06",
             "releases": [
                 {"title":"Drumless","date":"2019-01-15","country":"US"},
                 {"title":"Drumless","date":"2014-12-19","country":"XW"},
@@ -292,6 +300,7 @@ mod tests {
         let parsed = proposal(EntityKind::Recording, &item).unwrap();
         let context = parsed.recording_context.unwrap();
         assert_eq!(context.duration_ms, Some(273_000));
+        assert_eq!(context.first_release_year, Some(2011));
         let releases: Vec<_> = context
             .releases
             .iter()

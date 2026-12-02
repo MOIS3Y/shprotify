@@ -245,10 +245,7 @@ pub(crate) async fn commit(
         .bind(p.bitrate_bps)
         .fetch_one(&mut *tx)
         .await?;
-        sqlx::query("INSERT INTO audio_file_tags (file_id,tags) VALUES (?,?)")
-            .bind(file)
-            .bind(serde_json::to_string(&source.tags)?)
-            .execute(&mut *tx)
+        super::indexing::store_source_tags(&mut tx, file, &source.tags)
             .await?;
         sqlx::query(
             "INSERT INTO audio_file_hashes (file_id,sha256) VALUES (?,?)",

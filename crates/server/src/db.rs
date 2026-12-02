@@ -190,6 +190,9 @@ mod tests {
                 name: "Curated".into(),
                 artist_ids: vec![],
                 release_kind: None,
+                genres: None,
+                first_release_year: None,
+                release_year: None,
                 mbid: None,
             },
             1,
@@ -388,7 +391,7 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(versions, [1, 2]);
+        assert_eq!(versions, [1, 2, 3]);
         for query in [
             "SELECT count(*) FROM client_artists",
             "SELECT count(*) FROM client_releases",
