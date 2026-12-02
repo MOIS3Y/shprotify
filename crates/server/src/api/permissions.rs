@@ -80,6 +80,10 @@ async fn enforces_the_complete_shared_operation_policy() {
         ("POST", "/api/v1/recordings"),
         ("POST", "/api/v1/releases/1/tracks"),
         ("POST", "/api/v1/recordings/1/files"),
+        ("POST", "/api/v1/library/audio-analysis"),
+        ("GET", "/api/v1/library/audio-analysis"),
+        ("GET", "/api/v1/library/audio-analysis/jobs"),
+        ("GET", "/api/v1/library/audio-analysis/jobs/1/errors"),
         ("POST", "/api/v1/library/scans"),
         ("GET", "/api/v1/library/scans"),
         ("GET", "/api/v1/library/scans/1"),
@@ -263,6 +267,7 @@ async fn schema_documents_every_administrative_operation() {
                 && catalog
                 && !path.ends_with("/playback-ticket"))
                 || path.starts_with("/api/v1/library/scans")
+                || path.starts_with("/api/v1/library/audio-analysis")
                 || path.starts_with("/api/v1/library/file-removals")
                 || path == "/api/v1/library/duplicates"
                 || path.starts_with("/api/v1/users")
@@ -276,7 +281,7 @@ async fn schema_documents_every_administrative_operation() {
             }
         }
     }
-    assert_eq!(count, 37);
+    assert_eq!(count, 41);
     assert!(schema["paths"]["/api/v1/artists"]["get"]["security"].is_null());
     assert_eq!(
         schema["components"]["schemas"]["Role"]["enum"],

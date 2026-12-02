@@ -14,6 +14,7 @@ publish = false
 anyhow = "1.0.104"
 argon2 = { version = "0.6.0", features = ["zeroize"] }
 axum = "0.8.9"
+bliss-audio = { version = "=0.13.0", default-features = false, features = ["analysis"] }
 clap = { version = "4.6.9", features = ["derive", "env"] }
 console = "0.16.6"
 getrandom = "0.4.3"

@@ -234,6 +234,8 @@ pub(crate) fn SidebarAccount(
             | Route::EditUser { .. }
             | Route::Server {}
             | Route::ServerScans {}
+            | Route::ServerAudioAnalysis {}
+            | Route::ServerAnalysisHistory {}
     );
     let initial = name
         .chars()

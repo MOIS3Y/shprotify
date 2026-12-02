@@ -259,6 +259,8 @@ pub(crate) struct LibraryConfig {
     /// Existing readable directories, relative to the working directory or
     /// absolute. Startup resolves aliases and rejects overlapping roots.
     pub(crate) directories: Vec<PathBuf>,
+    /// Optional local audio analysis for recommendations.
+    pub(crate) audio_analysis: AudioAnalysisConfig,
 }
 
 impl Default for LibraryConfig {
@@ -267,6 +269,29 @@ impl Default for LibraryConfig {
         Self {
             public_catalog: true,
             directories: vec![],
+            audio_analysis: AudioAnalysisConfig::default(),
+        }
+    }
+}
+
+/// Local audio analysis startup policy.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AudioAnalysisConfig {
+    /// Allow background audio analysis and expose audio similarity.
+    pub(crate) enabled: bool,
+    /// Maximum number of seconds decoded from each file. Zero is unlimited.
+    pub(crate) max_audio_seconds: u32,
+    /// Maximum number of similar tracks returned for one recording (1–50).
+    pub(crate) similar_tracks_limit: usize,
+}
+
+impl Default for AudioAnalysisConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_audio_seconds: 0,
+            similar_tracks_limit: 12,
         }
     }
 }
@@ -460,6 +485,11 @@ impl Config {
                 .iter()
                 .all(|path| !path.as_os_str().is_empty()),
             "library.directories must not contain empty paths"
+        );
+        ensure!(
+            (1..=50)
+                .contains(&config.library.audio_analysis.similar_tracks_limit),
+            "library.audio_analysis.similar_tracks_limit must be between 1 and 50"
         );
         ensure!(
             !config.metadata.enabled
@@ -755,6 +785,35 @@ mod tests {
         let path = Path::new("src/config.rs/missing.toml");
         let error = Config::sources(Some(path)).unwrap_err();
         assert!(error.to_string().contains(&path.display().to_string()));
+    }
+
+    /// TOML overrides preserve omitted audio analysis defaults.
+    #[test]
+    fn configures_optional_audio_analysis() {
+        let config = from_toml(
+            "[library.audio_analysis]\nenabled = true\nmax_audio_seconds = 45",
+        )
+        .unwrap();
+        assert!(config.library.audio_analysis.enabled);
+        assert_eq!(config.library.audio_analysis.max_audio_seconds, 45);
+
+        let defaults = Config::default().library.audio_analysis;
+        assert!(!defaults.enabled);
+        assert_eq!(defaults.max_audio_seconds, 0);
+        assert_eq!(config.library.audio_analysis.similar_tracks_limit, 12);
+        for (limit, valid) in [(0, false), (1, true), (50, true), (51, false)]
+        {
+            let config = from_toml(&format!(
+                "[library.audio_analysis]\nsimilar_tracks_limit = {limit}"
+            ));
+            assert_eq!(config.is_ok(), valid);
+            if let Ok(config) = config {
+                assert_eq!(
+                    config.library.audio_analysis.similar_tracks_limit,
+                    limit
+                );
+            }
+        }
     }
 
     /// The complete example remains compatible with the schema.

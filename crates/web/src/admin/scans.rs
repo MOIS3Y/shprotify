@@ -316,7 +316,7 @@ fn ScanIssues(id: i64, total: i64) -> Element {
 }
 
 #[component]
-fn ScanState(status: ScanStatus) -> Element {
+pub(super) fn ScanState(status: ScanStatus) -> Element {
     let (label, state) = match status {
         ScanStatus::Running => ("Running", "running"),
         ScanStatus::Completed => ("Completed", "completed"),
@@ -326,7 +326,7 @@ fn ScanState(status: ScanStatus) -> Element {
     rsx! { span { class: "scan-state", "data-status": state, "{label}" } }
 }
 
-fn error_message(error: &Error) -> String {
+pub(super) fn error_message(error: &Error) -> String {
     if let Error::Http(response) = error
         && let Some(message) = response.message()
     {

@@ -34,6 +34,235 @@
         ],
         "type": "string"
       },
+      "AnalysisJob": {
+        "description": "Progress of one incremental analysis run, counted by distinct audio hash.",
+        "properties": {
+          "analyzed": {
+            "description": "Hashes analyzed so far.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "description": "UTC start time in the SQLite date/time format.",
+            "type": "string"
+          },
+          "failed": {
+            "description": "Hashes for which all indexed sources failed.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "finished_at": {
+            "description": "UTC finish time, absent while running.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Stable job identifier.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "max_audio_seconds": {
+            "description": "Limit applied to this run (0 means full tracks).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ScanStatus",
+            "description": "Worker lifecycle."
+          },
+          "total": {
+            "description": "Distinct hashes missing a result at admission.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "max_audio_seconds",
+          "total",
+          "analyzed",
+          "failed",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "AnalysisPage_AnalysisJob": {
+        "description": "Bounded page of completed runs or their recorded diagnostics.",
+        "properties": {
+          "items": {
+            "description": "Items in the endpoint's documented order.",
+            "items": {
+              "description": "Progress of one incremental analysis run, counted by distinct audio hash.",
+              "properties": {
+                "analyzed": {
+                  "description": "Hashes analyzed so far.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "created_at": {
+                  "description": "UTC start time in the SQLite date/time format.",
+                  "type": "string"
+                },
+                "failed": {
+                  "description": "Hashes for which all indexed sources failed.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "finished_at": {
+                  "description": "UTC finish time, absent while running.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "description": "Stable job identifier.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "max_audio_seconds": {
+                  "description": "Limit applied to this run (0 means full tracks).",
+                  "format": "int32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "status": {
+                  "$ref": "#/components/schemas/ScanStatus",
+                  "description": "Worker lifecycle."
+                },
+                "total": {
+                  "description": "Distinct hashes missing a result at admission.",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "status",
+                "max_audio_seconds",
+                "total",
+                "analyzed",
+                "failed",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "description": "Maximum number of entries returned.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of entries skipped.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Total number of matching entries.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "type": "object"
+      },
+      "AnalysisPage_ScanIssue": {
+        "description": "Bounded page of completed runs or their recorded diagnostics.",
+        "properties": {
+          "items": {
+            "description": "Items in the endpoint's documented order.",
+            "items": {
+              "description": "One file diagnostic in a bounded library job error page.",
+              "properties": {
+                "id": {
+                  "description": "Stable issue identifier, ordered within the report.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "message": {
+                  "description": "Filesystem/probe diagnostic, validation, or association issue.",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Source path, displayed lossily if its bytes are not UTF-8.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "path",
+                "message"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "description": "Maximum number of entries returned.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of entries skipped.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Total number of matching entries.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "type": "object"
+      },
+      "AnalysisStatus": {
+        "description": "Startup policy and the latest run.",
+        "properties": {
+          "enabled": {
+            "description": "Whether analysis and similarity are available.",
+            "type": "boolean"
+          },
+          "latest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisJob",
+                "description": "Latest run, including interrupted and failed runs."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_audio_seconds": {
+            "description": "Current duration limit, or zero for full tracks.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "max_audio_seconds"
+        ],
+        "type": "object"
+      },
       "ApplyCandidate": {
         "additionalProperties": false,
         "description": "Explicit application policy; identity is linked for metadata candidates.",
@@ -564,6 +793,10 @@
             "description": "Public API namespace, independent of package version.",
             "type": "string"
           },
+          "audio_analysis_enabled": {
+            "description": "Local audio analysis and similarity are available.",
+            "type": "boolean"
+          },
           "automation_enabled": {
             "description": "Whether interval automation is enabled.",
             "type": "boolean"
@@ -610,7 +843,8 @@
           "collection_limit",
           "playback_ticket_ttl_seconds",
           "downloads_enabled",
-          "automation_enabled"
+          "automation_enabled",
+          "audio_analysis_enabled"
         ],
         "type": "object"
       },
@@ -3756,7 +3990,7 @@
         "type": "object"
       },
       "ScanIssue": {
-        "description": "One recoverable scan failure, available in a bounded error page.",
+        "description": "One file diagnostic in a bounded library job error page.",
         "properties": {
           "id": {
             "description": "Stable issue identifier, ordered within the report.",
@@ -4281,6 +4515,36 @@
         "required": [
           "version",
           "is_public"
+        ],
+        "type": "object"
+      },
+      "SimilarStatus": {
+        "description": "Availability of audio similarity for the requested seed.",
+        "enum": [
+          "disabled",
+          "unanalyzed",
+          "ready"
+        ],
+        "type": "string"
+      },
+      "SimilarTracks": {
+        "description": "A bounded set of ranked, playable catalog recordings.",
+        "properties": {
+          "items": {
+            "description": "Closest matches in Bliss distance order, with per-artist limits.",
+            "items": {
+              "$ref": "#/components/schemas/RecordingSummary"
+            },
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SimilarStatus",
+            "description": "Availability of similarity for the requested recording."
+          }
+        },
+        "required": [
+          "status",
+          "items"
         ],
         "type": "object"
       },
@@ -5440,6 +5704,217 @@
         "summary": "Report that the process can handle HTTP requests.",
         "tags": [
           "System"
+        ]
+      }
+    },
+    "/api/v1/library/audio-analysis": {
+      "get": {
+        "operationId": "get_audio_analysis",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisStatus"
+                }
+              }
+            },
+            "description": "Analysis settings and latest progress"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Admin: Library"
+        ]
+      },
+      "post": {
+        "operationId": "start_audio_analysis",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisJob"
+                }
+              }
+            },
+            "description": "Analysis job accepted"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Admin: Library"
+        ]
+      }
+    },
+    "/api/v1/library/audio-analysis/jobs": {
+      "get": {
+        "operationId": "list_audio_analysis_jobs",
+        "parameters": [
+          {
+            "description": "Maximum items to return; between 1 and 100, default 50.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of resources to skip; nonnegative, default zero.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisPage_AnalysisJob"
+                }
+              }
+            },
+            "description": "Finished runs, newest first"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Admin: Library"
+        ]
+      }
+    },
+    "/api/v1/library/audio-analysis/jobs/{id}/errors": {
+      "get": {
+        "operationId": "list_audio_analysis_errors",
+        "parameters": [
+          {
+            "description": "Maximum items to return; between 1 and 100, default 50.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of resources to skip; nonnegative, default zero.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Run ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisPage_ScanIssue"
+                }
+              }
+            },
+            "description": "Recorded diagnostics, oldest first"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Admin: Library"
         ]
       }
     },
@@ -10908,6 +11383,51 @@
           }
         },
         "summary": "Browse this recording's releases; a conflicting query scope is rejected.",
+        "tags": [
+          "Recordings"
+        ]
+      }
+    },
+    "/api/v1/recordings/{id}/similar": {
+      "get": {
+        "operationId": "get_similar_tracks",
+        "parameters": [
+          {
+            "description": "Seed recording ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimilarTracks"
+                }
+              }
+            },
+            "description": "Similar tracks, bounded by server configuration and artist diversity"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
         "tags": [
           "Recordings"
         ]

@@ -390,6 +390,10 @@ mod tests {
             &f.pool,
             crate::api::Services {
                 scans,
+                audio_analysis:
+                    crate::jobs::audio_analysis::AnalysisService::disabled(
+                        &f.pool,
+                    ),
                 metadata,
                 discovery,
                 downloads: f.service.clone(),

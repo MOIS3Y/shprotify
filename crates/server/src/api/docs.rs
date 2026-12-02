@@ -306,7 +306,7 @@ mod tests {
             content["properties"]["error"]["$ref"],
             "#/components/schemas/ErrorBody"
         );
-        assert_eq!(schema["paths"].as_object().unwrap().len(), 90);
+        assert_eq!(schema["paths"].as_object().unwrap().len(), 94);
         assert!(schema["paths"].get("/health").is_none());
     }
 

@@ -50,7 +50,7 @@ pub struct ScanJob {
     pub message: Option<String>,
 }
 
-/// One file error or nonfatal issue encountered during a scan.
+/// One file error or nonfatal issue encountered by a library job.
 #[derive(Deserialize)]
 pub struct ScanIssue {
     /// Stable identifier in the scan report.
@@ -108,7 +108,7 @@ impl Client {
         limit: i64,
         offset: i64,
     ) -> Result<ScanPage<ScanJob>, Error> {
-        self.scan_page(session, SCANS, limit, offset, Some("desc"))
+        self.report_page(session, SCANS, limit, offset, Some("desc"))
             .await
     }
 
@@ -140,7 +140,7 @@ impl Client {
         limit: i64,
         offset: i64,
     ) -> Result<ScanPage<ScanIssue>, Error> {
-        self.scan_page(
+        self.report_page(
             session,
             &format!("{SCANS}/{id}/errors"),
             limit,
@@ -150,7 +150,7 @@ impl Client {
         .await
     }
 
-    async fn scan_page<T: DeserializeOwned>(
+    pub(crate) async fn report_page<T: DeserializeOwned>(
         &self,
         session: &Credential,
         path: &str,

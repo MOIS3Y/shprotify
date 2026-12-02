@@ -5,6 +5,7 @@
 //! seconds for a SQLite write lock; WAL allows concurrent readers.
 
 pub(crate) mod artists;
+pub(crate) mod audio_analysis;
 pub(crate) mod audio_files;
 pub(crate) mod automation;
 pub(crate) mod browse;
@@ -391,7 +392,7 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(versions, [1, 2, 3]);
+        assert_eq!(versions, [1, 2, 3, 4, 5]);
         for query in [
             "SELECT count(*) FROM client_artists",
             "SELECT count(*) FROM client_releases",

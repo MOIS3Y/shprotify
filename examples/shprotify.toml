@@ -83,6 +83,16 @@ directories = []
 # Example: directories = ["dev/music", "/mnt/music archive"]
 # Environment: SHPROTIFY_LIBRARY__DIRECTORIES='["/srv/music", "/mnt/archive"]'
 
+# --- Local audio analysis ---
+
+[library.audio_analysis]
+# Enable Bliss analysis for local track recommendations.
+enabled = false
+# Maximum audio duration analyzed per track. 0 analyzes the whole track.
+max_audio_seconds = 0
+# Maximum number of similar tracks returned per recording (1–50).
+similar_tracks_limit = 12
+
 # --- Metadata and discovery ---
 
 [metadata]

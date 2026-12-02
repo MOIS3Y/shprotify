@@ -1036,6 +1036,13 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   margin: 0;
 }
 
+.server-operation-panel { margin-block-start: 1rem; }
+.analysis-progress { width: 100%; accent-color: var(--accent); }
+.analysis-notice { margin-inline: var(--scan-padding); }
+.similar-tracks { display: grid; min-width: 0; gap: .75rem; }
+.similar-tracks p { margin: 0; }
+.similar-tracks-toggle { justify-self: start; }
+
 .server-section { gap: 1.5rem; }
 .scan-history { gap: .75rem; }
 .scan-history-header, .scan-history-link {

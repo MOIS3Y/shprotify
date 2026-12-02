@@ -36,6 +36,8 @@ struct Capabilities {
     downloads_enabled: bool,
     /// Whether interval automation is enabled.
     automation_enabled: bool,
+    /// Local audio analysis and similarity are available.
+    audio_analysis_enabled: bool,
 }
 
 /// Advertised bounds match the shared catalog pagination contract.
@@ -52,6 +54,7 @@ pub(super) fn router(
     settings: &ClientSettings,
     downloads_enabled: bool,
     automation_enabled: bool,
+    audio_analysis_enabled: bool,
 ) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(capabilities))
@@ -68,6 +71,7 @@ pub(super) fn router(
             playback_ticket_ttl_seconds: settings.ticket_ttl_seconds,
             downloads_enabled,
             automation_enabled,
+            audio_analysis_enabled,
         })
 }
 

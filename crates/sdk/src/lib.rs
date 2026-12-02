@@ -37,6 +37,7 @@
 #![deny(missing_docs)]
 
 mod address;
+mod audio_analysis;
 mod catalog;
 mod discovery;
 mod error;
@@ -51,6 +52,9 @@ mod users;
 mod wave;
 
 pub use address::{InvalidServerAddress, ServerAddress};
+pub use audio_analysis::{
+    AudioAnalysisJob, AudioAnalysisStatus, SimilarStatus, SimilarTracks,
+};
 pub use catalog::{
     Artist, ArtistSummary, Artwork, AudioTags, EntityKind, Page, Recording,
     RecordingBatch, Release, ReleasePage, SearchHit, SearchPage, Track,
@@ -112,6 +116,9 @@ pub struct Capabilities {
     pub downloads_enabled: bool,
     /// Whether interval automation is enabled.
     pub automation_enabled: bool,
+    /// Whether local audio analysis is enabled.
+    #[serde(default)]
+    pub audio_analysis_enabled: bool,
 }
 
 /// Server limits for catalog pagination.

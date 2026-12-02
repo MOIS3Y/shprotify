@@ -110,6 +110,10 @@ enum Route {
     Server {},
     #[route("/server/scans")]
     ServerScans {},
+    #[route("/server/audio-analysis")]
+    ServerAudioAnalysis {},
+    #[route("/server/audio-analysis/history")]
+    ServerAnalysisHistory {},
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -362,6 +366,18 @@ fn Server() -> Element {
 #[component]
 fn ServerScans() -> Element {
     rsx! { admin::ScanHistoryPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn ServerAudioAnalysis() -> Element {
+    rsx! { admin::ServerPage { audio_analysis: true } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn ServerAnalysisHistory() -> Element {
+    rsx! { admin::AnalysisHistoryPage {} }
 }
 
 #[cfg(target_arch = "wasm32")]

@@ -80,6 +80,10 @@ pub(crate) async fn run() -> Result<()> {
         database.close().await;
         return Err(error).context("Failed to recover metadata jobs");
     }
+    if let Err(error) = db::audio_analysis::recover(&database).await {
+        database.close().await;
+        return Err(error).context("Failed to recover audio analysis jobs");
+    }
     let scans = ScanService::new(database.clone(), roots);
     let metadata = match crate::jobs::metadata::MetadataService::new(
         database.clone(),
@@ -138,6 +142,13 @@ pub(crate) async fn run() -> Result<()> {
         database.close().await;
         return Err(error).context("Failed to recover acquisition jobs");
     }
+    let mut analysis_roots = scans.roots().as_ref().clone();
+    analysis_roots.extend(downloads.media_root());
+    let audio_analysis = crate::jobs::audio_analysis::AnalysisService::new(
+        database.clone(),
+        config.library.audio_analysis,
+        analysis_roots,
+    );
     let automation = crate::jobs::automation::AutomationService::new(
         database.clone(),
         config.automation.clone(),
@@ -169,6 +180,7 @@ pub(crate) async fn run() -> Result<()> {
         &database,
         api::Services {
             scans: scans.clone(),
+            audio_analysis: audio_analysis.clone(),
             metadata: metadata.clone(),
             discovery: discovery.clone(),
             downloads: downloads.clone(),
@@ -181,6 +193,7 @@ pub(crate) async fn run() -> Result<()> {
     )
     .await;
     automation.close().await;
+    audio_analysis.close().await;
     removals.close().await;
     downloads.close().await;
     discovery.close().await;

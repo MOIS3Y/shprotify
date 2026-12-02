@@ -5,6 +5,7 @@
 //! and completed imports survive a later failure. Graceful shutdown waits for
 //! accepted work before closing SQLite. Startup explicitly recovers old jobs.
 
+pub(crate) mod audio_analysis;
 pub(crate) mod automation;
 pub(crate) mod discovery;
 pub(crate) mod downloads;
@@ -111,7 +112,7 @@ pub(crate) struct ScanJob {
     pub(crate) message: Option<String>,
 }
 
-/// One recoverable scan failure, available in a bounded error page.
+/// One file diagnostic in a bounded library job error page.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct ScanIssue {
     /// Stable issue identifier, ordered within the report.

@@ -21,7 +21,7 @@ use crate::{
         pagination as styled_pagination,
         skeleton::Skeleton,
     },
-    favorites::{FavoriteButton, use_page_favorites},
+    favorites::{FavoriteButton, use_favorite_ids, use_page_favorites},
     metadata::{EditMetadata, MetadataDialog, can_edit, musicbrainz_url},
     player::{
         PlayActions, PlayRelease, Player, PlaylistPosition, TrackMoreActions,
@@ -634,6 +634,10 @@ pub(crate) fn RecordingInfo(id: i64) -> Element {
     let app: AppState = use_context();
     let mut edit = use_signal(|| false);
     let open_metadata = use_callback(move |()| edit.set(true));
+    let analysis_enabled =
+        app.connection.read().as_ref().is_some_and(|connection| {
+            connection.capabilities().audio_analysis_enabled
+        });
     let editable = can_edit(app);
     let mut query = use_catalog(move |connection, _| async move {
         connection.recording(id).await
@@ -709,10 +713,77 @@ pub(crate) fn RecordingInfo(id: i64) -> Element {
                     }
                 }
                 RecordingReleases { id }
+                if analysis_enabled {
+                    SimilarRecordings { key: "{id}", id }
+                }
                 {audio_details(id, &recording.files, editable)}
             }
         }
     })
+}
+
+#[component]
+fn SimilarRecordings(id: i64) -> Element {
+    use shprotify_core::SimilarStatus;
+
+    const INITIAL_TRACKS: usize = 12;
+    let mut expanded = use_signal(|| false);
+    let query = use_catalog(move |connection, _| async move {
+        connection.similar_tracks(id).await
+    });
+    use_favorite_ids(move || {
+        query
+            .read()
+            .as_ref()
+            .and_then(Option::as_ref)
+            .and_then(|result| result.as_ref().ok())
+            .map(|tracks| {
+                let shown = if expanded() {
+                    tracks.items.len()
+                } else {
+                    INITIAL_TRACKS
+                };
+                tracks
+                    .items
+                    .iter()
+                    .take(shown)
+                    .map(|recording| recording.id)
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+
+    rsx! {
+        section { class: "similar-tracks", aria_labelledby: "similar-tracks",
+            h2 { id: "similar-tracks", "Similar tracks" }
+            {query_view(query, |tracks| match tracks.status {
+                SimilarStatus::Unanalyzed => rsx! {
+                    p { class: "muted", "This track is waiting for audio analysis." }
+                },
+                SimilarStatus::Ready if !tracks.items.is_empty() => {
+                    let shown = if expanded() {
+                        tracks.items.len()
+                    } else {
+                        INITIAL_TRACKS.min(tracks.items.len())
+                    };
+                    rsx! {
+                        div { id: "similar-track-results",
+                            {recording_table(&tracks.items[..shown], "Similar tracks")}
+                        }
+                        if tracks.items.len() > INITIAL_TRACKS {
+                            Button {
+                                class: "similar-tracks-toggle", variant: ButtonVariant::Outline,
+                                aria_expanded: expanded(), aria_controls: "similar-track-results",
+                                onclick: move |_| expanded.toggle(),
+                                if expanded() { "Show less" } else { "Show more" }
+                            }
+                        }
+                    }
+                },
+                _ => rsx! { p { class: "muted", "No similar tracks available." } },
+            })}
+        }
+    }
 }
 
 #[component]

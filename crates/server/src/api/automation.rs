@@ -384,6 +384,10 @@ mod tests {
             pool,
             crate::api::Services {
                 scans,
+                audio_analysis:
+                    crate::jobs::audio_analysis::AnalysisService::disabled(
+                        pool,
+                    ),
                 metadata,
                 discovery,
                 downloads,

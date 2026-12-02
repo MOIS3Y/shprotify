@@ -27,6 +27,9 @@ pub use shprotify_sdk::{
     ServerAddress, Track,
 };
 pub use shprotify_sdk::{
+    AudioAnalysisJob, AudioAnalysisStatus, SimilarStatus, SimilarTracks,
+};
+pub use shprotify_sdk::{
     CandidateKind, DiscoveryCandidate, DiscoveryCredit, DiscoveryFeed,
     DiscoveryJob, DiscoveryStatus, PersonalPicks, PicksProvider,
     Recommendation, RecommendationPage, WeeklyTop, WishlistDecision,
@@ -572,6 +575,76 @@ impl Connection {
         self.client
             .catalog_metadata(self.require_credential()?, kind, id)
             .await
+    }
+
+    /// Read settings and progress for local audio analysis.
+    ///
+    /// # Errors
+    ///
+    /// Requires an administrator session. See [Client::audio_analysis].
+    pub async fn audio_analysis(&self) -> Result<AudioAnalysisStatus, Error> {
+        self.client.audio_analysis(self.require_credential()?).await
+    }
+
+    /// Request background analysis of uncached library files.
+    ///
+    /// # Errors
+    ///
+    /// Requires an administrator session. See [Client::start_audio_analysis].
+    pub async fn start_audio_analysis(
+        &self,
+    ) -> Result<AudioAnalysisJob, Error> {
+        self.client
+            .start_audio_analysis(self.require_credential()?)
+            .await
+    }
+
+    /// Read finished audio analysis runs, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Requires an administrator session.
+    pub async fn audio_analysis_history(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<ScanPage<AudioAnalysisJob>, Error> {
+        self.client
+            .audio_analysis_history(self.require_credential()?, limit, offset)
+            .await
+    }
+
+    /// Read a page of file errors recorded during one analysis run.
+    ///
+    /// # Errors
+    ///
+    /// Requires an administrator session and an existing run.
+    pub async fn audio_analysis_errors(
+        &self,
+        id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<ScanPage<ScanIssue>, Error> {
+        self.client
+            .audio_analysis_errors(
+                self.require_credential()?,
+                id,
+                limit,
+                offset,
+            )
+            .await
+    }
+
+    /// Return playable neighbors of one recording using cached audio analysis.
+    ///
+    /// # Errors
+    ///
+    /// See [Client::similar_tracks] for catalog policy and request errors.
+    pub async fn similar_tracks(
+        &self,
+        id: i64,
+    ) -> Result<SimilarTracks, Error> {
+        self.client.similar_tracks(self.credential(), id).await
     }
 
     /// Save a versioned correction to a catalog entity.

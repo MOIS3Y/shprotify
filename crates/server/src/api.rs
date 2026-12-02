@@ -1,6 +1,7 @@
 //! Versioned HTTP routing and process health endpoint.
 
 mod artists;
+mod audio_analysis;
 mod audio_files;
 mod automation;
 mod clients;
@@ -72,6 +73,8 @@ pub(crate) fn router(
         pool,
         Services {
             scans,
+            audio_analysis:
+                crate::jobs::audio_analysis::AnalysisService::disabled(pool),
             metadata,
             discovery,
             downloads,
@@ -89,6 +92,8 @@ pub(crate) fn router(
 pub(crate) struct Services {
     /// Supervised collection scanner and configured external roots.
     pub(crate) scans: ScanService,
+    /// Local audio analysis executor and similarity profile.
+    pub(crate) audio_analysis: crate::jobs::audio_analysis::AnalysisService,
     /// Existing proposal executor; routes never spawn another lifecycle.
     pub(crate) metadata: crate::jobs::metadata::MetadataService,
     /// Existing private recommendation executor.
@@ -113,6 +118,7 @@ pub(crate) fn router_with_services(
 ) -> Router {
     let Services {
         scans,
+        audio_analysis,
         metadata: metadata_service,
         discovery: discovery_service,
         downloads: downloads_service,
@@ -129,6 +135,10 @@ pub(crate) fn router_with_services(
         .merge(artists::router(pool.clone()))
         .merge(releases::router(pool.clone()))
         .merge(recordings::router(pool.clone()))
+        .merge(audio_analysis::catalog(
+            pool.clone(),
+            audio_analysis.clone(),
+        ))
         .merge(release_tracks::router(pool.clone()))
         .merge(audio_files::router(pool.clone()))
         .merge(search::router(pool.clone()))
@@ -144,8 +154,10 @@ pub(crate) fn router_with_services(
             &client_settings,
             downloads_service.enabled(),
             automation_config.enabled,
+            audio_analysis.enabled(),
         ))
         .merge(catalog)
+        .merge(audio_analysis::admin(pool.clone(), audio_analysis))
         .merge(removals::router(pool.clone(), removal_service))
         .routes(routes!(health))
         .merge(automation::router(

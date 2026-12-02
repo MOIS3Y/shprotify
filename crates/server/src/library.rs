@@ -1,6 +1,7 @@
 //! Shared catalog entities, validation, and read-only collection scanning.
 
 pub(crate) mod artwork;
+pub(crate) mod audio_analysis;
 pub(crate) mod audio_files;
 pub(crate) mod browse;
 pub(crate) mod directories;
