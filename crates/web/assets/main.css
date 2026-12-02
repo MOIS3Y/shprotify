@@ -13,6 +13,9 @@
   font: 15px/1.5 system-ui, sans-serif;
 }
 
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
 body { margin: 0; }
 h1 { margin: 0 0 1.25rem; font-size: clamp(1.55rem, 3vw, 2rem);
   font-weight: 680; line-height: 1.18; letter-spacing: -.035em; }
@@ -284,8 +287,18 @@ a:focus-visible { outline: 2px solid var(--link); outline-offset: 4px; }
   min-height: 3rem;
   flex: none;
   align-items: center;
+  justify-content: space-between;
   padding-inline: var(--workspace-padding);
   border-block-end: 1px solid var(--dx-sidebar-border);
+}
+
+.theme-toggle-icons { display: grid; }
+.theme-toggle-icons > svg { grid-area: 1 / 1; }
+.theme-toggle-icons > svg:not(.theme-icon-active) { opacity: 0; }
+.theme-toggle-icons .theme-icon-system path { fill: currentColor; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .theme-toggle-icons > svg { transition: opacity 160ms ease; }
 }
 
 .workspace-content {

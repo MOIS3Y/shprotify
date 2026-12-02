@@ -31,6 +31,8 @@ mod search;
 #[cfg(target_arch = "wasm32")]
 mod session;
 #[cfg(target_arch = "wasm32")]
+mod theme;
+#[cfg(target_arch = "wasm32")]
 mod users;
 
 #[cfg(target_arch = "wasm32")]
@@ -40,6 +42,7 @@ use session::{AccountPage, AppState, Login};
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
+    theme::restore();
     dioxus::launch(App);
 }
 
@@ -299,7 +302,10 @@ fn Library() -> Element {
                 }
             }
             SidebarInset { id: "content", class: "workspace", tabindex: "-1",
-                header { class: "workspace-header", SidebarTrigger {} }
+                header { class: "workspace-header",
+                    SidebarTrigger {}
+                    theme::ThemeToggle {}
+                }
                 div { class: "workspace-content",
                     if let Some(message) = sign_out_error.read().as_ref() {
                         p { class: "error", role: "alert", "Could not sign out. {message}" }
