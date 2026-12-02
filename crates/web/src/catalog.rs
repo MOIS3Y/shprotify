@@ -629,7 +629,7 @@ fn TrackRow(
 
 /// Show recording metadata, playback actions, and related releases.
 #[component]
-pub(crate) fn RecordingInfo(id: i64) -> Element {
+pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
     let player: Player = use_context();
     let app: AppState = use_context();
     let mut edit = use_signal(|| false);
@@ -639,9 +639,11 @@ pub(crate) fn RecordingInfo(id: i64) -> Element {
             connection.capabilities().audio_analysis_enabled
         });
     let editable = can_edit(app);
-    let mut query = use_catalog(move |connection, _| async move {
-        connection.recording(id).await
+    let mut query = use_catalog(move |connection, _| {
+        let id = id();
+        async move { connection.recording(id).await }
     });
+    let id = id();
     query_view(query, |recording| {
         let artwork = recording.artwork_url.as_deref();
         let release_artwork_id = artwork

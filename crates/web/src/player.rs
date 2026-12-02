@@ -13,7 +13,9 @@ use web_sys::HtmlAudioElement;
 
 use crate::session::AppState;
 
+mod media_session;
 mod panel;
+mod volume;
 mod wave;
 pub(crate) use panel::{
     PlayActions, PlayRelease, PlayerBar, TrackMoreActions,

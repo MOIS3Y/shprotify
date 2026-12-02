@@ -4,8 +4,9 @@ use std::{cell::RefCell, rc::Rc};
 
 use dioxus::{core::use_drop, prelude::*};
 use dioxus_icons::lucide::{
-    AudioLines, EllipsisVertical, ListMusic, ListPlus, Pause, Pencil, Play,
-    Radio, Repeat as RepeatIcon, Repeat1, Shuffle, SkipBack, SkipForward, X,
+    AudioLines, BrushCleaning, EllipsisVertical, ListMusic, ListPlus, Pause,
+    Pencil, Play, Radio, Repeat as RepeatIcon, Repeat1, Shuffle, SkipBack,
+    SkipForward, Trash2, X,
 };
 use dioxus_primitives::dropdown_menu::{
     DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
@@ -22,8 +23,9 @@ use crate::{
 };
 
 use super::{
-    AUDIO_ID, Action, Player, PlaylistPosition, Repeat, audio, stamp,
-    unix_seconds,
+    AUDIO_ID, Action, Player, PlaylistPosition, Repeat, audio, media_session,
+    stamp, unix_seconds,
+    volume::{Volume, VolumeControl},
 };
 
 /// Show enqueue and playback controls, toggling the selected recording.
@@ -206,6 +208,7 @@ pub(crate) fn PlayerBar() -> Element {
     let mut player: Player = use_context();
     let app: AppState = use_context();
     let favorites: Favorites = use_context();
+    let volume = use_signal(Volume::load);
     let mounted_audio =
         use_hook(|| Rc::new(RefCell::new(None::<web_sys::HtmlAudioElement>)));
     use_drop({
@@ -260,7 +263,13 @@ pub(crate) fn PlayerBar() -> Element {
         footer { class: "player-bar", aria_label: "Playback",
             audio {
                 id: AUDIO_ID, preload: "metadata", hidden: true,
-                onmounted: move |_| { mounted_audio.replace(audio()); },
+                onmounted: move |_| {
+                    let element = audio();
+                    if let Some(audio) = &element {
+                        volume.peek().apply(audio);
+                    }
+                    mounted_audio.replace(element);
+                },
                 onloadedmetadata: move |_| async move { player.metadata().await },
                 onplaying: move |_| player.playing(),
                 onpause: move |_| player.paused(),
@@ -390,6 +399,7 @@ pub(crate) fn PlayerBar() -> Element {
                         Radio { size: "1rem" }
                     }
                 }
+                VolumeControl { volume }
                 button {
                     class: "icon-button", aria_label: "Queue", aria_expanded: show_queue, title: "Queue",
                     onclick: move |_| player.show_queue.set(!show_queue),
@@ -423,6 +433,28 @@ fn NowPlaying(id: i64, title: String, release_id: Option<i64>) -> Element {
             None
         }
     });
+    use_effect(use_reactive((&title,), move |(title,)| {
+        let artists = recording
+            .read()
+            .as_ref()
+            .and_then(Option::as_ref)
+            .map(|recording| {
+                recording
+                    .artists
+                    .iter()
+                    .map(|artist| artist.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        let release = release.read();
+        let album = release
+            .as_ref()
+            .and_then(Option::as_ref)
+            .map_or("", |release| release.title.as_str());
+        media_session::publish(&title, &artists, album);
+    }));
+    use_drop(media_session::clear);
     let recording = recording.read();
     let release = release.read();
     let artists = recording
@@ -439,7 +471,9 @@ fn NowPlaying(id: i64, title: String, release_id: Option<i64>) -> Element {
                 span { class: "player-mark", aria_hidden: "true", AudioLines { size: "1.1rem" } }
             }
             div { class: "player-track-copy",
-                strong { title: "{title}", "{title}" }
+                strong {
+                    Link { to: Route::RecordingDetail { id }, title: "{title}", "{title}" }
+                }
                 if artists.is_some() || release.is_some() {
                     div { class: "player-track-meta",
                         if let Some(artists) = artists {
@@ -467,8 +501,10 @@ fn QueuePanel() -> Element {
             header {
                 h2 { "Queue" }
                 if queue.as_ref().is_some_and(|queue| !queue.items.is_empty()) {
-                    button { class: "icon-button", disabled: busy,
+                    Button { variant: ButtonVariant::Ghost, disabled: busy,
+                        title: "Clear queue",
                         onclick: move |_| async move { player.run(app, Action::Clear).await },
+                        BrushCleaning { size: "1rem" }
                         "Clear"
                     }
                 }
@@ -498,7 +534,7 @@ fn QueuePanel() -> Element {
                                     let position = item.position;
                                     move |_| async move { player.run(app, Action::Remove(position)).await }
                                 },
-                                X { size: "1rem" }
+                                Trash2 { size: "1rem" }
                             }
                         }
                     }
