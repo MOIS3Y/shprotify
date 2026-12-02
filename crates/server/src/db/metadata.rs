@@ -826,6 +826,7 @@ mod tests {
             mbid: Some(ID.into()),
             name: Some("External".into()),
             description: None,
+            recording_context: None,
             artists: vec![ArtistCredit {
                 mbid: "12345678-1234-1234-1234-123456789abd".into(),
                 name: "Local".into(),

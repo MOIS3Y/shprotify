@@ -1,0 +1,269 @@
+//! Administrative metadata edits and MusicBrainz lookups.
+
+use http::{Method, StatusCode};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{Client, Credential, EntityKind, Error};
+
+/// Editable catalog fields and their concurrency precondition.
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct CatalogMetadata {
+    /// Last observed metadata version.
+    pub version: i64,
+    /// Artist display name or recording/release title.
+    pub name: String,
+    /// Ordered local artist credits.
+    pub artist_ids: Vec<i64>,
+    /// Catalog classification, present for releases.
+    pub release_kind: Option<String>,
+    /// Confirmed MusicBrainz identity, if known.
+    pub mbid: Option<String>,
+}
+
+/// Query for an external catalog match.
+pub enum MetadataLookup<'a> {
+    /// Search by name. An empty query uses the current catalog name.
+    Name(Option<&'a str>),
+    /// Search for a recording title with a literal artist-name filter.
+    RecordingByArtist {
+        /// Recording title. Omit to use the current catalog title.
+        title: Option<&'a str>,
+        /// Artist name or credited name.
+        artist: &'a str,
+    },
+    /// Look up a specific MusicBrainz UUID.
+    MusicBrainzId(&'a str),
+}
+
+/// Lifecycle of an accepted metadata lookup.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetadataJobStatus {
+    /// The server is still looking for matches.
+    Running,
+    /// The lookup finished, possibly with no matches.
+    Completed,
+    /// The lookup failed.
+    Failed,
+    /// The server stopped while the lookup was active.
+    Interrupted,
+}
+
+/// Persisted lookup state.
+#[derive(Deserialize)]
+pub struct MetadataJob {
+    /// Job ID used to read its status and suggestions.
+    pub id: i64,
+    /// Current server-side status.
+    pub status: MetadataJobStatus,
+    /// Diagnostic supplied by the server, when available.
+    pub message: Option<String>,
+}
+
+/// Suggested identity and display metadata from MusicBrainz.
+#[derive(Deserialize)]
+pub struct MetadataProposal {
+    /// MusicBrainz ID when a match has a known identity.
+    pub mbid: Option<String>,
+    /// Proposed name or title.
+    pub name: Option<String>,
+    /// Provider information distinguishing possible matches.
+    pub description: Option<String>,
+    /// Optional provider context for distinguishing recording matches.
+    pub recording_context: Option<RecordingContext>,
+    /// Ordered provider artist credits.
+    pub artists: Vec<MetadataCredit>,
+}
+
+/// Provider details accompanying a recording candidate.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct RecordingContext {
+    /// Recording duration in milliseconds, if supplied.
+    pub duration_ms: Option<i64>,
+    /// Sample of releases that include the recording.
+    pub releases: Vec<RecordingRelease>,
+}
+
+/// One linked release shown while reviewing a recording candidate.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct RecordingRelease {
+    /// Release title.
+    pub title: String,
+    /// Year of this release, if known.
+    pub year: Option<u16>,
+    /// MusicBrainz country code, if known.
+    pub country: Option<String>,
+}
+
+/// External artist credited by a metadata proposal.
+#[derive(Deserialize)]
+pub struct MetadataCredit {
+    /// Display name supplied by the source.
+    pub name: String,
+}
+
+/// One persisted item from a lookup.
+#[derive(Deserialize)]
+pub struct MetadataCandidate {
+    /// Candidate ID used to confirm the suggested match.
+    pub id: i64,
+    /// Proposal state, such as pending, applied, or rejected.
+    pub state: String,
+    /// Metadata available for review.
+    pub proposal: MetadataProposal,
+}
+
+/// Status and results of a lookup.
+#[derive(Deserialize)]
+pub struct MetadataJobDetails {
+    /// Current job state.
+    pub job: MetadataJob,
+    /// Suggestions available once the job completes.
+    pub candidates: Vec<MetadataCandidate>,
+}
+
+/// Confirm identity and opt in to individual suggested fields.
+#[derive(Serialize)]
+pub struct ApplyMetadata {
+    /// Last observed metadata version.
+    pub version: i64,
+    /// Replace the display name or title.
+    pub name: bool,
+    /// Replace the artist credits.
+    pub credits: bool,
+}
+
+impl Client {
+    /// Read the editable metadata for a catalog entity.
+    ///
+    /// # Errors
+    ///
+    /// Requires administrator access. Returns errors for missing entities
+    /// and request failures.
+    pub async fn catalog_metadata(
+        &self,
+        session: &Credential,
+        kind: EntityKind,
+        id: i64,
+    ) -> Result<CatalogMetadata, Error> {
+        self.get(&entity_path(kind, id), Some(session))
+            .await?
+            .json()
+    }
+
+    /// Save a full correction using the version last read by the caller.
+    ///
+    /// # Errors
+    ///
+    /// Requires administrator access. Returns errors for invalid fields,
+    /// stale versions, and request failures.
+    pub async fn correct_metadata(
+        &self,
+        session: &Credential,
+        kind: EntityKind,
+        id: i64,
+        correction: &CatalogMetadata,
+    ) -> Result<CatalogMetadata, Error> {
+        let body = serde_json::to_value(correction)
+            .map_err(|_| Error::EncodeRequest)?;
+        self.metadata_write(Method::PUT, session, &entity_path(kind, id), body)
+            .await?
+            .json()
+    }
+
+    /// Start a search or exact MusicBrainz lookup.
+    ///
+    /// # Errors
+    ///
+    /// Requires administrator access. Returns errors for invalid queries,
+    /// disabled providers, worker admission, and request failures.
+    pub async fn start_metadata_lookup(
+        &self,
+        session: &Credential,
+        kind: EntityKind,
+        id: i64,
+        lookup: MetadataLookup<'_>,
+    ) -> Result<MetadataJob, Error> {
+        let body = match lookup {
+            MetadataLookup::Name(query) => {
+                json!({"action":"search","query":query})
+            }
+            MetadataLookup::RecordingByArtist { title, artist } => {
+                json!({"action":"search","query":title,"artist":artist})
+            }
+            MetadataLookup::MusicBrainzId(mbid) => {
+                json!({"action":"lookup","mbid":mbid})
+            }
+        };
+        self.metadata_write(
+            Method::POST,
+            session,
+            &format!("{}/jobs", entity_path(kind, id)),
+            body,
+        )
+        .await?
+        .json_status(StatusCode::ACCEPTED)
+    }
+
+    /// Read one lookup and its persisted suggestions.
+    ///
+    /// # Errors
+    ///
+    /// Requires administrator access. Returns errors for missing jobs
+    /// and request failures.
+    pub async fn metadata_job(
+        &self,
+        session: &Credential,
+        id: i64,
+    ) -> Result<MetadataJobDetails, Error> {
+        self.get(&format!("metadata/jobs/{id}"), Some(session))
+            .await?
+            .json()
+    }
+
+    /// Confirm a suggested identity and apply explicitly selected fields.
+    ///
+    /// # Errors
+    ///
+    /// Requires administrator access. Returns errors for stale versions,
+    /// unavailable candidates, and request failures.
+    pub async fn apply_metadata(
+        &self,
+        session: &Credential,
+        id: i64,
+        options: &ApplyMetadata,
+    ) -> Result<CatalogMetadata, Error> {
+        let body =
+            serde_json::to_value(options).map_err(|_| Error::EncodeRequest)?;
+        self.metadata_write(
+            Method::POST,
+            session,
+            &format!("metadata/candidates/{id}"),
+            body,
+        )
+        .await?
+        .json()
+    }
+
+    async fn metadata_write(
+        &self,
+        method: Method,
+        session: &Credential,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<crate::transport::Response, Error> {
+        self.transport
+            .send(
+                method,
+                self.address.endpoint(path),
+                Some(&session.access_token),
+                Some(body.to_string()),
+            )
+            .await
+    }
+}
+
+fn entity_path(kind: EntityKind, id: i64) -> String {
+    format!("metadata/{}/{id}", kind.path_segment())
+}

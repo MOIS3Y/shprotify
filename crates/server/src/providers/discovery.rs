@@ -7,7 +7,7 @@ use crate::{
     db,
     discovery::{
         CandidateData, CandidateKind, Credit, FeedRequest, GeneratedFeed,
-        Suggestion,
+        PicksProvider, Suggestion,
     },
     library::enrichment::mbid,
 };
@@ -15,6 +15,11 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
+use std::time::Duration;
+
+/// Metadata sections requested for each radio recording and used in its
+/// cache key so changes to the requested sections invalidate old entries.
+const RADIO_METADATA_SECTIONS: &str = "artist release";
 
 /// Normalized provider collection; no credentials or arbitrary response
 /// fields.
@@ -69,14 +74,118 @@ impl DiscoveryProviders {
         })
     }
 
-    /// Public playlist search can complement Last.fm without a user account.
-    pub(crate) fn playlists_enabled(&self) -> bool {
+    /// Public ListenBrainz endpoints are available without an account.
+    pub(crate) fn listenbrainz_enabled(&self) -> bool {
         self.config.enabled && self.config.listenbrainz.enabled
+    }
+
+    /// Find individual recordings through ListenBrainz's artist radio.
+    pub(crate) async fn similar_recordings(
+        &self,
+        artist: &str,
+        id: &str,
+    ) -> Result<GeneratedFeed> {
+        let id = mbid(id).map_err(anyhow::Error::msg)?;
+        let title = format!("ListenBrainz radio for {artist}");
+        let collection = self
+            .collection(
+                "listenbrainz-radio",
+                json!({"artist_mbid":id,"inc":RADIO_METADATA_SECTIONS}),
+                title,
+                None,
+            )
+            .await?;
+        Ok(generated(
+            collection,
+            &format!("Similar to {artist} on ListenBrainz"),
+        ))
+    }
+
+    /// Resolve a bounded artist-radio response in one metadata batch.
+    async fn radio_tracks(&self, id: &str) -> Result<Vec<CandidateData>> {
+        let radio = self
+            .get_json(
+                &format!("{}/lb-radio/artist/{id}", self.listenbrainz),
+                &[
+                    ("mode", "easy"),
+                    ("max_similar_artists", "5"),
+                    ("max_recordings_per_artist", "5"),
+                    ("pop_begin", "0"),
+                    ("pop_end", "100"),
+                ],
+                None,
+            )
+            .await?;
+        let groups =
+            radio.as_object().context("Missing radio artist groups")?;
+        let mut ids = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for tracks in groups.values() {
+            for track in list(tracks)? {
+                let Some(id) = track["recording_mbid"].as_str() else {
+                    continue;
+                };
+                let Ok(id) = mbid(id) else { continue };
+                if seen.insert(id.clone()) {
+                    ids.push(id);
+                }
+            }
+        }
+        ids.truncate(30);
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let metadata = self
+            .get_json(
+                &format!("{}/metadata/recording/", self.listenbrainz),
+                &[
+                    ("recording_mbids", &ids.join(",")),
+                    ("inc", RADIO_METADATA_SECTIONS),
+                ],
+                None,
+            )
+            .await?;
+        let items: Vec<_> = ids
+            .iter()
+            .filter_map(|id| radio_candidate(id, &metadata[id]))
+            .collect();
+        ensure!(!items.is_empty(), "Missing ListenBrainz recording metadata");
+        Ok(items)
+    }
+
+    /// Fetch a small page for the personal feed, with its own cache entry.
+    pub(crate) async fn personal_playlists(
+        &self,
+        query: &str,
+    ) -> Result<GeneratedFeed> {
+        let title = format!("Public playlists: {query}");
+        let collection = self
+            .collection(
+                "listenbrainz-search",
+                json!({"query":query,"count":"5"}),
+                title,
+                None,
+            )
+            .await?;
+        let reason = format!("From {}", collection.title);
+        Ok(generated(collection, &reason))
     }
 
     /// Last.fm is optional; personal feeds can remain entirely local.
     pub(crate) fn lastfm_enabled(&self) -> bool {
         self.config.enabled && !self.config.lastfm.api_key.is_empty()
+    }
+
+    /// Whether this picks provider is configured, or any if omitted.
+    pub(crate) fn picks_enabled(
+        &self,
+        provider: Option<PicksProvider>,
+    ) -> bool {
+        match provider {
+            Some(PicksProvider::ListenBrainz) => self.listenbrainz_enabled(),
+            Some(PicksProvider::LastFm) => self.lastfm_enabled(),
+            None => self.lastfm_enabled() || self.listenbrainz_enabled(),
+        }
     }
 
     /// Validate configured capabilities before persisting a new external job.
@@ -86,18 +195,28 @@ impl DiscoveryProviders {
     ) -> Result<(), &'static str> {
         match request {
             FeedRequest::Personal {} | FeedRequest::Rediscover {} => Ok(()),
+            FeedRequest::PersonalPicks { provider }
+                if self.picks_enabled(*provider) =>
+            {
+                Ok(())
+            }
+            FeedRequest::PersonalPicks { .. } => {
+                Err("The requested Personal Picks source is disabled")
+            }
             FeedRequest::NewReleases {}
                 if self.config.enabled && self.config.musicbrainz.enabled =>
             {
                 Ok(())
             }
-            FeedRequest::Playlist { .. }
+            FeedRequest::WeeklyTop {}
+            | FeedRequest::Playlist { .. }
             | FeedRequest::PlaylistSearch { .. }
-                if self.config.enabled && self.config.listenbrainz.enabled =>
+                if self.listenbrainz_enabled() =>
             {
                 Ok(())
             }
-            FeedRequest::NewReleases {}
+            FeedRequest::WeeklyTop {}
+            | FeedRequest::NewReleases {}
             | FeedRequest::Playlist { .. }
             | FeedRequest::PlaylistSearch { .. } => {
                 Err("Requested discovery integration is disabled")
@@ -115,6 +234,12 @@ impl DiscoveryProviders {
         request: &FeedRequest,
     ) -> Result<GeneratedFeed> {
         let (provider, params, title, url) = match request {
+            FeedRequest::WeeklyTop {} => (
+                "listenbrainz-chart",
+                json!({"range":"week","count":"100"}),
+                "Weekly Top".into(),
+                None,
+            ),
             FeedRequest::Chart {} => (
                 "lastfm",
                 json!({"method":"chart.getTopTracks"}),
@@ -285,12 +410,43 @@ impl DiscoveryProviders {
             return Ok(serde_json::from_value(value)?);
         }
         let mut collection = match provider {
+            "listenbrainz-chart" => {
+                let range = params["range"].as_str().context("No range")?;
+                let count = params["count"].as_str().context("No count")?;
+                let value = self
+                    .get_json(
+                        &format!(
+                            "{}/stats/sitewide/recordings",
+                            self.listenbrainz
+                        ),
+                        &[("range", range), ("count", count)],
+                        None,
+                    )
+                    .await?;
+                Collection {
+                    title,
+                    source_url,
+                    items: weekly_tracks(&value)?,
+                    truncated: false,
+                }
+            }
             "lastfm" => Collection {
                 title,
                 source_url,
                 items: lastfm_tracks(&self.lastfm_request(&params).await?)?,
                 truncated: false,
             },
+            "listenbrainz-radio" => {
+                let artist = params["artist_mbid"]
+                    .as_str()
+                    .context("Missing radio artist")?;
+                Collection {
+                    title,
+                    source_url,
+                    items: self.radio_tracks(artist).await?,
+                    truncated: false,
+                }
+            }
             "listenbrainz" => {
                 let id = params["playlist_id"]
                     .as_str()
@@ -299,6 +455,7 @@ impl DiscoveryProviders {
                     .get_json(
                         &format!("{}/playlist/{id}", self.listenbrainz),
                         &[],
+                        None,
                     )
                     .await?;
                 playlist(value, source_url)?
@@ -306,10 +463,12 @@ impl DiscoveryProviders {
             "listenbrainz-search" => {
                 let query =
                     params["query"].as_str().context("Missing query")?;
+                let count = params["count"].as_str().unwrap_or("50");
                 let value = self
                     .get_json(
                         &format!("{}/playlist/search", self.listenbrainz),
-                        &[("query", query), ("count", "50")],
+                        &[("query", query), ("count", count)],
+                        Some(Duration::from_secs(60)),
                     )
                     .await?;
                 let mut items = Vec::new();
@@ -338,6 +497,8 @@ impl DiscoveryProviders {
                             "https://listenbrainz.org/playlist/{id}"
                         )),
                         release_date: None,
+                        release_title: None,
+                        duration_ms: None,
                     });
                 }
                 Collection {
@@ -354,6 +515,7 @@ impl DiscoveryProviders {
                     .get_json(
                         &format!("{}/release", self.musicbrainz),
                         &[("query", query), ("fmt", "json"), ("limit", "50")],
+                        None,
                     )
                     .await?;
                 let values = list(&value["releases"])?;
@@ -384,6 +546,8 @@ impl DiscoveryProviders {
                         release_date: value["date"]
                             .as_str()
                             .map(str::to_owned),
+                        release_title: None,
+                        duration_ms: None,
                     });
                 }
                 Collection {
@@ -460,13 +624,128 @@ impl DiscoveryProviders {
         &self,
         url: &str,
         query: &[(&str, &str)],
+        timeout: Option<Duration>,
     ) -> Result<Value> {
         let http = self.http.as_ref().context("Discovery disabled")?;
         http.pace().await;
-        let response = http.client.get(url).query(query).send().await?;
-        let bytes = Transport::bytes(response, 2 * 1024 * 1024).await?;
+        let mut request = http.client.get(url).query(query);
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
+        let response = request
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(reqwest::Error::without_url)?;
+        let bytes = Transport::bytes(response, 2 * 1024 * 1024)
+            .await
+            .map_err(|error| {
+                error.downcast::<reqwest::Error>().map_or_else(
+                    |error| error,
+                    |error| error.without_url().into(),
+                )
+            })?;
         Ok(serde_json::from_slice(&bytes)?)
     }
+}
+
+/// Keep the first occurrence of each recording in the provider's ranking.
+fn weekly_tracks(value: &Value) -> Result<Vec<CandidateData>> {
+    let rows = value
+        .pointer("/payload/recordings")
+        .and_then(Value::as_array)
+        .context("Missing ListenBrainz chart recordings")?;
+    let mut seen = std::collections::HashSet::new();
+    let items = rows
+        .iter()
+        .take(100)
+        .filter_map(weekly_candidate)
+        .filter(|item| seen.insert(item.identity()))
+        .take(50)
+        .collect::<Vec<_>>();
+    ensure!(
+        rows.is_empty() || !items.is_empty(),
+        "Invalid chart recordings"
+    );
+    Ok(items)
+}
+
+/// Keep unresolved recordings searchable by their source title and credit.
+fn weekly_candidate(row: &Value) -> Option<CandidateData> {
+    let title =
+        crate::discovery::text(row["track_name"].as_str()?, 255).ok()?;
+    let name =
+        crate::discovery::text(row["artist_name"].as_str()?, 255).ok()?;
+    let artist_mbid = match row["artist_mbids"].as_array().map(Vec::as_slice) {
+        Some([id]) => id.as_str().and_then(|id| mbid(id).ok()),
+        _ => None,
+    };
+    let recording =
+        row["recording_mbid"].as_str().and_then(|id| mbid(id).ok());
+    let source_id = recording.clone().unwrap_or_else(|| {
+        let names = json!([title.to_lowercase(), name.to_lowercase()]);
+        crate::discovery::digest(&names.to_string())
+    });
+    Some(CandidateData {
+        kind: CandidateKind::Recording,
+        title,
+        artists: vec![Credit {
+            name,
+            mbid: artist_mbid,
+        }],
+        url: recording
+            .as_ref()
+            .map(|id| format!("https://listenbrainz.org/track/{id}/")),
+        mbid: recording,
+        provider: "listenbrainz".into(),
+        external_id: format!("chart:{source_id}"),
+        release_title: row["release_name"]
+            .as_str()
+            .and_then(|name| crate::discovery::text(name, 255).ok()),
+        release_date: None,
+        duration_ms: None,
+    })
+}
+
+/// Normalize a resolved recording while keeping the original credit order.
+fn radio_candidate(id: &str, data: &Value) -> Option<CandidateData> {
+    let title =
+        crate::discovery::text(data["recording"]["name"].as_str()?, 255)
+            .ok()?;
+    let artists: Vec<_> = data["artist"]["artists"]
+        .as_array()?
+        .iter()
+        .map(|artist| {
+            Some(Credit {
+                name: crate::discovery::text(artist["name"].as_str()?, 255)
+                    .ok()?,
+                mbid: artist["artist_mbid"]
+                    .as_str()
+                    .and_then(|id| mbid(id).ok()),
+            })
+        })
+        .collect::<Option<_>>()?;
+    if artists.is_empty() || artists.len() > 100 {
+        return None;
+    }
+    Some(CandidateData {
+        kind: CandidateKind::Recording,
+        title,
+        artists,
+        mbid: Some(id.into()),
+        provider: "listenbrainz".into(),
+        external_id: format!("recording:{id}"),
+        url: Some(format!("https://listenbrainz.org/track/{id}/")),
+        release_date: data["recording"]["first_release_date"]
+            .as_str()
+            .and_then(|date| crate::discovery::text(date, 10).ok()),
+        release_title: data["release"]["name"]
+            .as_str()
+            .and_then(|name| crate::discovery::text(name, 255).ok()),
+        duration_ms: data["recording"]["length"]
+            .as_i64()
+            .filter(|&length| length > 0),
+    })
 }
 
 /// Normalize an array/singleton or explicit empty list, rejecting missing
@@ -545,6 +824,8 @@ fn lastfm_tracks(value: &Value) -> Result<Vec<CandidateData>> {
                 external_id,
                 url,
                 release_date: None,
+                release_title: None,
+                duration_ms: None,
             })
         })
         .collect()
@@ -593,6 +874,8 @@ fn playlist(value: Value, source_url: Option<String>) -> Result<Collection> {
             external_id: format!("recording:{id}"),
             url: Some(format!("https://musicbrainz.org/recording/{id}")),
             release_date: None,
+            release_title: None,
+            duration_ms: None,
         });
     }
     Ok(Collection {
@@ -683,11 +966,57 @@ mod tests {
                     } else {json!({"tracks":{"track":[track]}})};
                     Json(value)
                 },
-            )).route("/lb/playlist/search",get(||async {
+            )).route("/lb/stats/sitewide/recordings",get(|uri: OriginalUri|async move {
+                assert_eq!(uri.0.query(), Some("range=week&count=100"));
+                let id = db::discovery::tests::MBID;
+                let first = json!({
+                    "track_name":"Звезда", "artist_name":"Кино",
+                    "recording_mbid":id, "release_name":"Звезда по имени Солнце",
+                });
+                let duplicate = json!({
+                    "track_name":"Звезда (reissue)", "artist_name":"Кино",
+                    "recording_mbid":id, "release_name":"Reissue",
+                });
+                let second = json!({
+                    "track_name":"Без ID", "artist_name":"Исполнитель",
+                    "recording_mbid":null,
+                });
+                Json(json!({"payload":{"recordings":[first, duplicate, second]}}))
+            })).route("/lb/playlist/search",get(|uri: OriginalUri|async move {
+                use axum::response::IntoResponse;
+                let query = uri.0.query().unwrap_or_default();
+                if query.contains("offline") {
+                    return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
+                }
+                let title = if query.split('&').any(|p| p == "count=5") {
+                    "Personal results"
+                } else {
+                    assert!(query.split('&').any(|p| p == "count=50"));
+                    "Russian rock"
+                };
                 Json(json!({"playlists":[{"playlist":{
-                    "title":"Russian rock","identifier":format!(
+                    "title":title,"identifier":format!(
                         "https://listenbrainz.org/playlist/{}",
-                        db::discovery::tests::MBID)}}]}))
+                        db::discovery::tests::MBID)}}]})).into_response()
+            })).route("/lb/lb-radio/artist/{id}",get(|uri: OriginalUri|async move {
+                let query = uri.0.query().unwrap();
+                assert!(query.contains("mode=easy"));
+                assert!(query.contains("pop_begin=0"));
+                assert!(query.contains("pop_end=100"));
+                let id = db::discovery::tests::MBID;
+                Json(json!({id:[{"recording_mbid":id},{"recording_mbid":id}]}))
+            })).route("/lb/metadata/recording/",get(|uri: OriginalUri, headers: axum::http::HeaderMap|async move {
+                let id = db::discovery::tests::MBID;
+                assert_eq!(headers[axum::http::header::ACCEPT_ENCODING], "gzip");
+                assert_eq!(
+                    uri.0.query().unwrap(),
+                    format!("recording_mbids={id}&inc=artist+release"),
+                );
+                Json(json!({id:{
+                    "recording":{"name":"Звезда","first_release_date":"1989","length":225000},
+                    "release":{"name":"Звезда по имени Солнце","year":1989},
+                    "artist":{"artists":[{"name":"Кино","artist_mbid":id}]}
+                }}))
             })).route("/lb/playlist/{id}",get(||async {
                 Json(json!({"playlist":{"title":"Curated","track":[{
                     "title":"Звезда","creator":"Кино","identifier":[format!(
@@ -782,6 +1111,10 @@ mod tests {
         f.client.supports(&request).unwrap();
         let found = f.client.fetch(&request).await.unwrap();
         assert_eq!(found.items[0].candidate.kind, CandidateKind::Playlist);
+        assert_eq!(found.items[0].candidate.title, "Russian rock");
+        let personal =
+            f.client.personal_playlists("russian rock").await.unwrap();
+        assert_eq!(personal.items[0].candidate.title, "Personal results");
         let playlist_id = found.items[0].candidate.external_id.clone();
         let opened = f
             .client
@@ -825,6 +1158,82 @@ mod tests {
             .await
             .unwrap_err();
         assert!(!format!("{error:#}").contains("fixture-key"));
+        f.task.abort();
+        f.pool.close().await;
+    }
+
+    /// Keep provider order, remove duplicates and retain tracks without IDs.
+    #[tokio::test]
+    async fn weekly_chart_reuses_normalized_results() {
+        let f = Fixture::new().await;
+        let request = FeedRequest::WeeklyTop {};
+        f.client.supports(&request).unwrap();
+        let feed = f.client.fetch(&request).await.unwrap();
+        assert_eq!(feed.items.len(), 2);
+        let first = &feed.items[0].candidate;
+        assert_eq!(first.title, "Звезда");
+        assert_eq!(first.mbid.as_deref(), Some(db::discovery::tests::MBID));
+        assert_eq!(
+            first.release_title.as_deref(),
+            Some("Звезда по имени Солнце")
+        );
+        let second = &feed.items[1].candidate;
+        assert_eq!(second.title, "Без ID");
+        assert!(second.mbid.is_none());
+        assert!(second.url.is_none());
+        f.task.abort();
+        let cached = f.client.fetch(&request).await.unwrap();
+        assert_eq!(cached.items[1].candidate.identity(), second.identity());
+        f.pool.close().await;
+    }
+
+    /// Fetch normalized radio tracks once and reuse them after upstream stops.
+    #[tokio::test]
+    async fn resolves_radio_recordings_and_caches_normalized_tracks() {
+        let f = Fixture::new().await;
+        let id = db::discovery::tests::MBID;
+        let result = f.client.similar_recordings("Кино", id).await.unwrap();
+        assert_eq!(result.items.len(), 1);
+        let candidate = &result.items[0].candidate;
+        assert_eq!(candidate.kind, CandidateKind::Recording);
+        assert_eq!(candidate.mbid.as_deref(), Some(id));
+        assert_eq!(candidate.external_id, format!("recording:{id}"));
+        assert_eq!(candidate.title, "Звезда");
+        assert_eq!(candidate.artists[0].name, "Кино");
+        assert_eq!(candidate.release_date.as_deref(), Some("1989"));
+        assert_eq!(
+            candidate.release_title.as_deref(),
+            Some("Звезда по имени Солнце")
+        );
+        assert_eq!(candidate.duration_ms, Some(225_000));
+        f.task.abort();
+        let cached = f.client.similar_recordings("Кино", id).await.unwrap();
+        assert_eq!(cached.items[0].candidate.identity(), candidate.identity());
+        assert_eq!(
+            cached.items[0].candidate.release_title,
+            candidate.release_title
+        );
+        f.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn keeps_listenbrainz_http_status_without_the_search_url() {
+        let f = Fixture::new().await;
+        let result = f
+            .client
+            .fetch(&FeedRequest::PlaylistSearch {
+                query: "offline".into(),
+            })
+            .await;
+        let Err(error) = result else {
+            panic!("ListenBrainz returned a successful result");
+        };
+        let error = error.downcast_ref::<reqwest::Error>().unwrap();
+        assert_eq!(
+            error.status(),
+            Some(reqwest::StatusCode::SERVICE_UNAVAILABLE)
+        );
+        assert!(error.url().is_none());
         f.task.abort();
         f.pool.close().await;
     }

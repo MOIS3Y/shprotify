@@ -105,6 +105,27 @@ pub struct Recording {
     pub has_audio: bool,
     /// Registered files in the server's documented order.
     pub files: Vec<AudioFile>,
+    /// Confirmed MusicBrainz recording ID, supplied by the detail endpoint.
+    pub mbid: Option<String>,
+}
+
+/// Embedded tags observed when the server scanned or imported the file.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AudioTags {
+    /// MusicBrainz recording ID as written in the file.
+    pub recording_mbid: Option<String>,
+    /// Embedded recording title.
+    pub title: Option<String>,
+    /// Embedded recording artist credit.
+    pub artist: Option<String>,
+    /// Embedded album title.
+    pub album: Option<String>,
+    /// Embedded album artist credit.
+    pub album_artist: Option<String>,
+    /// Embedded track number.
+    pub track_number: Option<u32>,
+    /// Embedded disc number.
+    pub disc_number: Option<u32>,
 }
 
 /// Recording details resolved in the requested ID order.
@@ -142,7 +163,7 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    fn path_segment(self) -> &'static str {
+    pub(crate) fn path_segment(self) -> &'static str {
         match self {
             Self::Artist => "artist",
             Self::Release => "release",
@@ -362,6 +383,53 @@ impl Client {
         id: i64,
     ) -> Result<Recording, Error> {
         self.get(&format!("recordings/{id}"), session).await?.json()
+    }
+
+    /// Read the absolute server path of a file belonging to a recording.
+    ///
+    /// # Errors
+    ///
+    /// Returns an HTTP 404 for an unknown file or recording. Authorization,
+    /// transport, and response failures return [`Error`].
+    pub async fn audio_file_path(
+        &self,
+        session: Option<&Credential>,
+        recording_id: i64,
+        file_id: i64,
+    ) -> Result<String, Error> {
+        #[derive(Deserialize)]
+        struct FileLocation {
+            path: String,
+        }
+
+        let endpoint = format!("recordings/{recording_id}/files/{file_id}");
+        let file: FileLocation = self.get(&endpoint, session).await?.json()?;
+        Ok(file.path)
+    }
+
+    /// Read the stored source tags for a file belonging to a recording.
+    ///
+    /// Returns None if the server has no source tags or the file is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] for other HTTP, transport, or response failures.
+    pub async fn audio_file_tags(
+        &self,
+        session: Option<&Credential>,
+        recording_id: i64,
+        file_id: i64,
+    ) -> Result<Option<AudioTags>, Error> {
+        let path = format!("recordings/{recording_id}/files/{file_id}/tags");
+        match self.get(&path, session).await?.json() {
+            Ok(tags) => Ok(Some(tags)),
+            Err(Error::Http(error))
+                if error.status() == StatusCode::NOT_FOUND =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Resolve summaries for up to 100 distinct positive IDs in one request.

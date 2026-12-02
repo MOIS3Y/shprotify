@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
-use axum::Router;
+use axum::{Router, response::Redirect, routing::get};
 use tower_http::services::{ServeDir, ServeFile};
 
 /// Register only supported client routes for direct browser navigation.
@@ -38,8 +38,13 @@ pub(crate) async fn router(directory: &Path) -> Result<Router> {
         "/history",
         "/wave",
         "/for-you",
+        "/for-you/beyond",
+        "/for-you/beyond/listenbrainz",
+        "/for-you/beyond/lastfm",
+        "/for-you/beyond/weekly-top",
         "/for-you/rediscover",
         "/for-you/unheard",
+        "/wishlist",
         "/playlists",
         "/playlists/new",
         "/playlists/{id}",
@@ -56,6 +61,10 @@ pub(crate) async fn router(directory: &Path) -> Result<Router> {
         routes = routes.route_service(path, ServeFile::new(&index));
     }
     Ok(routes
+        .route(
+            "/for-you/wishlist",
+            get(|| async { Redirect::permanent("/wishlist") }),
+        )
         .nest_service("/assets", ServeDir::new(directory.join("assets")))
         .nest_service("/wasm", ServeDir::new(directory.join("wasm"))))
 }
@@ -97,8 +106,13 @@ mod tests {
             ("/history", StatusCode::OK, "text/html"),
             ("/wave", StatusCode::OK, "text/html"),
             ("/for-you", StatusCode::OK, "text/html"),
+            ("/for-you/beyond", StatusCode::OK, "text/html"),
+            ("/for-you/beyond/listenbrainz", StatusCode::OK, "text/html"),
+            ("/for-you/beyond/lastfm", StatusCode::OK, "text/html"),
+            ("/for-you/beyond/weekly-top", StatusCode::OK, "text/html"),
             ("/for-you/rediscover", StatusCode::OK, "text/html"),
             ("/for-you/unheard", StatusCode::OK, "text/html"),
+            ("/wishlist", StatusCode::OK, "text/html"),
             ("/playlists", StatusCode::OK, "text/html"),
             ("/playlists/new", StatusCode::OK, "text/html"),
             ("/playlists/2", StatusCode::OK, "text/html"),
@@ -133,5 +147,16 @@ mod tests {
                 assert_eq!(&body[..], b"web shell");
             }
         }
+
+        let response = app
+            .oneshot(
+                Request::get("/for-you/wishlist")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(response.headers()[header::LOCATION], "/wishlist");
     }
 }

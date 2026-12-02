@@ -3,7 +3,10 @@
 use super::Transport;
 use crate::library::{
     artwork::{self, Artwork},
-    enrichment::{ArtistCredit, EntityKind, Proposal, mbid},
+    enrichment::{
+        ArtistCredit, EntityKind, Proposal, RecordingContext,
+        RecordingRelease, mbid,
+    },
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -78,11 +81,64 @@ pub(crate) fn proposal(kind: EntityKind, value: &Value) -> Result<Proposal> {
         mbid: Some(id),
         name: Some(name.name),
         description,
+        recording_context: if kind == EntityKind::Recording {
+            recording_context(value)
+        } else {
+            None
+        },
         artists,
         score,
         artwork_digest: None,
         artwork_mime: None,
     })
+}
+
+/// Keep early, distinct release contexts from the same provider response.
+fn recording_context(value: &Value) -> Option<RecordingContext> {
+    let duration_ms = value["length"].as_i64().filter(|&ms| ms > 0);
+    let mut releases: Vec<_> = value["releases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|release| {
+            let title =
+                crate::library::ArtistName::parse(release["title"].as_str()?)
+                    .ok()?;
+            let year = release["date"]
+                .as_str()
+                .and_then(|date| date.split('-').next())
+                .filter(|year| {
+                    year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit())
+                })
+                .and_then(|year| year.parse().ok())
+                .filter(|&year| year > 0);
+            let country = release["country"].as_str().filter(|country| {
+                country.len() == 2
+                    && country.bytes().all(|b| b.is_ascii_uppercase())
+            });
+            Some(RecordingRelease {
+                title: title.as_str().into(),
+                year,
+                country: country.map(str::to_owned),
+            })
+        })
+        .collect();
+    releases.sort_by_key(|release| release.year.unwrap_or(u16::MAX));
+    let mut seen = std::collections::HashSet::new();
+    releases.retain(|release| {
+        seen.insert((
+            release.title.to_lowercase(),
+            release.year,
+            release.country.clone(),
+        ))
+    });
+    releases.truncate(3);
+    (duration_ms.is_some() || !releases.is_empty()).then_some(
+        RecordingContext {
+            duration_ms,
+            releases,
+        },
+    )
 }
 
 /// Escape Lucene syntax so caller text remains a literal search phrase.
@@ -95,9 +151,18 @@ pub(crate) async fn search(
     http: &Transport,
     kind: EntityKind,
     query: &str,
+    artist: Option<&str>,
     exact: Option<&str>,
 ) -> Result<Vec<Proposal>> {
-    search_at(http, "https://musicbrainz.org/ws/2", kind, query, exact).await
+    search_at(
+        http,
+        "https://musicbrainz.org/ws/2",
+        kind,
+        query,
+        artist,
+        exact,
+    )
+    .await
 }
 
 /// Endpoint-parameterized adapter core permits isolated local contract tests.
@@ -106,6 +171,7 @@ async fn search_at(
     base: &str,
     kind: EntityKind,
     query: &str,
+    artist: Option<&str>,
     exact: Option<&str>,
 ) -> Result<Vec<Proposal>> {
     http.pace().await;
@@ -115,13 +181,40 @@ async fn search_at(
         exact.map_or(String::new(), |id| format!("/{id}"))
     );
     let mut request = http.client.get(url).query(&[("fmt", "json")]);
-    if exact.is_some() && kind != EntityKind::Artist {
-        request = request.query(&[("inc", "artist-credits")]);
-    } else if exact.is_none() {
-        request =
-            request.query(&[("query", phrase(query)), ("limit", "10".into())]);
+    if exact.is_some() {
+        let include = match kind {
+            EntityKind::Recording => Some("artist-credits+releases"),
+            EntityKind::Release => Some("artist-credits"),
+            EntityKind::Artist => None,
+        };
+        if let Some(include) = include {
+            request = request.query(&[("inc", include)]);
+        }
+    } else {
+        let query = phrase(query);
+        let query = match artist {
+            Some(artist) => format!(
+                "{query} AND (artistname:{artist} OR creditname:{artist})",
+                artist = phrase(artist),
+            ),
+            None => query,
+        };
+        request = request.query(&[("query", query), ("limit", "10".into())]);
     }
-    let bytes = Transport::bytes(request.send().await?, 1024 * 1024).await?;
+    let response = request
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(reqwest::Error::without_url)?;
+    let bytes =
+        Transport::bytes(response, 1024 * 1024)
+            .await
+            .map_err(|error| {
+                error.downcast::<reqwest::Error>().map_or_else(
+                    |error| error,
+                    |error| error.without_url().into(),
+                )
+            })?;
     let value: Value = serde_json::from_slice(&bytes)?;
     if exact.is_some() {
         return Ok(vec![proposal(kind, &value)?]);
@@ -180,6 +273,46 @@ mod tests {
         assert_eq!(phrase("a\" OR *"), "\"a\\\" OR *\"");
     }
 
+    /// Keep a bounded, chronological sample without conflating editions.
+    #[test]
+    fn keeps_duration_and_distinct_release_contexts() {
+        let item = json!({
+            "id": "9e399e34-d090-4f39-ba5f-b4c8eb252d69",
+            "title": "A Matter of Time",
+            "length": 273000,
+            "releases": [
+                {"title":"Drumless","date":"2019-01-15","country":"US"},
+                {"title":"Drumless","date":"2014-12-19","country":"XW"},
+                {"title":"Kill for Love (Drumless version)","date":"2012","country":"US"},
+                {"title":"drumless","date":"2014-12-04","country":"XW"},
+                {"title":"Drumless","date":"2014-12-04","country":"US"},
+                {"date":"2000"},
+            ],
+        });
+        let parsed = proposal(EntityKind::Recording, &item).unwrap();
+        let context = parsed.recording_context.unwrap();
+        assert_eq!(context.duration_ms, Some(273_000));
+        let releases: Vec<_> = context
+            .releases
+            .iter()
+            .map(|release| {
+                (
+                    release.title.as_str(),
+                    release.year,
+                    release.country.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            releases,
+            [
+                ("Kill for Love (Drumless version)", Some(2012), Some("US")),
+                ("Drumless", Some(2014), Some("XW")),
+                ("Drumless", Some(2014), Some("US")),
+            ]
+        );
+    }
+
     /// Query encoding and bounded JSON errors are checked over real HTTP.
     #[tokio::test]
     async fn uses_json_search_contract_and_rejects_bad_provider_bodies() {
@@ -190,36 +323,66 @@ mod tests {
             .route(
                 "/recording",
                 get(|OriginalUri(uri): OriginalUri| async move {
-                    assert!(uri.query().unwrap().contains("fmt=json"));
-                    assert!(uri.query().unwrap().contains("limit=10"));
+                    let query = uri.query().unwrap();
+                    assert!(
+                        query.contains("query=%22A+Matter+Of+Time%22+AND+")
+                            && query.contains("artistname%3A%22Chromatics%22")
+                            && query.contains("creditname%3A%22Chromatics%22")
+                    );
                     Json(json!({"recordings":[{
                     "id":"12345678-1234-1234-1234-123456789abc",
                     "title":"Track"}]}))
                 }),
             )
             .route("/artist", get(|| async { "not json" }))
-            .route("/release", get(|| async { "x".repeat(1024 * 1024 + 1) }));
+            .route("/release", get(|| async { "x".repeat(1024 * 1024 + 1) }))
+            .route(
+                "/recording/busy",
+                get(|| async { axum::http::StatusCode::SERVICE_UNAVAILABLE }),
+            );
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
         let http =
             Transport::new("shprotify/test (test@example.org)").unwrap();
         let base = format!("http://{address}");
-        let found =
-            search_at(&http, &base, EntityKind::Recording, "Track", None)
-                .await
-                .unwrap();
+        let found = search_at(
+            &http,
+            &base,
+            EntityKind::Recording,
+            "A Matter Of Time",
+            Some("Chromatics"),
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(found.len(), 1);
         assert!(
-            search_at(&http, &base, EntityKind::Artist, "a", None)
+            search_at(&http, &base, EntityKind::Artist, "a", None, None)
                 .await
                 .is_err()
         );
         assert!(
-            search_at(&http, &base, EntityKind::Release, "a", None)
+            search_at(&http, &base, EntityKind::Release, "a", None, None)
                 .await
                 .is_err()
         );
+        let error = search_at(
+            &http,
+            &base,
+            EntityKind::Recording,
+            "",
+            None,
+            Some("busy"),
+        )
+        .await
+        .unwrap_err();
+        let error = error.downcast_ref::<reqwest::Error>().unwrap();
+        assert_eq!(
+            error.status(),
+            Some(reqwest::StatusCode::SERVICE_UNAVAILABLE)
+        );
+        assert!(error.url().is_none());
         server.abort();
     }
 }

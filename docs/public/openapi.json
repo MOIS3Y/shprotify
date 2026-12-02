@@ -457,6 +457,14 @@
             },
             "type": "array"
           },
+          "duration_ms": {
+            "description": "Recording duration in milliseconds when supplied by the source.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "external_id": {
             "description": "Stable provider identity, retained for future source resolution.",
             "type": "string"
@@ -477,7 +485,14 @@
             "type": "string"
           },
           "release_date": {
-            "description": "Known release date, otherwise absent.",
+            "description": "First release date for a recording, or the date of the release itself.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "release_title": {
+            "description": "Title of a representative release supplied for the recording.",
             "type": [
               "string",
               "null"
@@ -1373,6 +1388,32 @@
             "type": "object"
           },
           {
+            "description": "External recording recommendations based on the account's taste.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "personal_picks"
+                ],
+                "type": "string"
+              },
+              "provider": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/PicksProvider",
+                    "description": "Omit to use all available sources for the combined feed."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
             "description": "Return favorite recordings not played fully in the last 30 days.",
             "properties": {
               "kind": {
@@ -1393,6 +1434,21 @@
               "kind": {
                 "enum": [
                   "chart"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Weekly ListenBrainz chart ordered by the source's recording ranks.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "weekly_top"
                 ],
                 "type": "string"
               }
@@ -1772,6 +1828,13 @@
           "action": {
             "$ref": "#/components/schemas/Action",
             "description": "Operation to execute."
+          },
+          "artist": {
+            "description": "Optional artist name filter for recording searches.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "file_id": {
             "description": "Registered source ID, required for embedded artwork or fingerprint.",
@@ -2153,6 +2216,67 @@
         ],
         "type": "object"
       },
+      "PersonalPicks": {
+        "description": "Current state of the account's external personal recommendations.",
+        "properties": {
+          "feed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Feed",
+                "description": "Saved personal feed, if previously requested."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_taste": {
+            "description": "The account has enough positive signals to generate its first picks.",
+            "type": "boolean"
+          },
+          "job": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiscoveryJob",
+                "description": "Latest refresh of that feed, if one has been requested."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "needs_artist_link": {
+            "description": "ListenBrainz needs a confirmed MusicBrainz ID on a seed artist.",
+            "type": "boolean"
+          },
+          "provider_enabled": {
+            "description": "An external provider for personal recommendations is configured.",
+            "type": "boolean"
+          },
+          "providers": {
+            "description": "External sources available for their own recommendations page.",
+            "items": {
+              "$ref": "#/components/schemas/PicksProvider"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "provider_enabled",
+          "providers",
+          "has_taste",
+          "needs_artist_link"
+        ],
+        "type": "object"
+      },
+      "PicksProvider": {
+        "description": "External sources supported by the Personal Picks collection.",
+        "enum": [
+          "listenbrainz",
+          "lastfm"
+        ],
+        "type": "string"
+      },
       "PlaybackEvent": {
         "description": "A user-scoped history item, with its current shared catalog title.",
         "properties": {
@@ -2503,6 +2627,17 @@
               "null"
             ]
           },
+          "recording_context": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RecordingContext",
+                "description": "Optional context for a recording match, shown only during review."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "score": {
             "description": "Provider relevance score, not a probability of correctness.",
             "format": "double",
@@ -2825,6 +2960,51 @@
         ],
         "type": "object"
       },
+      "RecordingContext": {
+        "description": "Provider details that help distinguish recordings with the same title.",
+        "properties": {
+          "duration_ms": {
+            "description": "Recording duration in milliseconds, when supplied by MusicBrainz.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "releases": {
+            "description": "A short sample of the releases that include this recording.",
+            "items": {
+              "$ref": "#/components/schemas/RecordingRelease"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "releases"
+        ],
+        "type": "object"
+      },
+      "RecordingDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RecordingSummary",
+            "description": "The same recording fields used in catalog lists."
+          },
+          {
+            "properties": {
+              "mbid": {
+                "description": "Confirmed MusicBrainz recording ID, when linked in the catalog.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "A recording detail with its catalog-confirmed external identity."
+      },
       "RecordingPage": {
         "description": "Bounded catalog slice; identifier order is the default.",
         "properties": {
@@ -2861,6 +3041,35 @@
           "total",
           "has_more",
           "offset"
+        ],
+        "type": "object"
+      },
+      "RecordingRelease": {
+        "description": "One release context, keeping the year and country tied to its title.",
+        "properties": {
+          "country": {
+            "description": "MusicBrainz country code, when supplied.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Title of the linked release.",
+            "type": "string"
+          },
+          "year": {
+            "description": "Year of this release, when supplied.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "title"
         ],
         "type": "object"
       },
@@ -4155,6 +4364,27 @@
         ],
         "type": "object"
       },
+      "Wanted": {
+        "additionalProperties": false,
+        "description": "Wishlist changes carry the last observed feedback version.",
+        "properties": {
+          "version": {
+            "description": "Last observed candidate feedback version.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "wanted": {
+            "description": "Store or remove the candidate in the personal wishlist.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "version",
+          "wanted"
+        ],
+        "type": "object"
+      },
       "WaveBatch": {
         "properties": {
           "items": {
@@ -4239,6 +4469,41 @@
         "required": [
           "recording_id",
           "file_id"
+        ],
+        "type": "object"
+      },
+      "WeeklyTop": {
+        "description": "Availability and saved refresh status of the public weekly chart.",
+        "properties": {
+          "feed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Feed",
+                "description": "Saved chart for the signed-in account, if requested."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "job": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiscoveryJob",
+                "description": "Latest refresh for that account."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider_enabled": {
+            "description": "ListenBrainz is configured for external discovery.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "provider_enabled"
         ],
         "type": "object"
       },
@@ -5692,6 +5957,78 @@
         ]
       }
     },
+    "/api/v1/me/discovery/candidates/{id}/wanted": {
+      "put": {
+        "operationId": "set_discovery_wanted",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Wanted"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Feedback"
+                }
+              }
+            },
+            "description": "Wishlist decision"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Save or remove a wishlist entry while preserving other feedback.",
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
     "/api/v1/me/discovery/feedback": {
       "get": {
         "operationId": "list_discovery_feedback",
@@ -5983,6 +6320,15 @@
             "description": "Exclude candidates matched to any registered audio file.",
             "in": "query",
             "name": "missing_only",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Exclude candidates whose origin is the local catalog.",
+            "in": "query",
+            "name": "external_only",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -6402,6 +6748,52 @@
         ]
       }
     },
+    "/api/v1/me/discovery/personal-picks": {
+      "get": {
+        "operationId": "get_personal_picks",
+        "parameters": [
+          {
+            "description": "Scope the saved feed and refresh status to one provider.",
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PicksProvider"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalPicks"
+                }
+              }
+            },
+            "description": "Personal picks"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Read saved personal picks and refresh state without contacting providers.",
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
     "/api/v1/me/discovery/preferences": {
       "put": {
         "operationId": "set_preferences",
@@ -6559,6 +6951,38 @@
           }
         ],
         "summary": "Read a rotating selection of unheard recordings across main artists.",
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
+    "/api/v1/me/discovery/weekly-top": {
+      "get": {
+        "operationId": "get_weekly_top",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeklyTop"
+                }
+              }
+            },
+            "description": "Weekly Top status"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Read the account's chart state without contacting ListenBrainz.",
         "tags": [
           "Discovery"
         ]
@@ -9629,7 +10053,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RecordingSummary"
+                  "$ref": "#/components/schemas/RecordingDetail"
                 }
               }
             },

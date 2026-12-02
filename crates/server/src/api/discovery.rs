@@ -10,7 +10,10 @@ use crate::{
         self,
         discovery::{DiscoveryError, DiscoveryJob, Feed},
     },
-    discovery::{FeedRequest, Feedback, Preferences, Profile, Recommendation},
+    discovery::{
+        FeedRequest, Feedback, PicksProvider, Preferences, Profile,
+        Recommendation,
+    },
     jobs::discovery::DiscoveryService,
     library::browse::RecordingSummary,
 };
@@ -52,6 +55,8 @@ pub(super) fn router(
         .routes(routes!(get_profile))
         .routes(routes!(get_rediscover))
         .routes(routes!(get_unheard))
+        .routes(routes!(get_personal_picks))
+        .routes(routes!(get_weekly_top))
         .routes(routes!(set_preferences))
         .routes(routes!(create_feed, list_feeds))
         .routes(routes!(get_feed))
@@ -59,6 +64,7 @@ pub(super) fn router(
         .routes(routes!(refresh_feed))
         .routes(routes!(get_candidate))
         .routes(routes!(set_feedback))
+        .routes(routes!(set_wanted))
         .routes(routes!(get_wishlist))
         .routes(routes!(get_decisions))
         .routes(routes!(list_jobs))
@@ -114,6 +120,110 @@ async fn get_unheard(
     Ok(private(Json(UnheardMix { items })))
 }
 
+/// Current state of the account's external personal recommendations.
+#[derive(Serialize, ToSchema)]
+struct PersonalPicks {
+    /// An external provider for personal recommendations is configured.
+    provider_enabled: bool,
+    /// External sources available for their own recommendations page.
+    providers: Vec<PicksProvider>,
+    /// The account has enough positive signals to generate its first picks.
+    has_taste: bool,
+    /// ListenBrainz needs a confirmed MusicBrainz ID on a seed artist.
+    needs_artist_link: bool,
+    /// Saved personal feed, if previously requested.
+    feed: Option<Feed>,
+    /// Latest refresh of that feed, if one has been requested.
+    job: Option<DiscoveryJob>,
+}
+
+/// Omit the provider to read the original combined feed.
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+struct PicksQuery {
+    /// Scope the saved feed and refresh status to one provider.
+    provider: Option<PicksProvider>,
+}
+
+/// Read saved personal picks and refresh state without contacting providers.
+#[utoipa::path(get, path = "/me/discovery/personal-picks", tag = "Discovery",
+    operation_id = "get_personal_picks",
+    params(PicksQuery),
+    security(("personal_key" = [])), responses(
+        (status = 200, body = PersonalPicks, description = "Personal picks"),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn get_personal_picks(
+    CurrentUser(user): CurrentUser,
+    State(state): State<DiscoveryState>,
+    query: Result<Query<PicksQuery>, QueryRejection>,
+) -> Result<Response, ApiError> {
+    let Query(query) = query
+        .map_err(|_| ApiError::BadRequest("Invalid Personal Picks source"))?;
+    let profile = db::taste::profile(&state.pool, user.id).await?;
+    let request = FeedRequest::PersonalPicks {
+        provider: query.provider,
+    };
+    let (feed, job) =
+        db::discovery::feed_status(&state.pool, user.id, &request).await?;
+    Ok(private(Json(PersonalPicks {
+        provider_enabled: state.service.external_picks_enabled(query.provider),
+        providers: [PicksProvider::ListenBrainz, PicksProvider::LastFm]
+            .into_iter()
+            .filter(|&provider| {
+                state.service.external_picks_enabled(Some(provider))
+            })
+            .collect(),
+        has_taste: !profile.artists.is_empty()
+            || !profile.tracks.is_empty()
+            || !profile.preferences.tags.is_empty(),
+        needs_artist_link: state
+            .service
+            .picks_need_artist_link(&profile, query.provider),
+        feed,
+        job,
+    })))
+}
+
+/// Availability and saved refresh status of the public weekly chart.
+#[derive(Serialize, ToSchema)]
+struct WeeklyTop {
+    /// ListenBrainz is configured for external discovery.
+    provider_enabled: bool,
+    /// Saved chart for the signed-in account, if requested.
+    feed: Option<Feed>,
+    /// Latest refresh for that account.
+    job: Option<DiscoveryJob>,
+}
+
+/// Read the account's chart state without contacting ListenBrainz.
+#[utoipa::path(get, path = "/me/discovery/weekly-top", tag = "Discovery",
+    operation_id = "get_weekly_top",
+    security(("personal_key" = [])), responses(
+        (status = 200, body = WeeklyTop, description = "Weekly Top status"),
+        (status = 401, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn get_weekly_top(
+    CurrentUser(user): CurrentUser,
+    State(state): State<DiscoveryState>,
+) -> Result<Response, ApiError> {
+    let (feed, job) = db::discovery::feed_status(
+        &state.pool,
+        user.id,
+        &FeedRequest::WeeklyTop {},
+    )
+    .await?;
+    Ok(private(Json(WeeklyTop {
+        provider_enabled: state.service.weekly_top_enabled(),
+        feed,
+        job,
+    })))
+}
+
 /// Query filters apply to the complete collection before pagination.
 #[derive(Deserialize, IntoParams)]
 #[serde(default, deny_unknown_fields)]
@@ -127,6 +237,8 @@ struct ItemQuery {
     offset: i64,
     /// Exclude candidates matched to any registered audio file.
     missing_only: bool,
+    /// Exclude candidates whose origin is the local catalog.
+    external_only: bool,
     /// Include hidden/disliked items for reviewing or undoing decisions.
     include_hidden: bool,
 }
@@ -137,6 +249,7 @@ impl Default for ItemQuery {
             limit: 50,
             offset: 0,
             missing_only: false,
+            external_only: false,
             include_hidden: false,
         }
     }
@@ -440,6 +553,9 @@ async fn get_items(
             i.reaction != Some(crate::library::reactions::Reaction::Like)
         });
     }
+    if query.external_only {
+        items.retain(|item| item.candidate.provider != "local");
+    }
     let total = items.len();
     let items = items
         .into_iter()
@@ -533,6 +649,55 @@ async fn set_feedback(
     Ok(private(Json(
         db::discovery::feedback(&state.pool, user.id, id, input).await?,
     )))
+}
+
+/// Wishlist changes carry the last observed feedback version.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct Wanted {
+    /// Last observed candidate feedback version.
+    #[schema(minimum = 0)]
+    version: i64,
+    /// Store or remove the candidate in the personal wishlist.
+    wanted: bool,
+}
+
+/// Save or remove a wishlist entry while preserving other feedback.
+#[utoipa::path(put, path = "/me/discovery/candidates/{id}/wanted",
+    tag = "Discovery", operation_id = "set_discovery_wanted",
+    params(("id" = i64, Path, minimum = 1)),
+    request_body = Wanted,
+    security(("personal_key" = [])), responses(
+        (status = 200, body = Feedback, description = "Wishlist decision"),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 404, response = ErrorResponse),
+        (status = 409, response = ErrorResponse),
+        (status = 413, response = ErrorResponse),
+        (status = 415, response = ErrorResponse),
+        (status = 422, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn set_wanted(
+    CurrentUser(user): CurrentUser,
+    State(state): State<DiscoveryState>,
+    path: Result<Path<i64>, PathRejection>,
+    input: Result<Json<Wanted>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let id = identifier(path)?;
+    let Json(input) = input?;
+    if input.version < 0 {
+        return Err(ApiError::Validation("Invalid version"));
+    }
+    let feedback = db::discovery::set_wanted(
+        &state.pool,
+        user.id,
+        id,
+        input.version,
+        input.wanted,
+    )
+    .await?;
+    Ok(private(Json(feedback)))
 }
 
 /// Read acquisition intent, including external recordings and whole releases.
@@ -803,6 +968,13 @@ mod tests {
     impl Fixture {
         /// Seed recordings and issue real keys; no authentication bypass.
         async fn new() -> Self {
+            Self::with_discovery(crate::config::DiscoveryConfig::default())
+                .await
+        }
+
+        async fn with_discovery(
+            config: crate::config::DiscoveryConfig,
+        ) -> Self {
             let (dir, pool) = db::discovery::tests::setup().await;
             let alice = crate::auth::token().unwrap();
             let bob = crate::auth::token().unwrap();
@@ -819,11 +991,7 @@ mod tests {
             db::users::set_role(&pool, "bob", crate::auth::Role::Admin)
                 .await
                 .unwrap();
-            let service = DiscoveryService::new(
-                pool.clone(),
-                crate::config::DiscoveryConfig::default(),
-            )
-            .unwrap();
+            let service = DiscoveryService::new(pool.clone(), config).unwrap();
             let scans = crate::jobs::ScanService::new(pool.clone(), vec![]);
             let metadata = crate::jobs::metadata::MetadataService::new(
                 pool.clone(),
@@ -970,11 +1138,148 @@ mod tests {
         f.service.close().await;
     }
 
+    /// External picks use a dedicated feed and exclude playable local matches.
+    #[tokio::test]
+    async fn generates_track_picks_and_retains_a_saved_candidate() {
+        let mut config = crate::config::DiscoveryConfig {
+            enabled: true,
+            user_agent: "Shprotify tests (test@example.org)".into(),
+            ..Default::default()
+        };
+        config.listenbrainz.enabled = true;
+        let f = Fixture::with_discovery(config).await;
+        let root = "/api/v1/me/discovery";
+        let overview = format!("{root}/personal-picks?provider=listenbrainz");
+        let artist_id = "12345678-1234-1234-1234-123456789abc";
+        let other_id = "12345678-1234-1234-1234-123456789abd";
+        let pref = request(
+            &f.app,
+            "PUT",
+            &format!("{root}/preferences"),
+            Some(&f.alice),
+            Some(json!({"version":0,"artist_ids":[1],"tags":[]})),
+        )
+        .await;
+        assert_eq!(pref.0, 200);
+        let missing = request(&f.app, "GET", &overview, Some(&f.alice), None)
+            .await
+            .2;
+        assert_eq!(missing["needs_artist_link"], true);
+        assert_eq!(missing["providers"], json!(["listenbrainz"]));
+        sqlx::query("UPDATE catalog_metadata SET mbid=? WHERE entity_type='artist' AND entity_id=1")
+            .bind(artist_id).execute(&f.pool).await.unwrap();
+        sqlx::query("INSERT INTO audio_files (recording_id,path,format) VALUES (2,'/music/kino.flac','flac')")
+            .execute(&f.pool).await.unwrap();
+        let suggestions = [
+            db::discovery::tests::suggestion(
+                "listenbrainz",
+                other_id,
+                "Группа крови",
+                Some(other_id),
+            ),
+            db::discovery::tests::suggestion(
+                "listenbrainz",
+                "external-track",
+                "New recording",
+                None,
+            ),
+        ];
+        let mut items: Vec<_> =
+            suggestions.into_iter().map(|s| s.candidate).collect();
+        items[1].release_title = Some("New album".into());
+        items[1].release_date = Some("2025-03-26".into());
+        items[1].duration_ms = Some(245_000);
+        let params = json!({"artist_mbid":artist_id,"inc":"artist release"});
+        db::discovery::cache(
+            &f.pool,
+            "listenbrainz-radio",
+            &crate::discovery::digest(&params.to_string()),
+            &json!({"title":"Cached radio","source_url":null,"items":items}),
+            60,
+        )
+        .await
+        .unwrap();
+        let (status, _, job) = request(
+            &f.app,
+            "POST",
+            &format!("{root}/feeds"),
+            Some(&f.alice),
+            Some(json!({"kind":"personal_picks","provider":"listenbrainz"})),
+        )
+        .await;
+        assert_eq!(status, 202);
+        f.service.close().await;
+        let saved = request(&f.app, "GET", &overview, Some(&f.alice), None)
+            .await
+            .2;
+        assert_eq!(saved["needs_artist_link"], false);
+        assert_eq!(saved["job"]["status"], "completed");
+        assert_eq!(saved["feed"]["id"], job["feed_id"]);
+        let lastfm = request(
+            &f.app,
+            "GET",
+            &format!("{root}/personal-picks?provider=lastfm"),
+            Some(&f.alice),
+            None,
+        )
+        .await
+        .2;
+        assert_eq!(lastfm["provider_enabled"], false);
+        assert!(lastfm["feed"].is_null());
+        let page = request(
+            &f.app,
+            "GET",
+            &format!("{root}/feeds/{}/items", job["feed_id"]),
+            Some(&f.alice),
+            None,
+        )
+        .await
+        .2;
+        assert_eq!(page["total"], 1);
+        let candidate = &page["items"][0]["candidate"];
+        assert_eq!(candidate["title"], "New recording");
+        assert_eq!(candidate["release_title"], "New album");
+        assert_eq!(candidate["release_date"], "2025-03-26");
+        assert_eq!(candidate["duration_ms"], 245_000);
+        let id = &page["items"][0]["id"];
+        assert_eq!(
+            request(
+                &f.app,
+                "PUT",
+                &format!("{root}/candidates/{id}/wanted"),
+                Some(&f.alice),
+                Some(json!({"version":0,"wanted":true})),
+            )
+            .await
+            .0,
+            200
+        );
+        let list = request(
+            &f.app,
+            "GET",
+            &format!("{root}/wishlist"),
+            Some(&f.alice),
+            None,
+        )
+        .await
+        .2;
+        assert_eq!(&list["items"][0]["id"], id);
+        assert_eq!(&list["items"][0]["candidate"], candidate);
+    }
+
     /// The full local workflow needs no external credentials or audio files.
     #[tokio::test]
     async fn generates_offline_personal_feed_and_keeps_feedback_private() {
         let f = Fixture::new().await;
         let root = "/api/v1/me/discovery";
+        let overview = format!("{root}/personal-picks");
+        let (_, _, cold) =
+            request(&f.app, "GET", &overview, Some(&f.alice), None).await;
+        assert_eq!(
+            cold,
+            json!({"provider_enabled":false,"providers":[],"has_taste":false,"needs_artist_link":false,
+                "feed":null,"job":null})
+        );
         let pref = request(
             &f.app,
             "PUT",
@@ -1000,6 +1305,11 @@ mod tests {
         let completed =
             request(&f.app, "GET", job_url, Some(&f.alice), None).await;
         assert_eq!(completed.2["status"], "completed");
+        let (_, _, saved) =
+            request(&f.app, "GET", &overview, Some(&f.alice), None).await;
+        assert_eq!(saved["has_taste"], true);
+        assert!(saved["feed"].is_null());
+        assert!(saved["job"].is_null());
         assert_eq!(
             request(&f.app, "GET", job_url, Some(&f.bob), None).await.0,
             404
@@ -1016,6 +1326,15 @@ mod tests {
         assert_eq!(page.0, 200);
         assert_eq!(page.2["total"], 3);
         assert_eq!(page.2["items"].as_array().unwrap().len(), 2);
+        let (_, _, external) = request(
+            &f.app,
+            "GET",
+            &format!("{feed}/items?external_only=true"),
+            Some(&f.alice),
+            None,
+        )
+        .await;
+        assert_eq!(external["total"], 0);
         let item = &page.2["items"][0];
         assert_eq!(item["candidate"]["artists"][0]["name"], "Кино");
         assert!(item["reasons"].as_array().unwrap().len() >= 2);
@@ -1131,6 +1450,60 @@ mod tests {
         assert_eq!(exported.2["included"], 2);
         assert_eq!(exported.2["skipped"], 1);
         assert_eq!(exported.2["playlist"]["is_public"], false);
+        let recording = item["local_id"].as_i64().unwrap();
+        let reaction_path =
+            format!("/api/v1/me/recordings/{recording}/reaction");
+        assert_eq!(
+            request(
+                &f.app,
+                "PUT",
+                &reaction_path,
+                Some(&f.alice),
+                Some(json!({"reaction":"dislike"}))
+            )
+            .await
+            .0,
+            200,
+        );
+        let wanted = format!("{candidate}/wanted");
+        let decision = json!({"version":2,"wanted":false});
+        assert_eq!(
+            request(
+                &f.app,
+                "PUT",
+                &wanted,
+                Some(&f.bob),
+                Some(decision.clone())
+            )
+            .await
+            .0,
+            404,
+        );
+        let (status, _, saved) = request(
+            &f.app,
+            "PUT",
+            &wanted,
+            Some(&f.alice),
+            Some(decision.clone()),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            saved,
+            json!({"version":3,"reaction":"like","hidden":true,"wanted":false}),
+        );
+        assert_eq!(
+            request(&f.app, "PUT", &wanted, Some(&f.alice), Some(decision))
+                .await
+                .0,
+            409,
+        );
+        assert_eq!(
+            request(&f.app, "GET", &reaction_path, Some(&f.alice), None)
+                .await
+                .2["reaction"],
+            "dislike",
+        );
         assert_eq!(
             request(&f.app, "GET", &feed, Some(&f.bob), None).await.0,
             404
@@ -1171,6 +1544,8 @@ mod tests {
             ("GET", "/profile"),
             ("GET", "/rediscover"),
             ("GET", "/unheard"),
+            ("GET", "/personal-picks"),
+            ("GET", "/weekly-top"),
             ("PUT", "/preferences"),
             ("POST", "/feeds"),
             ("GET", "/feeds"),
@@ -1179,6 +1554,7 @@ mod tests {
             ("POST", "/feeds/1/refresh"),
             ("GET", "/candidates/1"),
             ("PUT", "/candidates/1/feedback"),
+            ("PUT", "/candidates/1/wanted"),
             ("GET", "/wishlist"),
             ("GET", "/feedback"),
             ("GET", "/jobs"),
@@ -1198,6 +1574,7 @@ mod tests {
         }
         for body in [
             json!({"kind":"chart"}),
+            json!({"kind":"weekly_top"}),
             json!({"kind":"chart","extra":true}),
             json!({"kind":"similar_track","artist":"","track":"x"}),
             json!({"kind":"playlist","playlist_id":"../secret"}),
@@ -1250,7 +1627,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 18);
+        assert_eq!(count, 21);
         f.service.close().await;
         f.pool.close().await;
     }

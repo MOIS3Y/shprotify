@@ -20,14 +20,26 @@ pub use playlists::PlaylistSnapshot;
 use shprotify_sdk::Client;
 pub use shprotify_sdk::{
     Account, AccountPage, AccountRole, Artist, ArtistSummary, Artwork,
-    AudioFile, Capabilities, Credential, EntityKind, Error, FavoritePage,
-    MediaTicket, Page, PlaybackReport, Queue, Reaction, ReactionBatch,
-    ReactionState, Recording, RecordingBatch, Release, ReleasePage, ScanIssue,
-    ScanJob, ScanPage, ScanStatus, SearchPage, ServerAddress, Track,
+    AudioFile, AudioTags, Capabilities, Credential, EntityKind, Error,
+    FavoritePage, MediaTicket, Page, PlaybackReport, Queue, Reaction,
+    ReactionBatch, ReactionState, Recording, RecordingBatch, Release,
+    ReleasePage, ScanIssue, ScanJob, ScanPage, ScanStatus, SearchPage,
+    ServerAddress, Track,
+};
+pub use shprotify_sdk::{
+    CandidateKind, DiscoveryCandidate, DiscoveryCredit, DiscoveryFeed,
+    DiscoveryJob, DiscoveryStatus, PersonalPicks, PicksProvider,
+    Recommendation, RecommendationPage, WeeklyTop, WishlistDecision,
 };
 pub use shprotify_sdk::{
     HistoryPage, PlaybackEvent, PlaybackKind, Playlist, PlaylistPage,
     PlaylistTrack, PlaylistTrackPage, WaveRequest, WaveTrack,
+};
+
+pub use shprotify_sdk::{
+    ApplyMetadata, CatalogMetadata, MetadataCandidate, MetadataCredit,
+    MetadataJob, MetadataJobDetails, MetadataJobStatus, MetadataLookup,
+    MetadataProposal, RecordingContext, RecordingRelease,
 };
 
 /// A server connection and its current password session.
@@ -430,6 +442,36 @@ impl Connection {
         self.client.recording(self.credential(), id).await
     }
 
+    /// Read the absolute server path of a recording's audio file.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::audio_file_path`] for lookup and authorization errors.
+    pub async fn audio_file_path(
+        &self,
+        recording_id: i64,
+        file_id: i64,
+    ) -> Result<String, Error> {
+        self.client
+            .audio_file_path(self.credential(), recording_id, file_id)
+            .await
+    }
+
+    /// Read source tags observed for a recording's audio file, if available.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access or other request failures.
+    pub async fn audio_file_tags(
+        &self,
+        recording_id: i64,
+        file_id: i64,
+    ) -> Result<Option<AudioTags>, Error> {
+        self.client
+            .audio_file_tags(self.credential(), recording_id, file_id)
+            .await
+    }
+
     /// Resolve a batch of recording summaries in request order.
     ///
     /// # Errors
@@ -517,6 +559,87 @@ impl Connection {
             .await
     }
 
+    /// Read the admin-editable fields of a catalog entity.
+    ///
+    /// # Errors
+    ///
+    /// Requires an administrator session. See [`Client::catalog_metadata`].
+    pub async fn catalog_metadata(
+        &self,
+        kind: EntityKind,
+        id: i64,
+    ) -> Result<CatalogMetadata, Error> {
+        self.client
+            .catalog_metadata(self.require_credential()?, kind, id)
+            .await
+    }
+
+    /// Save a versioned correction to a catalog entity.
+    ///
+    /// # Errors
+    ///
+    /// Requires an administrator session. See [`Client::correct_metadata`].
+    pub async fn correct_metadata(
+        &self,
+        kind: EntityKind,
+        id: i64,
+        correction: &CatalogMetadata,
+    ) -> Result<CatalogMetadata, Error> {
+        self.client
+            .correct_metadata(self.require_credential()?, kind, id, correction)
+            .await
+    }
+
+    /// Start a MusicBrainz search or exact identity lookup.
+    ///
+    /// # Errors
+    ///
+    /// Requires an administrator session. See [`Client::start_metadata_lookup`].
+    pub async fn start_metadata_lookup(
+        &self,
+        kind: EntityKind,
+        id: i64,
+        lookup: MetadataLookup<'_>,
+    ) -> Result<MetadataJob, Error> {
+        self.client
+            .start_metadata_lookup(
+                self.require_credential()?,
+                kind,
+                id,
+                lookup,
+            )
+            .await
+    }
+
+    /// Read the status and suggestions of a metadata lookup.
+    ///
+    /// # Errors
+    ///
+    /// Requires an administrator session. See [`Client::metadata_job`].
+    pub async fn metadata_job(
+        &self,
+        id: i64,
+    ) -> Result<MetadataJobDetails, Error> {
+        self.client
+            .metadata_job(self.require_credential()?, id)
+            .await
+    }
+
+    /// Apply a metadata suggestion using the current entity version.
+    ///
+    /// # Errors
+    ///
+    /// Requires an administrator session. See [`Client::apply_metadata`].
+    pub async fn apply_metadata(
+        &self,
+        id: i64,
+        options: &ApplyMetadata,
+    ) -> Result<CatalogMetadata, Error> {
+        self.client
+            .apply_metadata(self.require_credential()?, id, options)
+            .await
+    }
+
     /// Read the signed-in account's Rediscover mix.
     ///
     /// # Errors
@@ -533,6 +656,155 @@ impl Connection {
     /// Requires sign-in. See [`Client::unheard`] for request errors.
     pub async fn unheard(&self) -> Result<Vec<Recording>, Error> {
         self.client.unheard(self.require_credential()?).await
+    }
+
+    /// Read the personal recommendations overview.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::personal_picks`] for request errors.
+    pub async fn personal_picks(&self) -> Result<PersonalPicks, Error> {
+        self.client.personal_picks(self.require_credential()?).await
+    }
+
+    /// Read the saved Personal Picks collection for one provider.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::provider_picks`] for request errors.
+    pub async fn provider_picks(
+        &self,
+        provider: PicksProvider,
+    ) -> Result<PersonalPicks, Error> {
+        self.client
+            .provider_picks(self.require_credential()?, provider)
+            .await
+    }
+
+    /// Read the account's saved weekly ListenBrainz chart.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::weekly_top`] for request errors.
+    pub async fn weekly_top(&self) -> Result<WeeklyTop, Error> {
+        self.client.weekly_top(self.require_credential()?).await
+    }
+
+    /// Start or refresh the weekly ListenBrainz chart.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::refresh_weekly_top`] for errors.
+    pub async fn refresh_weekly_top(
+        &self,
+        feed: Option<i64>,
+    ) -> Result<DiscoveryJob, Error> {
+        self.client
+            .refresh_weekly_top(self.require_credential()?, feed)
+            .await
+    }
+
+    /// Start a personal recommendation refresh.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::refresh_picks`] for request errors.
+    pub async fn refresh_picks(
+        &self,
+        feed: Option<i64>,
+    ) -> Result<DiscoveryJob, Error> {
+        self.client
+            .refresh_picks(self.require_credential()?, feed)
+            .await
+    }
+
+    /// Start or refresh a provider-specific Personal Picks collection.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::refresh_provider_picks`] for errors.
+    pub async fn refresh_provider_picks(
+        &self,
+        provider: PicksProvider,
+        feed: Option<i64>,
+    ) -> Result<DiscoveryJob, Error> {
+        self.client
+            .refresh_provider_picks(self.require_credential()?, provider, feed)
+            .await
+    }
+
+    /// Read one refresh status.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::discovery_job`] for request errors.
+    pub async fn discovery_job(&self, id: i64) -> Result<DiscoveryJob, Error> {
+        self.client
+            .discovery_job(self.require_credential()?, id)
+            .await
+    }
+
+    /// Read one page of personal recommendations missing local audio.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::discovery_items`] for request errors.
+    pub async fn discovery_items(
+        &self,
+        feed: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<RecommendationPage, Error> {
+        self.client
+            .discovery_items(self.require_credential()?, feed, limit, offset)
+            .await
+    }
+
+    /// Read a page from a saved feed, including tracks in the library.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::feed_items`] for request errors.
+    pub async fn feed_items(
+        &self,
+        feed: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<RecommendationPage, Error> {
+        self.client
+            .feed_items(self.require_credential()?, feed, limit, offset)
+            .await
+    }
+
+    /// Read one page of the account’s wishlist.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::wishlist`] for request errors.
+    pub async fn wishlist(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<RecommendationPage, Error> {
+        self.client
+            .wishlist(self.require_credential()?, limit, offset)
+            .await
+    }
+
+    /// Save or remove an item in the wishlist.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::set_wanted`] for request errors.
+    pub async fn set_wanted(
+        &self,
+        id: i64,
+        version: i64,
+        wanted: bool,
+    ) -> Result<WishlistDecision, Error> {
+        self.client
+            .set_wanted(self.require_credential()?, id, version, wanted)
+            .await
     }
 
     /// Choose a batch for the signed-in account's local radio.

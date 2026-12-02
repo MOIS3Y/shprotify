@@ -6,7 +6,7 @@ use crate::{
         self,
         discovery::{DiscoveryError, DiscoveryJob},
     },
-    discovery::{FeedRequest, GeneratedFeed},
+    discovery::{FeedRequest, GeneratedFeed, PicksProvider, Profile},
     providers::discovery::DiscoveryProviders,
 };
 use anyhow::Result;
@@ -39,6 +39,30 @@ struct Workers {
 }
 
 impl DiscoveryService {
+    /// Weekly Top uses the public ListenBrainz chart.
+    pub(crate) fn weekly_top_enabled(&self) -> bool {
+        self.providers.listenbrainz_enabled()
+    }
+
+    /// External sources used by personal recommendations.
+    pub(crate) fn external_picks_enabled(
+        &self,
+        provider: Option<PicksProvider>,
+    ) -> bool {
+        self.providers.picks_enabled(provider)
+    }
+
+    /// ListenBrainz can seed picks only from a linked artist when used alone.
+    pub(crate) fn picks_need_artist_link(
+        &self,
+        profile: &Profile,
+        provider: Option<PicksProvider>,
+    ) -> bool {
+        (provider == Some(PicksProvider::ListenBrainz)
+            || (provider.is_none() && !self.providers.lastfm_enabled()))
+            && self.providers.listenbrainz_enabled()
+            && !profile.artists.iter().any(|a| a.mbid.is_some())
+    }
     /// Initialize idle adapters; no network activity or periodic tasks start.
     pub(crate) fn new(
         pool: SqlitePool,
@@ -115,18 +139,24 @@ impl DiscoveryService {
                 service.generate(user, &request),
             )
             .await;
-            let result = match result {
+            let failure = match result {
                 Ok(Ok(generated)) => {
                     db::discovery::complete(&service.pool, &job, generated)
                         .await
+                        .err()
+                        .map(|_| "Could not save discovery results")
                 }
-                // Avoid recording URLs or user seed text in error logs.
-                _ => Err(DiscoveryError::Invalid("Discovery provider failed")),
+                Ok(Err(error)) => Some(refresh_error(&error)),
+                Err(_) => Some("Discovery refresh timed out"),
             };
-            if result.is_err() {
-                tracing::warn!(job_id = job.id, "Discovery refresh failed");
+            if let Some(message) = failure {
+                tracing::warn!(
+                    job_id = job.id,
+                    message,
+                    "Discovery refresh failed"
+                );
                 if let Err(error) =
-                    db::discovery::fail(&service.pool, job.id).await
+                    db::discovery::fail(&service.pool, job.id, message).await
                 {
                     tracing::error!(job_id=job.id,%error,
                         "Failed to persist discovery refresh failure");
@@ -156,6 +186,7 @@ impl DiscoveryService {
         if !matches!(
             request,
             FeedRequest::Personal {}
+                | FeedRequest::PersonalPicks { .. }
                 | FeedRequest::Rediscover {}
                 | FeedRequest::NewReleases {}
         ) {
@@ -198,11 +229,24 @@ impl DiscoveryService {
             return Ok(generated);
         }
         let rediscover = matches!(request, FeedRequest::Rediscover {});
-        let mut items =
-            db::taste::local(&self.pool, user, &profile, rediscover).await?;
+        let picks = matches!(request, FeedRequest::PersonalPicks { .. });
+        let provider = match request {
+            FeedRequest::PersonalPicks { provider } => *provider,
+            _ => None,
+        };
+        let mut items = if picks {
+            Vec::new()
+        } else {
+            db::taste::local(&self.pool, user, &profile, rediscover).await?
+        };
         items.truncate(150);
         let mut warnings = Vec::new();
-        if !rediscover && self.providers.lastfm_enabled() {
+        let mut external_succeeded = false;
+        let mut external_error = None;
+        if !rediscover
+            && provider != Some(PicksProvider::ListenBrainz)
+            && self.providers.lastfm_enabled()
+        {
             let mut requests: Vec<_> = profile
                 .tracks
                 .iter()
@@ -212,49 +256,102 @@ impl DiscoveryService {
                     track: s.title.clone(),
                 })
                 .collect();
-            if let Some(artist) = profile.artists.first() {
+            if (!picks || requests.is_empty())
+                && let Some(artist) = profile.artists.first()
+            {
                 requests.push(FeedRequest::SimilarArtist {
                     artist: artist.name.clone(),
                 });
             }
-            if let Some(tag) = profile.preferences.tags.first() {
+            if (!picks || requests.is_empty())
+                && let Some(tag) = profile.preferences.tags.first()
+            {
                 requests.push(FeedRequest::Tag { tag: tag.clone() });
             }
-            requests.push(FeedRequest::Chart {});
+            if requests.is_empty() && !picks {
+                requests.push(FeedRequest::Chart {});
+            }
             for request in requests {
-                match self.providers.fetch(&request).await {
-                    Ok(feed) => items.extend(feed.items),
-                    Err(_) => warnings.push(
-                        "Some Last.fm sources failed; available results kept"
-                            .into(),
-                    ),
+                let result = if picks {
+                    tokio::time::timeout(
+                        Duration::from_secs(17),
+                        self.providers.fetch(&request),
+                    )
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(anyhow::anyhow!("Last.fm timed out"))
+                    })
+                } else {
+                    self.providers.fetch(&request).await
+                };
+                match result {
+                    Ok(feed) => {
+                        items.extend(feed.items);
+                        external_succeeded = true;
+                    }
+                    Err(error) => {
+                        external_error = Some(error);
+                        warnings.push(
+                            "Some Last.fm sources failed; available results kept"
+                                .into(),
+                        );
+                    }
                 }
             }
         }
-        if !rediscover && self.providers.playlists_enabled() {
-            let query = profile
-                .preferences
-                .tags
-                .first()
-                .map(String::as_str)
-                .or_else(|| profile.artists.first().map(|a| a.name.as_str()));
-            if let Some(query) = query.filter(|q| q.chars().count() >= 3) {
-                match self
-                    .providers
-                    .fetch(&FeedRequest::PlaylistSearch {
-                        query: query.into(),
+        if !rediscover
+            && provider != Some(PicksProvider::LastFm)
+            && self.providers.listenbrainz_enabled()
+        {
+            let result = if picks {
+                if let Some((name, id)) =
+                    profile.artists.iter().find_map(|a| {
+                        a.mbid.as_deref().map(|id| (a.name.as_str(), id))
                     })
-                    .await
                 {
-                    Ok(feed) => items.extend(feed.items),
-                    Err(_) => {
-                        warnings.push("Public playlist search failed".into())
+                    Some(self.providers.similar_recordings(name, id).await)
+                } else {
+                    None
+                }
+            } else {
+                let query = profile
+                    .preferences
+                    .tags
+                    .first()
+                    .map(String::as_str)
+                    .or_else(|| {
+                        profile.artists.first().map(|a| a.name.as_str())
+                    });
+                if let Some(query) = query.filter(|q| q.chars().count() >= 3) {
+                    Some(self.providers.personal_playlists(query).await)
+                } else {
+                    None
+                }
+            };
+            if let Some(result) = result {
+                match result {
+                    Ok(feed) => {
+                        items.extend(feed.items);
+                        external_succeeded = true;
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "ListenBrainz discovery failed");
+                        external_error = Some(error);
+                        warnings.push(
+                            "Some ListenBrainz results could not be loaded"
+                                .into(),
+                        )
                     }
                 }
             }
         }
         warnings.sort();
         warnings.dedup();
+        if (!external_succeeded || picks && items.is_empty())
+            && let Some(error) = external_error
+        {
+            return Err(error);
+        }
         // Rank before capping, so a large local pool cannot crowd out external
         // results. Read-time ranking also honors newer likes/hides
         // immediately.
@@ -284,6 +381,8 @@ impl DiscoveryService {
         Ok(GeneratedFeed {
             title: if rediscover {
                 "Rediscover your favorites"
+            } else if picks {
+                "Personal Picks"
             } else {
                 "Personal discoveries"
             }
@@ -303,6 +402,21 @@ impl DiscoveryService {
                 tracing::error!(%error,"Discovery shutdown worker failed");
             }
         }
+    }
+}
+
+/// Give clients a stable explanation without exposing URLs or upstream data.
+fn refresh_error(error: &anyhow::Error) -> &'static str {
+    match error.downcast_ref::<reqwest::Error>() {
+        Some(error) if error.is_timeout() => "Recommendation source timed out",
+        Some(error) if error.is_connect() => {
+            "Could not connect to the recommendation source"
+        }
+        Some(error) if error.status().is_some() => {
+            "Recommendation source returned an HTTP error"
+        }
+        Some(_) => "Could not reach the recommendation source",
+        None => "Discovery refresh failed",
     }
 }
 

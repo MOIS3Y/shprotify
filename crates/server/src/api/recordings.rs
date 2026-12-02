@@ -19,7 +19,9 @@ use crate::{
     library::recordings::{NewRecording, Recording},
 };
 
-use crate::library::browse::{RecordingQuery, RecordingSummary};
+use crate::library::browse::{
+    RecordingDetail, RecordingQuery, RecordingSummary,
+};
 
 use super::error::{ApiError, ErrorResponse};
 
@@ -119,7 +121,7 @@ async fn create_recording(
     operation_id = "get_recording",
     params(("id" = i64, Path, minimum = 1, description = "Recording ID")),
     responses(
-        (status = 200, body = RecordingSummary,
+        (status = 200, body = RecordingDetail,
             description = "Recording found"),
         (status = 400, response = ErrorResponse),
         (status = 404, response = ErrorResponse),
@@ -129,7 +131,7 @@ async fn create_recording(
 async fn get_recording(
     State(pool): State<SqlitePool>,
     id: Result<Path<i64>, PathRejection>,
-) -> Result<Json<RecordingSummary>, ApiError> {
+) -> Result<Json<RecordingDetail>, ApiError> {
     let Path(id) =
         id.map_err(|_| ApiError::BadRequest("Invalid recording id"))?;
     Ok(Json(

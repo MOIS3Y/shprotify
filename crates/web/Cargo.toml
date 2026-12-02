@@ -34,11 +34,13 @@ version = "0.3.107"
 features = [
   "Blob",
   "BlobPropertyBag",
+  "Clipboard",
   "Document",
   "Element",
   "HtmlAudioElement",
   "HtmlMediaElement",
   "Location",
+  "Navigator",
   "Performance",
   "Storage",
   "Url",

@@ -366,9 +366,9 @@ mod tests {
         pool.close().await;
     }
 
-    /// An empty SQLite database receives exactly one initial migration.
+    /// An empty SQLite database receives the full production schema.
     #[tokio::test]
-    async fn initializes_empty_database_with_one_migration() {
+    async fn initializes_empty_database_with_production_migrations() {
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("library.db");
         let empty = Migrator::with_migrations(Vec::new());
@@ -388,7 +388,7 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(versions, [1]);
+        assert_eq!(versions, [1, 2]);
         for query in [
             "SELECT count(*) FROM client_artists",
             "SELECT count(*) FROM client_releases",

@@ -2,8 +2,8 @@
 
 use crate::library::{
     browse::{
-        ArtistQuery, ArtistSummary, LibraryStats, RecordingQuery,
-        RecordingSummary, ReleaseQuery, ReleaseSummary,
+        ArtistQuery, ArtistSummary, LibraryStats, RecordingDetail,
+        RecordingQuery, RecordingSummary, ReleaseQuery, ReleaseSummary,
     },
     release_tracks::ReleaseTrack,
 };
@@ -76,11 +76,16 @@ pub(crate) async fn recording_batch(
 pub(crate) async fn recording(
     pool: &SqlitePool,
     id: i64,
-) -> Result<Option<RecordingSummary>, sqlx::Error> {
-    sqlx::query_as("SELECT * FROM client_recordings WHERE id=?")
-        .bind(id)
-        .fetch_optional(pool)
-        .await
+) -> Result<Option<RecordingDetail>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT r.*, m.mbid FROM client_recordings r \
+         LEFT JOIN catalog_metadata m \
+            ON m.entity_type='recording' AND m.entity_id=r.id \
+         WHERE r.id=?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
 }
 
 /// Discography/appearance filters operate on whole releases, not credit rows.

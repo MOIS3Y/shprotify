@@ -1,0 +1,224 @@
+//! Compact source quality labels and read-only audio file information.
+
+use dioxus::prelude::*;
+use dioxus_icons::lucide::{ChevronDown, Copy};
+use dioxus_primitives::toast::{ToastOptions, use_toast};
+use shprotify_core::AudioFile;
+use wasm_bindgen_futures::JsFuture;
+
+use crate::{
+    browser::write_clipboard,
+    catalog::{duration, query_view, use_catalog},
+    controls::{
+        button::{Button, ButtonVariant},
+        card::{Card, CardHeader},
+    },
+};
+
+/// Show the format of the first registered file without extra API requests.
+pub(crate) fn quality_badge(files: &[AudioFile]) -> Element {
+    match files.first() {
+        Some(file) => {
+            let format = file.format.to_ascii_uppercase();
+            let bitrate = file
+                .bitrate_bps
+                .filter(|_| {
+                    matches!(
+                        file.format.as_str(),
+                        "mp3" | "aac" | "opus" | "vorbis"
+                    )
+                })
+                .map(kbps);
+            rsx! {
+                span { class: "audio-quality",
+                    "{format}"
+                    if let Some(bitrate) = bitrate {
+                        span { title: "{bitrate} kbps", " {bitrate}" }
+                    }
+                }
+            }
+        }
+        None => rsx! {},
+    }
+}
+
+/// Show measured properties separately for each registered audio file.
+pub(crate) fn audio_details(
+    recording_id: i64,
+    files: &[AudioFile],
+    show_paths: bool,
+) -> Element {
+    rsx! {
+        section { class: "audio-details", aria_labelledby: "audio-details",
+            h2 { id: "audio-details", "Audio files" }
+            if files.is_empty() {
+                p { class: "muted", "No audio files are registered for this track." }
+            }
+            for (index, file) in files.iter().enumerate() {
+                Card { key: "{file.id}", "data-audio-file": "true",
+                    CardHeader {
+                        h3 {
+                            if files.len() == 1 { "Audio properties" }
+                            else { "File {index + 1}" }
+                        }
+                        {quality_badge(std::slice::from_ref(file))}
+                    }
+                    {file_properties(file)}
+                    if show_paths {
+                        FilePath { recording_id, file_id: file.id }
+                    }
+                    SourceTags { recording_id, file_id: file.id }
+                }
+            }
+        }
+    }
+}
+
+fn file_properties(file: &AudioFile) -> Element {
+    let properties = [
+        (
+            "Bitrate",
+            file.bitrate_bps.map(|n| format!("{} kbps", kbps(n))),
+        ),
+        (
+            "Sample rate",
+            file.sample_rate_hz.map(|n| format!("{n} Hz")),
+        ),
+        ("Bit depth", file.bit_depth.map(|n| format!("{n} bit"))),
+        ("Channels", file.channels.map(|n| n.to_string())),
+        ("Duration", duration(file.duration_ms)),
+        ("File size", file.size_bytes.map(file_size)),
+    ];
+    rsx! {
+        if properties.iter().any(|(_, value)| value.is_some()) {
+            dl { class: "audio-properties",
+                for (label, value) in properties {
+                    if let Some(value) = value {
+                        div { key: "{label}", dt { "{label}" } dd { "{value}" } }
+                    }
+                }
+            }
+        } else {
+            p { class: "audio-properties-empty muted", "No measured properties." }
+        }
+    }
+}
+
+#[component]
+fn FilePath(recording_id: i64, file_id: i64) -> Element {
+    let toast = use_toast();
+    let query = use_catalog(move |connection, _| async move {
+        connection.audio_file_path(recording_id, file_id).await
+    });
+    rsx! {
+        div { class: "audio-file-location",
+            {query_view(query, |path| {
+                let path = path.clone();
+                rsx! {
+                    dl { class: "audio-file-path",
+                        dt { "File path" }
+                        dd { code { "{path}" } }
+                    }
+                    Button {
+                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                        aria_label: "Copy file path", title: "Copy file path",
+                        onclick: move |_| {
+                            let writing = write_clipboard(&path);
+                            spawn(async move {
+                                if let Some(writing) = writing
+                                    && JsFuture::from(writing).await.is_ok()
+                                {
+                                    toast.success("File path copied".into(), ToastOptions::new());
+                                } else {
+                                    toast.error(
+                                        "Could not copy file path".into(),
+                                        ToastOptions::new().description(
+                                            "Select the path and copy it manually.",
+                                        ),
+                                    );
+                                }
+                            });
+                        },
+                        Copy { size: "1rem" }
+                    }
+                }
+            })}
+        }
+    }
+}
+
+#[component]
+fn SourceTags(recording_id: i64, file_id: i64) -> Element {
+    let mut expanded = use_signal(|| false);
+    let id = format!("source-tags-{file_id}");
+    rsx! {
+        div { class: "source-tags",
+            Button {
+                variant: ButtonVariant::Ghost, "data-size": "sm",
+                aria_expanded: expanded(), aria_controls: id.clone(),
+                onclick: move |_| expanded.toggle(),
+                "Source tags"
+                ChevronDown { size: "1rem" }
+            }
+            div { id, hidden: !expanded(),
+                if expanded() {
+                    SourceTagValues { recording_id, file_id }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn SourceTagValues(recording_id: i64, file_id: i64) -> Element {
+    let query = use_catalog(move |connection, _| async move {
+        connection.audio_file_tags(recording_id, file_id).await
+    });
+    query_view(query, |tags| {
+        let fields = tags.as_ref().map(|tags| {
+            [
+                ("Title", tags.title.clone()),
+                ("Artist", tags.artist.clone()),
+                ("Album", tags.album.clone()),
+                ("Album artist", tags.album_artist.clone()),
+                ("Track number", tags.track_number.map(|n| n.to_string())),
+                ("Disc number", tags.disc_number.map(|n| n.to_string())),
+                ("MusicBrainz recording ID", tags.recording_mbid.clone()),
+            ]
+        });
+        let mut entries = fields
+            .into_iter()
+            .flatten()
+            .filter_map(|(label, value)| {
+                value
+                    .filter(|text| !text.trim().is_empty())
+                    .map(|value| (label, value))
+            })
+            .peekable();
+        if entries.peek().is_none() {
+            return rsx! { p { class: "muted", "No source tags available." } };
+        }
+        rsx! {
+            dl { class: "source-tag-values",
+                for (label, value) in entries {
+                    div { key: "{label}", dt { "{label}" } dd { "{value}" } }
+                }
+            }
+        }
+    })
+}
+
+fn kbps(bitrate: i64) -> i64 {
+    bitrate.saturating_add(500) / 1000
+}
+
+fn file_size(bytes: i64) -> String {
+    const MIB: i64 = 1024 * 1024;
+    if bytes >= MIB {
+        format!("{:.2} MiB", bytes as f64 / MIB as f64)
+    } else if bytes >= 1024 {
+        format!("{:.1} KiB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}

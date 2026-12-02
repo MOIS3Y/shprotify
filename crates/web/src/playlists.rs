@@ -39,6 +39,11 @@ impl PlaylistUi {
             revision: Signal::new(0),
         }
     }
+
+    /// Open the shared playlist picker for this recording.
+    pub(crate) fn open(&mut self, recording_id: i64) {
+        self.target.set(Some(recording_id));
+    }
 }
 
 fn signed_in(app: AppState) -> bool {
@@ -489,8 +494,9 @@ pub(crate) fn AddToPlaylist(id: i64) -> Element {
     rsx! {
         Button {
             variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+            class: "track-playlist-action",
             aria_label: "Add to playlist", title: "Add to playlist",
-            onclick: move |_| ui.target.set(Some(id)),
+            onclick: move |_| ui.open(id),
             ListMusic { size: "1rem" }
         }
     }

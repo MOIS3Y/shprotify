@@ -799,8 +799,9 @@ mod tests {
         let original = request(&f.app, "GET", url, Some(&f.alice), None).await;
         assert_eq!(original.0, 200);
         assert_eq!(original.2["version"], 1);
+        let mbid = "2c6e0ecb-93ce-46b2-b724-ef80d41b6bc5";
         let input = json!({"version":1,"name":" Corrected ",
-            "artist_ids":[],"mbid":null});
+            "artist_ids":[],"mbid":mbid});
         let saved =
             request(&f.app, "PUT", url, Some(&f.alice), Some(input.clone()))
                 .await;
@@ -819,6 +820,7 @@ mod tests {
                 .await
                 .2;
         assert_eq!(catalog["title"], "Corrected");
+        assert_eq!(catalog["mbid"], mbid);
         let search =
             request(&f.app, "GET", "/api/v1/search?q=Corrected", None, None)
                 .await

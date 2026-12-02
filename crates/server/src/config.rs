@@ -166,7 +166,7 @@ pub(crate) struct DiscoveryConfig {
     pub(crate) user_agent: String,
     /// Last.fm application credentials.
     pub(crate) lastfm: LastFmDiscoveryConfig,
-    /// Public ListenBrainz playlists.
+    /// ListenBrainz artist radio and public playlists.
     pub(crate) listenbrainz: DiscoveryProviderConfig,
     /// Recent releases for exact MusicBrainz artist IDs.
     pub(crate) musicbrainz: DiscoveryProviderConfig,

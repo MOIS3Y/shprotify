@@ -48,7 +48,7 @@ impl Mix {
 }
 
 #[component]
-pub(crate) fn ForYouPage() -> Element {
+pub(crate) fn ForYouPage(#[props(default)] beyond: bool) -> Element {
     let app: AppState = use_context();
     let signed_in = app
         .connection
@@ -59,11 +59,17 @@ pub(crate) fn ForYouPage() -> Element {
         section { class: "for-you-page",
             h1 { "For You" }
             if signed_in {
-                Tabs { default_value: "library",
+                Tabs { default_value: if beyond { "beyond" } else { "library" },
                     TabList { class: "for-you-tabs", aria_label: "Recommendations",
                         TabTrigger { value: "library", index: 0usize, id: "for-you-library-tab",
                             "From your library"
                         }
+                        TabTrigger { value: "beyond", index: 1usize, id: "for-you-beyond-tab",
+                            "Beyond your library"
+                        }
+                    }
+                    TabContent { value: "beyond", index: 1usize, class: "for-you-panel", aria_labelledby: "for-you-beyond-tab",
+                        crate::external_discovery::BeyondLibrary {}
                     }
                     TabContent { value: "library", index: 0usize, class: "for-you-panel", aria_labelledby: "for-you-library-tab",
                         WaveCard {}

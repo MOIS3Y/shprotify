@@ -1,13 +1,173 @@
-//! Dynamic mixes from the authenticated account's local catalog.
+//! Local mixes, external recommendations, and wishlist decisions.
 
-use http::Method;
-use serde::Deserialize;
+use http::{Method, StatusCode};
+use serde::{Deserialize, Serialize};
 
 use crate::{Client, Credential, Error, Recording};
 
 #[derive(Deserialize)]
 struct LocalMix {
     items: Vec<Recording>,
+}
+
+/// One external source for a Personal Picks collection.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PicksProvider {
+    /// Recommendations built by ListenBrainz artist radio.
+    ListenBrainz,
+    /// Recommendations built from similar tracks on Last.fm.
+    LastFm,
+}
+
+impl PicksProvider {
+    fn query_value(self) -> &'static str {
+        match self {
+            Self::ListenBrainz => "listenbrainz",
+            Self::LastFm => "lastfm",
+        }
+    }
+}
+
+/// Availability and saved state of the account's personal recommendations.
+#[derive(Deserialize)]
+pub struct PersonalPicks {
+    /// Whether an external recommendation provider is configured.
+    pub provider_enabled: bool,
+    /// Configured sources available for their own collection.
+    #[serde(default)]
+    pub providers: Vec<PicksProvider>,
+    /// Whether the account has positive taste signals or explicit preferences.
+    pub has_taste: bool,
+    /// The chosen source requires a linked seed artist and none is available.
+    #[serde(default)]
+    pub needs_artist_link: bool,
+    /// Previously requested feed, including unsuccessful first generations.
+    pub feed: Option<DiscoveryFeed>,
+    /// Latest refresh of the personal feed.
+    pub job: Option<DiscoveryJob>,
+}
+
+/// Availability and saved state of the account's weekly ListenBrainz chart.
+#[derive(Deserialize)]
+pub struct WeeklyTop {
+    /// ListenBrainz is available for external discovery.
+    pub provider_enabled: bool,
+    /// Previously requested chart, if any.
+    pub feed: Option<DiscoveryFeed>,
+    /// Latest chart refresh.
+    pub job: Option<DiscoveryJob>,
+}
+
+/// Metadata for a persisted personal feed.
+#[derive(Deserialize)]
+pub struct DiscoveryFeed {
+    /// ID used to read or refresh the collection.
+    pub id: i64,
+    /// Last successful generation time in Unix seconds.
+    pub generated_at: Option<i64>,
+    /// Safe warnings about partial results.
+    pub warnings: Vec<String>,
+}
+
+/// The server's durable refresh state.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscoveryStatus {
+    /// A refresh is in progress.
+    Running,
+    /// A new generation is ready.
+    Completed,
+    /// The refresh failed and prior results are retained.
+    Failed,
+    /// The server stopped before the refresh finished.
+    Interrupted,
+}
+
+/// A refresh accepted for the signed-in account.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct DiscoveryJob {
+    /// ID used to poll the job.
+    pub id: i64,
+    /// Current job status.
+    pub status: DiscoveryStatus,
+    /// Safe diagnostic for a failed or interrupted job.
+    pub message: Option<String>,
+}
+
+/// The type of music or external collection described by a recommendation.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidateKind {
+    /// Individual recording.
+    Recording,
+    /// Release such as an album.
+    Release,
+    /// Source playlist.
+    Playlist,
+}
+
+/// A display credit from the provider.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct DiscoveryCredit {
+    /// Artist name as supplied by the source.
+    pub name: String,
+}
+
+/// Display metadata for a catalog match or an external candidate.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct DiscoveryCandidate {
+    /// Kind of recommended item.
+    pub kind: CandidateKind,
+    /// Display title.
+    pub title: String,
+    /// Ordered display credits.
+    pub artists: Vec<DiscoveryCredit>,
+    /// Provider identifier.
+    pub provider: String,
+    /// Optional public source page.
+    pub url: Option<String>,
+    /// First release date for a recording, or the date of the release itself.
+    pub release_date: Option<String>,
+    /// Title of a representative release supplied for the recording.
+    pub release_title: Option<String>,
+    /// Recording duration in milliseconds when supplied by the source.
+    pub duration_ms: Option<i64>,
+}
+
+/// Current wishlist state and its concurrency precondition.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct WishlistDecision {
+    /// Feedback revision to pass with the next change.
+    pub version: i64,
+    /// Whether the recommendation is in the account's wishlist.
+    pub wanted: bool,
+}
+
+/// A persisted recommendation decorated with the current catalog match.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct Recommendation {
+    /// Stable candidate identifier.
+    pub id: i64,
+    /// Metadata for the recommended item.
+    pub candidate: DiscoveryCandidate,
+    /// Matching catalog item, if identified.
+    pub local_id: Option<i64>,
+    /// Whether the local match has registered audio.
+    pub has_registered_audio: bool,
+    /// Current wishlist decision.
+    pub feedback: WishlistDecision,
+}
+
+/// One page of recommendations or wishlist entries.
+#[derive(Deserialize)]
+pub struct RecommendationPage {
+    /// Entries in the server's chosen order.
+    pub items: Vec<Recommendation>,
+    /// Effective page size.
+    pub limit: i64,
+    /// Total when supplied by the server.
+    pub total: Option<i64>,
 }
 
 impl Client {
@@ -38,6 +198,260 @@ impl Client {
         session: &Credential,
     ) -> Result<Vec<Recording>, Error> {
         self.local_mix(session, "me/discovery/unheard").await
+    }
+
+    /// Read personal recommendations availability and saved refresh status.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access or request failures.
+    pub async fn personal_picks(
+        &self,
+        session: &Credential,
+    ) -> Result<PersonalPicks, Error> {
+        self.get("me/discovery/personal-picks", Some(session))
+            .await?
+            .json()
+    }
+
+    /// Read the picks and latest refresh for one provider.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access or request failures.
+    pub async fn provider_picks(
+        &self,
+        session: &Credential,
+        provider: PicksProvider,
+    ) -> Result<PersonalPicks, Error> {
+        let mut url = self.address.endpoint("me/discovery/personal-picks");
+        url.query_pairs_mut()
+            .append_pair("provider", provider.query_value());
+        self.transport
+            .send(Method::GET, url, Some(&session.access_token), None)
+            .await?
+            .json()
+    }
+
+    /// Read the saved weekly chart and its latest refresh status.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access or request failures.
+    pub async fn weekly_top(
+        &self,
+        session: &Credential,
+    ) -> Result<WeeklyTop, Error> {
+        self.get("me/discovery/weekly-top", Some(session))
+            .await?
+            .json()
+    }
+
+    /// Request the initial weekly chart or refresh an existing one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if ListenBrainz is disabled or admission is denied.
+    pub async fn refresh_weekly_top(
+        &self,
+        session: &Credential,
+        feed: Option<i64>,
+    ) -> Result<DiscoveryJob, Error> {
+        self.start_feed(session, feed, || r#"{"kind":"weekly_top"}"#.into())
+            .await
+    }
+
+    /// Request the initial personal generation or refresh an existing feed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if admission fails, including on cooldown.
+    pub async fn refresh_picks(
+        &self,
+        session: &Credential,
+        feed: Option<i64>,
+    ) -> Result<DiscoveryJob, Error> {
+        self.start_picks(session, feed, None).await
+    }
+
+    /// Start or refresh a provider-specific Personal Picks collection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the source is disabled, admission is denied, or
+    /// the request fails.
+    pub async fn refresh_provider_picks(
+        &self,
+        session: &Credential,
+        provider: PicksProvider,
+        feed: Option<i64>,
+    ) -> Result<DiscoveryJob, Error> {
+        self.start_picks(session, feed, Some(provider)).await
+    }
+
+    async fn start_picks(
+        &self,
+        session: &Credential,
+        feed: Option<i64>,
+        provider: Option<PicksProvider>,
+    ) -> Result<DiscoveryJob, Error> {
+        self.start_feed(session, feed, || match provider {
+            Some(provider) => serde_json::json!({
+                "kind":"personal_picks", "provider":provider
+            })
+            .to_string(),
+            None => r#"{"kind":"personal_picks"}"#.into(),
+        })
+        .await
+    }
+
+    async fn start_feed(
+        &self,
+        session: &Credential,
+        feed: Option<i64>,
+        request: impl FnOnce() -> String,
+    ) -> Result<DiscoveryJob, Error> {
+        let (path, body) = match feed {
+            Some(id) => (format!("me/discovery/feeds/{id}/refresh"), None),
+            None => ("me/discovery/feeds".into(), Some(request())),
+        };
+        self.transport
+            .send(
+                Method::POST,
+                self.address.endpoint(&path),
+                Some(&session.access_token),
+                body,
+            )
+            .await?
+            .json_status(StatusCode::ACCEPTED)
+    }
+
+    /// Read one admitted job's current status.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access or request failures.
+    pub async fn discovery_job(
+        &self,
+        session: &Credential,
+        id: i64,
+    ) -> Result<DiscoveryJob, Error> {
+        self.get(&format!("me/discovery/jobs/{id}"), Some(session))
+            .await?
+            .json()
+    }
+
+    /// Read external feed candidates missing audio in the local catalog.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access, invalid paging, or request failures.
+    pub async fn discovery_items(
+        &self,
+        session: &Credential,
+        feed: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<RecommendationPage, Error> {
+        self.discovery_page(
+            session,
+            &format!("me/discovery/feeds/{feed}/items"),
+            limit,
+            offset,
+            true,
+        )
+        .await
+    }
+
+    /// Read saved feed items, including tracks already in the library.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access, invalid paging, or request failures.
+    pub async fn feed_items(
+        &self,
+        session: &Credential,
+        feed: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<RecommendationPage, Error> {
+        self.discovery_page(
+            session,
+            &format!("me/discovery/feeds/{feed}/items"),
+            limit,
+            offset,
+            false,
+        )
+        .await
+    }
+
+    /// Read wanted items regardless of current feed membership.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access, invalid paging, or request failures.
+    pub async fn wishlist(
+        &self,
+        session: &Credential,
+        limit: i64,
+        offset: i64,
+    ) -> Result<RecommendationPage, Error> {
+        self.discovery_page(
+            session,
+            "me/discovery/wishlist",
+            limit,
+            offset,
+            false,
+        )
+        .await
+    }
+
+    /// Update the wishlist flag without changing the candidate's reaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a stale version, denied access, or request failures.
+    pub async fn set_wanted(
+        &self,
+        session: &Credential,
+        id: i64,
+        version: i64,
+        wanted: bool,
+    ) -> Result<WishlistDecision, Error> {
+        let body = serde_json::json!({ "version": version, "wanted": wanted });
+        self.transport
+            .send(
+                Method::PUT,
+                self.address
+                    .endpoint(&format!("me/discovery/candidates/{id}/wanted")),
+                Some(&session.access_token),
+                Some(body.to_string()),
+            )
+            .await?
+            .json()
+    }
+
+    async fn discovery_page(
+        &self,
+        session: &Credential,
+        path: &str,
+        limit: i64,
+        offset: i64,
+        missing_only: bool,
+    ) -> Result<RecommendationPage, Error> {
+        let mut url = self.address.endpoint(path);
+        url.query_pairs_mut()
+            .append_pair("limit", &limit.to_string())
+            .append_pair("offset", &offset.to_string());
+        if missing_only {
+            url.query_pairs_mut()
+                .append_pair("missing_only", "true")
+                .append_pair("external_only", "true");
+        }
+        self.transport
+            .send(Method::GET, url, Some(&session.access_token), None)
+            .await?
+            .json()
     }
 
     async fn local_mix(

@@ -184,7 +184,15 @@ pub(crate) fn SidebarLink(
                         | Route::PlaylistDetail { .. }
                         | Route::EditPlaylist { .. }
                 )
-                | (Route::ForYou {}, Route::Rediscover {} | Route::Unheard {})
+                | (
+                    Route::ForYou {},
+                    Route::Rediscover {}
+                        | Route::Unheard {}
+                        | Route::BeyondLibrary {}
+                        | Route::ListenBrainzPicks {}
+                        | Route::LastFmPicks {}
+                        | Route::WeeklyTop {}
+                )
                 | (Route::Search { .. }, Route::Search { .. })
         );
     rsx! {

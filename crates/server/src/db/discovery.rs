@@ -112,6 +112,89 @@ pub(crate) async fn feed(
     read_feed(&mut *pool.acquire().await?, user, id).await
 }
 
+/// Read a feed by request and its latest refresh without creating either.
+pub(crate) async fn feed_status(
+    pool: &SqlitePool,
+    user: i64,
+    request: &FeedRequest,
+) -> Result<(Option<Feed>, Option<DiscoveryJob>), DiscoveryError> {
+    let request = serde_json::to_string(request)?;
+    let mut tx = pool.begin().await?;
+    let feed = sqlx::query_as::<_, Feed>(
+        "SELECT id,request,version,title,source_url,generated_at,warnings
+         FROM discovery_feeds WHERE user_id=? AND request_key=?",
+    )
+    .bind(user)
+    .bind(crate::discovery::digest(&request))
+    .fetch_optional(&mut *tx)
+    .await?;
+    let job = if let Some(feed) = &feed {
+        sqlx::query_as(
+            "SELECT id,feed_id,status,created_at,finished_at,message
+             FROM discovery_jobs WHERE user_id=? AND feed_id=?
+             ORDER BY id DESC LIMIT 1",
+        )
+        .bind(user)
+        .bind(feed.id)
+        .fetch_optional(&mut *tx)
+        .await?
+    } else {
+        None
+    };
+    tx.commit().await?;
+    Ok((feed, job))
+}
+
+/// Change only the wishlist flag, retaining both kinds of reactions.
+pub(crate) async fn set_wanted(
+    pool: &SqlitePool,
+    user: i64,
+    id: i64,
+    version: i64,
+    wanted: bool,
+) -> Result<Feedback, DiscoveryError> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    visible(&mut tx, user, id).await?;
+    let old: Option<(i64, Option<Reaction>, bool, bool)> = sqlx::query_as(
+        "SELECT version,reaction,hidden,wanted FROM discovery_feedback
+         WHERE user_id=? AND candidate_id=?",
+    )
+    .bind(user)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (observed, reaction, hidden, saved) =
+        old.unwrap_or((0, None, false, false));
+    if observed != version {
+        return Err(DiscoveryError::Conflict);
+    }
+    let version = if wanted != saved {
+        sqlx::query_scalar(
+            "INSERT INTO discovery_feedback
+               (user_id,candidate_id,version,hidden,wanted,changed_at)
+             VALUES (?,?,1,0,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+             ON CONFLICT(user_id,candidate_id) DO UPDATE SET
+               wanted=excluded.wanted, version=version+1,
+               changed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             RETURNING version",
+        )
+        .bind(user)
+        .bind(id)
+        .bind(wanted)
+        .fetch_one(&mut *tx)
+        .await?
+    } else {
+        version
+    };
+    tx.commit().await?;
+    Ok(Feedback {
+        version,
+        reaction,
+        hidden,
+        wanted,
+    })
+}
+
 /// Start a job with a per-account cooldown and globally unique running worker.
 /// Definitions are deduplicated by normalized request, never by display title.
 pub(crate) async fn admit(
@@ -202,7 +285,8 @@ pub(crate) async fn jobs(
 /// Persist one candidate without assigning it a Recording/Release identity.
 async fn store(
     c: &mut SqliteConnection,
-    mut data: CandidateData,
+    data: &mut CandidateData,
+    weekly_top: bool,
 ) -> Result<i64, DiscoveryError> {
     data.validate().map_err(DiscoveryError::Invalid)?;
     let alias: Option<(i64, Option<String>)> = sqlx::query_as(
@@ -256,17 +340,25 @@ async fn store(
                     SET mbid=?,document=? WHERE id=?",
                 )
                 .bind(&data.mbid)
-                .bind(Json(&data))
+                .bind(Json(&*data))
                 .bind(id)
                 .execute(&mut *c)
                 .await?;
             }
         } else {
             sqlx::query(
-                "UPDATE discovery_candidates SET document=? WHERE id=?",
+                "UPDATE discovery_candidates SET document=?
+                 WHERE id=? AND (NOT ? OR (
+                   json_extract(document,'$.provider')=? AND
+                   json_extract(document,'$.external_id')=?
+                 ))",
             )
-            .bind(Json(&data))
+            .bind(Json(&*data))
             .bind(id)
+            // Chart rows can be sparser than the canonical recording.
+            .bind(weekly_top)
+            .bind(&data.provider)
+            .bind(&data.external_id)
             .execute(&mut *c)
             .await?;
         }
@@ -305,7 +397,7 @@ async fn store(
     .bind(data.identity())
     .bind(data.kind.as_str())
     .bind(&data.mbid)
-    .bind(Json(&data))
+    .bind(Json(&*data))
     .fetch_one(&mut *c)
     .await?;
     sqlx::query(
@@ -327,29 +419,39 @@ pub(crate) async fn complete(
     generated: GeneratedFeed,
 ) -> Result<(), DiscoveryError> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let Json(request): Json<FeedRequest> =
+        sqlx::query_scalar("SELECT request FROM discovery_feeds WHERE id=?")
+            .bind(job.feed_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let weekly_top = matches!(request, FeedRequest::WeeklyTop {});
+    let scoped = weekly_top
+        || matches!(request, FeedRequest::PersonalPicks { provider: Some(_) });
     sqlx::query("DELETE FROM discovery_feed_items WHERE feed_id=?")
         .bind(job.feed_id)
         .execute(&mut *tx)
         .await?;
     let mut seen = std::collections::HashSet::new();
-    for item in generated
+    for mut item in generated
         .items
         .into_iter()
         .take(crate::discovery::MAX_ITEMS)
     {
-        let id = store(&mut tx, item.candidate).await?;
+        let id = store(&mut tx, &mut item.candidate, weekly_top).await?;
         if !seen.insert(id) {
             continue;
         }
         sqlx::query(
             "INSERT INTO discovery_feed_items \
-            (feed_id,candidate_id,position,weight,reasons) VALUES (?,?,?,?,?)",
+            (feed_id,candidate_id,position,weight,reasons,source_document) \
+            VALUES (?,?,?,?,?,?)",
         )
         .bind(job.feed_id)
         .bind(id)
         .bind(seen.len() as i64)
         .bind(item.weight.clamp(0.0, 5.0))
         .bind(Json(item.reasons))
+        .bind(scoped.then_some(Json(&item.candidate)))
         .execute(&mut *tx)
         .await?;
     }
@@ -378,12 +480,14 @@ pub(crate) async fn complete(
 pub(crate) async fn fail(
     pool: &SqlitePool,
     id: i64,
+    message: &'static str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE discovery_jobs SET status='failed', \
-        finished_at=unixepoch(),message='Discovery refresh failed' \
+        finished_at=unixepoch(),message=? \
         WHERE id=? AND status='running'",
     )
+    .bind(message)
     .bind(id)
     .execute(pool)
     .await?;
@@ -435,7 +539,8 @@ pub(crate) async fn contents(
     let mut tx = pool.begin().await?;
     let feed = read_feed(&mut tx, user, id).await?;
     let rows = sqlx::query_as(
-        "SELECT c.id,c.document,f.version,f.reaction, \
+        "SELECT c.id,COALESCE(i.source_document,c.document) document, \
+        f.version,f.reaction, \
         f.hidden,f.wanted,i.weight,i.reasons FROM discovery_feed_items i \
         JOIN discovery_candidates c ON c.id=i.candidate_id \
         LEFT JOIN discovery_feedback f ON f.candidate_id=c.id AND f.user_id=? \
@@ -445,7 +550,8 @@ pub(crate) async fn contents(
     .bind(id)
     .fetch_all(&mut *tx)
     .await?;
-    let items = decorate(&mut tx, user, rows).await?;
+    let picks = matches!(feed.request, FeedRequest::PersonalPicks { .. });
+    let items = decorate(&mut tx, user, rows, picks).await?;
     tx.commit().await?;
     Ok((feed, items))
 }
@@ -493,7 +599,7 @@ pub(crate) async fn candidate(
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-    let value = decorate(&mut tx, user, vec![row])
+    let value = decorate(&mut tx, user, vec![row], false)
         .await?
         .pop()
         .ok_or(DiscoveryError::NotFound)?;
@@ -519,12 +625,26 @@ struct LocalMatch {
     has_audio: bool,
 }
 
+impl LocalMatch {
+    /// Compare complete display credits when a catalog ID is missing.
+    fn same_title_and_artists(&self, candidate: &CandidateData) -> bool {
+        !candidate.artists.is_empty()
+            && self.title.to_lowercase() == candidate.title.to_lowercase()
+            && self
+                .artists
+                .iter()
+                .map(|a| a.name.to_lowercase())
+                .eq(candidate.artists.iter().map(|a| a.name.to_lowercase()))
+    }
+}
+
 /// Decorate all candidates in bounded SQL batches with live local
-/// availability.
+/// availability. External picks hide recordings already available locally.
 async fn decorate(
     c: &mut SqliteConnection,
     user: i64,
     rows: Vec<ItemRow>,
+    external_picks: bool,
 ) -> Result<Vec<Recommendation>, DiscoveryError> {
     let candidate_ids: Vec<_> = rows.iter().map(|r| r.id).collect();
     let links: Vec<(i64, i64)> = sqlx::query_as(
@@ -586,7 +706,13 @@ async fn decorate(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|r| {
+        .filter_map(|r| {
+            if external_picks
+                && (r.document.kind != CandidateKind::Recording
+                    || r.document.provider == "local")
+            {
+                return None;
+            }
             let choices: Vec<_> = matches
                 .iter()
                 .filter(|m| {
@@ -604,15 +730,7 @@ async fn decorate(
                     if let Some(id) = &r.document.mbid {
                         return m.mbid.as_ref() == Some(id);
                     }
-                    !r.document.artists.is_empty()
-                        && m.title.to_lowercase()
-                            == r.document.title.to_lowercase()
-                        && m.artists.iter().map(|a| a.name.to_lowercase()).eq(
-                            r.document
-                                .artists
-                                .iter()
-                                .map(|a| a.name.to_lowercase()),
-                        )
+                    m.same_title_and_artists(&r.document)
                 })
                 .collect();
             let linked = links.iter().find(|(id, _)| *id == r.id).and_then(
@@ -622,6 +740,20 @@ async fn decorate(
                         .find(|m| m.kind == "recording" && m.id == *id)
                 },
             );
+            if external_picks
+                && (linked.is_some_and(|m| m.has_audio)
+                    || choices.iter().any(|m| m.has_audio)
+                    || (choices.is_empty()
+                        && r.document.mbid.is_some()
+                        && matches.iter().any(|m| {
+                            m.kind == "recording"
+                                && m.has_audio
+                                && m.mbid.is_none()
+                                && m.same_title_and_artists(&r.document)
+                        })))
+            {
+                return None;
+            }
             let matched = if linked.is_some() {
                 linked
             } else if choices.len() == 1 {
@@ -650,7 +782,7 @@ async fn decorate(
                     "exact_metadata"
                 }
             });
-            Recommendation {
+            Some(Recommendation {
                 id: r.id,
                 candidate: r.document,
                 local_id: matched.map(|m| m.id),
@@ -665,7 +797,7 @@ async fn decorate(
                 },
                 score: r.weight,
                 reasons: r.reasons,
-            }
+            })
         })
         .collect())
 }
@@ -706,7 +838,7 @@ pub(crate) async fn feedback(
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-    let item = decorate(&mut tx, user, vec![row])
+    let item = decorate(&mut tx, user, vec![row], false)
         .await?
         .pop()
         .ok_or(DiscoveryError::NotFound)?;
@@ -842,7 +974,7 @@ pub(crate) async fn decisions(
     .bind(offset)
     .fetch_all(&mut *tx)
     .await?;
-    let result = decorate(&mut tx, user, rows).await?;
+    let result = decorate(&mut tx, user, rows, false).await?;
     tx.commit().await?;
     Ok(result)
 }
@@ -922,7 +1054,7 @@ pub(crate) async fn export_playlist(
     .bind(id)
     .fetch_all(&mut *tx)
     .await?;
-    let items = decorate(&mut tx, user, rows).await?;
+    let items = decorate(&mut tx, user, rows, false).await?;
     let total = items.len();
     let recordings: Vec<i64> = items
         .into_iter()
@@ -976,10 +1108,13 @@ pub(crate) async fn external_likes(
     .bind(user)
     .fetch_all(&mut *tx)
     .await?;
-    let items = decorate(&mut tx, user, rows).await.map_err(|e| match e {
-        DiscoveryError::Storage(error) => error,
-        error => sqlx::Error::Protocol(error.to_string()),
-    })?;
+    let items =
+        decorate(&mut tx, user, rows, false)
+            .await
+            .map_err(|e| match e {
+                DiscoveryError::Storage(error) => error,
+                error => sqlx::Error::Protocol(error.to_string()),
+            })?;
     tx.commit().await?;
     Ok(items
         .into_iter()
@@ -992,7 +1127,7 @@ pub(crate) async fn external_likes(
 pub(crate) mod tests {
     //! Durable identity, owner privacy, atomic refresh and decision semantics.
     use super::*;
-    use crate::discovery::{GeneratedFeed, Suggestion};
+    use crate::discovery::{GeneratedFeed, PicksProvider, Suggestion};
     pub(crate) const MBID: &str = "12345678-1234-1234-1234-123456789abc";
 
     /// Seed independent owners plus two tracks by one Cyrillic-named artist.
@@ -1058,6 +1193,8 @@ pub(crate) mod tests {
                 external_id: id.into(),
                 url: None,
                 release_date: None,
+                release_title: None,
+                duration_ms: None,
             },
             weight: 1.0,
             reasons: vec!["Test source".into()],
@@ -1072,6 +1209,93 @@ pub(crate) mod tests {
             items,
             warnings: vec![],
         }
+    }
+
+    /// Provider feeds keep their source links while sharing Wishlist identity.
+    #[tokio::test]
+    async fn keeps_provider_feed_documents_and_shares_candidate_identity() {
+        let (_dir, pool) = setup().await;
+        let mut results = Vec::new();
+        for (provider, source, url) in [
+            (
+                PicksProvider::ListenBrainz,
+                "listenbrainz",
+                "https://listenbrainz.org/track/example/",
+            ),
+            (
+                PicksProvider::LastFm,
+                "lastfm",
+                "https://www.last.fm/music/Artist/_/Track",
+            ),
+        ] {
+            let request = FeedRequest::PersonalPicks {
+                provider: Some(provider),
+            };
+            let job = admit(&pool, 1, &request, 0).await.unwrap();
+            let mut item =
+                suggestion(source, "shared", "A new track", Some(MBID));
+            item.candidate.url = Some(url.into());
+            complete(&pool, &job, generated(vec![item])).await.unwrap();
+            results.push((job.feed_id, source, url));
+        }
+        let mut ids = Vec::new();
+        for (feed, provider, url) in results {
+            let (_, items) = contents(&pool, 1, feed).await.unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].candidate.provider, provider);
+            assert_eq!(items[0].candidate.url.as_deref(), Some(url));
+            ids.push(items[0].id);
+        }
+        assert_eq!(ids[0], ids[1]);
+        pool.close().await;
+    }
+
+    /// A sparse chart cannot replace richer details saved in Personal Picks.
+    #[tokio::test]
+    async fn weekly_top_refresh_preserves_shared_recording_details() {
+        let (_dir, pool) = setup().await;
+        let request = FeedRequest::PersonalPicks {
+            provider: Some(PicksProvider::ListenBrainz),
+        };
+        let picks = admit(&pool, 1, &request, 0).await.unwrap();
+        let mut recording = suggestion(
+            "listenbrainz",
+            "recording:example",
+            "A new track",
+            Some(MBID),
+        );
+        recording.candidate.duration_ms = Some(245_000);
+        complete(&pool, &picks, generated(vec![recording]))
+            .await
+            .unwrap();
+        let id = contents(&pool, 1, picks.feed_id).await.unwrap().1[0].id;
+        set_wanted(&pool, 1, id, 0, true).await.unwrap();
+
+        for release in ["First edition", "Second edition"] {
+            let chart = admit(&pool, 1, &FeedRequest::WeeklyTop {}, 0)
+                .await
+                .unwrap();
+            let mut item = suggestion(
+                "listenbrainz",
+                "chart:example",
+                "A new track",
+                Some(MBID),
+            );
+            item.candidate.release_title = Some(release.into());
+            complete(&pool, &chart, generated(vec![item]))
+                .await
+                .unwrap();
+            let (_, rows) = contents(&pool, 1, chart.feed_id).await.unwrap();
+            assert_eq!(rows[0].id, id);
+            assert_eq!(
+                rows[0].candidate.release_title.as_deref(),
+                Some(release)
+            );
+            assert!(rows[0].feedback.wanted);
+        }
+        let item = candidate(&pool, 1, id).await.unwrap();
+        assert_eq!(item.candidate.duration_ms, Some(245_000));
+        pool.close().await;
     }
 
     /// Public source data is shared; collection membership and feedback are
@@ -1190,7 +1414,9 @@ pub(crate) mod tests {
                 .await
                 .is_err()
         );
-        fail(&pool, refresh.id).await.unwrap();
+        fail(&pool, refresh.id, "Recommendation source timed out")
+            .await
+            .unwrap();
         let after = contents(&pool, 1, first.id).await.unwrap();
         assert_eq!(after.0.version, 1);
         assert_eq!(after.1.len(), 1);

@@ -42,6 +42,7 @@ mod discovery;
 mod error;
 mod favorites;
 mod history;
+mod metadata;
 mod playback;
 mod playlists;
 mod scans;
@@ -51,14 +52,24 @@ mod wave;
 
 pub use address::{InvalidServerAddress, ServerAddress};
 pub use catalog::{
-    Artist, ArtistSummary, Artwork, EntityKind, Page, Recording,
+    Artist, ArtistSummary, Artwork, AudioTags, EntityKind, Page, Recording,
     RecordingBatch, Release, ReleasePage, SearchHit, SearchPage, Track,
+};
+pub use discovery::{
+    CandidateKind, DiscoveryCandidate, DiscoveryCredit, DiscoveryFeed,
+    DiscoveryJob, DiscoveryStatus, PersonalPicks, PicksProvider,
+    Recommendation, RecommendationPage, WeeklyTop, WishlistDecision,
 };
 pub use error::{ApiError, Error, RetryAfter};
 pub use favorites::{
     Favorite, FavoritePage, Reaction, ReactionBatch, ReactionState,
 };
 pub use history::{HistoryPage, PlaybackEvent, PlaybackKind};
+pub use metadata::{
+    ApplyMetadata, CatalogMetadata, MetadataCandidate, MetadataCredit,
+    MetadataJob, MetadataJobDetails, MetadataJobStatus, MetadataLookup,
+    MetadataProposal, RecordingContext, RecordingRelease,
+};
 pub use playback::{AudioFile, MediaTicket, PlaybackReport, Queue, QueueItem};
 pub use playlists::{
     Playlist, PlaylistPage, PlaylistTrack, PlaylistTrackPage,

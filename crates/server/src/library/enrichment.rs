@@ -119,6 +119,26 @@ pub(crate) struct ArtistCredit {
     pub(crate) name: String,
 }
 
+/// Provider details that help distinguish recordings with the same title.
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+pub(crate) struct RecordingContext {
+    /// Recording duration in milliseconds, when supplied by MusicBrainz.
+    pub(crate) duration_ms: Option<i64>,
+    /// A short sample of the releases that include this recording.
+    pub(crate) releases: Vec<RecordingRelease>,
+}
+
+/// One release context, keeping the year and country tied to its title.
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+pub(crate) struct RecordingRelease {
+    /// Title of the linked release.
+    pub(crate) title: String,
+    /// Year of this release, when supplied.
+    pub(crate) year: Option<u16>,
+    /// MusicBrainz country code, when supplied.
+    pub(crate) country: Option<String>,
+}
+
 /// Persisted suggestion. Nothing is applied automatically, including artwork.
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
 pub(crate) struct Proposal {
@@ -130,6 +150,9 @@ pub(crate) struct Proposal {
     pub(crate) name: Option<String>,
     /// Provider disambiguation/date/country to distinguish similar results.
     pub(crate) description: Option<String>,
+    /// Optional context for a recording match, shown only during review.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) recording_context: Option<RecordingContext>,
     /// External credit order; imported only on explicit confirmation.
     pub(crate) artists: Vec<ArtistCredit>,
     /// Provider relevance score, not a probability of correctness.

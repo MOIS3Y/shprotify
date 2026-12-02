@@ -56,6 +56,8 @@ pub(crate) struct JobRequest {
     pub(crate) action: Action,
     /// Search text; omitted uses current name/title.
     pub(crate) query: Option<String>,
+    /// Optional artist name filter for recording searches.
+    pub(crate) artist: Option<String>,
     /// Exact ID, required only for lookup.
     pub(crate) mbid: Option<String>,
     /// Registered source ID, required for embedded artwork or fingerprint.
@@ -166,6 +168,9 @@ impl MetadataService {
         if file_action != input.file_id.is_some()
             || (!matches!(input.action, Action::Search)
                 && input.query.is_some())
+            || (input.artist.is_some()
+                && !(kind == EntityKind::Recording
+                    && matches!(input.action, Action::Search)))
             || (matches!(input.action, Action::Lookup) != input.mbid.is_some())
         {
             return Err(StartError::Invalid(
@@ -175,6 +180,12 @@ impl MetadataService {
         if let Some(id) = &mut input.mbid {
             *id = crate::library::enrichment::mbid(id)
                 .map_err(StartError::Invalid)?;
+        }
+        if let Some(artist) = &mut input.artist {
+            *artist = crate::library::ArtistName::parse(artist)
+                .map_err(|_| StartError::Invalid("Invalid artist name"))?
+                .as_str()
+                .to_owned();
         }
         if matches!(input.action, Action::Search) {
             let query = input.query.get_or_insert(entity.name);
@@ -268,6 +279,7 @@ impl MetadataService {
             .ok_or(StartError::Metadata(MetadataError::NotFound))?;
         let service = self.clone();
         workers.tasks.spawn(async move {
+            let action = input.action;
             let result = service.execute(kind, input, path, entity.mbid).await;
             let result = match result {
                 Ok(proposals) => {
@@ -278,12 +290,14 @@ impl MetadataService {
                 Err(error) => Err(error),
             };
             if let Err(error) = result {
-                tracing::error!(job_id=id,%error,"Metadata job failed");
+                let message = failure_message(action, &error);
+                tracing::warn!(job_id=id, %error, message, "Metadata job failed");
                 if let Err(error) = sqlx::query(
                     "UPDATE metadata_jobs SET status='failed', \
-                    message='Metadata operation failed; see server logs', \
+                    message=?, \
                     finished_at=CURRENT_TIMESTAMP WHERE id=?",
                 )
+                .bind(message)
                 .bind(id)
                 .execute(&service.pool)
                 .await
@@ -339,6 +353,7 @@ impl MetadataService {
                     http,
                     kind,
                     input.query.as_deref().unwrap_or(""),
+                    input.artist.as_deref(),
                     input.mbid.as_deref(),
                 )
                 .await?
@@ -388,6 +403,7 @@ impl MetadataService {
                         mbid: None,
                         name: None,
                         description: None,
+                        recording_context: None,
                         artists: vec![],
                         score: None,
                         artwork_digest: Some(art.digest),
@@ -410,6 +426,30 @@ impl MetadataService {
             }
         }
     }
+}
+
+/// Persist a useful message without copying provider URLs or local paths.
+fn failure_message(action: Action, error: &anyhow::Error) -> &'static str {
+    if matches!(action, Action::Search | Action::Lookup)
+        && let Some(error) = error.downcast_ref::<reqwest::Error>()
+    {
+        return match error.status() {
+            Some(reqwest::StatusCode::TOO_MANY_REQUESTS) => {
+                "MusicBrainz rate limit reached. Try again shortly."
+            }
+            Some(reqwest::StatusCode::SERVICE_UNAVAILABLE) => {
+                "MusicBrainz is temporarily unavailable."
+            }
+            Some(reqwest::StatusCode::NOT_FOUND) => {
+                "MusicBrainz could not find this entry."
+            }
+            Some(_) => "MusicBrainz returned an HTTP error.",
+            None if error.is_timeout() => "MusicBrainz request timed out.",
+            None if error.is_connect() => "Could not connect to MusicBrainz.",
+            None => "The MusicBrainz connection was interrupted.",
+        };
+    }
+    "Metadata operation failed; see server logs"
 }
 
 #[cfg(test)]
@@ -445,6 +485,7 @@ mod tests {
         let input = || JobRequest {
             action: Action::EmbeddedArtwork,
             query: None,
+            artist: None,
             mbid: None,
             file_id: Some(1),
         };

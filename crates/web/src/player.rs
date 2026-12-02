@@ -15,7 +15,9 @@ use crate::session::AppState;
 
 mod panel;
 mod wave;
-pub(crate) use panel::{PlayActions, PlayRelease, PlayerBar};
+pub(crate) use panel::{
+    PlayActions, PlayRelease, PlayerBar, TrackMoreActions,
+};
 use wave::Wave;
 
 const AUDIO_ID: &str = "shprotify-audio";

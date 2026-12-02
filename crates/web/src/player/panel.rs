@@ -4,8 +4,11 @@ use std::{cell::RefCell, rc::Rc};
 
 use dioxus::{core::use_drop, prelude::*};
 use dioxus_icons::lucide::{
-    AudioLines, ListMusic, ListPlus, Pause, Play, Radio, Repeat as RepeatIcon,
-    Repeat1, Shuffle, SkipBack, SkipForward, X,
+    AudioLines, EllipsisVertical, ListMusic, ListPlus, Pause, Pencil, Play,
+    Radio, Repeat as RepeatIcon, Repeat1, Shuffle, SkipBack, SkipForward, X,
+};
+use dioxus_primitives::dropdown_menu::{
+    DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 };
 use shprotify_core::EntityKind;
 
@@ -14,6 +17,7 @@ use crate::{
     catalog::{Cover, credits},
     controls::button::{Button, ButtonVariant},
     favorites::{DislikeButton, FavoriteButton, Favorites},
+    playlists::PlaylistUi,
     session::AppState,
 };
 
@@ -31,11 +35,15 @@ pub(crate) fn PlayActions(
     current: bool,
     playlist: Option<PlaylistPosition>,
     #[props(default)] show_labels: bool,
+    after_play: Option<Element>,
 ) -> Element {
     let player: Player = use_context();
     let app: AppState = use_context();
     if !available {
-        return rsx! { span { class: "muted", "No audio" } };
+        return rsx! {
+            span { class: "muted", "No audio" }
+            {after_play}
+        };
     }
     let signed_in = app
         .connection
@@ -54,10 +62,10 @@ pub(crate) fn PlayActions(
         "Play track"
     };
     let size = if show_labels { "default" } else { "icon-sm" };
-    let (play_variant, queue_variant) = if show_labels {
-        (ButtonVariant::Primary, ButtonVariant::Outline)
+    let play_variant = if show_labels {
+        ButtonVariant::Primary
     } else {
-        (ButtonVariant::Ghost, ButtonVariant::Ghost)
+        ButtonVariant::Ghost
     };
     let action = if let Some(position) = playlist {
         Action::Playlist {
@@ -86,15 +94,80 @@ pub(crate) fn PlayActions(
                 }
                 if show_labels { "{label}" }
             }
+            {after_play}
             Button {
-                variant: queue_variant, "data-size": size,
+                variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                class: "track-queue-action",
                 aria_label: "Add to queue", title: "Add to queue",
                 disabled: player.busy(),
                 onclick: move |_| async move {
                     player.run(app, Action::Enqueue { recording: recording_id, release: release_id }).await
                 },
                 ListPlus { size: "1rem" }
-                if show_labels { "Add to queue" }
+            }
+        }
+    }
+}
+
+/// Secondary track actions for compact catalog rows.
+#[component]
+pub(crate) fn TrackMoreActions(
+    recording_id: i64,
+    release_id: Option<i64>,
+    available: bool,
+    on_edit_metadata: Option<EventHandler<()>>,
+) -> Element {
+    let app: AppState = use_context();
+    let player: Player = use_context();
+    let mut playlists: PlaylistUi = use_context();
+    if !app
+        .connection
+        .read()
+        .as_ref()
+        .is_some_and(|connection| connection.account().is_some())
+    {
+        return rsx! {};
+    }
+    rsx! {
+        DropdownMenu { class: "track-menu",
+            DropdownMenuTrigger {
+                class: "icon-button track-menu-trigger",
+                aria_label: "More track actions",
+                EllipsisVertical { size: "1rem" }
+            }
+            DropdownMenuContent { class: "track-menu-popup",
+                if available {
+                    DropdownMenuItem::<()> {
+                        class: "track-menu-item",
+                        index: 0usize, value: (), disabled: player.busy(),
+                        on_select: move |()| {
+                            spawn(async move {
+                                player.run(app, Action::Enqueue {
+                                    recording: recording_id,
+                                    release: release_id,
+                                }).await;
+                            });
+                        },
+                        ListPlus { size: "1rem" }
+                        "Add to queue"
+                    }
+                }
+                DropdownMenuItem::<()> {
+                    class: "track-menu-item",
+                    index: usize::from(available), value: (),
+                    on_select: move |()| playlists.open(recording_id),
+                    ListMusic { size: "1rem" }
+                    "Add to playlist"
+                }
+                if let Some(edit) = on_edit_metadata {
+                    DropdownMenuItem::<()> {
+                        class: "track-menu-item",
+                        index: usize::from(available) + 1, value: (),
+                        on_select: move |()| edit.call(()),
+                        Pencil { size: "1rem" }
+                        "Edit metadata"
+                    }
+                }
             }
         }
     }

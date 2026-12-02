@@ -76,9 +76,14 @@ pub(crate) async fn identify(
             .await?;
     let mut proposals = Vec::new();
     for (id, score) in ids {
-        let mut found =
-            musicbrainz::search(http, EntityKind::Recording, "", Some(&id))
-                .await?;
+        let mut found = musicbrainz::search(
+            http,
+            EntityKind::Recording,
+            "",
+            None,
+            Some(&id),
+        )
+        .await?;
         for candidate in &mut found {
             candidate.source = "acoustid".into();
             candidate.score = Some(score);

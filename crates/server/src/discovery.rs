@@ -61,8 +61,14 @@ pub(crate) struct CandidateData {
     pub(crate) external_id: String,
     /// Optional public information page, never fetched as an arbitrary URL.
     pub(crate) url: Option<String>,
-    /// Known release date, otherwise absent.
+    /// First release date for a recording, or the date of the release itself.
     pub(crate) release_date: Option<String>,
+    /// Title of a representative release supplied for the recording.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) release_title: Option<String>,
+    /// Recording duration in milliseconds when supplied by the source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) duration_ms: Option<i64>,
 }
 
 impl CandidateData {
@@ -123,16 +129,36 @@ pub(crate) fn digest(value: &str) -> String {
         .collect()
 }
 
+/// External sources supported by the Personal Picks collection.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum PicksProvider {
+    /// ListenBrainz artist radio.
+    ListenBrainz,
+    /// Last.fm similar tracks.
+    LastFm,
+}
+
 /// Explicit collection request; unrelated options are rejected by serde.
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum FeedRequest {
     /// Blend local discoveries with external candidates from personal seeds.
     Personal {},
+    /// External recording recommendations based on the account's taste.
+    PersonalPicks {
+        /// Omit to use all available sources for the combined feed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        provider: Option<PicksProvider>,
+    },
     /// Return favorite recordings not played fully in the last 30 days.
     Rediscover {},
     /// Global Last.fm track chart.
     Chart {},
+    /// Weekly ListenBrainz chart ordered by the source's recording ranks.
+    WeeklyTop {},
     /// Last.fm chart for an ISO country name, independent of track language.
     Country { country: String },
     /// Last.fm thematic selection for a tag.
@@ -190,7 +216,10 @@ impl FeedRequest {
     pub(crate) fn personalized(&self) -> bool {
         matches!(
             self,
-            Self::Personal {} | Self::Rediscover {} | Self::NewReleases {}
+            Self::Personal {}
+                | Self::PersonalPicks { .. }
+                | Self::Rediscover {}
+                | Self::NewReleases {}
         )
     }
 }

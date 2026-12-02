@@ -4,14 +4,16 @@ use std::future::Future;
 
 use dioxus::{hooks::UseResourceState, prelude::*};
 use dioxus_icons::lucide::{
-    ChevronRight, Disc3, LayoutGrid, Table2, UserRound,
+    AudioLines, ChevronRight, Disc3, ExternalLink, LayoutGrid, Pencil, Table2,
+    UserRound,
 };
 use shprotify_core::{
-    Artist, ArtistSummary, Connection, EntityKind, Error, Recording, Release,
+    ArtistSummary, Connection, EntityKind, Error, Recording, Release,
 };
 
 use crate::{
     Route,
+    audio_details::{audio_details, quality_badge},
     browser::ImageUrl,
     controls::{
         button::{Button, ButtonVariant},
@@ -20,7 +22,10 @@ use crate::{
         skeleton::Skeleton,
     },
     favorites::{FavoriteButton, use_page_favorites},
-    player::{PlayActions, PlayRelease, Player, PlaylistPosition},
+    metadata::{EditMetadata, MetadataDialog, can_edit, musicbrainz_url},
+    player::{
+        PlayActions, PlayRelease, Player, PlaylistPosition, TrackMoreActions,
+    },
     playlists::AddToPlaylist,
     session::AppState,
 };
@@ -339,7 +344,7 @@ fn ArtistTable(artists: Vec<ArtistSummary>) -> Element {
 /// Show an artist and the releases and recordings that credit them.
 #[component]
 pub(crate) fn ArtistInfo(id: i64) -> Element {
-    let query = use_catalog(move |connection, _| async move {
+    let mut query = use_catalog(move |connection, _| async move {
         connection.artist(id).await
     });
     rsx! {
@@ -356,6 +361,7 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
                         p { class: "muted",
                             "Releases: {artist.release_count} · Recordings: {artist.recording_count}"
                         }
+                        EditMetadata { kind: EntityKind::Artist, id, on_changed: move |_| query.restart() }
                     }
                 }
                 if artist.release_count > 0 {
@@ -446,6 +452,7 @@ pub(crate) fn recording_rows<'a>(
                     th { scope: "col", "Title" }
                     th { scope: "col", class: "track-artist-cell", "Artist" }
                     th { scope: "col", class: "table-number", "Duration" }
+                    th { scope: "col", class: "track-quality-cell", "Quality" }
                     th { scope: "col", class: "track-controls-cell",
                         "Playback"
                     }
@@ -471,14 +478,15 @@ fn recording_table_row(
     let length = duration(recording.duration_ms);
     rsx! {
         tr { key: "{key}", aria_current: current.then_some("true"),
-            td { {recording_title(id, &recording.title, &recording.artists)} }
+            td { {recording_title(recording)} }
             td { class: "track-artist-cell", {credits(&recording.artists)} }
             td { class: "table-number muted",
                 {length.as_deref().unwrap_or("–")}
             }
+            td { class: "track-quality-cell", {quality_badge(&recording.files)} }
             td { class: "track-controls-cell",
                 {recording_actions(
-                    id, recording.has_audio, current,
+                    id, None, recording.has_audio, current,
                     playlist.map(|(id, version)| PlaylistPosition {
                         id, version, position: key,
                     }),
@@ -488,30 +496,33 @@ fn recording_table_row(
     }
 }
 
-/// Render the primary track link and the narrow layout's artist credits.
-pub(crate) fn recording_title(
-    id: i64,
-    title: &str,
-    artists: &[Artist],
-) -> Element {
+/// Render the track link and the narrow layout's artist and quality labels.
+pub(crate) fn recording_title(recording: &Recording) -> Element {
     rsx! {
-        Link { to: Route::RecordingDetail { id }, class: "table-title", "{title}" }
-        div { class: "track-artist-inline muted", {credits(artists)} }
+        Link { to: Route::RecordingDetail { id: recording.id },
+            class: "table-title", "{recording.title}"
+        }
+        div { class: "track-artist-inline muted",
+            span { {credits(&recording.artists)} }
+            {quality_badge(&recording.files)}
+        }
     }
 }
 
 /// Render the shared actions for a recording table row.
 pub(crate) fn recording_actions(
     id: i64,
+    release_id: Option<i64>,
     available: bool,
     current: bool,
     playlist: Option<PlaylistPosition>,
 ) -> Element {
     rsx! {
-        div { class: "recording-actions",
+        div { class: "recording-actions recording-row-actions",
             FavoriteButton { id, load: false }
-            PlayActions { recording_id: id, available, current, playlist }
+            PlayActions { recording_id: id, release_id, available, current, playlist }
             AddToPlaylist { id }
+            TrackMoreActions { recording_id: id, release_id, available }
         }
     }
 }
@@ -519,7 +530,7 @@ pub(crate) fn recording_actions(
 /// Show a release, its credited artists, and its ordered track occurrences.
 #[component]
 pub(crate) fn Detail(id: i64) -> Element {
-    let query = use_catalog(move |connection, _| async move {
+    let mut query = use_catalog(move |connection, _| async move {
         connection.release(id).await
     });
     rsx! {
@@ -537,7 +548,13 @@ pub(crate) fn Detail(id: i64) -> Element {
                         p { class: "release-format", "{release_type(&release.kind)} · Tracks: {release.track_count}"
                             if let Some(length) = duration(release.duration_ms) { " · {length}" }
                         }
-                        PlayRelease { id, available: release.track_count > 0 }
+                        div { class: "recording-actions",
+                            PlayRelease { id, available: release.track_count > 0 }
+                            EditMetadata { kind: EntityKind::Release, id,
+                                artists: release.artists.clone(),
+                                on_changed: move |_| query.restart(),
+                            }
+                        }
                     }
                 }
                 TrackList { id }
@@ -594,21 +611,16 @@ fn TrackRow(
                 if let Some(number) = number {
                     span { class: "muted track-number", "{number}" }
                 }
-                strong { "{recording.title}" }
-                if let Some(length) = length {
-                    span { class: "muted row-meta", "{length}" }
+                span { class: "track-entry-title",
+                    strong { "{recording.title}" }
+                    {quality_badge(&recording.files)}
+                }
+                span { class: "muted row-meta track-entry-meta",
+                    if let Some(length) = length { span { "{length}" } }
+                    {quality_badge(&recording.files)}
                 }
             }
-            div { class: "recording-actions",
-                FavoriteButton { id: recording_id, load: false }
-                PlayActions {
-                    recording_id,
-                    release_id,
-                    available: recording.has_audio,
-                    current,
-                }
-                AddToPlaylist { id: recording_id }
-            }
+            {recording_actions(recording_id, release_id, recording.has_audio, current, None)}
         }
     }
 }
@@ -617,33 +629,79 @@ fn TrackRow(
 #[component]
 pub(crate) fn RecordingInfo(id: i64) -> Element {
     let player: Player = use_context();
-    let query = use_catalog(move |connection, _| async move {
+    let app: AppState = use_context();
+    let mut edit = use_signal(|| false);
+    let open_metadata = use_callback(move |()| edit.set(true));
+    let editable = can_edit(app);
+    let mut query = use_catalog(move |connection, _| async move {
         connection.recording(id).await
     });
     query_view(query, |recording| {
+        let artwork = recording.artwork_url.as_deref();
+        let release_artwork_id = artwork
+            .and_then(|url| url.strip_prefix("/api/v1/artwork/release/"))
+            .and_then(|id| id.parse::<i64>().ok())
+            .filter(|&id| id > 0);
         rsx! {
             section { class: "recording-detail",
-                header { class: "recording-header",
-                    h1 { "{recording.title}" }
-                    p { class: "muted recording-meta",
-                        span { {credits(&recording.artists)} }
-                        if let Some(length) = duration(recording.duration_ms) {
-                            span { aria_hidden: "true", "·" }
-                            span { "{length}" }
+                header { class: "release-detail recording-header",
+                    Cover {
+                        key: "{id}-{artwork:?}",
+                        kind: EntityKind::Recording, id,
+                        available: artwork.is_some(),
+                        release_artwork_id,
+                    }
+                    div { class: "recording-header-copy",
+                        h1 { "{recording.title}" }
+                        p { class: "muted recording-meta",
+                            span { {credits(&recording.artists)} }
+                            if let Some(length) = duration(recording.duration_ms) {
+                                span { aria_hidden: "true", "·" }
+                                span { "{length}" }
+                            }
+                        }
+                        if let Some(url) = recording.mbid.as_deref().and_then(|mbid| musicbrainz_url(EntityKind::Recording, mbid)) {
+                            a { class: "recording-musicbrainz-link",
+                                href: url,
+                                target: "_blank", rel: "noopener noreferrer",
+                                "View on MusicBrainz"
+                                span { aria_hidden: "true", ExternalLink { size: ".875rem" } }
+                            }
+                        }
+                        div { class: "recording-actions recording-row-actions",
+                            PlayActions {
+                                recording_id: id,
+                                available: recording.has_audio,
+                                current: player.current_recording() == Some(id),
+                                show_labels: true,
+                                after_play: rsx! { FavoriteButton { id } },
+                            }
+                            AddToPlaylist { id }
+                            if editable {
+                                Button {
+                                    class: "track-edit-action",
+                                    variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                                    aria_label: "Edit metadata", title: "Edit metadata",
+                                    onclick: move |_| open_metadata.call(()),
+                                    Pencil { size: "1rem" }
+                                }
+                            }
+                            TrackMoreActions {
+                                recording_id: id,
+                                available: recording.has_audio,
+                                on_edit_metadata: editable.then_some(open_metadata),
+                            }
                         }
                     }
-                    div { class: "recording-actions",
-                        PlayActions {
-                            recording_id: id,
-                            available: recording.has_audio,
-                            current: player.current_recording() == Some(id),
-                            show_labels: true,
-                        }
-                        FavoriteButton { id }
-                        AddToPlaylist { id }
+                }
+                if editable {
+                    MetadataDialog { kind: EntityKind::Recording, id,
+                        artists: recording.artists.clone(), open: edit,
+                        on_changed: move |_| query.restart(),
                     }
                 }
                 RecordingReleases { id }
+                {audio_details(id, &recording.files, editable)}
             }
         }
     })
@@ -696,17 +754,22 @@ fn RecordingReleases(id: i64) -> Element {
 
 /// Render a catalog cover fetched with the current session.
 #[component]
-pub(crate) fn Cover(kind: EntityKind, id: i64, available: bool) -> Element {
+pub(crate) fn Cover(
+    kind: EntityKind,
+    id: i64,
+    available: bool,
+    release_artwork_id: Option<i64>,
+) -> Element {
     let state: AppState = use_context();
     let image = use_resource(move || async move {
         if !available {
             return None;
         }
         let (revision, connection) = state.snapshot()?;
-        state
-            .check(revision, connection.entity_artwork(kind, id).await)
-            .ok()
-            .and_then(ImageUrl::new)
+        let (source, artwork_id) = release_artwork_id
+            .map_or((kind, id), |id| (EntityKind::Release, id));
+        let result = connection.entity_artwork(source, artwork_id).await;
+        state.check(revision, result).ok().and_then(ImageUrl::new)
     });
     rsx! {
         div { class: "cover", aria_hidden: "true",
@@ -714,6 +777,10 @@ pub(crate) fn Cover(kind: EntityKind, id: i64, available: bool) -> Element {
                 img { src: image.as_str(), alt: "", decoding: "async" }
             } else if kind == EntityKind::Artist {
                 UserRound { size: "38%" }
+            } else if kind == EntityKind::Recording {
+                span { class: "recording-cover-placeholder",
+                    AudioLines { size: "38%" }
+                }
             } else {
                 Disc3 { size: "38%" }
             }

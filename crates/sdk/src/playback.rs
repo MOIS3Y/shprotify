@@ -25,6 +25,18 @@ pub struct AudioFile {
     pub id: i64,
     /// Server container/codec label.
     pub format: String,
+    /// File size in bytes, when known.
+    pub size_bytes: Option<i64>,
+    /// Audio duration in milliseconds, when known.
+    pub duration_ms: Option<i64>,
+    /// Sample rate in hertz, when known.
+    pub sample_rate_hz: Option<i64>,
+    /// Number of audio channels, when known.
+    pub channels: Option<i64>,
+    /// Sample bit depth, when known.
+    pub bit_depth: Option<i64>,
+    /// Audio bitrate in bits per second, when known.
+    pub bitrate_bps: Option<i64>,
 }
 
 /// An authorized browser media URL with a short lifetime.
@@ -248,7 +260,25 @@ fn ticket_query<'a>(url: &'a str, media_path: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use super::ticket_query;
+    use super::{AudioFile, ticket_query};
+
+    #[test]
+    fn reads_audio_properties_when_supplied_and_accepts_older_responses() {
+        let file: AudioFile = serde_json::from_str(
+            r#"{"id":7,"format":"mp3","bitrate_bps":320000,"channels":2,
+                "sample_rate_hz":44100,"bit_depth":null}"#,
+        )
+        .unwrap();
+        assert_eq!(file.bitrate_bps, Some(320000));
+        assert_eq!(file.channels, Some(2));
+        assert_eq!(file.sample_rate_hz, Some(44100));
+        assert_eq!(file.bit_depth, None);
+
+        let older: AudioFile =
+            serde_json::from_str(r#"{"id":7,"format":"mp3"}"#).unwrap();
+        assert_eq!(older.bitrate_bps, None);
+        assert_eq!(older.duration_ms, None);
+    }
 
     #[test]
     fn accepts_only_the_requested_media_endpoint_and_ticket() {

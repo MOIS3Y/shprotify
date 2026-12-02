@@ -242,6 +242,7 @@ impl AutomationService {
                         Action::Search
                     },
                     query: None,
+                    artist: None,
                     mbid: entity.mbid,
                     file_id: None,
                 };

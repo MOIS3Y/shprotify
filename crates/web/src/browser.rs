@@ -1,4 +1,4 @@
-//! Browser origin, tab-scoped session storage, and artwork URLs.
+//! Browser origin, session storage, clipboard, and artwork URLs.
 
 use shprotify_core::{Artwork, Connection, Credential, ServerAddress};
 
@@ -38,6 +38,15 @@ pub(crate) async fn connect() -> Result<(Connection, bool), String> {
 /// Compare a server-issued Unix expiry with the browser wall clock.
 pub(crate) fn session_expired(expires_at: i64) -> bool {
     js_sys::Date::now() / 1000.0 >= expires_at as f64
+}
+
+/// Start a clipboard write within the current user gesture, if available.
+pub(crate) fn write_clipboard(text: &str) -> Option<js_sys::Promise> {
+    let window =
+        web_sys::window().filter(web_sys::Window::is_secure_context)?;
+    let clipboard = window.navigator().clipboard();
+    let value: &wasm_bindgen::JsValue = clipboard.as_ref();
+    (!value.is_null_or_undefined()).then(|| clipboard.write_text(text))
 }
 
 fn session_storage() -> Option<web_sys::Storage> {

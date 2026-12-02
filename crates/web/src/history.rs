@@ -9,6 +9,7 @@ use wasm_bindgen::JsValue;
 
 use crate::{
     Route,
+    audio_details::quality_badge,
     catalog::{
         Pagination, credits, duration, query_view, recording_actions,
         recording_title, use_catalog,
@@ -108,6 +109,7 @@ fn ListeningHistory() -> Element {
                                     th { scope: "col", class: "track-artist-cell", "Artist" }
                                     th { scope: "col", class: "history-date-cell", "Played at" }
                                     th { scope: "col", class: "history-listened-cell", "Listened" }
+                                    th { scope: "col", class: "track-quality-cell", "Quality" }
                                     th { scope: "col", class: "track-controls-cell", "Playback" }
                                 } }
                                 tbody {
@@ -146,7 +148,7 @@ fn history_row(
         tr { key: "{event.id}",
             td {
                 if let Some(recording) = recording {
-                    {recording_title(id, &recording.title, &recording.artists)}
+                    {recording_title(recording)}
                 } else {
                     strong { "{event.title}" }
                 }
@@ -160,9 +162,12 @@ fn history_row(
             }
             td { class: "history-date-cell muted", time { datetime: "{utc}", "{local}" } }
             td { class: "history-listened-cell", {listened(&heard, event.kind)} }
+            td { class: "track-quality-cell",
+                if let Some(recording) = recording { {quality_badge(&recording.files)} }
+            }
             td { class: "track-controls-cell",
                 if let Some(recording) = recording {
-                    {recording_actions(id, recording.has_audio, active, None)}
+                    {recording_actions(id, None, recording.has_audio, active, None)}
                 } else {
                     span { class: "muted", "Unavailable" }
                 }

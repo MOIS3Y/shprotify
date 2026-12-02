@@ -246,6 +246,18 @@ pub(crate) struct RecordingSummary {
     pub(crate) has_audio: bool,
 }
 
+/// A recording detail with its catalog-confirmed external identity.
+#[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
+pub(crate) struct RecordingDetail {
+    /// The same recording fields used in catalog lists.
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub(crate) recording: RecordingSummary,
+    /// Confirmed MusicBrainz recording ID, when linked in the catalog.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) mbid: Option<String>,
+}
+
 /// Discography summary with track/audio counts and ready display credits.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct ReleaseSummary {

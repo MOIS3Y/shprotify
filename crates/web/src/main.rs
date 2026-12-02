@@ -3,17 +3,23 @@
 #[cfg(target_arch = "wasm32")]
 mod admin;
 #[cfg(target_arch = "wasm32")]
+mod audio_details;
+#[cfg(target_arch = "wasm32")]
 mod browser;
 #[cfg(target_arch = "wasm32")]
 mod catalog;
 #[cfg(target_arch = "wasm32")]
 mod controls;
 #[cfg(target_arch = "wasm32")]
+mod external_discovery;
+#[cfg(target_arch = "wasm32")]
 mod favorites;
 #[cfg(target_arch = "wasm32")]
 mod for_you;
 #[cfg(target_arch = "wasm32")]
 mod history;
+#[cfg(target_arch = "wasm32")]
+mod metadata;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod pagination;
 #[cfg(target_arch = "wasm32")]
@@ -63,6 +69,17 @@ enum Route {
     #[redirect("/wave", || Route::ForYou {})]
     #[route("/for-you")]
     ForYou {},
+    #[route("/for-you/beyond")]
+    BeyondLibrary {},
+    #[route("/for-you/beyond/listenbrainz")]
+    ListenBrainzPicks {},
+    #[route("/for-you/beyond/lastfm")]
+    LastFmPicks {},
+    #[route("/for-you/beyond/weekly-top")]
+    WeeklyTop {},
+    #[redirect("/for-you/wishlist", || Route::Wishlist {})]
+    #[route("/wishlist")]
+    Wishlist {},
     #[route("/for-you/rediscover")]
     Rediscover {},
     #[route("/for-you/unheard")]
@@ -154,8 +171,8 @@ fn Shell() -> Element {
 fn Library() -> Element {
     use controls::sidebar::*;
     use dioxus_icons::lucide::{
-        Disc3, Heart, History as HistoryIcon, ListMusic, LogIn, Music2, Radio,
-        Search as SearchIcon, Users,
+        Bookmark, Disc3, Heart, History as HistoryIcon, ListMusic, LogIn,
+        Music2, Radio, Search as SearchIcon, Users,
     };
     let state: AppState = use_context();
     let account = state
@@ -231,6 +248,10 @@ fn Library() -> Element {
                                     SidebarLink { to: Route::ForYou {}, label: "For You",
                                         Radio { size: "1rem" }
                                         span { "For You" }
+                                    }
+                                    SidebarLink { to: Route::Wishlist {}, label: "Wishlist",
+                                        Bookmark { size: "1rem" }
+                                        span { "Wishlist" }
                                     }
                                     SidebarLink { to: Route::Favorites {}, label: "Favorites",
                                         Heart { size: "1rem" }
@@ -419,6 +440,36 @@ fn Search(q: String) -> Element {
 #[component]
 fn ForYou() -> Element {
     rsx! { for_you::ForYouPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn BeyondLibrary() -> Element {
+    rsx! { for_you::ForYouPage { beyond: true } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn ListenBrainzPicks() -> Element {
+    rsx! { external_discovery::ProviderPicks { provider: shprotify_core::PicksProvider::ListenBrainz } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn LastFmPicks() -> Element {
+    rsx! { external_discovery::ProviderPicks { provider: shprotify_core::PicksProvider::LastFm } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn WeeklyTop() -> Element {
+    rsx! { external_discovery::WeeklyTopPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn Wishlist() -> Element {
+    rsx! { external_discovery::WishlistPage {} }
 }
 
 #[cfg(target_arch = "wasm32")]

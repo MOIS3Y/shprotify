@@ -394,6 +394,8 @@ pub(crate) async fn local(
                 external_id: format!("recording:{}", r.id),
                 url: None,
                 release_date: None,
+                release_title: None,
+                duration_ms: None,
             },
             weight: 1.0,
             reasons: vec![

@@ -113,6 +113,8 @@ mod tests {
                 external_id: id.to_string(),
                 url: None,
                 release_date: None,
+                release_title: None,
+                duration_ms: None,
             },
             local_id: None,
             match_method: None,

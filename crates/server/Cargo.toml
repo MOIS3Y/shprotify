@@ -46,7 +46,7 @@ features = ["jpeg", "png"]
 [dependencies.reqwest]
 version = "0.13.5"
 default-features = false
-features = ["form", "json", "query", "rustls"]
+features = ["form", "gzip", "json", "query", "rustls"]
 
 [dependencies.sqlx]
 version = "0.9.1"
