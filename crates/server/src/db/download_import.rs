@@ -57,7 +57,7 @@ pub(crate) async fn journal(
 /// Look for durable exact source/content identity before creating any rows.
 pub(crate) async fn existing(
     pool: &SqlitePool,
-    video: &str,
+    video: Option<&str>,
     format: DownloadFormat,
     hash: Option<&str>,
 ) -> Result<Option<(i64, i64)>> {
@@ -181,10 +181,7 @@ pub(crate) async fn commit(
     let hash = source.sha256.as_deref().ok_or(DownloadError::Failed(
         "Audio verification did not produce a content hash",
     ))?;
-    let video =
-        work.job.video_id.as_deref().ok_or(DownloadError::Invalid(
-            "Search jobs cannot import audio",
-        ))?;
+    let video = work.job.video_id.as_deref();
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let intent: (String, String) = sqlx::query_as(
         "SELECT sha256,path FROM download_imports WHERE job_id=?",
@@ -464,16 +461,18 @@ async fn provenance(
     file: i64,
     message: Option<&str>,
 ) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO downloaded_sources (video_id,format,recording_id,file_id) \
-        VALUES (?,?,?,?) ON CONFLICT(video_id,format) DO NOTHING",
-    )
-    .bind(&work.job.video_id)
-    .bind(work.job.format)
-    .bind(recording)
-    .bind(file)
-    .execute(&mut *c)
-    .await?;
+    if let Some(video) = &work.job.video_id {
+        sqlx::query(
+            "INSERT INTO downloaded_sources (video_id,format,recording_id,file_id) \
+            VALUES (?,?,?,?) ON CONFLICT(video_id,format) DO NOTHING",
+        )
+        .bind(video)
+        .bind(work.job.format)
+        .bind(recording)
+        .bind(file)
+        .execute(&mut *c)
+        .await?;
+    }
     sqlx::query(
         "UPDATE download_jobs SET status='completed',recording_id=?, \
         file_id=?,finished_at=unixepoch(),message=? WHERE id=?",

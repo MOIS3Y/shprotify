@@ -37,6 +37,7 @@ features = [
   "Clipboard",
   "Document",
   "Element",
+  "File",
   "HtmlAudioElement",
   "HtmlMediaElement",
   "Location",

@@ -17,7 +17,7 @@ use dioxus_primitives::{
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
     DownloadFormat, DownloadJob, DownloadSearch, DownloadSource,
-    DownloadStatus, Error,
+    DownloadStatus, Error, ImportSource,
 };
 
 use crate::{
@@ -31,6 +31,8 @@ use crate::{
     history::displayed_date,
     session::AppState,
 };
+
+pub(crate) mod uploads;
 
 const POLL_MS: u32 = 1_500;
 const RECENT_LIMIT: i64 = 10;
@@ -56,7 +58,7 @@ pub(crate) struct WishlistTarget {
 #[component]
 pub(crate) fn YoutubePage(history_only: bool) -> Element {
     let app: AppState = use_context();
-    let (signed_in, enabled) = app
+    let (signed_in, enabled, uploads) = app
         .connection
         .read()
         .as_ref()
@@ -64,6 +66,7 @@ pub(crate) fn YoutubePage(history_only: bool) -> Element {
             (
                 connection.account().is_some(),
                 connection.capabilities().downloads_enabled,
+                connection.capabilities().upload_limit_bytes.is_some(),
             )
         })
         .unwrap_or_default();
@@ -71,12 +74,19 @@ pub(crate) fn YoutubePage(history_only: bool) -> Element {
     rsx! {
         section { class: "downloads-page",
             if history_only {
-                Link { to: Route::YoutubeDownloads {}, class: "for-you-link",
-                    ArrowLeft { size: "1rem" }
-                    "YouTube"
+                if uploads {
+                    Link { to: Route::UploadFiles { candidate: None }, class: "for-you-link",
+                        ArrowLeft { size: "1rem" }
+                        "Upload files"
+                    }
+                } else if enabled {
+                    Link { to: Route::YoutubeDownloads {}, class: "for-you-link",
+                        ArrowLeft { size: "1rem" }
+                        "YouTube"
+                    }
                 }
             }
-            h1 { if history_only { "Download history" } else { "YouTube" } }
+            h1 { if history_only { "Import history" } else { "YouTube" } }
             if signed_in {
                 if !history_only {
                     if enabled {
@@ -90,7 +100,10 @@ pub(crate) fn YoutubePage(history_only: bool) -> Element {
                         }
                     }
                 }
-                DownloadHistory { history_only, refresh, enabled }
+                DownloadHistory {
+                    history_only, refresh, youtube_enabled: enabled,
+                    source: (!history_only).then_some(ImportSource::Youtube),
+                }
             } else {
                 Link { to: Route::Account {}, "Sign in to see your downloads" }
             }
@@ -479,7 +492,8 @@ fn DownloadSpinner(label: &'static str) -> Element {
 fn DownloadHistory(
     history_only: bool,
     refresh: Signal<u64>,
-    enabled: bool,
+    youtube_enabled: bool,
+    source: Option<ImportSource>,
 ) -> Element {
     let mut offset = use_signal(|| 0);
     let mut query = use_catalog(move |connection, limit| {
@@ -490,7 +504,7 @@ fn DownloadHistory(
         } else {
             limit.min(RECENT_LIMIT)
         };
-        async move { connection.downloads(limit, start, None).await }
+        async move { connection.import_history(limit, start, source).await }
     });
     let mut polling = use_signal(|| false);
     use_future(move || async move {
@@ -523,18 +537,18 @@ fn DownloadHistory(
         section { class: "scan-history",
             if !history_only {
                 header { class: "scan-history-header",
-                    h2 { "Recent downloads" }
-                    Link { to: Route::YoutubeDownloadHistory {}, class: "scan-history-link",
-                        "View all downloads" ChevronRight { size: "1rem" }
+                    h2 { if source == Some(ImportSource::Upload) { "Recent uploads" } else { "Recent downloads" } }
+                    Link { to: Route::ImportHistory {}, class: "scan-history-link",
+                        "View import history" ChevronRight { size: "1rem" }
                     }
                 }
             }
             if let Some(page) = page {
                 if page.items.is_empty() {
-                    p { class: "muted", "No downloads on this page." }
+                    p { class: "muted", "No imports on this page." }
                 } else {
                     div { class: "table-frame", tabindex: "0", role: "region",
-                        aria_label: "Download history",
+                        aria_label: "Import history",
                         table { class: "catalog-table download-history-table",
                             thead { tr {
                                 for label in ["Track", "Started", "Status", "Source", "Actions"] {
@@ -544,7 +558,7 @@ fn DownloadHistory(
                             tbody {
                                 for job in &page.items {
                                     HistoryRow {
-                                        key: "{job.id}", job: job.clone(), enabled,
+                                        key: "{job.id}", job: job.clone(), youtube_enabled,
                                         on_changed: move |_| {
                                             if *offset.peek() == 0 { query.restart(); }
                                             else { offset.set(0); }
@@ -571,13 +585,13 @@ fn DownloadHistory(
 #[component]
 fn HistoryRow(
     job: DownloadJob,
-    enabled: bool,
+    youtube_enabled: bool,
     on_changed: EventHandler<()>,
 ) -> Element {
     let (local, utc) = displayed_date(job.created_at);
     let id = job.id;
     let format = format_label(job.format);
-    let title = job.title.as_deref().unwrap_or("YouTube download");
+    let title = job.title.as_deref().unwrap_or("Audio import");
     let source = job
         .video_id
         .as_ref()
@@ -592,7 +606,7 @@ fn HistoryRow(
             }
             td { time { datetime: "{utc}", "{local}" } }
             td {
-                DownloadState { status: job.status }
+                DownloadState { status: job.status, source: job.source }
                 if let Some(message) = &job.message {
                     span { class: "scan-message muted", "{message}" }
                 }
@@ -603,17 +617,19 @@ fn HistoryRow(
                         rel: "noopener noreferrer", "YouTube"
                         ExternalLink { size: ".85rem" }
                     }
+                } else if job.source == ImportSource::Upload {
+                    "File upload"
                 }
             }
             td {
                 if job.status.is_active() {
                     span { class: "download-row-progress", role: "status",
-                        aria_label: "Download in progress",
+                        aria_label: "Import in progress",
                         span { class: "picks-spinner", aria_hidden: "true",
                             LoaderCircle { size: "1rem" }
                         }
                     }
-                } else if enabled {
+                } else if youtube_enabled && job.source == ImportSource::Youtube {
                     RetryDownload { id, completed: job.status == DownloadStatus::Completed, on_changed }
                 }
             }
@@ -666,9 +682,12 @@ pub(crate) fn RetryDownload(
 }
 
 #[component]
-fn DownloadState(status: DownloadStatus) -> Element {
+fn DownloadState(status: DownloadStatus, source: ImportSource) -> Element {
     let (label, state) = match status {
         DownloadStatus::Queued => ("Queued", "running"),
+        DownloadStatus::Running if source == ImportSource::Upload => {
+            ("Uploading", "running")
+        }
         DownloadStatus::Running => ("Downloading", "running"),
         DownloadStatus::Verifying => ("Verifying", "running"),
         DownloadStatus::Importing => ("Importing", "running"),

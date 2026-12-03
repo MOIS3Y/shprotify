@@ -4,6 +4,7 @@ use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, ArrowRight, Bookmark, BookmarkCheck, ChartNoAxesColumn,
     Compass, Copy, Download, ExternalLink, Library, LoaderCircle, RefreshCw,
+    Upload,
 };
 use dioxus_primitives::{
     toast::{ToastOptions, use_toast},
@@ -12,7 +13,7 @@ use dioxus_primitives::{
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
     CandidateKind, DiscoveryFeed, DiscoveryJob, DiscoveryStatus,
-    DownloadStatus, Error, PicksProvider, Recommendation,
+    DownloadStatus, Error, ImportSource, PicksProvider, Recommendation,
 };
 use wasm_bindgen_futures::JsFuture;
 
@@ -562,6 +563,10 @@ fn CandidateRow(
         && app.connection.read().as_ref().is_some_and(|connection| {
             connection.capabilities().downloads_enabled
         });
+    let can_upload = wishlist
+        && app.connection.read().as_ref().is_some_and(|connection| {
+            connection.capabilities().upload_limit_bytes.is_some()
+        });
     let candidate = item.candidate;
     let artists = candidate
         .artists
@@ -657,6 +662,18 @@ fn CandidateRow(
                                 artists: candidate.artists.iter().map(|artist| artist.name.clone()).collect(),
                             },
                             on_imported: on_changed,
+                        }
+                    } else {
+                        span { class: "wishlist-action-space", aria_hidden: "true" }
+                    }
+                }
+                if can_upload {
+                    if !item.has_registered_audio && candidate.kind == CandidateKind::Recording {
+                        Link {
+                            class: "wishlist-upload-action",
+                            to: Route::UploadFiles { candidate: Some(id) },
+                            aria_label: "Upload audio file", title: "Upload audio file",
+                            Upload { size: "1rem" }
                         }
                     } else {
                         span { class: "wishlist-action-space", aria_hidden: "true" }
@@ -766,6 +783,7 @@ fn WishlistAcquisition(
         div { class: "wishlist-acquisition",
             if let Some(job) = latest
                 && !active && job.status != DownloadStatus::Completed
+                && job.source == ImportSource::Youtube
             {
                 RetryDownload {
                     id: job.id, completed: false, compact: true,
@@ -778,7 +796,7 @@ fn WishlistAcquisition(
             }
             if active {
                 span { class: "wishlist-action-space", role: "status",
-                    aria_label: "Download in progress", title: "Download in progress",
+                    aria_label: "Import in progress", title: "Import in progress",
                     span { class: "picks-spinner", aria_hidden: "true",
                         LoaderCircle { size: "1rem" }
                     }

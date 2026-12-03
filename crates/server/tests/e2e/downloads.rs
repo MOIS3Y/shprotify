@@ -26,14 +26,14 @@ async fn failed_acquisition_is_isolated_and_retry_publishes_shared_audio()
     let search = server
         .json(
             Method::POST,
-            "/api/v1/me/downloads/searches",
+            "/api/v1/me/imports/youtube/searches",
             &alice,
             Some(json!({"kind":"query", "title":"Acquired song",
             "artists":["Chosen artist"]})),
             StatusCode::ACCEPTED,
         )
         .await?;
-    let search_path = format!("/api/v1/me/downloads/{}", id(&search, "id")?);
+    let search_path = format!("/api/v1/me/imports/{}", id(&search, "id")?);
     let done = server.wait_job(&search_path, &alice).await?;
     assert_eq!(done["status"], "completed");
     let sources_path = format!("{search_path}/sources");
@@ -51,7 +51,7 @@ async fn failed_acquisition_is_isolated_and_retry_publishes_shared_audio()
     server
         .json(
             Method::POST,
-            "/api/v1/me/downloads",
+            "/api/v1/me/imports/youtube",
             &bob,
             Some(selected.clone()),
             StatusCode::NOT_FOUND,
@@ -60,13 +60,13 @@ async fn failed_acquisition_is_isolated_and_retry_publishes_shared_audio()
     let download = server
         .json(
             Method::POST,
-            "/api/v1/me/downloads",
+            "/api/v1/me/imports/youtube",
             &alice,
             Some(selected),
             StatusCode::ACCEPTED,
         )
         .await?;
-    let job_path = format!("/api/v1/me/downloads/{}", id(&download, "id")?);
+    let job_path = format!("/api/v1/me/imports/{}", id(&download, "id")?);
     let failed = server.wait_job(&job_path, &alice).await?;
     assert_eq!(failed["status"], "failed");
     ensure!(!failed.to_string().contains("fixture-secret-must-not-leak"));
@@ -92,7 +92,7 @@ async fn failed_acquisition_is_isolated_and_retry_publishes_shared_audio()
         )
         .await?;
     assert_eq!(retry["retry_of"], download["id"]);
-    let retry_path = format!("/api/v1/me/downloads/{}", id(&retry, "id")?);
+    let retry_path = format!("/api/v1/me/imports/{}", id(&retry, "id")?);
     let completed = server.wait_job(&retry_path, &alice).await?;
     assert_eq!(completed["status"], "completed");
     let recording_id = id(&completed, "recording_id")?;

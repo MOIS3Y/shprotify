@@ -154,6 +154,7 @@ pub(crate) fn router_with_services(
             &client_settings,
             downloads_service.enabled(),
             downloads_service.format(),
+            downloads_service.upload_limit(),
             automation_config.enabled,
             audio_analysis.enabled(),
         ))

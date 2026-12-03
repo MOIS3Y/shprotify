@@ -61,7 +61,7 @@ impl FromRef<StreamState> for SqlitePool {
 }
 
 /// OpenAPI-only model of the raw media body, independent of its container.
-struct AudioBytes;
+pub(super) struct AudioBytes;
 
 impl utoipa::PartialSchema for AudioBytes {
     /// Describe wire bytes as a binary string, without a JSON array envelope.

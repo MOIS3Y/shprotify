@@ -218,7 +218,8 @@ fn kbps(bitrate: i64) -> i64 {
     bitrate.saturating_add(500) / 1000
 }
 
-fn file_size(bytes: i64) -> String {
+/// Format an encoded file size for display.
+pub(crate) fn file_size(bytes: i64) -> String {
     const MIB: i64 = 1024 * 1024;
     if bytes >= MIB {
         format!("{:.2} MiB", bytes as f64 / MIB as f64)

@@ -67,7 +67,7 @@ pub use discovery::{
 };
 pub use downloads::{
     DownloadFormat, DownloadJob, DownloadPage, DownloadSearch, DownloadSource,
-    DownloadStatus,
+    DownloadStatus, ImportSource, UploadAudio, UploadTarget,
 };
 pub use error::{ApiError, Error, RetryAfter};
 pub use favorites::{
@@ -119,6 +119,8 @@ pub struct Capabilities {
     pub playback_ticket_ttl_seconds: u32,
     /// Whether the acquisition provider is enabled.
     pub downloads_enabled: bool,
+    /// Maximum bytes accepted per local audio upload, when enabled.
+    pub upload_limit_bytes: Option<u64>,
     /// Encoding used for downloads without an explicit request.
     #[serde(default)]
     pub download_format: DownloadFormat,

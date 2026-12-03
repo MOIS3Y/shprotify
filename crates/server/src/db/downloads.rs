@@ -5,8 +5,8 @@ use crate::{
     config::DownloadsConfig,
     discovery::CandidateKind,
     downloads::{
-        DownloadError, DownloadFormat, DownloadJob, Result, SearchRequest,
-        Source, Target,
+        DownloadError, DownloadFormat, DownloadJob, ImportSource, Result,
+        SearchRequest, Source, Target,
     },
 };
 use sqlx::{SqlitePool, types::Json};
@@ -144,6 +144,7 @@ pub(crate) async fn jobs(
     offset: i64,
     downloads_only: bool,
     candidate_id: Option<i64>,
+    source: Option<ImportSource>,
 ) -> Result<Vec<DownloadJob>> {
     Ok(sqlx::query_as(
         "SELECT *, COALESCE(CASE WHEN json_extract(target,'$.lookup_source') AND \
@@ -153,11 +154,14 @@ pub(crate) async fn jobs(
         json_extract(target,'$.candidate_id') AS candidate_id \
         FROM download_jobs WHERE user_id=? \
         AND (NOT ? OR operation='download') \
+        AND (? IS NULL OR source=?) \
         AND (? IS NULL OR json_extract(target,'$.candidate_id')=?) \
         ORDER BY id DESC LIMIT ? OFFSET ?",
     )
     .bind(user)
     .bind(downloads_only)
+    .bind(source)
+    .bind(source)
     .bind(candidate_id)
     .bind(candidate_id)
     .bind(limit)
@@ -199,6 +203,63 @@ pub(crate) async fn enqueue(
     retry_of: Option<i64>,
     format: DownloadFormat,
 ) -> Result<DownloadJob> {
+    enqueue_job(
+        pool,
+        config,
+        user,
+        target,
+        Acquisition::Youtube(video),
+        retry_of,
+        format,
+    )
+    .await
+}
+
+/// Reserve a job before accepting the request body into managed staging.
+pub(crate) async fn enqueue_upload(
+    pool: &SqlitePool,
+    config: &DownloadsConfig,
+    user: i64,
+    target: &Target,
+) -> Result<DownloadJob> {
+    enqueue_job(
+        pool,
+        config,
+        user,
+        target,
+        Acquisition::Upload,
+        None,
+        DownloadFormat::Original,
+    )
+    .await
+}
+
+enum Acquisition<'a> {
+    Youtube(Option<&'a str>),
+    Upload,
+}
+
+async fn enqueue_job(
+    pool: &SqlitePool,
+    config: &DownloadsConfig,
+    user: i64,
+    target: &Target,
+    source: Acquisition<'_>,
+    retry_of: Option<i64>,
+    format: DownloadFormat,
+) -> Result<DownloadJob> {
+    let (source, operation, video) = match source {
+        Acquisition::Youtube(video) => (
+            ImportSource::Youtube,
+            if video.is_some() {
+                "download"
+            } else {
+                "search"
+            },
+            video,
+        ),
+        Acquisition::Upload => (ImportSource::Upload, "download", None),
+    };
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let (total, personal, recent): (i64, i64, bool) = sqlx::query_as(
         "SELECT COALESCE(sum(status IN \
@@ -219,7 +280,7 @@ pub(crate) async fn enqueue(
             "Download queue capacity reached",
         ));
     }
-    if recent && video.is_none() {
+    if recent && operation == "search" {
         return Err(DownloadError::Conflict(
             "Wait before submitting another job",
         ));
@@ -258,22 +319,19 @@ pub(crate) async fn enqueue(
     }
     let row = sqlx::query_as(
         "INSERT INTO download_jobs \
-        (user_id, operation, target, target_key, video_id, retry_of, format) \
-        VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *, \
+        (user_id, operation, target, target_key, video_id, retry_of, format, source) \
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *, \
         json_extract(target,'$.title') AS title, \
         json_extract(target,'$.candidate_id') AS candidate_id",
     )
     .bind(user)
-    .bind(if video.is_some() {
-        "download"
-    } else {
-        "search"
-    })
+    .bind(operation)
     .bind(Json(&target))
     .bind(video.map(|_| target.key()))
     .bind(video)
     .bind(retry_of)
     .bind(format)
+    .bind(source)
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| {
@@ -476,8 +534,9 @@ pub(crate) async fn recover(pool: &SqlitePool) -> Result<Vec<i64>> {
     sqlx::query(
         "UPDATE download_jobs SET status='interrupted', \
         message='Server stopped before completion; retry explicitly', \
-        finished_at=unixepoch() WHERE status IN \
+        finished_at=unixepoch() WHERE (status IN \
             ('running','verifying','importing') \
+            OR (status='queued' AND source='upload')) \
         AND id NOT IN (SELECT job_id FROM download_imports)",
     )
     .execute(pool)

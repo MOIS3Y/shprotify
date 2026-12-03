@@ -36,6 +36,8 @@ struct Capabilities {
     playback_ticket_ttl_seconds: u32,
     /// Whether the experimental acquisition provider is enabled.
     downloads_enabled: bool,
+    /// Maximum bytes for local import, or null when disabled.
+    upload_limit_bytes: Option<u64>,
     /// Configured default encoding for download requests.
     download_format: DownloadFormat,
     /// Whether interval automation is enabled.
@@ -58,6 +60,7 @@ pub(super) fn router(
     settings: &ClientSettings,
     downloads_enabled: bool,
     download_format: DownloadFormat,
+    upload_limit_bytes: Option<u64>,
     automation_enabled: bool,
     audio_analysis_enabled: bool,
 ) -> OpenApiRouter {
@@ -75,6 +78,7 @@ pub(super) fn router(
             batch_limit: 100,
             playback_ticket_ttl_seconds: settings.ticket_ttl_seconds,
             downloads_enabled,
+            upload_limit_bytes,
             download_format,
             automation_enabled,
             audio_analysis_enabled,

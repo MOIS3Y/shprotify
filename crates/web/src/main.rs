@@ -87,8 +87,11 @@ enum Route {
     Wishlist {},
     #[route("/downloads/youtube")]
     YoutubeDownloads {},
-    #[route("/downloads/youtube/history")]
-    YoutubeDownloadHistory {},
+    #[redirect("/downloads/youtube/history", || Route::ImportHistory {})]
+    #[route("/import/history")]
+    ImportHistory {},
+    #[route("/import/uploads?:candidate")]
+    UploadFiles { candidate: Option<i64> },
     #[route("/for-you/rediscover")]
     Rediscover {},
     #[route("/for-you/unheard")]
@@ -185,7 +188,7 @@ fn Library() -> Element {
     use controls::sidebar::*;
     use dioxus_icons::lucide::{
         Bookmark, Disc3, Download, Heart, History as HistoryIcon, ListMusic,
-        LogIn, Music2, Radio, Search as SearchIcon, Users,
+        LogIn, Music2, Radio, Search as SearchIcon, Upload, Users,
     };
     let state: AppState = use_context();
     let account = state
@@ -196,6 +199,10 @@ fn Library() -> Element {
     let downloads_enabled =
         state.connection.read().as_ref().is_some_and(|connection| {
             connection.capabilities().downloads_enabled
+        });
+    let uploads_enabled =
+        state.connection.read().as_ref().is_some_and(|connection| {
+            connection.capabilities().upload_limit_bytes.is_some()
         });
     let player = use_context_provider(|| {
         player::Player::new(account.as_ref().map(|account| account.id))
@@ -275,13 +282,21 @@ fn Library() -> Element {
                                 }
                             }
                         }
-                        if name.is_some() && downloads_enabled {
+                        if name.is_some() && (downloads_enabled || uploads_enabled) {
                             SidebarGroup {
-                                SidebarGroupLabel { "Downloads" }
+                                SidebarGroupLabel { "Import" }
                                 SidebarMenu {
-                                    SidebarLink { to: Route::YoutubeDownloads {}, label: "YouTube",
-                                        Download { size: "1rem" }
-                                        span { "YouTube" }
+                                    if downloads_enabled {
+                                        SidebarLink { to: Route::YoutubeDownloads {}, label: "YouTube",
+                                            Download { size: "1rem" }
+                                            span { "YouTube" }
+                                        }
+                                    }
+                                    if uploads_enabled {
+                                        SidebarLink { to: Route::UploadFiles { candidate: None }, label: "Upload files",
+                                            Upload { size: "1rem" }
+                                            span { "Upload files" }
+                                        }
                                     }
                                 }
                             }
@@ -540,6 +555,12 @@ fn YoutubeDownloads() -> Element {
 
 #[cfg(target_arch = "wasm32")]
 #[component]
-fn YoutubeDownloadHistory() -> Element {
+fn ImportHistory() -> Element {
     rsx! { downloads::YoutubePage { history_only: true } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn UploadFiles(candidate: Option<i64>) -> Element {
+    rsx! { downloads::uploads::UploadPage { candidate } }
 }

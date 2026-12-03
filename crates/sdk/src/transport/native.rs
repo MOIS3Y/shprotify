@@ -6,7 +6,7 @@ use http::{Method, StatusCode, header};
 use reqwest::{Client, redirect::Policy};
 use url::Url;
 
-use super::{Response, TIMEOUT_SECONDS};
+use super::{Response, TIMEOUT_SECONDS, UPLOAD_TIMEOUT_SECONDS};
 use crate::{Error, RetryAfter};
 
 /// A reusable reqwest client with redirects disabled.
@@ -48,6 +48,30 @@ impl Transport {
                 .body(json);
         }
 
+        Self::response(request).await
+    }
+
+    /// Transfer raw audio with the longer acquisition timeout.
+    pub(crate) async fn upload(
+        &self,
+        url: Url,
+        bearer: &str,
+        audio: Vec<u8>,
+    ) -> Result<Response, Error> {
+        let request = self
+            .0
+            .post(url)
+            .timeout(Duration::from_secs(UPLOAD_TIMEOUT_SECONDS.into()))
+            .bearer_auth(bearer)
+            .header(header::ACCEPT, "application/json")
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .body(audio);
+        Self::response(request).await
+    }
+
+    async fn response(
+        request: reqwest::RequestBuilder,
+    ) -> Result<Response, Error> {
         let response = request.send().await.map_err(transport_error)?;
         let status = response.status();
         let retry_after = response

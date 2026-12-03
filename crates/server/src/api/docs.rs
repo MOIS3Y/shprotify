@@ -81,8 +81,8 @@ HEAD responses have no body, including error responses."
             "Personal radio from playable local recordings."),
         (name = "Discovery", description =
             "Preferences, feeds, decisions, wishlist and feed schedules."),
-        (name = "Downloads", description =
-            "Experimental source search, acquisition and job progress."),
+        (name = "Imports", description =
+            "Local audio uploads, source acquisition and owned job history."),
         (name = "Admin: Users", description =
             "Administrator only: accounts and credentials."),
         (name = "Admin: Catalog", description =
@@ -306,7 +306,7 @@ mod tests {
             content["properties"]["error"]["$ref"],
             "#/components/schemas/ErrorBody"
         );
-        assert_eq!(schema["paths"].as_object().unwrap().len(), 94);
+        assert_eq!(schema["paths"].as_object().unwrap().len(), 96);
         assert!(schema["paths"].get("/health").is_none());
     }
 

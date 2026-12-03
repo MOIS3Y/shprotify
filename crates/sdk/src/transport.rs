@@ -16,6 +16,7 @@ pub(crate) use native::Transport;
 pub(crate) use web::Transport;
 
 const TIMEOUT_SECONDS: u32 = 15;
+const UPLOAD_TIMEOUT_SECONDS: u32 = 1800;
 
 /// Transport metadata with a separately fallible body read.
 /// Keep the HTTP status and retry hint if reading the body fails.

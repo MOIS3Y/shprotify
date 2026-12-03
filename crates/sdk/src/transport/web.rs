@@ -6,11 +6,11 @@ use url::Url;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
-    AbortSignal, Headers, Request, RequestCache, RequestCredentials,
+    AbortSignal, Blob, Headers, Request, RequestCache, RequestCredentials,
     RequestInit, RequestRedirect, Response as FetchResponse, Window,
 };
 
-use super::{Response, TIMEOUT_SECONDS};
+use super::{Response, TIMEOUT_SECONDS, UPLOAD_TIMEOUT_SECONDS};
 use crate::{Error, RetryAfter};
 
 /// A Fetch transport bound to the current browser window.
@@ -35,12 +35,42 @@ impl Transport {
         json: Option<String>,
     ) -> Result<Response, Error> {
         let signal = AbortSignal::timeout_with_u32(TIMEOUT_SECONDS * 1000);
-        let request = make_request(method, &url, bearer, json, &signal)
+        let body =
+            json.map(|json| ("application/json", JsValue::from_str(&json)));
+        let request = make_request(method, &url, bearer, body, &signal)
             .map_err(|_| Error::Transport)?;
+        self.response(request, &signal).await
+    }
+
+    /// Transfer the file-backed blob directly through Fetch.
+    pub(crate) async fn upload(
+        &self,
+        url: Url,
+        bearer: &str,
+        audio: Blob,
+    ) -> Result<Response, Error> {
+        let signal =
+            AbortSignal::timeout_with_u32(UPLOAD_TIMEOUT_SECONDS * 1000);
+        let request = make_request(
+            Method::POST,
+            &url,
+            Some(bearer),
+            Some(("application/octet-stream", audio.into())),
+            &signal,
+        )
+        .map_err(|_| Error::Transport)?;
+        self.response(request, &signal).await
+    }
+
+    async fn response(
+        &self,
+        request: Request,
+        signal: &AbortSignal,
+    ) -> Result<Response, Error> {
         let response = JsFuture::from(self.0.fetch_with_request(&request))
             .await
             .and_then(JsCast::dyn_into::<FetchResponse>)
-            .map_err(|_| transport_error(&signal))?;
+            .map_err(|_| transport_error(signal))?;
         let status = StatusCode::from_u16(response.status())
             .map_err(|_| Error::Transport)?;
         let retry_after = response
@@ -60,7 +90,7 @@ impl Transport {
         } else {
             response_bytes(&response)
                 .await
-                .map_err(|_| transport_error(&signal))
+                .map_err(|_| transport_error(signal))
         };
         Ok(Response {
             status,
@@ -75,7 +105,7 @@ fn make_request(
     method: Method,
     url: &Url,
     bearer: Option<&str>,
-    json: Option<String>,
+    body: Option<(&str, JsValue)>,
     signal: &AbortSignal,
 ) -> Result<Request, JsValue> {
     let headers = Headers::new()?;
@@ -95,9 +125,9 @@ fn make_request(
     // reqwest's WASM builder cannot disable redirects. Reject them before
     // the browser can repeat a password POST at a different address.
     init.set_redirect(RequestRedirect::Error);
-    if let Some(json) = json {
-        headers.set(header::CONTENT_TYPE.as_str(), "application/json")?;
-        init.set_body(&JsValue::from_str(&json));
+    if let Some((media_type, body)) = body {
+        headers.set(header::CONTENT_TYPE.as_str(), media_type)?;
+        init.set_body(&body);
     }
     init.set_headers_headers(&headers);
     Request::new_with_str_and_init(url.as_str(), &init)

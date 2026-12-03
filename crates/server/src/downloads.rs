@@ -163,6 +163,27 @@ pub(crate) struct Source {
     pub(crate) duration_seconds: Option<i64>,
 }
 
+/// Acquisition channel recorded independently of the job operation.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Deserialize,
+    Serialize,
+    ToSchema,
+    sqlx::Type,
+)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(rename_all = "snake_case")]
+pub(crate) enum ImportSource {
+    /// Source found or selected through YouTube.
+    Youtube,
+    /// Original audio supplied by a signed-in user.
+    Upload,
+}
+
 /// Persisted, owned search/download state; paths and subprocess logs stay
 /// private.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
@@ -171,6 +192,8 @@ pub(crate) struct DownloadJob {
     pub(crate) id: i64,
     /// `search` or `download`.
     pub(crate) operation: String,
+    /// Channel that supplied the audio.
+    pub(crate) source: ImportSource,
     /// Queued, running, verifying, importing, or a terminal state.
     pub(crate) status: String,
     /// Encoding selected at download admission and retained for retries.
@@ -215,6 +238,9 @@ pub(crate) enum DownloadError {
     /// Queue capacity, duplicate work, stale intent or cancellation boundary.
     #[error("{0}")]
     Conflict(&'static str),
+    /// The uploaded audio exceeded the configured byte limit.
+    #[error("Audio exceeds the server's import size limit")]
+    TooLarge,
     /// Expected isolated provider, media validation or filesystem failure.
     #[error("{0}")]
     Failed(&'static str),

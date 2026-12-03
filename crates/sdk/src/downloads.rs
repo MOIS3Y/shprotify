@@ -1,11 +1,42 @@
-//! Account-owned YouTube source lookup, acquisition and history.
+//! Account-owned imports, YouTube source lookup and shared job history.
 
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use crate::{Client, Credential, Error};
 
-const DOWNLOADS: &str = "me/downloads";
+const IMPORTS: &str = "me/imports";
+
+/// Original audio held by a native caller.
+#[cfg(not(target_arch = "wasm32"))]
+pub type UploadAudio = Vec<u8>;
+
+/// Original browser file bytes; Fetch sends the blob without copying to Wasm.
+#[cfg(target_arch = "wasm32")]
+pub type UploadAudio = web_sys::Blob;
+
+/// Source channel used by the shared import history.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ImportSource {
+    /// Audio acquired from a YouTube video.
+    Youtube,
+    /// File selected on a user's device.
+    Upload,
+    /// Import from a source this client does not yet know.
+    #[serde(other)]
+    Other,
+}
+
+/// Explicit catalog association for an uploaded audio file.
+#[derive(Clone, Copy, PartialEq)]
+pub enum UploadTarget {
+    /// Add this file to an existing recording.
+    Recording(i64),
+    /// Link the audio to a visible Discovery recording.
+    Candidate(i64),
+}
 
 /// Resolve an explicit query, a saved candidate, or one YouTube video.
 #[derive(Serialize)]
@@ -86,6 +117,8 @@ pub struct DownloadJob {
     pub id: i64,
     /// Current lifecycle state.
     pub status: DownloadStatus,
+    /// Source channel that supplied this job.
+    pub source: ImportSource,
     /// Encoding saved with the job and used on retry.
     #[serde(default)]
     pub format: DownloadFormat,
@@ -143,7 +176,7 @@ impl Client {
     ) -> Result<DownloadJob, Error> {
         self.download_action(
             session,
-            &format!("{DOWNLOADS}/searches"),
+            &format!("{IMPORTS}/youtube/searches"),
             Some(serde_json::json!(search).to_string()),
         )
         .await
@@ -224,8 +257,40 @@ impl Client {
         if let Some(format) = format {
             body["format"] = serde_json::json!(format);
         }
-        self.download_action(session, DOWNLOADS, Some(body.to_string()))
-            .await
+        self.download_action(
+            session,
+            &format!("{IMPORTS}/youtube"),
+            Some(body.to_string()),
+        )
+        .await
+    }
+
+    /// Upload original audio and return its owned import job.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access, invalid intent, an interrupted
+    /// transfer, or a request exceeding the server's import limits.
+    pub async fn upload_audio(
+        &self,
+        session: &Credential,
+        filename: &str,
+        audio: UploadAudio,
+        target: Option<UploadTarget>,
+    ) -> Result<DownloadJob, Error> {
+        let mut url = self.address.endpoint(&format!("{IMPORTS}/uploads"));
+        url.query_pairs_mut().append_pair("filename", filename);
+        if let Some(target) = target {
+            let (field, id) = match target {
+                UploadTarget::Recording(id) => ("recording_id", id),
+                UploadTarget::Candidate(id) => ("candidate_id", id),
+            };
+            url.query_pairs_mut().append_pair(field, &id.to_string());
+        }
+        self.transport
+            .upload(url, &session.access_token, audio)
+            .await?
+            .json_status(StatusCode::ACCEPTED)
     }
 
     /// Repeat a terminal download with the same source.
@@ -238,7 +303,7 @@ impl Client {
         session: &Credential,
         id: i64,
     ) -> Result<DownloadJob, Error> {
-        self.download_action(session, &format!("{DOWNLOADS}/{id}/retry"), None)
+        self.download_action(session, &format!("{IMPORTS}/{id}/retry"), None)
             .await
     }
 
@@ -252,7 +317,7 @@ impl Client {
         session: &Credential,
         id: i64,
     ) -> Result<DownloadJob, Error> {
-        self.get(&format!("{DOWNLOADS}/{id}"), Some(session))
+        self.get(&format!("{IMPORTS}/{id}"), Some(session))
             .await?
             .json()
     }
@@ -267,7 +332,7 @@ impl Client {
         session: &Credential,
         id: i64,
     ) -> Result<Vec<DownloadSource>, Error> {
-        self.get(&format!("{DOWNLOADS}/{id}/sources"), Some(session))
+        self.get(&format!("{IMPORTS}/{id}/sources"), Some(session))
             .await?
             .json()
     }
@@ -284,7 +349,24 @@ impl Client {
         offset: i64,
         candidate: Option<i64>,
     ) -> Result<DownloadPage, Error> {
-        let mut url = self.address.endpoint(DOWNLOADS);
+        self.import_history(session, limit, offset, candidate, None)
+            .await
+    }
+
+    /// Read owned import history, with optional candidate and source filters.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for denied access, invalid paging or request failure.
+    pub async fn import_history(
+        &self,
+        session: &Credential,
+        limit: i64,
+        offset: i64,
+        candidate: Option<i64>,
+        source: Option<ImportSource>,
+    ) -> Result<DownloadPage, Error> {
+        let mut url = self.address.endpoint(IMPORTS);
         url.query_pairs_mut()
             .append_pair("limit", &limit.to_string())
             .append_pair("offset", &offset.to_string())
@@ -292,6 +374,13 @@ impl Client {
         if let Some(id) = candidate {
             url.query_pairs_mut()
                 .append_pair("candidate_id", &id.to_string());
+        }
+        if let Some(filter) = match source {
+            Some(ImportSource::Youtube) => Some("youtube"),
+            Some(ImportSource::Upload) => Some("upload"),
+            Some(ImportSource::Other) | None => None,
+        } {
+            url.query_pairs_mut().append_pair("source", filter);
         }
         self.transport
             .send(Method::GET, url, Some(&session.access_token), None)

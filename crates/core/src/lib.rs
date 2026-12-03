@@ -36,7 +36,7 @@ pub use shprotify_sdk::{
 };
 pub use shprotify_sdk::{
     DownloadFormat, DownloadJob, DownloadPage, DownloadSearch, DownloadSource,
-    DownloadStatus,
+    DownloadStatus, ImportSource, UploadAudio, UploadTarget,
 };
 pub use shprotify_sdk::{
     HistoryPage, PlaybackEvent, PlaybackKind, Playlist, PlaylistPage,
@@ -985,6 +985,44 @@ impl Connection {
     ) -> Result<DownloadPage, Error> {
         self.client
             .downloads(self.require_credential()?, limit, offset, candidate)
+            .await
+    }
+
+    /// Upload an original audio file to shared storage.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for denied access, invalid audio or failed transfers.
+    pub async fn upload_audio(
+        &self,
+        filename: &str,
+        audio: UploadAudio,
+        target: Option<UploadTarget>,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .upload_audio(self.require_credential()?, filename, audio, target)
+            .await
+    }
+
+    /// Read one page of owned imports, optionally filtered by source.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for denied access, invalid paging or request failure.
+    pub async fn import_history(
+        &self,
+        limit: i64,
+        offset: i64,
+        source: Option<ImportSource>,
+    ) -> Result<DownloadPage, Error> {
+        self.client
+            .import_history(
+                self.require_credential()?,
+                limit,
+                offset,
+                None,
+                source,
+            )
             .await
     }
 

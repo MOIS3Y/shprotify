@@ -8,19 +8,22 @@ use crate::{
     auth::CurrentUser,
     db,
     downloads::{
-        DownloadError, DownloadFormat, DownloadJob, SearchRequest, Source,
+        DownloadError, DownloadFormat, DownloadJob, ImportSource,
+        SearchRequest, Source,
     },
     jobs::downloads::DownloadService,
 };
 use axum::{
     Json,
+    body::Body,
     extract::{
         DefaultBodyLimit, Path, Query, State,
         rejection::{JsonRejection, PathRejection, QueryRejection},
     },
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use utoipa::{IntoParams, ToSchema};
@@ -49,7 +52,9 @@ pub(super) fn router(
     OpenApiRouter::new()
         .routes(routes!(providers))
         .routes(routes!(search))
-        .routes(routes!(list_jobs, download))
+        .routes(routes!(list_jobs))
+        .routes(routes!(download))
+        .routes(routes!(upload))
         .routes(routes!(get_job))
         .routes(routes!(sources))
         .routes(routes!(cancel))
@@ -123,6 +128,21 @@ struct JobFilter {
     /// Limit results to jobs that target this Discovery item.
     #[param(minimum = 1)]
     candidate_id: Option<i64>,
+    /// Limit history to one acquisition channel.
+    source: Option<ImportSource>,
+}
+
+/// Optional catalog association for an incoming audio file.
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+struct UploadQuery {
+    /// Display name used when the audio has no title tag.
+    filename: String,
+    /// Explicit recording to receive another audio file.
+    recording_id: Option<i64>,
+    /// Visible Wishlist/Discovery recording to associate with the file.
+    candidate_id: Option<i64>,
 }
 
 /// Keep domain errors safe and never expose subprocess output or filesystem
@@ -131,6 +151,7 @@ impl From<DownloadError> for ApiError {
     fn from(error: DownloadError) -> Self {
         match error {
             DownloadError::NotFound => Self::NotFound,
+            DownloadError::TooLarge => Self::PayloadTooLarge,
             DownloadError::Invalid(message) => Self::Validation(message),
             DownloadError::Conflict(message) => Self::Conflict(message),
             error => Self::Internal(error.into()),
@@ -150,7 +171,7 @@ fn private(value: impl IntoResponse) -> Response {
 
 /// Advertise the polling resource after its durable admission and supervision.
 fn accepted(job: DownloadJob) -> Response {
-    let location = format!("/api/v1/me/downloads/{}", job.id);
+    let location = format!("/api/v1/me/imports/{}", job.id);
     private((
         StatusCode::ACCEPTED,
         [(header::LOCATION, location)],
@@ -172,7 +193,7 @@ fn identifier(
 
 /// List configured acquisition capabilities; experimental availability may
 /// change.
-#[utoipa::path(get, path = "/downloads/providers", tag = "Downloads",
+#[utoipa::path(get, path = "/imports/providers", tag = "Imports",
     operation_id = "downloads_providers", security(("personal_key" = [])),
     responses((status = 200, description = "Owned acquisition result",
             body = Vec<Provider>),
@@ -199,7 +220,7 @@ async fn providers(
 
 /// Queue a bounded YouTube search for a recording, Discovery candidate or
 /// explicit query.
-#[utoipa::path(post, path = "/me/downloads/searches", tag = "Downloads",
+#[utoipa::path(post, path = "/me/imports/youtube/searches", tag = "Imports",
     operation_id = "downloads_search", security(("personal_key" = [])),
     request_body = SearchRequest,
     responses((status = 202, description = "Owned acquisition result",
@@ -222,7 +243,7 @@ async fn search(
 }
 
 /// List only this account’s persisted acquisition history, newest first.
-#[utoipa::path(get, path = "/me/downloads", tag = "Downloads",
+#[utoipa::path(get, path = "/me/imports", tag = "Imports",
     operation_id = "downloads_list_jobs", security(("personal_key" = [])),
     params(JobFilter),
     responses((status = 200, description = "Owned acquisition result",
@@ -258,6 +279,7 @@ async fn list_jobs(
         page.offset,
         filter.downloads_only,
         filter.candidate_id,
+        filter.source,
     )
     .await?;
     let has_more = items.len() as i64 > page.limit;
@@ -271,7 +293,7 @@ async fn list_jobs(
 }
 
 /// Queue an owned recent source selection or one public YouTube link.
-#[utoipa::path(post, path = "/me/downloads", tag = "Downloads",
+#[utoipa::path(post, path = "/me/imports/youtube", tag = "Imports",
     operation_id = "downloads_download", security(("personal_key" = [])),
     request_body = DownloadRequest,
     responses((status = 202, description = "Owned acquisition result",
@@ -311,8 +333,85 @@ async fn download(
     Ok(accepted(job))
 }
 
+/// Stream a local audio file into private staging and queue verified import.
+#[utoipa::path(post, path = "/me/imports/uploads", tag = "Imports",
+    operation_id = "imports_upload", security(("personal_key" = [])),
+    params(UploadQuery),
+    request_body(content = super::streaming::AudioBytes,
+        content_type = "application/octet-stream"),
+    responses(
+        (status = 202, body = DownloadJob, description = "Accepted import"),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 404, response = ErrorResponse),
+        (status = 409, response = ErrorResponse),
+        (status = 413, response = ErrorResponse),
+        (status = 415, response = ErrorResponse),
+        (status = 422, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn upload(
+    CurrentUser(user): CurrentUser,
+    State(state): State<DownloadState>,
+    query: Result<Query<UploadQuery>, QueryRejection>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let Query(query) = query
+        .map_err(|_| ApiError::BadRequest("Invalid upload parameters"))?;
+    if headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        != Some("application/octet-stream")
+    {
+        return Err(ApiError::UnsupportedMediaType);
+    }
+    let limit = state
+        .service
+        .upload_limit()
+        .ok_or(ApiError::Validation("File uploads are disabled"))?;
+    if headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|size| size.parse::<u64>().ok())
+        .is_some_and(|size| size > limit)
+    {
+        return Err(ApiError::PayloadTooLarge);
+    }
+
+    let request = match (query.recording_id, query.candidate_id) {
+        (Some(id), None) if id > 0 => SearchRequest::Recording { id },
+        (None, Some(id)) if id > 0 => SearchRequest::Candidate { id },
+        (None, None) => {
+            let filename = query
+                .filename
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or_default();
+            let title = std::path::Path::new(filename)
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_default();
+            SearchRequest::Query {
+                title: title.into(),
+                artists: vec![],
+            }
+        }
+        _ => {
+            return Err(ApiError::BadRequest(
+                "Choose one valid catalog target",
+            ));
+        }
+    };
+    let stream = body.into_data_stream().map_err(std::io::Error::other);
+    let reader = tokio_util::io::StreamReader::new(stream);
+    Ok(accepted(
+        state.service.upload(user.id, request, reader).await?,
+    ))
+}
+
 /// Read an owned job, progress, safe failure or final catalog IDs.
-#[utoipa::path(get, path = "/me/downloads/{id}", tag = "Downloads",
+#[utoipa::path(get, path = "/me/imports/{id}", tag = "Imports",
     operation_id = "downloads_get_job", security(("personal_key" = [])),
     params(("id" = i64, Path, minimum = 1)),
     responses((status = 200, description = "Owned acquisition result",
@@ -337,7 +436,7 @@ async fn get_job(
 }
 
 /// Read at most five stable source results of an owned search job.
-#[utoipa::path(get, path = "/me/downloads/{id}/sources", tag = "Downloads",
+#[utoipa::path(get, path = "/me/imports/{id}/sources", tag = "Imports",
     operation_id = "downloads_sources", security(("personal_key" = [])),
     params(("id" = i64, Path, minimum = 1)),
     responses((status = 200, description = "Owned acquisition result",
@@ -363,7 +462,7 @@ async fn sources(
 
 /// Cancel queued or provider work; importing is too late to cancel. Terminal
 /// requests are idempotent.
-#[utoipa::path(post, path = "/me/downloads/{id}/cancel", tag = "Downloads",
+#[utoipa::path(post, path = "/me/imports/{id}/cancel", tag = "Imports",
     operation_id = "downloads_cancel", security(("personal_key" = [])),
     params(("id" = i64, Path, minimum = 1)),
     responses((status = 200, description = "Owned acquisition result",
@@ -388,7 +487,7 @@ async fn cancel(
 }
 
 /// Repeat a terminal download or retry an unsuccessful search.
-#[utoipa::path(post, path = "/me/downloads/{id}/retry", tag = "Downloads",
+#[utoipa::path(post, path = "/me/imports/{id}/retry", tag = "Imports",
     operation_id = "downloads_retry", security(("personal_key" = [])),
     params(("id" = i64, Path, minimum = 1)),
     responses((status = 202, description = "Owned acquisition result",
@@ -503,13 +602,109 @@ mod tests {
         (status, headers, value)
     }
 
+    #[tokio::test]
+    async fn uploads_original_audio_and_reuses_identical_bytes() {
+        let f = Fixture::new().await;
+        let (app, alice, bob) = app(&f).await;
+        let bytes = crate::library::metadata::tests::wave();
+        let uri = "/api/v1/me/imports/uploads?filename=test.wav";
+        let upload = |body: Vec<u8>| {
+            let request = Request::post(uri)
+                .header(header::AUTHORIZATION, format!("Bearer {alice}"))
+                .header(header::CONTENT_TYPE, "application/octet-stream")
+                .body(Body::from(body))
+                .unwrap();
+            app.clone().oneshot(request)
+        };
+        let response = upload(bytes.clone()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        let location = response.headers()[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let first = serde_json::from_slice::<Value>(
+            &to_bytes(response.into_body(), 16_384).await.unwrap(),
+        )
+        .unwrap();
+        let first = f.wait(1, first["id"].as_i64().unwrap()).await;
+        assert_eq!(first.status, "completed", "{:?}", first.message);
+        assert_eq!(first.source, ImportSource::Upload);
+        assert_eq!(first.total_bytes, Some(bytes.len() as i64));
+        assert_eq!(
+            call(&app, "GET", &location, &bob, None).await.0,
+            StatusCode::NOT_FOUND
+        );
+
+        let repeated = upload(bytes).await.unwrap();
+        assert_eq!(repeated.status(), StatusCode::ACCEPTED);
+        let repeated = serde_json::from_slice::<Value>(
+            &to_bytes(repeated.into_body(), 16_384).await.unwrap(),
+        )
+        .unwrap();
+        let repeated = f.wait(1, repeated["id"].as_i64().unwrap()).await;
+        assert_eq!(repeated.file_id, first.file_id);
+        assert_eq!(repeated.recording_id, first.recording_id);
+        assert_eq!(repeated.message.as_deref(), Some("Already in library"));
+
+        let (_, _, history) = call(
+            &app,
+            "GET",
+            "/api/v1/me/imports?source=youtube",
+            &alice,
+            None,
+        )
+        .await;
+        assert_eq!(history["items"], json!([]));
+        let (_, _, history) = call(
+            &app,
+            "GET",
+            "/api/v1/me/imports?source=upload",
+            &alice,
+            None,
+        )
+        .await;
+        assert_eq!(history["items"].as_array().unwrap().len(), 2);
+
+        let oversize = f.config.max_file_bytes as usize + 1;
+        let too_large = app
+            .clone()
+            .oneshot(
+                Request::post(uri)
+                    .header(header::AUTHORIZATION, format!("Bearer {alice}"))
+                    .header(header::CONTENT_TYPE, "application/octet-stream")
+                    .header(header::CONTENT_LENGTH, oversize)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(too_large.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+        let response = upload(b"not audio".to_vec()).await.unwrap();
+        let invalid = serde_json::from_slice::<Value>(
+            &to_bytes(response.into_body(), 16_384).await.unwrap(),
+        )
+        .unwrap();
+        let invalid = f.wait(1, invalid["id"].as_i64().unwrap()).await;
+        assert_eq!(invalid.status, "failed");
+        assert_eq!(invalid.file_id, None);
+        f.service.close().await;
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM audio_files")
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
+        assert_eq!(count, 1);
+        f.pool.close().await;
+    }
+
     /// Repeating a link reuses a readable object or restores its missing bytes.
     #[tokio::test]
     async fn youtube_link_history_and_completed_retry() {
         let f = Fixture::new().await;
         let (app, alice, bob) = app(&f).await;
-        let history = "/api/v1/me/downloads?downloads_only=true&limit=1";
-        let downloads = "/api/v1/me/downloads";
+        let history = "/api/v1/me/imports?downloads_only=true&limit=1";
+        let downloads = "/api/v1/me/imports/youtube";
         for url in [
             "https://youtube.com.example.org/watch?v=abcdefghijk",
             "https://www.youtube.com/playlist?list=PLabcdefgh",
@@ -551,7 +746,7 @@ mod tests {
         .await
         .unwrap()
         .unwrap();
-        let retry = format!("/api/v1/me/downloads/{id}/retry");
+        let retry = format!("/api/v1/me/imports/{id}/retry");
         f.mode("fail");
         let (status, _, duplicate) =
             call(&app, "POST", &retry, &alice, None).await;
@@ -596,7 +791,7 @@ mod tests {
     async fn alternate_formats_share_a_recording_and_survive_retry() {
         let f = Fixture::new().await;
         let (app, alice, _) = app(&f).await;
-        let path = "/api/v1/me/downloads";
+        let path = "/api/v1/me/imports/youtube";
         let url = "https://youtu.be/abcdefghijk";
         let (status, _, error) = call(
             &app,
@@ -641,7 +836,7 @@ mod tests {
         let (status, _, retry) = call(
             &app,
             "POST",
-            &format!("{path}/{}/retry", results[2].id),
+            &format!("/api/v1/me/imports/{}/retry", results[2].id),
             &alice,
             None,
         )
@@ -662,15 +857,14 @@ mod tests {
         let f = Fixture::new().await;
         let (app, alice, bob) = app(&f).await;
         let (status, _, providers) =
-            call(&app, "GET", "/api/v1/downloads/providers", &alice, None)
-                .await;
+            call(&app, "GET", "/api/v1/imports/providers", &alice, None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(providers[0]["enabled"], true);
         assert_eq!(providers[0]["experimental"], true);
         let (status, headers, search) = call(
             &app,
             "POST",
-            "/api/v1/me/downloads/searches",
+            "/api/v1/me/imports/youtube/searches",
             &alice,
             Some(json!({"kind":"query", "title":"Chosen title",
                 "artists":["Chosen artist"]})),
@@ -681,10 +875,10 @@ mod tests {
         let id = search["id"].as_i64().unwrap();
         assert_eq!(
             headers[header::LOCATION],
-            format!("/api/v1/me/downloads/{id}")
+            format!("/api/v1/me/imports/{id}")
         );
         assert_eq!(f.wait(1, id).await.status, "completed");
-        let path = format!("/api/v1/me/downloads/{id}/sources");
+        let path = format!("/api/v1/me/imports/{id}/sources");
         let (_, _, sources) = call(&app, "GET", &path, &alice, None).await;
         assert_eq!(
             call(&app, "GET", &path, &bob, None).await.0,
@@ -695,7 +889,7 @@ mod tests {
             call(
                 &app,
                 "POST",
-                "/api/v1/me/downloads",
+                "/api/v1/me/imports/youtube",
                 &bob,
                 Some(selected.clone())
             )
@@ -703,9 +897,14 @@ mod tests {
             .0,
             StatusCode::NOT_FOUND
         );
-        let (status, _, job) =
-            call(&app, "POST", "/api/v1/me/downloads", &alice, Some(selected))
-                .await;
+        let (status, _, job) = call(
+            &app,
+            "POST",
+            "/api/v1/me/imports/youtube",
+            &alice,
+            Some(selected),
+        )
+        .await;
         assert_eq!(status, StatusCode::ACCEPTED, "{job}");
         let done = f.wait(1, job["id"].as_i64().unwrap()).await;
         assert_eq!(done.status, "completed");
@@ -731,13 +930,13 @@ mod tests {
             b"RIFF"
         );
         let (status, _, _) =
-            call(&app, "GET", "/api/v1/me/downloads", &bob, None).await;
+            call(&app, "GET", "/api/v1/me/imports", &bob, None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             call(
                 &app,
                 "POST",
-                &format!("/api/v1/me/downloads/{id}/cancel"),
+                &format!("/api/v1/me/imports/{id}/cancel"),
                 &bob,
                 None
             )
@@ -765,9 +964,9 @@ mod tests {
         let f = Fixture::new().await;
         let (app, alice, _) = app(&f).await;
         for path in [
-            "/api/v1/downloads/providers",
-            "/api/v1/me/downloads?limit=0",
-            "/api/v1/me/downloads/nope",
+            "/api/v1/imports/providers",
+            "/api/v1/me/imports?limit=0",
+            "/api/v1/me/imports/nope",
         ] {
             assert_eq!(
                 call(&app, "GET", path, "", None).await.0,
@@ -784,7 +983,7 @@ mod tests {
                 call(
                     &app,
                     "POST",
-                    "/api/v1/me/downloads/searches",
+                    "/api/v1/me/imports/youtube/searches",
                     &alice,
                     Some(body)
                 )
@@ -798,7 +997,7 @@ mod tests {
                 call(
                     &app,
                     "GET",
-                    &format!("/api/v1/me/downloads?{query}"),
+                    &format!("/api/v1/me/imports?{query}"),
                     &alice,
                     None
                 )
@@ -812,7 +1011,7 @@ mod tests {
         let mut operations = 0;
         for (path, methods) in schema["paths"].as_object().unwrap() {
             for operation in methods.as_object().unwrap().values() {
-                if operation["tags"][0] == "Downloads" {
+                if operation["tags"][0] == "Imports" {
                     operations += 1;
                     assert!(path.starts_with("/api/v1/"));
                     assert_eq!(
@@ -823,7 +1022,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(operations, 8);
+        assert_eq!(operations, 9);
         let disabled = crate::api::router(
             &crate::config::AuthConfig::default(),
             &crate::config::DocsConfig::default(),
@@ -833,14 +1032,14 @@ mod tests {
         let (status, _, error) = call(
             &disabled,
             "POST",
-            "/api/v1/me/downloads/searches",
+            "/api/v1/me/imports/youtube/searches",
             &alice,
             Some(json!({"kind":"query","title":"X","artists":[]})),
         )
         .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
         assert!(
-            db::downloads::jobs(&f.pool, 1, 50, 0, false, None)
+            db::downloads::jobs(&f.pool, 1, 50, 0, false, None, None)
                 .await
                 .unwrap()
                 .is_empty()
