@@ -32,7 +32,7 @@ const AUDIO_ID: &str = "shprotify-audio";
 pub(crate) struct Player {
     queue: Signal<Option<Queue>>,
     wave: Signal<Option<Wave>>,
-    mix: Signal<Option<Mix>>,
+    source: Signal<Option<QueueSource>>,
     /// Release chosen in this tab for each one-based queue occurrence.
     release_sources: Signal<Vec<Option<i64>>>,
     order: Signal<PlaybackOrder>,
@@ -59,6 +59,12 @@ pub(crate) enum Mix {
     Unheard,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QueueSource {
+    Mix(Mix),
+    Favorites,
+}
+
 struct Loaded {
     recording: i64,
     file: i64,
@@ -83,6 +89,7 @@ enum Action<'a> {
     Load,
     ToggleWave,
     ToggleMix(Mix, &'a [i64]),
+    ToggleFavorites,
     Play {
         recording: i64,
         release: Option<i64>,
@@ -116,7 +123,7 @@ impl Player {
         Self {
             queue: Signal::new(None),
             wave: Signal::new(None),
-            mix: Signal::new(None),
+            source: Signal::new(None),
             release_sources: Signal::new(Vec::new()),
             order: Signal::new(PlaybackOrder::default()),
             loaded: Signal::new(None),
@@ -177,7 +184,7 @@ impl Player {
 
     /// Whether this tab's current queue came from the requested mix.
     pub(crate) fn mix_active(self, mix: Mix) -> bool {
-        *self.mix.read() == Some(mix)
+        *self.source.read() == Some(QueueSource::Mix(mix))
     }
 
     /// Whether the current mix is actually playing.
@@ -193,6 +200,21 @@ impl Player {
         ids: &[i64],
     ) {
         self.run(app, Action::ToggleMix(mix, ids)).await;
+    }
+
+    /// Whether this tab's current queue was started from Favorites.
+    pub(crate) fn favorites_active(self) -> bool {
+        *self.source.read() == Some(QueueSource::Favorites)
+    }
+
+    /// Whether the Favorites queue is currently playing.
+    pub(crate) fn favorites_playing(self) -> bool {
+        self.favorites_active() && (self.playing)()
+    }
+
+    /// Pause or resume Favorites, or replace the queue from the collection.
+    pub(crate) async fn toggle_favorites(self, app: AppState) {
+        self.run(app, Action::ToggleFavorites).await;
     }
 
     /// Serialize queue actions and apply credential checks to their results.
@@ -221,7 +243,7 @@ impl Player {
                 ));
                 if let Ok(queue) = connection.queue().await {
                     self.wave.set(None);
-                    self.mix.set(None);
+                    self.source.set(None);
                     self.stop();
                     self.release_sources.write().clear();
                     self.adopt(queue);
@@ -260,7 +282,9 @@ impl Player {
         let queue = self.queue.peek().clone().unwrap_or_default();
         match action {
             Action::Load => Ok(()),
-            Action::ToggleMix(mix, _) if *self.mix.peek() == Some(mix) => {
+            Action::ToggleMix(mix, _)
+                if *self.source.peek() == Some(QueueSource::Mix(mix)) =>
+            {
                 self.toggle(connection, &queue).await
             }
             Action::ToggleMix(_, []) => {
@@ -272,8 +296,16 @@ impl Player {
             Action::ToggleMix(mix, ids) => {
                 self.start_collection(connection, &queue, ids, None, 1)
                     .await?;
-                self.mix.set(Some(mix));
+                self.source.set(Some(QueueSource::Mix(mix)));
                 Ok(())
+            }
+            Action::ToggleFavorites
+                if *self.source.peek() == Some(QueueSource::Favorites) =>
+            {
+                self.toggle(connection, &queue).await
+            }
+            Action::ToggleFavorites => {
+                self.play_favorites(connection, &queue).await
             }
             Action::ToggleWave => {
                 if self.wave.peek().is_some() {
@@ -366,7 +398,7 @@ impl Player {
                 })
         {
             self.select(connection, queue, position, 0).await?;
-            self.mix.set(None);
+            self.source.set(None);
             if release.is_some() {
                 let mut sources = self.release_sources.write();
                 sources.resize(queue.items.len(), None);
@@ -387,7 +419,7 @@ impl Player {
         let updated = connection
             .replace_queue(queue.version, &ids, queue.current_position, offset)
             .await?;
-        self.mix.set(None);
+        self.source.set(None);
         {
             let mut sources = self.release_sources.write();
             sources.resize(queue.items.len(), None);
@@ -433,7 +465,7 @@ impl Player {
         let updated = connection
             .replace_queue(queue.version, &ids, selected, offset)
             .await?;
-        self.mix.set(None);
+        self.source.set(None);
         {
             let mut sources = self.release_sources.write();
             sources.resize(queue.items.len(), None);
@@ -500,6 +532,57 @@ impl Player {
         }
         self.start_collection(connection, queue, &ids, Some(id), 1)
             .await
+    }
+
+    async fn play_favorites(
+        mut self,
+        connection: &Connection,
+        queue: &Queue,
+    ) -> Result<(), Error> {
+        let capabilities = connection.capabilities();
+        let limit = capabilities
+            .pagination
+            .maximum
+            .min(capabilities.batch_limit.clamp(1, 100) as i64)
+            .max(1);
+        let mut offset = 0;
+        let mut ids = Vec::new();
+        let mut seen = HashSet::new();
+        loop {
+            let page = connection.favorites(limit, offset).await?;
+            let count = page.items.len() as i64;
+            let batch: Vec<_> = page
+                .items
+                .into_iter()
+                .map(|item| item.recording_id)
+                .filter(|id| seen.insert(*id))
+                .collect();
+            if !batch.is_empty() {
+                let recordings = connection.recording_batch(&batch).await?;
+                ids.extend(Self::mix_ids(&recordings.items));
+            }
+            if ids.len() > capabilities.collection_limit {
+                self.notice.set(Some(
+                    "Favorites exceed the playback queue limit.".into(),
+                ));
+                return Ok(());
+            }
+            offset = page.offset + count;
+            if count < page.limit.max(1)
+                || page.total.is_some_and(|total| offset >= total)
+            {
+                break;
+            }
+        }
+        if ids.is_empty() {
+            self.notice
+                .set(Some("No favorites can play in this browser.".into()));
+            return Ok(());
+        }
+        self.start_collection(connection, queue, &ids, None, 1)
+            .await?;
+        self.source.set(Some(QueueSource::Favorites));
+        Ok(())
     }
 
     async fn play_playlist(
@@ -571,7 +654,7 @@ impl Player {
             .await?;
         self.stop();
         self.wave.set(None);
-        self.mix.set(None);
+        self.source.set(None);
         self.release_sources.set(vec![release; ids.len()]);
         self.adopt(updated.clone());
         self.order.write().reset();
@@ -702,7 +785,7 @@ impl Player {
             self.select(connection, queue, next, 0).await?;
         } else if ended {
             self.stop();
-            self.mix.set(None);
+            self.source.set(None);
             let mut position = self.position;
             position.set(0);
             self.checkpoint(connection, queue).await?;

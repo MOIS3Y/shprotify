@@ -1548,6 +1548,14 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   content: "";
 }
 
+.favorites-card { margin-block-end: 1.5rem; }
+.favorites-card .for-you-wave-art svg {
+  fill: color-mix(in srgb, currentColor 18%, transparent);
+}
+@media (max-width: 515px) {
+  .favorites-card .for-you-wave-copy > p { padding-inline-end: 3rem; }
+}
+
 .mix-shelf { display: grid; gap: .7rem; }
 .mix-shelf h2 { margin: 0; font-size: 1.14rem; }
 .mix-grid {

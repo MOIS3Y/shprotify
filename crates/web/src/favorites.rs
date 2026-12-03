@@ -3,14 +3,18 @@
 use std::collections::{HashMap, HashSet};
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{Heart, HeartOff};
+use dioxus_icons::lucide::{Heart, HeartOff, Pause, Play};
 use dioxus_primitives::toast::{ToastOptions, use_toast};
 use shprotify_core::{Error, Page, Reaction};
 
 use crate::{
     Route,
     catalog::{Pagination, query_view, recording_table, use_catalog},
-    controls::button::{Button, ButtonVariant},
+    controls::{
+        button::{Button, ButtonVariant},
+        card::Card,
+    },
+    player::Player,
     session::AppState,
 };
 
@@ -20,10 +24,11 @@ pub(crate) struct Favorites {
     pending: Signal<HashSet<i64>>,
     revision: Signal<u64>,
     toggle: Callback<(i64, Reaction)>,
+    toggle_playback: Callback<()>,
 }
 
 /// Keep reads and writes shared across the catalog and player for one session.
-pub(crate) fn provide_favorites() {
+pub(crate) fn provide_favorites(player: Player) {
     let mut reactions = use_signal(HashMap::<i64, Option<Reaction>>::new);
     let mut pending = use_signal(HashSet::<i64>::new);
     let mut revision = use_signal(|| 0u64);
@@ -93,11 +98,17 @@ pub(crate) fn provide_favorites() {
         });
     });
 
+    // Queue loading can span several requests and outlive the page.
+    let toggle_playback = use_callback(move |()| {
+        spawn(async move { player.toggle_favorites(app).await });
+    });
+
     use_context_provider(|| Favorites {
         reactions,
         pending,
         revision,
         toggle,
+        toggle_playback,
     });
 }
 
@@ -310,11 +321,19 @@ fn FavoriteTracks() -> Element {
         }
     });
 
-    query_view(query, |(page, recordings)| {
-        rsx! {
-            if recordings.is_empty() {
-                p { "No favorite tracks yet." }
-            } else {
+    let has_favorites = query
+        .read()
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|result| {
+            let (page, _) = result.as_ref().ok()?;
+            Some(page.total.map_or(!page.items.is_empty(), |n| n > 0))
+        });
+
+    rsx! {
+        FavoritesCard { has_favorites }
+        {query_view(query, |(page, recordings)| rsx! {
+            if !recordings.is_empty() {
                 {recording_table(recordings, "Favorites")}
             }
             Pagination {
@@ -323,6 +342,47 @@ fn FavoriteTracks() -> Element {
                 total: page.total,
                 has_more: page.items.len() as i64 == page.limit,
             }
+        })}
+    }
+}
+
+#[component]
+fn FavoritesCard(has_favorites: Option<bool>) -> Element {
+    let player: Player = use_context();
+    let favorites: Favorites = use_context();
+    let active = player.favorites_active();
+    let playing = player.favorites_playing();
+    let label = if playing {
+        "Pause favorites"
+    } else if active {
+        "Resume favorites"
+    } else {
+        "Play favorites"
+    };
+    let description = if has_favorites == Some(false) {
+        "Tap the heart next to a track to add it here."
+    } else {
+        "Listen to all the tracks you’ve liked in one queue."
+    };
+
+    rsx! {
+        Card { class: "for-you-wave favorites-card",
+            div { class: "for-you-wave-copy",
+                h2 { "Your favorite tracks" }
+                p { "{description}" }
+                Button {
+                    variant: ButtonVariant::Primary,
+                    disabled: player.busy()
+                        || (!active && has_favorites != Some(true)),
+                    onclick: move |_| favorites.toggle_playback.call(()),
+                    if playing { Pause { size: "1rem" } }
+                    else { Play { size: "1rem" } }
+                    "{label}"
+                }
+            }
+            div { class: "for-you-wave-art", aria_hidden: "true",
+                Heart { size: "3.25rem" }
+            }
         }
-    })
+    }
 }

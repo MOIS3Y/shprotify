@@ -200,7 +200,7 @@ fn Library() -> Element {
     let player = use_context_provider(|| {
         player::Player::new(account.as_ref().map(|account| account.id))
     });
-    favorites::provide_favorites();
+    favorites::provide_favorites(player);
     use_context_provider(playlists::PlaylistUi::new);
     let is_admin = account
         .as_ref()
