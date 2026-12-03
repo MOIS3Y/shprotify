@@ -250,12 +250,6 @@ fn Library() -> Element {
                                     Music2 { size: "1rem" }
                                     span { "Tracks" }
                                 }
-                                if name.is_some() {
-                                    SidebarLink { to: Route::History {}, label: "History",
-                                        HistoryIcon { size: "1rem" }
-                                        span { "History" }
-                                    }
-                                }
                             }
                         }
                         if name.is_some() {
@@ -288,6 +282,17 @@ fn Library() -> Element {
                                     SidebarLink { to: Route::YoutubeDownloads {}, label: "YouTube",
                                         Download { size: "1rem" }
                                         span { "YouTube" }
+                                    }
+                                }
+                            }
+                        }
+                        if name.is_some() {
+                            SidebarGroup {
+                                SidebarGroupLabel { "Statistic" }
+                                SidebarMenu {
+                                    SidebarLink { to: Route::History {}, label: "History",
+                                        HistoryIcon { size: "1rem" }
+                                        span { "History" }
                                     }
                                 }
                             }

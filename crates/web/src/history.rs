@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::RefreshCw;
+use dioxus_icons::lucide::{History, RefreshCw};
 use shprotify_core::{PlaybackEvent, PlaybackKind, Recording};
 use wasm_bindgen::JsValue;
 
@@ -14,7 +14,10 @@ use crate::{
         Pagination, credits, duration, query_view, recording_actions,
         recording_title, use_catalog,
     },
-    controls::button::{Button, ButtonVariant},
+    controls::{
+        button::{Button, ButtonVariant},
+        card::Card,
+    },
     favorites::use_favorite_ids,
     player::Player,
     session::AppState,
@@ -85,15 +88,22 @@ fn ListeningHistory() -> Element {
 
     rsx! {
         section { class: "tracks-page",
-            header { class: "catalog-toolbar",
-                h1 { "History" }
-                Button { variant: ButtonVariant::Outline,
-                    onclick: move |_| {
-                        if *offset.peek() == 0 { query.restart(); }
-                        else { offset.set(0); }
-                    },
-                    RefreshCw { size: "1rem" }
-                    "Refresh"
+            header { class: "catalog-toolbar", h1 { "History" } }
+            Card { class: "for-you-wave history-card",
+                div { class: "for-you-wave-copy",
+                    h2 { "Listening history" }
+                    p { "Revisit tracks you played and see when and how long you listened." }
+                    Button { variant: ButtonVariant::Primary,
+                        onclick: move |_| {
+                            if *offset.peek() == 0 { query.restart(); }
+                            else { offset.set(0); }
+                        },
+                        RefreshCw { size: "1rem" }
+                        "Refresh"
+                    }
+                }
+                div { class: "for-you-wave-art", aria_hidden: "true",
+                    History { size: "3.25rem" }
                 }
             }
             {query_view(query, |(page, recordings)| {
