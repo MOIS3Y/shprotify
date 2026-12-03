@@ -191,7 +191,7 @@ fn recording_identity(tag: &lofty::tag::Tag) -> Option<String> {
 }
 
 /// Hash every source byte in bounded memory, starting before the audio header.
-fn digest(file: &File) -> std::io::Result<String> {
+pub(super) fn digest(file: &File) -> std::io::Result<String> {
     let mut reader = BufReader::new(file);
     use sha2::{Digest, Sha256};
     use std::io::{Read, Seek};

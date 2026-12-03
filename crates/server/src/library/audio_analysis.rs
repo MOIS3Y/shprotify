@@ -1,6 +1,8 @@
 //! Decode a verified catalog file and extract Bliss features on a CPU worker.
 
 use std::{
+    fs::File,
+    io::Seek,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
@@ -16,28 +18,23 @@ use tokio::{
     time::timeout,
 };
 
-use super::file_state::FileState;
+use super::{file_state::FileState, metadata::digest};
 
 /// Change this key when upgrading the descriptors or decode preprocessing.
 pub(crate) const VERSION: &str = "bliss-0.13.0-v2-mono-22050-v1";
 const DECODE_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Analyze an open, seekable file whose observation matches its catalog hash.
+/// Decode only audio that matches the catalog's indexed content.
 pub(crate) async fn analyze(
     roots: Arc<Vec<PathBuf>>,
     path: PathBuf,
     expected_state: String,
+    sha256: String,
     max_audio_seconds: u32,
 ) -> Result<Vec<u8>> {
     let source_path = path.clone();
     let (source, state) = spawn_blocking(move || {
-        let source = crate::audio::open(&roots, &source_path)?.file;
-        let state = FileState::from_metadata(&source.metadata()?)?;
-        ensure!(
-            serde_json::to_string(&state)? == expected_state,
-            "File has changed since indexing"
-        );
-        Ok::<_, anyhow::Error>((source, state))
+        open_indexed_source(&roots, &source_path, &expected_state, &sha256)
     })
     .await??;
 
@@ -116,6 +113,26 @@ pub(crate) async fn analyze(
     .await?
 }
 
+/// Keep the fast filesystem check and rehash if only the observation differs.
+fn open_indexed_source(
+    roots: &[PathBuf],
+    path: &Path,
+    expected_state: &str,
+    sha256: &str,
+) -> Result<(File, FileState)> {
+    let mut source = crate::audio::open(roots, path)?.file;
+    let state = FileState::from_metadata(&source.metadata()?)?;
+    if serde_json::to_string(&state)? != expected_state {
+        ensure!(
+            digest(&source)? == sha256,
+            "File has changed since indexing"
+        );
+        source.rewind()?;
+        state.verify(&source, path)?;
+    }
+    Ok((source, state))
+}
+
 /// Keep the start of the diagnostics and drain the pipe to prevent stalls.
 async fn read_diagnostic(
     stderr: impl AsyncReadExt + Unpin,
@@ -138,4 +155,36 @@ pub(crate) fn decode_features(bytes: &[u8]) -> Result<Analysis> {
         "Invalid cached Bliss feature"
     );
     Ok(Analysis::new(values, FeaturesVersion::Version2)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, io::Read};
+
+    use super::*;
+
+    #[test]
+    fn accepts_indexed_bytes_after_removing_a_staging_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("audio.wav");
+        let stage = dir.path().join("staging.wav");
+        fs::write(&path, b"indexed audio").unwrap();
+        fs::hard_link(&path, &stage).unwrap();
+        let state = FileState::read(&path).unwrap();
+        let expected = serde_json::to_string(&state).unwrap();
+        let sha256 = digest(&File::open(&path).unwrap()).unwrap();
+        fs::remove_file(stage).unwrap();
+
+        let roots = [dir.path().to_path_buf()];
+        let (mut source, _) =
+            open_indexed_source(&roots, &path, &expected, &sha256).unwrap();
+        let mut bytes = Vec::new();
+        source.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"indexed audio");
+
+        fs::write(&path, b"changed audio").unwrap();
+        let error = open_indexed_source(&roots, &path, &expected, &sha256)
+            .unwrap_err();
+        assert_eq!(error.to_string(), "File has changed since indexing");
+    }
 }

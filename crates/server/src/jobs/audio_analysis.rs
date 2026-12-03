@@ -212,6 +212,7 @@ impl AnalysisService {
                     Arc::clone(&self.roots),
                     path,
                     source.state,
+                    source.sha256,
                     limit,
                 )
                 .await

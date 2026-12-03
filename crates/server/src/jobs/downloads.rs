@@ -228,6 +228,10 @@ impl DownloadService {
                 return Ok(());
             }
         }
+        // Unlink staging before capturing the object's final ctime.
+        storage.cleanup(id).map_err(|_| {
+            DownloadError::Failed("Cannot clean recovered download")
+        })?;
         let work = db::downloads::work(&self.0.pool, id).await?;
         let source = self.probe(object).await?;
         db::download_import::commit(
@@ -237,9 +241,6 @@ impl DownloadService {
             &self.0.config.import,
         )
         .await?;
-        storage.cleanup(id).map_err(|_| {
-            DownloadError::Failed("Cannot clean recovered download")
-        })?;
         Ok(())
     }
 
@@ -751,7 +752,9 @@ impl DownloadService {
         let publisher = storage.clone();
         let destination = object.clone();
         tokio::task::spawn_blocking(move || {
-            publisher.publish(&path, &destination)
+            publisher.publish(&path, &destination)?;
+            // Removing the staging link changes the published inode's ctime.
+            publisher.cleanup(id)
         })
         .await
         .map_err(|_| DownloadError::Failed("Publication worker failed"))?
@@ -1103,6 +1106,17 @@ pub(crate) mod tests {
         let repeated = f.wait(1, repeated.id).await;
         assert_eq!(repeated.status, "completed");
         assert_eq!(repeated.file_id, Some(file.id));
+        let indexed_state: String = sqlx::query_scalar(
+            "SELECT state FROM audio_file_states WHERE file_id=?",
+        )
+        .bind(file.id)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        let observed =
+            crate::library::file_state::FileState::read(Path::new(&file.path))
+                .unwrap();
+        assert_eq!(indexed_state, serde_json::to_string(&observed).unwrap());
         let count: i64 =
             sqlx::query_scalar("SELECT count(*) FROM audio_files")
                 .fetch_one(&f.pool)
