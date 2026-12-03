@@ -193,7 +193,6 @@ pub(crate) fn SidebarLink(
                         | Route::LastFmPicks {}
                         | Route::WeeklyTop {}
                 )
-                | (Route::Search { .. }, Route::Search { .. })
         );
     rsx! {
         li {

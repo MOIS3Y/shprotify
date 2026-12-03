@@ -188,7 +188,7 @@ fn Library() -> Element {
     use controls::sidebar::*;
     use dioxus_icons::lucide::{
         Bookmark, Disc3, Download, Heart, History as HistoryIcon, ListMusic,
-        LogIn, Music2, Radio, Search as SearchIcon, Upload, Users,
+        LogIn, Music2, Radio, Upload, Users,
     };
     let state: AppState = use_context();
     let account = state
@@ -312,14 +312,6 @@ fn Library() -> Element {
                                 }
                             }
                         }
-                        SidebarGroup {
-                            SidebarMenu {
-                                SidebarLink { to: Route::Search { q: String::new() }, label: "Search",
-                                    SearchIcon { size: "1rem" }
-                                    span { "Search" }
-                                }
-                            }
-                        }
                     }
                 }
                 SidebarFooter {
@@ -345,6 +337,7 @@ fn Library() -> Element {
             SidebarInset { id: "content", class: "workspace", tabindex: "-1",
                 header { class: "workspace-header",
                     SidebarTrigger {}
+                    search::HeaderSearch {}
                     theme::ThemeToggle {}
                 }
                 div { class: "workspace-content",
@@ -492,8 +485,10 @@ fn RecordingDetail(id: i64) -> Element {
 fn Search(q: String) -> Element {
     let phrase = q.trim().to_owned();
     rsx! {
-        search::SearchForm { key: "{q}", query: q }
-        if !phrase.is_empty() {
+        h1 { "Search" }
+        if phrase.is_empty() {
+            p { class: "muted", "Search for an artist, release, or track using the search bar." }
+        } else {
             search::SearchResults { key: "{phrase}", phrase }
         }
     }
