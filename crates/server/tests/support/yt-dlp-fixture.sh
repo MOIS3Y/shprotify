@@ -1,0 +1,47 @@
+#!/bin/sh
+# Offline yt-dlp substitute for server download worker tests.
+root=${0%/*}
+lookup=false
+previous=
+ffmpeg=
+format=best
+for arg do
+    if [ "$arg" = '--dump-single-json' ]; then lookup=true; fi
+    if [ "$previous" = '--ffmpeg-location' ]; then ffmpeg=$arg; fi
+    if [ "$previous" = '--audio-format' ]; then format=$arg; fi
+    previous=$arg
+done
+if [ "$lookup" = true ]; then
+    case "$arg" in
+      'https://www.youtube.com/watch?v=abcdefghijk')
+        printf '%s\n' '{"id":"abcdefghijk",
+"title":"Video title","channel":"Artist","duration":1}' ;;
+      ytsearch5:*)
+        printf '%s\n' '{"entries":[{"id":"abcdefghijk",
+"title":"Video title","channel":"Artist","duration":1}]}' ;;
+      *) exit 1 ;;
+    esac
+    exit 0
+fi
+case "$ffmpeg" in
+    /*) test -x "$ffmpeg" || exit 1 ;;
+    *) exit 1 ;;
+esac
+case "$(cat "$root/mode")" in
+    blocked)
+        printf '%s\n' "Sign in to confirm you're not a bot. DO_NOT_LEAK" >&2
+        exit 1 ;;
+    fail) printf '%s\n' 'password=DO_NOT_LEAK' >&2; exit 1 ;;
+    corrupt) printf 'not audio' > audio.wav ;;
+    extra) cp "$root/source audio.wav" audio.wav; printf junk > extra ;;
+    slow) printf part > audio.part
+        sleep 30 &
+        printf '%s\n' "$!" > "$root/child.pid"
+        wait ;;
+    *)
+        case "$format" in
+            best) cp "$root/source audio.wav" audio.wav ;;
+            mp3|flac) cp "$root/fixture.$format" "audio.$format" ;;
+            *) exit 1 ;;
+        esac ;;
+esac

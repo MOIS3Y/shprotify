@@ -193,7 +193,7 @@ fn listened(heard: &str, kind: PlaybackKind) -> Element {
     }
 }
 
-fn displayed_date(started_at: i64) -> (String, String) {
+pub(crate) fn displayed_date(started_at: i64) -> (String, String) {
     let date =
         js_sys::Date::new(&JsValue::from_f64(started_at as f64 * 1000.0));
     let local = format!(

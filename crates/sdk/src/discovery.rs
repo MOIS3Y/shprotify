@@ -168,6 +168,8 @@ pub struct RecommendationPage {
     pub limit: i64,
     /// Total when supplied by the server.
     pub total: Option<i64>,
+    /// Saved candidates with registered audio across all wishlist pages.
+    pub in_library: Option<i64>,
 }
 
 impl Client {

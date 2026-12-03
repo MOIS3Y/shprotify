@@ -88,7 +88,8 @@ async fn setup(public: bool) -> Fixture {
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO downloaded_sources VALUES('abcdefghijk',1,1)")
+    sqlx::query("INSERT INTO downloaded_sources (video_id,format,recording_id,file_id) \
+         VALUES('abcdefghijk','original',1,1)")
         .execute(&pool)
         .await
         .unwrap();

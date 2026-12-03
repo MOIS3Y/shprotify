@@ -137,6 +137,7 @@ mod tests {
             &target,
             Some("abcdefghijk"),
             None,
+            crate::downloads::DownloadFormat::Original,
         )
         .await
         .unwrap();
@@ -392,7 +393,7 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(versions, [1, 2, 3, 4, 5]);
+        assert_eq!(versions, [1, 2, 3, 4, 5, 6]);
         for query in [
             "SELECT count(*) FROM client_artists",
             "SELECT count(*) FROM client_releases",

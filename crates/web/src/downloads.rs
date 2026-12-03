@@ -1,0 +1,690 @@
+//! YouTube acquisition, recent activity and account-owned history.
+
+use dioxus::prelude::*;
+use dioxus_icons::lucide::{
+    ArrowLeft, Check, ChevronDown, ChevronRight, CloudDownload, Download,
+    ExternalLink, LoaderCircle, RotateCw, Search, X,
+};
+use dioxus_primitives::{
+    dialog::{DialogContent, DialogRoot, DialogTitle},
+    select::{
+        Select, SelectItemIndicator, SelectList, SelectOption, SelectTrigger,
+        SelectValue,
+    },
+    tabs::{TabContent, TabList, TabTrigger, Tabs},
+    toast::{ToastOptions, use_toast},
+};
+use gloo_timers::future::TimeoutFuture;
+use shprotify_core::{
+    DownloadFormat, DownloadJob, DownloadSearch, DownloadSource,
+    DownloadStatus, Error,
+};
+
+use crate::{
+    Route,
+    catalog::{Pagination, query_view, use_catalog},
+    controls::{
+        button::{Button, ButtonVariant},
+        card::Card,
+        input::Input,
+    },
+    history::displayed_date,
+    session::AppState,
+};
+
+const POLL_MS: u32 = 1_500;
+const RECENT_LIMIT: i64 = 10;
+
+#[css_module("/src/controls/select/style.css")]
+struct SelectStyles;
+
+const FORMATS: [DownloadFormat; 3] = [
+    DownloadFormat::Original,
+    DownloadFormat::Mp3,
+    DownloadFormat::Flac,
+];
+
+/// An optional Wishlist target preserves the desired recording metadata.
+#[derive(Clone, PartialEq)]
+pub(crate) struct WishlistTarget {
+    pub(crate) id: i64,
+    pub(crate) title: String,
+    pub(crate) artists: Vec<String>,
+}
+
+/// Render the YouTube form and recent job history or the full history.
+#[component]
+pub(crate) fn YoutubePage(history_only: bool) -> Element {
+    let app: AppState = use_context();
+    let (signed_in, enabled) = app
+        .connection
+        .read()
+        .as_ref()
+        .map(|connection| {
+            (
+                connection.account().is_some(),
+                connection.capabilities().downloads_enabled,
+            )
+        })
+        .unwrap_or_default();
+    let mut refresh = use_signal(|| 0u64);
+    rsx! {
+        section { class: "downloads-page",
+            if history_only {
+                Link { to: Route::YoutubeDownloads {}, class: "for-you-link",
+                    ArrowLeft { size: "1rem" }
+                    "YouTube"
+                }
+            }
+            h1 { if history_only { "Download history" } else { "YouTube" } }
+            if signed_in {
+                if !history_only {
+                    if enabled {
+                        DownloadForm {
+                            target: None,
+                            on_queued: move |_| refresh += 1,
+                        }
+                    } else {
+                        DownloadCard {
+                            p { "Ask your server administrator to enable YouTube downloads." }
+                        }
+                    }
+                }
+                DownloadHistory { history_only, refresh, enabled }
+            } else {
+                Link { to: Route::Account {}, "Sign in to see your downloads" }
+            }
+        }
+    }
+}
+
+#[component]
+fn DownloadCard(children: Element) -> Element {
+    rsx! {
+        Card { class: "for-you-wave download-card",
+            div { class: "for-you-wave-copy",
+                h2 { "Add a track" }
+                p { "Download audio from a video into your library." }
+                {children}
+            }
+            div { class: "for-you-wave-art", aria_hidden: "true",
+                CloudDownload { size: "3.25rem" }
+            }
+        }
+    }
+}
+
+/// Open the common download form from a saved recording.
+#[component]
+pub(crate) fn WishlistDownloadDialog(
+    item: WishlistTarget,
+    mut open: Signal<bool>,
+    on_queued: EventHandler<()>,
+) -> Element {
+    // Close the nested Select before Dioxus handles Escape on the dialog.
+    let escape = use_hook(|| {
+        document::eval(
+            "const closeSelect = event => {
+                if (event.key !== 'Escape') return;
+                const trigger = event.target.closest('.download-dialog-body')
+                    ?.querySelector('[aria-haspopup=listbox][aria-expanded=true]');
+                if (!trigger) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                trigger.click();
+                trigger.focus();
+            };
+            document.addEventListener('keydown', closeSelect, true);
+            await dioxus.recv();
+            document.removeEventListener('keydown', closeSelect, true);",
+        )
+    });
+    use_drop(move || {
+        let _ = escape.send(());
+    });
+
+    rsx! {
+        DialogRoot {
+            class: "metadata-overlay",
+            open: open(),
+            on_open_change: move |visible| open.set(visible),
+            DialogContent { class: "metadata-dialog",
+                header {
+                    DialogTitle { "Download from YouTube" }
+                    Button {
+                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                        aria_label: "Close download form",
+                        onclick: move |_| open.set(false),
+                        X { size: "1rem" }
+                    }
+                }
+                if open() {
+                    div { class: "download-dialog-body",
+                        DownloadForm {
+                            target: Some(item),
+                            on_queued: move |_| {
+                                on_queued.call(());
+                                open.set(false);
+                            },
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn DownloadForm(
+    target: Option<WishlistTarget>,
+    on_queued: EventHandler<()>,
+) -> Element {
+    let app: AppState = use_context();
+    let toast = use_toast();
+    let mut url = use_signal(String::new);
+    let mut title = use_signal(|| {
+        target.as_ref().map(|t| t.title.clone()).unwrap_or_default()
+    });
+    let mut artist = use_signal(|| {
+        target
+            .as_ref()
+            .map(|t| t.artists.join(", "))
+            .unwrap_or_default()
+    });
+    let mut format = use_signal(|| None::<DownloadFormat>);
+    let selected_format = use_memo(move || {
+        Some(format().unwrap_or_else(|| {
+            app.connection
+                .read()
+                .as_ref()
+                .map_or(DownloadFormat::Original, |connection| {
+                    connection.capabilities().download_format
+                })
+        }))
+    });
+    let format_name = format_label(selected_format().unwrap_or_default());
+    let mut sources = use_signal(|| None::<Vec<DownloadSource>>);
+    let mut busy = use_signal(|| false);
+    let mut failure = use_signal(|| None::<String>);
+    let candidate = target.as_ref().map(|item| item.id);
+    let submit = move |by_link: bool| async move {
+        if *busy.peek() {
+            return;
+        }
+        let Some((revision, connection)) = app.snapshot() else {
+            return;
+        };
+        busy.set(true);
+        failure.set(None);
+        sources.set(None);
+        let lookup = async {
+            if by_link {
+                app.check(
+                    revision,
+                    connection
+                        .download_link_with_format(url(), candidate, format())
+                        .await,
+                )
+                .map_err(|error| error_message(&error))?;
+                return Ok(None);
+            }
+            let request = if let Some(id) = candidate {
+                DownloadSearch::Candidate { id }
+            } else {
+                let artist = artist();
+                DownloadSearch::Query {
+                    title: title(),
+                    artists: (!artist.trim().is_empty())
+                        .then_some(artist)
+                        .into_iter()
+                        .collect(),
+                }
+            };
+
+            let mut job = app
+                .check(
+                    revision,
+                    connection.search_download_sources(request).await,
+                )
+                .map_err(|error| error_message(&error))?;
+            while job.status.is_active() {
+                TimeoutFuture::new(POLL_MS).await;
+                job = app
+                    .check(revision, connection.download_job(job.id).await)
+                    .map_err(|error| error_message(&error))?;
+            }
+            if job.status != DownloadStatus::Completed {
+                return Err(job
+                    .message
+                    .unwrap_or_else(|| "YouTube lookup failed".into()));
+            }
+            let results = app
+                .check(revision, connection.download_sources(job.id).await)
+                .map_err(|error| error_message(&error))?;
+            Ok(Some(results))
+        }
+        .await;
+        if revision != *app.revision.peek() {
+            return;
+        }
+        busy.set(false);
+        match lookup {
+            Ok(Some(results)) => sources.set(Some(results)),
+            Ok(None) => {
+                url.set(String::new());
+                toast.success("Download queued".into(), ToastOptions::new());
+                on_queued.call(());
+            }
+            Err(error) => failure.set(Some(error)),
+        }
+    };
+    let select = move |id: i64| async move {
+        if *busy.peek() {
+            return;
+        }
+        let Some((revision, connection)) = app.snapshot() else {
+            return;
+        };
+        busy.set(true);
+        failure.set(None);
+        let result = app.check(
+            revision,
+            connection.start_download_with_format(id, format()).await,
+        );
+        if revision != *app.revision.peek() {
+            return;
+        }
+        busy.set(false);
+        match result {
+            Ok(_) => {
+                sources.set(None);
+                toast.success("Download queued".into(), ToastOptions::new());
+                on_queued.call(());
+            }
+            Err(error) => failure.set(Some(error_message(&error))),
+        }
+    };
+
+    let id = candidate.map_or_else(|| "page".into(), |id| id.to_string());
+    let form = rsx! {
+        Tabs {
+            class: "download-tabs",
+            default_value: if candidate.is_none() { "link" } else { "search" },
+            horizontal: true,
+            disabled: busy,
+            on_value_change: move |_: String| {
+                failure.set(None);
+                sources.set(None);
+            },
+            TabList { class: "download-tab-list", aria_label: "Download method",
+                TabTrigger { value: "link", index: 0usize, "YouTube link" }
+                TabTrigger { value: "search", index: 1usize, "Search by track" }
+            }
+            for (by_link, value, index) in [(true, "link", 0usize), (false, "search", 1usize)] {
+                TabContent { value, index,
+                    form { class: "download-fields",
+                        onsubmit: move |event: FormEvent| {
+                            event.prevent_default();
+                            spawn(submit(by_link));
+                        },
+                        if by_link {
+                            label { class: "download-url-field", r#for: "download-url-{id}", "Video link"
+                                Input { id: "download-url-{id}", r#type: "url",
+                                    value: url(), required: true, disabled: busy(),
+                                    maxlength: "2048", placeholder: "https://www.youtube.com/watch?v=…",
+                                    oninput: move |event: FormEvent| url.set(event.value()),
+                                }
+                            }
+                        } else {
+                            label { r#for: "download-title-{id}", "Track title"
+                                Input { id: "download-title-{id}", value: title(),
+                                    readonly: candidate.is_some(), disabled: busy(),
+                                    maxlength: "255", required: true,
+                                    oninput: move |event: FormEvent| title.set(event.value()),
+                                }
+                            }
+                            label { r#for: "download-artist-{id}", "Artist"
+                                Input { id: "download-artist-{id}", value: artist(),
+                                    readonly: candidate.is_some(), disabled: busy(),
+                                    maxlength: "255",
+                                    oninput: move |event: FormEvent| artist.set(event.value()),
+                                }
+                            }
+                        }
+                        div { class: "download-form-actions",
+                            Button { r#type: "submit", disabled: busy(),
+                                if by_link { Download { size: "1rem" } "Download" }
+                                else { Search { size: "1rem" } "Search" }
+                            }
+                            Select::<DownloadFormat> {
+                                class: format!("{} download-format-field", SelectStyles::dx_select),
+                                value: Some(ReadSignal::from(selected_format)),
+                                disabled: busy,
+                                on_value_change: move |value| format.set(value),
+                                SelectTrigger {
+                                    class: SelectStyles::dx_select_trigger,
+                                    id: "download-format-{id}-{value}",
+                                    aria_label: "Download format: {format_name}",
+                                    SelectValue {}
+                                    span { aria_hidden: "true", ChevronDown { size: "1rem" } }
+                                }
+                                SelectList { class: SelectStyles::dx_select_list, aria_label: "Format",
+                                    for (index, format) in FORMATS.into_iter().enumerate() {
+                                        SelectOption::<DownloadFormat> {
+                                            index, value: format, text_value: format_label(format),
+                                            class: SelectStyles::dx_select_option,
+                                            {format_label(format)}
+                                            SelectItemIndicator {
+                                                span { aria_hidden: "true", Check { size: "1rem" } }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    rsx! {
+        div { class: "download-form",
+            if candidate.is_none() {
+                DownloadCard { {form} }
+            } else {
+                {form}
+            }
+            if busy() { DownloadSpinner { label: "Contacting YouTube…" } }
+            if let Some(error) = failure() {
+                p { role: "alert", class: "error", "{error}" }
+            }
+            if let Some(results) = sources.read().as_ref() {
+                section { class: "download-search-results",
+                    aria_labelledby: "download-results-{id}",
+                    h2 { id: "download-results-{id}", "Search results" }
+                    if results.is_empty() {
+                        p { class: "muted", role: "status", "No matching videos found." }
+                    } else {
+                        ul { class: "external-list download-results",
+                            for source in results {
+                                SourceRow {
+                                    key: "{source.id}", source: source.clone(),
+                                    busy: busy(), on_download: select,
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn format_label(format: DownloadFormat) -> &'static str {
+    match format {
+        DownloadFormat::Original => "Original",
+        DownloadFormat::Mp3 => "MP3",
+        DownloadFormat::Flac => "FLAC",
+    }
+}
+
+#[component]
+fn SourceRow(
+    source: DownloadSource,
+    busy: bool,
+    on_download: EventHandler<i64>,
+) -> Element {
+    let duration = source
+        .duration_seconds
+        .map(|seconds| format!("{}:{:02}", seconds / 60, seconds % 60));
+    let details = [source.channel.as_deref(), duration.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    rsx! {
+        li { class: "download-source",
+            div {
+                strong { "{source.title}" }
+                if !details.is_empty() { div { class: "muted", "{details}" } }
+            }
+            div { class: "download-actions",
+                a { class: "for-you-link", href: source.url,
+                    target: "_blank", rel: "noopener noreferrer",
+                    "Open on YouTube" ExternalLink { size: ".85rem" }
+                }
+                Button {
+                    variant: ButtonVariant::Outline, disabled: busy,
+                    onclick: move |_| on_download.call(source.id),
+                    Download { size: "1rem" } "Download"
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn DownloadSpinner(label: &'static str) -> Element {
+    rsx! {
+        span { class: "picks-loading", role: "status",
+            span { class: "picks-spinner", aria_hidden: "true",
+                LoaderCircle { size: "1rem" }
+            }
+            "{label}"
+        }
+    }
+}
+
+#[component]
+fn DownloadHistory(
+    history_only: bool,
+    refresh: Signal<u64>,
+    enabled: bool,
+) -> Element {
+    let mut offset = use_signal(|| 0);
+    let mut query = use_catalog(move |connection, limit| {
+        let start = offset();
+        let _ = refresh();
+        let limit = if history_only {
+            limit
+        } else {
+            limit.min(RECENT_LIMIT)
+        };
+        async move { connection.downloads(limit, start, None).await }
+    });
+    let mut polling = use_signal(|| false);
+    use_future(move || async move {
+        loop {
+            TimeoutFuture::new(POLL_MS).await;
+            if *polling.peek() && query.finished() {
+                query.restart();
+            }
+        }
+    });
+    use_effect(move || {
+        let response = query.read();
+        let active = response
+            .as_ref()
+            .and_then(Option::as_ref)
+            .and_then(|result| result.as_ref().ok())
+            .is_some_and(|page| {
+                page.items.iter().any(|job| job.status.is_active())
+            });
+        polling.set(active);
+    });
+
+    let response = query.read();
+    let page = response
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|result| result.as_ref().ok())
+        .filter(|page| page.offset == offset());
+    rsx! {
+        section { class: "scan-history",
+            if !history_only {
+                header { class: "scan-history-header",
+                    h2 { "Recent downloads" }
+                    Link { to: Route::YoutubeDownloadHistory {}, class: "scan-history-link",
+                        "View all downloads" ChevronRight { size: "1rem" }
+                    }
+                }
+            }
+            if let Some(page) = page {
+                if page.items.is_empty() {
+                    p { class: "muted", "No downloads on this page." }
+                } else {
+                    div { class: "table-frame", tabindex: "0", role: "region",
+                        aria_label: "Download history",
+                        table { class: "catalog-table download-history-table",
+                            thead { tr {
+                                for label in ["Track", "Started", "Status", "Source", "Actions"] {
+                                    th { scope: "col", "{label}" }
+                                }
+                            } }
+                            tbody {
+                                for job in &page.items {
+                                    HistoryRow {
+                                        key: "{job.id}", job: job.clone(), enabled,
+                                        on_changed: move |_| {
+                                            if *offset.peek() == 0 { query.restart(); }
+                                            else { offset.set(0); }
+                                        },
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if history_only {
+                    Pagination {
+                        offset, limit: page.limit,
+                        has_more: page.has_more,
+                    }
+                }
+            } else {
+                {query_view(query, |_| rsx! {})}
+            }
+        }
+    }
+}
+
+#[component]
+fn HistoryRow(
+    job: DownloadJob,
+    enabled: bool,
+    on_changed: EventHandler<()>,
+) -> Element {
+    let (local, utc) = displayed_date(job.created_at);
+    let id = job.id;
+    let format = format_label(job.format);
+    let title = job.title.as_deref().unwrap_or("YouTube download");
+    let source = job
+        .video_id
+        .as_ref()
+        .map(|id| format!("https://www.youtube.com/watch?v={id}"));
+    rsx! {
+        tr {
+            th { scope: "row",
+                if let Some(id) = job.recording_id {
+                    Link { class: "for-you-link", to: Route::RecordingDetail { id }, "{title}" }
+                } else { "{title}" }
+                span { class: "scan-message muted", "{format}" }
+            }
+            td { time { datetime: "{utc}", "{local}" } }
+            td {
+                DownloadState { status: job.status }
+                if let Some(message) = &job.message {
+                    span { class: "scan-message muted", "{message}" }
+                }
+            }
+            td {
+                if let Some(url) = source {
+                    a { class: "for-you-link", href: url, target: "_blank",
+                        rel: "noopener noreferrer", "YouTube"
+                        ExternalLink { size: ".85rem" }
+                    }
+                }
+            }
+            td {
+                if job.status.is_active() {
+                    span { class: "download-row-progress", role: "status",
+                        aria_label: "Download in progress",
+                        span { class: "picks-spinner", aria_hidden: "true",
+                            LoaderCircle { size: "1rem" }
+                        }
+                    }
+                } else if enabled {
+                    RetryDownload { id, completed: job.status == DownloadStatus::Completed, on_changed }
+                }
+            }
+        }
+    }
+}
+
+/// Requeue the same terminal source and surface any admission failure.
+#[component]
+pub(crate) fn RetryDownload(
+    id: i64,
+    completed: bool,
+    #[props(default)] compact: bool,
+    #[props(default)] detail: Option<String>,
+    on_changed: EventHandler<()>,
+) -> Element {
+    let app: AppState = use_context();
+    let toast = use_toast();
+    let mut busy = use_signal(|| false);
+    let label = if completed { "Download again" } else { "Retry" };
+    rsx! {
+        Button {
+            variant: ButtonVariant::Ghost,
+            "data-size": if compact { "icon" } else { "default" },
+            aria_label: if compact { Some("Retry download") } else { None },
+            title: detail,
+            disabled: busy(),
+            onclick: move |_| async move {
+                if *busy.peek() { return; }
+                let Some((revision, connection)) = app.snapshot() else { return };
+                busy.set(true);
+                let result = app.check(revision, connection.retry_download(id).await);
+                if revision != *app.revision.peek() { return; }
+                busy.set(false);
+                match result {
+                    Ok(_) => {
+                        toast.success("Download queued".into(), ToastOptions::new());
+                        on_changed.call(());
+                    }
+                    Err(error) => toast.error(
+                        "Could not repeat download".into(),
+                        ToastOptions::new().description(error_message(&error)),
+                    ),
+                }
+            },
+            RotateCw { size: "1rem" }
+            if !compact { "{label}" }
+        }
+    }
+}
+
+#[component]
+fn DownloadState(status: DownloadStatus) -> Element {
+    let (label, state) = match status {
+        DownloadStatus::Queued => ("Queued", "running"),
+        DownloadStatus::Running => ("Downloading", "running"),
+        DownloadStatus::Verifying => ("Verifying", "running"),
+        DownloadStatus::Importing => ("Importing", "running"),
+        DownloadStatus::Completed => ("Completed", "completed"),
+        DownloadStatus::Failed => ("Failed", "failed"),
+        DownloadStatus::Cancelled => ("Cancelled", "interrupted"),
+        DownloadStatus::Interrupted => ("Interrupted", "interrupted"),
+    };
+    rsx! { span { class: "scan-state", "data-status": state, "{label}" } }
+}
+
+fn error_message(error: &Error) -> String {
+    if let Error::Http(response) = error
+        && let Some(message) = response.message()
+    {
+        return message.to_owned();
+    }
+    error.to_string()
+}

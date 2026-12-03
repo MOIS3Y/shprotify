@@ -1,0 +1,318 @@
+//! Account-owned YouTube source lookup, acquisition and history.
+
+use http::{Method, StatusCode};
+use serde::{Deserialize, Serialize};
+
+use crate::{Client, Credential, Error};
+
+const DOWNLOADS: &str = "me/downloads";
+
+/// Resolve an explicit query, a saved candidate, or one YouTube video.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DownloadSearch {
+    /// Search with user-provided track metadata.
+    Query {
+        /// Track title.
+        title: String,
+        /// Display artist credits.
+        artists: Vec<String>,
+    },
+    /// Use a visible Discovery recording as the target.
+    Candidate {
+        /// Discovery candidate ID.
+        id: i64,
+    },
+    /// Preview a single video from its public link.
+    Youtube {
+        /// Public HTTPS watch or share URL.
+        url: String,
+        /// Optional Discovery candidate to associate with the audio.
+        candidate_id: Option<i64>,
+    },
+}
+
+/// Requested audio encoding for managed downloads.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadFormat {
+    /// Preserve the source codec.
+    #[default]
+    Original,
+    /// Encode MPEG Layer III audio.
+    Mp3,
+    /// Encode FLAC audio.
+    Flac,
+}
+
+/// Lifecycle of an owned source lookup or download.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadStatus {
+    /// Waiting for an available worker.
+    Queued,
+    /// The provider is running.
+    Running,
+    /// The downloaded audio is being validated.
+    Verifying,
+    /// The validated file is being added to the catalog.
+    Importing,
+    /// The operation succeeded.
+    Completed,
+    /// An error stopped the operation.
+    Failed,
+    /// The operation was cancelled by its owner.
+    Cancelled,
+    /// A shutdown interrupted the operation.
+    Interrupted,
+}
+
+impl DownloadStatus {
+    /// Whether the operation still has work to do.
+    pub fn is_active(self) -> bool {
+        matches!(
+            self,
+            Self::Queued | Self::Running | Self::Verifying | Self::Importing
+        )
+    }
+}
+
+/// Persisted progress and result of an account's operation.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct DownloadJob {
+    /// Stable job identifier.
+    pub id: i64,
+    /// Current lifecycle state.
+    pub status: DownloadStatus,
+    /// Encoding saved with the job and used on retry.
+    #[serde(default)]
+    pub format: DownloadFormat,
+    /// Selected YouTube video ID, when downloading.
+    pub video_id: Option<String>,
+    /// Display title captured by the server.
+    pub title: Option<String>,
+    /// Catalog recording after successful import or reuse.
+    pub recording_id: Option<i64>,
+    /// Creation time in Unix seconds.
+    pub created_at: i64,
+    /// Safe explanation of the result or failure.
+    pub message: Option<String>,
+}
+
+/// One page of persisted download jobs.
+#[derive(Deserialize)]
+pub struct DownloadPage {
+    /// Jobs newest first.
+    pub items: Vec<DownloadJob>,
+    /// Effective page size.
+    pub limit: i64,
+    /// Number of newer entries skipped.
+    pub offset: i64,
+    /// Whether more entries follow this page.
+    #[serde(default)]
+    pub has_more: bool,
+}
+
+/// One selectable YouTube result from an owned lookup.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct DownloadSource {
+    /// Source selection ID.
+    pub id: i64,
+    /// YouTube video title.
+    pub title: String,
+    /// Public YouTube video page.
+    pub url: String,
+    /// Channel name, when supplied.
+    pub channel: Option<String>,
+    /// Approximate video duration.
+    pub duration_seconds: Option<i64>,
+}
+
+impl Client {
+    /// Start a bounded lookup as the authenticated account.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access, invalid intent or a full queue.
+    pub async fn search_download_sources(
+        &self,
+        session: &Credential,
+        search: DownloadSearch,
+    ) -> Result<DownloadJob, Error> {
+        self.download_action(
+            session,
+            &format!("{DOWNLOADS}/searches"),
+            Some(serde_json::json!(search).to_string()),
+        )
+        .await
+    }
+
+    /// Start a download using a source from an owned, recent lookup.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for missing or expired selections or unavailable
+    /// acquisition.
+    pub async fn start_download(
+        &self,
+        session: &Credential,
+        source: i64,
+    ) -> Result<DownloadJob, Error> {
+        self.start_download_with_format(session, source, None).await
+    }
+
+    /// Queue a source with an explicit format, or use the server default.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::start_download`] for admission and request failures.
+    pub async fn start_download_with_format(
+        &self,
+        session: &Credential,
+        source: i64,
+        format: Option<DownloadFormat>,
+    ) -> Result<DownloadJob, Error> {
+        self.submit_download(
+            session,
+            serde_json::json!({ "source_id": source }),
+            format,
+        )
+        .await
+    }
+
+    /// Queue one public YouTube link as a server-owned download.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid link, unavailable acquisition, or a
+    /// queue that cannot accept more jobs.
+    pub async fn download_link(
+        &self,
+        session: &Credential,
+        url: String,
+        candidate_id: Option<i64>,
+    ) -> Result<DownloadJob, Error> {
+        self.download_link_with_format(session, url, candidate_id, None)
+            .await
+    }
+
+    /// Queue a link with an explicit format, or use the server default.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::download_link`] for admission and request failures.
+    pub async fn download_link_with_format(
+        &self,
+        session: &Credential,
+        url: String,
+        candidate_id: Option<i64>,
+        format: Option<DownloadFormat>,
+    ) -> Result<DownloadJob, Error> {
+        let body =
+            serde_json::json!({ "url": url, "candidate_id": candidate_id });
+        self.submit_download(session, body, format).await
+    }
+
+    async fn submit_download(
+        &self,
+        session: &Credential,
+        mut body: serde_json::Value,
+        format: Option<DownloadFormat>,
+    ) -> Result<DownloadJob, Error> {
+        if let Some(format) = format {
+            body["format"] = serde_json::json!(format);
+        }
+        self.download_action(session, DOWNLOADS, Some(body.to_string()))
+            .await
+    }
+
+    /// Repeat a terminal download with the same source.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the job is ineligible or admission fails.
+    pub async fn retry_download(
+        &self,
+        session: &Credential,
+        id: i64,
+    ) -> Result<DownloadJob, Error> {
+        self.download_action(session, &format!("{DOWNLOADS}/{id}/retry"), None)
+            .await
+    }
+
+    /// Read one owned job.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a missing job, denied access or transport failure.
+    pub async fn download_job(
+        &self,
+        session: &Credential,
+        id: i64,
+    ) -> Result<DownloadJob, Error> {
+        self.get(&format!("{DOWNLOADS}/{id}"), Some(session))
+            .await?
+            .json()
+    }
+
+    /// Read the results of an owned lookup.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a missing lookup or request failure.
+    pub async fn download_sources(
+        &self,
+        session: &Credential,
+        id: i64,
+    ) -> Result<Vec<DownloadSource>, Error> {
+        self.get(&format!("{DOWNLOADS}/{id}/sources"), Some(session))
+            .await?
+            .json()
+    }
+
+    /// Read owned download history, optionally for a single Discovery item.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access, invalid paging or request failure.
+    pub async fn downloads(
+        &self,
+        session: &Credential,
+        limit: i64,
+        offset: i64,
+        candidate: Option<i64>,
+    ) -> Result<DownloadPage, Error> {
+        let mut url = self.address.endpoint(DOWNLOADS);
+        url.query_pairs_mut()
+            .append_pair("limit", &limit.to_string())
+            .append_pair("offset", &offset.to_string())
+            .append_pair("downloads_only", "true");
+        if let Some(id) = candidate {
+            url.query_pairs_mut()
+                .append_pair("candidate_id", &id.to_string());
+        }
+        self.transport
+            .send(Method::GET, url, Some(&session.access_token), None)
+            .await?
+            .json()
+    }
+
+    async fn download_action(
+        &self,
+        session: &Credential,
+        path: &str,
+        body: Option<String>,
+    ) -> Result<DownloadJob, Error> {
+        self.transport
+            .send(
+                Method::POST,
+                self.address.endpoint(path),
+                Some(&session.access_token),
+                body,
+            )
+            .await?
+            .json_status(StatusCode::ACCEPTED)
+    }
+}

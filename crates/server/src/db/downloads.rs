@@ -5,7 +5,8 @@ use crate::{
     config::DownloadsConfig,
     discovery::CandidateKind,
     downloads::{
-        DownloadError, DownloadJob, Result, SearchRequest, Source, Target,
+        DownloadError, DownloadFormat, DownloadJob, Result, SearchRequest,
+        Source, Target,
     },
 };
 use sqlx::{SqlitePool, types::Json};
@@ -31,6 +32,16 @@ pub(crate) async fn target(
     user: i64,
     request: SearchRequest,
 ) -> Result<Target> {
+    let request = match request {
+        SearchRequest::Youtube { url, candidate_id } => {
+            let video = crate::downloads::youtube_link(&url)?;
+            SearchRequest::Youtube {
+                url: format!("https://www.youtube.com/watch?v={video}"),
+                candidate_id,
+            }
+        }
+        request => request,
+    };
     let mut value = Target {
         request: request.clone(),
         title: String::new(),
@@ -39,6 +50,7 @@ pub(crate) async fn target(
         candidate_id: None,
         candidate: None,
         source_duration_seconds: None,
+        lookup_source: false,
     };
     match request {
         SearchRequest::Recording { id } => {
@@ -52,7 +64,11 @@ pub(crate) async fn target(
                 ON a.id=r.artist_id WHERE r.recording_id=? ORDER BY r.position"
             ).bind(id).fetch_all(pool).await?;
         }
-        SearchRequest::Candidate { id } => {
+        SearchRequest::Candidate { id }
+        | SearchRequest::Youtube {
+            candidate_id: Some(id),
+            ..
+        } => {
             let item = super::discovery::candidate(pool, user, id)
                 .await
                 .map_err(|e| match e {
@@ -79,6 +95,12 @@ pub(crate) async fn target(
             value.recording_id = item.local_id;
             value.candidate = Some(item.candidate);
         }
+        SearchRequest::Youtube {
+            ref url,
+            candidate_id: None,
+        } => {
+            value.title = crate::downloads::youtube_link(url)?;
+        }
         SearchRequest::Query { title, artists } => {
             if artists.len() > 20 {
                 return Err(DownloadError::Invalid(
@@ -99,12 +121,19 @@ pub(crate) async fn job(
     user: i64,
     id: i64,
 ) -> Result<DownloadJob> {
-    sqlx::query_as("SELECT * FROM download_jobs WHERE user_id=? AND id=?")
-        .bind(user)
-        .bind(id)
-        .fetch_optional(pool)
-        .await?
-        .ok_or(DownloadError::NotFound)
+    sqlx::query_as(
+        "SELECT *, COALESCE(CASE WHEN json_extract(target,'$.lookup_source') AND \
+              json_extract(target,'$.candidate_id') IS NULL THEN \
+              (SELECT title FROM recordings WHERE id=recording_id) END, \
+              json_extract(target,'$.title')) AS title, \
+         json_extract(target,'$.candidate_id') AS candidate_id \
+         FROM download_jobs WHERE user_id=? AND id=?",
+    )
+    .bind(user)
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or(DownloadError::NotFound)
 }
 
 /// Page an account's job history newest first, including terminal failures.
@@ -113,12 +142,24 @@ pub(crate) async fn jobs(
     user: i64,
     limit: i64,
     offset: i64,
+    downloads_only: bool,
+    candidate_id: Option<i64>,
 ) -> Result<Vec<DownloadJob>> {
     Ok(sqlx::query_as(
-        "SELECT * FROM download_jobs WHERE user_id=? \
+        "SELECT *, COALESCE(CASE WHEN json_extract(target,'$.lookup_source') AND \
+              json_extract(target,'$.candidate_id') IS NULL THEN \
+              (SELECT title FROM recordings WHERE id=recording_id) END, \
+              json_extract(target,'$.title')) AS title, \
+        json_extract(target,'$.candidate_id') AS candidate_id \
+        FROM download_jobs WHERE user_id=? \
+        AND (NOT ? OR operation='download') \
+        AND (? IS NULL OR json_extract(target,'$.candidate_id')=?) \
         ORDER BY id DESC LIMIT ? OFFSET ?",
     )
     .bind(user)
+    .bind(downloads_only)
+    .bind(candidate_id)
+    .bind(candidate_id)
     .bind(limit)
     .bind(offset)
     .fetch_all(pool)
@@ -133,6 +174,20 @@ pub(crate) async fn work(pool: &SqlitePool, id: i64) -> Result<Work> {
         .await?)
 }
 
+/// Persist resolved source metadata before there can be an import journal.
+pub(crate) async fn save_target(
+    pool: &SqlitePool,
+    job: i64,
+    target: &Target,
+) -> Result<()> {
+    sqlx::query("UPDATE download_jobs SET target=? WHERE id=?")
+        .bind(Json(target))
+        .bind(job)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// Reserve bounded queue capacity and both source/target identities
 /// atomically.
 pub(crate) async fn enqueue(
@@ -142,6 +197,7 @@ pub(crate) async fn enqueue(
     target: &Target,
     video: Option<&str>,
     retry_of: Option<i64>,
+    format: DownloadFormat,
 ) -> Result<DownloadJob> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let (total, personal, recent): (i64, i64, bool) = sqlx::query_as(
@@ -168,7 +224,23 @@ pub(crate) async fn enqueue(
             "Wait before submitting another job",
         ));
     }
+    let mut target = target.clone();
     if let Some(video) = video {
+        let known_recording = sqlx::query_scalar(
+            "SELECT recording_id FROM downloaded_sources \
+            WHERE video_id=? ORDER BY format LIMIT 1",
+        )
+        .bind(video)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(known) = known_recording {
+            if target.recording_id.is_some_and(|id| id != known) {
+                return Err(DownloadError::Conflict(
+                    "Source belongs to another recording; ask an administrator",
+                ));
+            }
+            target.recording_id = Some(known);
+        }
         let pending: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM download_imports i \
             JOIN download_jobs j ON j.id=i.job_id \
@@ -186,8 +258,10 @@ pub(crate) async fn enqueue(
     }
     let row = sqlx::query_as(
         "INSERT INTO download_jobs \
-        (user_id, operation, target, target_key, video_id, retry_of) \
-        VALUES (?, ?, ?, ?, ?, ?) RETURNING *",
+        (user_id, operation, target, target_key, video_id, retry_of, format) \
+        VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *, \
+        json_extract(target,'$.title') AS title, \
+        json_extract(target,'$.candidate_id') AS candidate_id",
     )
     .bind(user)
     .bind(if video.is_some() {
@@ -195,10 +269,11 @@ pub(crate) async fn enqueue(
     } else {
         "search"
     })
-    .bind(Json(target))
+    .bind(Json(&target))
     .bind(video.map(|_| target.key()))
     .bind(video)
     .bind(retry_of)
+    .bind(format)
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| {
@@ -216,14 +291,24 @@ pub(crate) async fn enqueue(
     Ok(row)
 }
 
+/// A stored source and the intent captured when it was found.
+#[derive(sqlx::FromRow)]
+struct Selection {
+    #[sqlx(json)]
+    target: Target,
+    #[sqlx(flatten)]
+    source: Source,
+}
+
 /// A member may choose only results from their own recent completed search.
 pub(crate) async fn select(
     pool: &SqlitePool,
     user: i64,
     id: i64,
-) -> Result<(Target, String, Option<i64>)> {
-    let row: Option<(Json<Target>, String, Option<i64>)> = sqlx::query_as(
-        "SELECT j.target,s.video_id,s.duration_seconds \
+) -> Result<(Target, Source)> {
+    let selected: Selection = sqlx::query_as(
+        "SELECT j.target,s.*, \
+        'https://www.youtube.com/watch?v='||s.video_id AS url \
         FROM download_sources s \
         JOIN download_jobs j ON j.id=s.job_id WHERE s.id=? AND j.user_id=? \
         AND j.status='completed' AND j.created_at>=unixepoch()-3600",
@@ -231,9 +316,9 @@ pub(crate) async fn select(
     .bind(id)
     .bind(user)
     .fetch_optional(pool)
-    .await?;
-    row.map(|(t, v, d)| (t.0, v, d))
-        .ok_or(DownloadError::NotFound)
+    .await?
+    .ok_or(DownloadError::NotFound)?;
+    Ok((selected.target, selected.source))
 }
 
 /// Read bounded source results without exposing another account's search.
@@ -299,13 +384,19 @@ pub(crate) async fn cancel(
     id: i64,
 ) -> Result<DownloadJob> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let current: DownloadJob =
-        sqlx::query_as("SELECT * FROM download_jobs WHERE user_id=? AND id=?")
-            .bind(user)
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(DownloadError::NotFound)?;
+    let current: DownloadJob = sqlx::query_as(
+        "SELECT *, COALESCE(CASE WHEN json_extract(target,'$.lookup_source') AND \
+              json_extract(target,'$.candidate_id') IS NULL THEN \
+              (SELECT title FROM recordings WHERE id=recording_id) END, \
+              json_extract(target,'$.title')) AS title, \
+         json_extract(target,'$.candidate_id') AS candidate_id \
+         FROM download_jobs WHERE user_id=? AND id=?",
+    )
+    .bind(user)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(DownloadError::NotFound)?;
     if current.status == "importing" {
         return Err(DownloadError::Conflict(
             "Import has started; wait for completion",
@@ -418,8 +509,24 @@ mod tests {
         .await
         .unwrap();
         let (a, b) = tokio::join!(
-            enqueue(&f.pool, &f.config, 1, &target, Some("abcdefghijk"), None),
-            enqueue(&f.pool, &f.config, 2, &target, Some("abcdefghijk"), None)
+            enqueue(
+                &f.pool,
+                &f.config,
+                1,
+                &target,
+                Some("abcdefghijk"),
+                None,
+                DownloadFormat::Original
+            ),
+            enqueue(
+                &f.pool,
+                &f.config,
+                2,
+                &target,
+                Some("abcdefghijk"),
+                None,
+                DownloadFormat::Original
+            )
         );
         assert_ne!(a.is_ok(), b.is_ok());
         let (owner, job) = if let Ok(job) = a {
@@ -439,18 +546,34 @@ mod tests {
         let mut config = f.config.clone();
         config.max_pending_jobs = 1;
         assert!(
-            enqueue(&f.pool, &config, other, &target, None, None)
-                .await
-                .is_err()
+            enqueue(
+                &f.pool,
+                &config,
+                other,
+                &target,
+                None,
+                None,
+                DownloadFormat::Original
+            )
+            .await
+            .is_err()
         );
         assert_eq!(
             cancel(&f.pool, owner, job.id).await.unwrap().status,
             "cancelled"
         );
         assert!(!claim(&f.pool, job.id).await.unwrap());
-        let search = enqueue(&f.pool, &config, other, &target, None, None)
-            .await
-            .unwrap();
+        let search = enqueue(
+            &f.pool,
+            &config,
+            other,
+            &target,
+            None,
+            None,
+            DownloadFormat::Original,
+        )
+        .await
+        .unwrap();
         claim(&f.pool, search.id).await.unwrap();
         let result = Source {
             id: 0,
@@ -525,7 +648,7 @@ mod tests {
         .await
         .unwrap();
         assert!(matches!(
-            f.service.download(1, source).await,
+            f.service.download(1, source, None).await,
             Err(DownloadError::Conflict(_))
         ));
         f.service.close().await;
@@ -544,10 +667,17 @@ mod tests {
         )
         .await
         .unwrap();
-        let job =
-            enqueue(&f.pool, &f.config, 1, &target, Some("abcdefghijk"), None)
-                .await
-                .unwrap();
+        let job = enqueue(
+            &f.pool,
+            &f.config,
+            1,
+            &target,
+            Some("abcdefghijk"),
+            None,
+            DownloadFormat::Original,
+        )
+        .await
+        .unwrap();
         sqlx::query("UPDATE download_jobs SET status='verifying' WHERE id=?")
             .bind(job.id)
             .execute(&f.pool)

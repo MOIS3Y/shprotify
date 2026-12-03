@@ -35,6 +35,10 @@ pub use shprotify_sdk::{
     Recommendation, RecommendationPage, WeeklyTop, WishlistDecision,
 };
 pub use shprotify_sdk::{
+    DownloadFormat, DownloadJob, DownloadPage, DownloadSearch, DownloadSource,
+    DownloadStatus,
+};
+pub use shprotify_sdk::{
     HistoryPage, PlaybackEvent, PlaybackKind, Playlist, PlaylistPage,
     PlaylistTrack, PlaylistTrackPage, WaveRequest, WaveTrack,
 };
@@ -846,6 +850,141 @@ impl Connection {
     ) -> Result<RecommendationPage, Error> {
         self.client
             .feed_items(self.require_credential()?, feed, limit, offset)
+            .await
+    }
+
+    /// Look up YouTube sources for this account.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::search_download_sources`].
+    pub async fn search_download_sources(
+        &self,
+        search: DownloadSearch,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .search_download_sources(self.require_credential()?, search)
+            .await
+    }
+
+    /// Download an owned source selection.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::start_download`].
+    pub async fn start_download(
+        &self,
+        source: i64,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .start_download(self.require_credential()?, source)
+            .await
+    }
+
+    /// Download a single YouTube video into the shared library.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::download_link`].
+    pub async fn download_link(
+        &self,
+        url: String,
+        candidate_id: Option<i64>,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .download_link(self.require_credential()?, url, candidate_id)
+            .await
+    }
+
+    /// Download an owned source with a format override.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::start_download_with_format`].
+    pub async fn start_download_with_format(
+        &self,
+        source: i64,
+        format: Option<DownloadFormat>,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .start_download_with_format(
+                self.require_credential()?,
+                source,
+                format,
+            )
+            .await
+    }
+
+    /// Download a YouTube link with a format override.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::download_link_with_format`].
+    pub async fn download_link_with_format(
+        &self,
+        url: String,
+        candidate_id: Option<i64>,
+        format: Option<DownloadFormat>,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .download_link_with_format(
+                self.require_credential()?,
+                url,
+                candidate_id,
+                format,
+            )
+            .await
+    }
+
+    /// Repeat a terminal download.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::retry_download`].
+    pub async fn retry_download(&self, id: i64) -> Result<DownloadJob, Error> {
+        self.client
+            .retry_download(self.require_credential()?, id)
+            .await
+    }
+
+    /// Read the current result of an owned acquisition job.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::download_job`].
+    pub async fn download_job(&self, id: i64) -> Result<DownloadJob, Error> {
+        self.client
+            .download_job(self.require_credential()?, id)
+            .await
+    }
+
+    /// Read selectable results from an owned source lookup.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::download_sources`].
+    pub async fn download_sources(
+        &self,
+        id: i64,
+    ) -> Result<Vec<DownloadSource>, Error> {
+        self.client
+            .download_sources(self.require_credential()?, id)
+            .await
+    }
+
+    /// Read one page of owned downloads, optionally scoped to a candidate.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::downloads`].
+    pub async fn downloads(
+        &self,
+        limit: i64,
+        offset: i64,
+        candidate: Option<i64>,
+    ) -> Result<DownloadPage, Error> {
+        self.client
+            .downloads(self.require_credential()?, limit, offset, candidate)
             .await
     }
 

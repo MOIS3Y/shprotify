@@ -7,7 +7,9 @@ use super::{
 use crate::{
     auth::CurrentUser,
     db,
-    downloads::{DownloadError, DownloadJob, SearchRequest, Source},
+    downloads::{
+        DownloadError, DownloadFormat, DownloadJob, SearchRequest, Source,
+    },
     jobs::downloads::DownloadService,
 };
 use axum::{
@@ -21,7 +23,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 /// Authentication storage and the application-owned bounded worker lifecycle.
@@ -56,12 +58,24 @@ pub(super) fn router(
         .with_state(DownloadState { pool, service })
 }
 
-/// Selection must originate from this account's recent successful search.
+/// Download one owned selection or a single public YouTube video.
 #[derive(Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-struct DownloadRequest {
-    /// Owned source ID; no URLs, paths or yt-dlp flags are accepted.
-    source_id: i64,
+#[serde(untagged, deny_unknown_fields)]
+enum DownloadRequest {
+    Selection {
+        /// Owned source ID from a completed lookup.
+        source_id: i64,
+        /// Output encoding, or the configured default when omitted.
+        format: Option<DownloadFormat>,
+    },
+    Youtube {
+        /// Single-video watch or share URL.
+        url: String,
+        /// Optional Discovery target visible to the current account.
+        candidate_id: Option<i64>,
+        /// Output encoding, or the configured default when omitted.
+        format: Option<DownloadFormat>,
+    },
 }
 
 /// Provider capabilities are configuration, not a guarantee of availability.
@@ -88,6 +102,27 @@ struct JobPage {
     limit: i64,
     /// Number of jobs skipped.
     offset: i64,
+    /// Whether a subsequent page has any entries.
+    has_more: bool,
+}
+
+/// Filters for account-owned acquisition history.
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+struct JobFilter {
+    /// Maximum items to return.
+    #[param(minimum = 1, maximum = 100, default = 50)]
+    limit: Option<i64>,
+    /// Number of resources to skip.
+    #[param(minimum = 0, default = 0)]
+    offset: Option<i64>,
+    /// Omit search jobs from the history.
+    #[serde(default)]
+    downloads_only: bool,
+    /// Limit results to jobs that target this Discovery item.
+    #[param(minimum = 1)]
+    candidate_id: Option<i64>,
 }
 
 /// Keep domain errors safe and never expose subprocess output or filesystem
@@ -189,7 +224,7 @@ async fn search(
 /// List only this account’s persisted acquisition history, newest first.
 #[utoipa::path(get, path = "/me/downloads", tag = "Downloads",
     operation_id = "downloads_list_jobs", security(("personal_key" = [])),
-    params(Pagination),
+    params(JobFilter),
     responses((status = 200, description = "Owned acquisition result",
             body = JobPage),
         (status = 400, response = ErrorResponse),
@@ -203,23 +238,39 @@ async fn search(
 async fn list_jobs(
     CurrentUser(user): CurrentUser,
     State(state): State<DownloadState>,
-    query: Result<Query<Pagination>, QueryRejection>,
+    query: Result<Query<JobFilter>, QueryRejection>,
 ) -> Result<Response, ApiError> {
-    let Query(page) =
+    let Query(filter) =
         query.map_err(|_| ApiError::BadRequest("Invalid pagination"))?;
+    let defaults = Pagination::default();
+    let page = Pagination {
+        limit: filter.limit.unwrap_or(defaults.limit),
+        offset: filter.offset.unwrap_or(defaults.offset),
+    };
     page.validate()?;
-    let items =
-        db::downloads::jobs(&state.pool, user.id, page.limit, page.offset)
-            .await?;
+    if filter.candidate_id.is_some_and(|id| id <= 0) {
+        return Err(ApiError::BadRequest("Invalid candidate ID"));
+    }
+    let mut items = db::downloads::jobs(
+        &state.pool,
+        user.id,
+        page.limit + 1,
+        page.offset,
+        filter.downloads_only,
+        filter.candidate_id,
+    )
+    .await?;
+    let has_more = items.len() as i64 > page.limit;
+    items.truncate(page.limit as usize);
     Ok(private(Json(JobPage {
         items,
+        has_more,
         limit: page.limit,
         offset: page.offset,
     })))
 }
 
-/// Queue one selected source from an owned search completed within the last
-/// hour.
+/// Queue an owned recent source selection or one public YouTube link.
 #[utoipa::path(post, path = "/me/downloads", tag = "Downloads",
     operation_id = "downloads_download", security(("personal_key" = [])),
     request_body = DownloadRequest,
@@ -239,12 +290,25 @@ async fn download(
     body: Result<Json<DownloadRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(request) = body?;
-    if request.source_id <= 0 {
-        return Err(ApiError::Validation("Invalid source ID"));
-    }
-    Ok(accepted(
-        state.service.download(user.id, request.source_id).await?,
-    ))
+    let job = match request {
+        DownloadRequest::Selection { source_id, format } if source_id > 0 => {
+            state.service.download(user.id, source_id, format).await?
+        }
+        DownloadRequest::Selection { .. } => {
+            return Err(ApiError::Validation("Invalid source ID"));
+        }
+        DownloadRequest::Youtube {
+            url,
+            candidate_id,
+            format,
+        } => {
+            state
+                .service
+                .download_link(user.id, url, candidate_id, format)
+                .await?
+        }
+    };
+    Ok(accepted(job))
 }
 
 /// Read an owned job, progress, safe failure or final catalog IDs.
@@ -323,8 +387,7 @@ async fn cancel(
     )))
 }
 
-/// Explicitly retry unsuccessful work after rechecking access and resource
-/// limits.
+/// Repeat a terminal download or retry an unsuccessful search.
 #[utoipa::path(post, path = "/me/downloads/{id}/retry", tag = "Downloads",
     operation_id = "downloads_retry", security(("personal_key" = [])),
     params(("id" = i64, Path, minimum = 1)),
@@ -438,6 +501,158 @@ mod tests {
         let bytes = to_bytes(response.into_body(), 512 * 1024).await.unwrap();
         let value = serde_json::from_slice(&bytes).unwrap();
         (status, headers, value)
+    }
+
+    /// Repeating a link reuses a readable object or restores its missing bytes.
+    #[tokio::test]
+    async fn youtube_link_history_and_completed_retry() {
+        let f = Fixture::new().await;
+        let (app, alice, bob) = app(&f).await;
+        let history = "/api/v1/me/downloads?downloads_only=true&limit=1";
+        let downloads = "/api/v1/me/downloads";
+        for url in [
+            "https://youtube.com.example.org/watch?v=abcdefghijk",
+            "https://www.youtube.com/playlist?list=PLabcdefgh",
+            "http://youtu.be/abcdefghijk",
+        ] {
+            assert_eq!(
+                call(
+                    &app,
+                    "POST",
+                    downloads,
+                    &alice,
+                    Some(json!({"url":url}))
+                )
+                .await
+                .0,
+                StatusCode::UNPROCESSABLE_ENTITY
+            );
+        }
+        let (status, _, download) = call(
+            &app,
+            "POST",
+            downloads,
+            &alice,
+            Some(json!({
+                "url":"https://youtu.be/abcdefghijk?list=PLabc&t=4"
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{download}");
+        let id = download["id"].as_i64().unwrap();
+        let original = f.wait(1, id).await;
+        assert_eq!(original.status, "completed", "{original:?}");
+        assert_eq!(original.title.as_deref(), Some("Video title"));
+        let file = db::audio_files::find(
+            &f.pool,
+            original.recording_id.unwrap(),
+            original.file_id.unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let retry = format!("/api/v1/me/downloads/{id}/retry");
+        f.mode("fail");
+        let (status, _, duplicate) =
+            call(&app, "POST", &retry, &alice, None).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{duplicate}");
+        let duplicate = f.wait(1, duplicate["id"].as_i64().unwrap()).await;
+        assert_eq!(duplicate.message.as_deref(), Some("Already in library"));
+        assert_eq!(duplicate.file_id, original.file_id);
+        assert_eq!(
+            call(&app, "POST", &retry, &bob, None).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let (_, _, empty) = call(&app, "GET", history, &bob, None).await;
+        assert_eq!(empty["items"], json!([]));
+        let (_, _, page) = call(&app, "GET", history, &alice, None).await;
+        assert_eq!(page["items"][0]["id"], duplicate.id);
+        assert_eq!(page["has_more"], true);
+        let last = format!("{history}&offset=1");
+        let (_, _, page) = call(&app, "GET", &last, &alice, None).await;
+        assert_eq!(page["items"][0]["id"], id);
+        assert_eq!(page["has_more"], false);
+
+        let expected = std::fs::read(&file.path).unwrap();
+        std::fs::remove_file(&file.path).unwrap();
+        f.mode("ok");
+        let (status, _, restored) =
+            call(&app, "POST", &retry, &alice, None).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{restored}");
+        let restored = f.wait(1, restored["id"].as_i64().unwrap()).await;
+        assert_eq!(restored.status, "completed", "{restored:?}");
+        assert_eq!(
+            restored.message.as_deref(),
+            Some("Restored missing audio")
+        );
+        assert_eq!(restored.file_id, original.file_id);
+        assert_eq!(restored.recording_id, original.recording_id);
+        assert_eq!(std::fs::read(&file.path).unwrap(), expected);
+        f.service.close().await;
+    }
+
+    /// One video can have distinct encodings on the same catalog recording.
+    #[tokio::test]
+    async fn alternate_formats_share_a_recording_and_survive_retry() {
+        let f = Fixture::new().await;
+        let (app, alice, _) = app(&f).await;
+        let path = "/api/v1/me/downloads";
+        let url = "https://youtu.be/abcdefghijk";
+        let (status, _, error) = call(
+            &app,
+            "POST",
+            path,
+            &alice,
+            Some(json!({"url":url,"format":"wav"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
+
+        let mut results = Vec::new();
+        for format in ["original", "mp3", "flac"] {
+            let (status, _, job) = call(
+                &app,
+                "POST",
+                path,
+                &alice,
+                Some(json!({"url":url,"format":format})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+            assert_eq!(job["format"], format);
+            let job = f.wait(1, job["id"].as_i64().unwrap()).await;
+            assert_eq!(job.status, "completed", "{job:?}");
+            results.push(job);
+        }
+        let recording = results[0].recording_id.unwrap();
+        for (job, format) in results.iter().zip(["wav", "mp3", "flac"]) {
+            assert_eq!(job.recording_id, Some(recording));
+            let file = db::audio_files::find(
+                &f.pool,
+                recording,
+                job.file_id.unwrap(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(file.format, format);
+        }
+        f.mode("fail");
+        let (status, _, retry) = call(
+            &app,
+            "POST",
+            &format!("{path}/{}/retry", results[2].id),
+            &alice,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{retry}");
+        assert_eq!(retry["format"], "flac");
+        let retry = f.wait(1, retry["id"].as_i64().unwrap()).await;
+        assert_eq!(retry.status, "completed", "{retry:?}");
+        assert_eq!(retry.file_id, results[2].file_id);
+        assert_eq!(retry.message.as_deref(), Some("Already in library"));
+        f.service.close().await;
     }
 
     /// Members search, download and stream; other accounts see only shared
@@ -625,7 +840,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
         assert!(
-            db::downloads::jobs(&f.pool, 1, 50, 0)
+            db::downloads::jobs(&f.pool, 1, 50, 0, false, None)
                 .await
                 .unwrap()
                 .is_empty()

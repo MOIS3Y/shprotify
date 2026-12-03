@@ -11,6 +11,8 @@ mod catalog;
 #[cfg(target_arch = "wasm32")]
 mod controls;
 #[cfg(target_arch = "wasm32")]
+mod downloads;
+#[cfg(target_arch = "wasm32")]
 mod external_discovery;
 #[cfg(target_arch = "wasm32")]
 mod favorites;
@@ -83,6 +85,10 @@ enum Route {
     #[redirect("/for-you/wishlist", || Route::Wishlist {})]
     #[route("/wishlist")]
     Wishlist {},
+    #[route("/downloads/youtube")]
+    YoutubeDownloads {},
+    #[route("/downloads/youtube/history")]
+    YoutubeDownloadHistory {},
     #[route("/for-you/rediscover")]
     Rediscover {},
     #[route("/for-you/unheard")]
@@ -178,8 +184,8 @@ fn Shell() -> Element {
 fn Library() -> Element {
     use controls::sidebar::*;
     use dioxus_icons::lucide::{
-        Bookmark, Disc3, Heart, History as HistoryIcon, ListMusic, LogIn,
-        Music2, Radio, Search as SearchIcon, Users,
+        Bookmark, Disc3, Download, Heart, History as HistoryIcon, ListMusic,
+        LogIn, Music2, Radio, Search as SearchIcon, Users,
     };
     let state: AppState = use_context();
     let account = state
@@ -187,6 +193,10 @@ fn Library() -> Element {
         .read()
         .as_ref()
         .and_then(|connection| connection.account().cloned());
+    let downloads_enabled =
+        state.connection.read().as_ref().is_some_and(|connection| {
+            connection.capabilities().downloads_enabled
+        });
     let player = use_context_provider(|| {
         player::Player::new(account.as_ref().map(|account| account.id))
     });
@@ -267,6 +277,17 @@ fn Library() -> Element {
                                     SidebarLink { to: Route::Playlists {}, label: "Playlists",
                                         ListMusic { size: "1rem" }
                                         span { "Playlists" }
+                                    }
+                                }
+                            }
+                        }
+                        if name.is_some() && downloads_enabled {
+                            SidebarGroup {
+                                SidebarGroupLabel { "Downloads" }
+                                SidebarMenu {
+                                    SidebarLink { to: Route::YoutubeDownloads {}, label: "YouTube",
+                                        Download { size: "1rem" }
+                                        span { "YouTube" }
                                     }
                                 }
                             }
@@ -504,4 +525,16 @@ fn Rediscover() -> Element {
 #[component]
 fn Unheard() -> Element {
     rsx! { for_you::MixPage { mix: player::Mix::Unheard } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn YoutubeDownloads() -> Element {
+    rsx! { downloads::YoutubePage { history_only: false } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn YoutubeDownloadHistory() -> Element {
+    rsx! { downloads::YoutubePage { history_only: true } }
 }

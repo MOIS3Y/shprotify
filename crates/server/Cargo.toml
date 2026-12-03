@@ -24,6 +24,7 @@ rustix = { version = "1.1.6", features = ["fs", "process"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
+tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio-util = { version = "0.7.19", features = ["io"] }
 tower-http = { version = "0.6.11", features = ["cors", "fs"] }
@@ -69,5 +70,4 @@ features = [
 ]
 
 [dev-dependencies]
-tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }

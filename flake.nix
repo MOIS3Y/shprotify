@@ -40,6 +40,7 @@
                 craneLib.filterCargoSources path type
                 || path == toString ./LICENSE
                 || path == toString ./examples/shprotify.toml
+                || pkgs.lib.hasPrefix "${toString ./crates/server/tests/support}/" path
                 || pkgs.lib.hasPrefix "${toString ./crates/server/migrations}/" path
               );
           };

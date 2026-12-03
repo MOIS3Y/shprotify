@@ -60,6 +60,9 @@ pub(crate) struct DownloadsConfig {
     pub(crate) enabled: bool,
     /// Exclusive managed root; must not overlap external library roots.
     pub(crate) directory: PathBuf,
+    /// Default output encoding for managed downloads.
+    #[serde(deserialize_with = "download_format")]
+    pub(crate) format: crate::downloads::DownloadFormat,
     /// Concurrent provider processes, including searches; 1–4.
     pub(crate) max_parallel_jobs: usize,
     /// Total queued/active jobs across all users; 1–100.
@@ -86,6 +89,7 @@ impl Default for DownloadsConfig {
         Self {
             enabled: false,
             directory: PathBuf::new(),
+            format: crate::downloads::DownloadFormat::Original,
             max_parallel_jobs: 2,
             max_pending_jobs: 20,
             max_user_jobs: 3,
@@ -99,18 +103,39 @@ impl Default for DownloadsConfig {
     }
 }
 
+/// An empty setting is equivalent to leaving the output format at Original.
+fn download_format<'de, D>(
+    deserializer: D,
+) -> std::result::Result<crate::downloads::DownloadFormat, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use crate::downloads::DownloadFormat;
+    match String::deserialize(deserializer)?.as_str() {
+        "" | "original" => Ok(DownloadFormat::Original),
+        "mp3" => Ok(DownloadFormat::Mp3),
+        "flac" => Ok(DownloadFormat::Flac),
+        value => Err(serde::de::Error::unknown_variant(
+            value,
+            &["original", "mp3", "flac"],
+        )),
+    }
+}
+
 /// Server-owned tools; configuration never accepts arbitrary CLI flags.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct YoutubeConfig {
     /// Explicitly enable the unstable YouTube provider.
     pub(crate) enabled: bool,
-    /// yt-dlp binary or wrapper, resolved through PATH unless absolute.
+    /// yt-dlp binary or executable wrapper. Bare names use PATH.
     pub(crate) yt_dlp_path: String,
-    /// FFmpeg used only for container extraction, without lossy re-encoding.
+    /// FFmpeg used for extraction and explicitly requested conversions.
     pub(crate) ffmpeg_path: String,
     /// Deno runtime for bundled yt-dlp EJS scripts.
     pub(crate) deno_path: String,
+    /// Optional Netscape cookie file owned by the operator.
+    pub(crate) cookies_file: Option<PathBuf>,
 }
 
 impl Default for YoutubeConfig {
@@ -121,6 +146,7 @@ impl Default for YoutubeConfig {
             yt_dlp_path: "yt-dlp".into(),
             ffmpeg_path: "ffmpeg".into(),
             deno_path: "deno".into(),
+            cookies_file: None,
         }
     }
 }
@@ -142,14 +168,24 @@ impl DownloadsConfig {
                 && (1..=300).contains(&self.request_interval_seconds),
             "Invalid downloads resource limits"
         );
-        for path in [
-            &self.youtube.yt_dlp_path,
-            &self.youtube.ffmpeg_path,
-            &self.youtube.deno_path,
-        ] {
+        self.youtube.validate()
+    }
+}
+
+impl YoutubeConfig {
+    /// Validate the paths owned by the operator.
+    fn validate(&self) -> Result<()> {
+        for path in [&self.yt_dlp_path, &self.ffmpeg_path, &self.deno_path] {
             ensure!(
                 !path.trim().is_empty() && !path.chars().any(char::is_control),
                 "Download tool paths must be nonblank without controls"
+            );
+        }
+        if let Some(path) = &self.cookies_file {
+            ensure!(
+                !path.as_os_str().is_empty()
+                    && !path.to_string_lossy().chars().any(char::is_control),
+                "downloads.youtube.cookies_file must be a nonempty path"
             );
         }
         Ok(())
@@ -655,6 +691,44 @@ mod tests {
                 "accepted {input}"
             );
         }
+    }
+
+    #[test]
+    fn configures_default_download_format() {
+        use crate::downloads::DownloadFormat;
+        for (value, expected) in [
+            ("", DownloadFormat::Original),
+            ("original", DownloadFormat::Original),
+            ("mp3", DownloadFormat::Mp3),
+            ("flac", DownloadFormat::Flac),
+        ] {
+            let config =
+                from_toml(&format!("[downloads]\nformat='{value}'")).unwrap();
+            assert_eq!(config.downloads.format, expected);
+        }
+        assert!(from_toml("[downloads]\nformat='wav'").is_err());
+    }
+
+    /// The operator may choose a wrapper and a separate cookie source.
+    #[test]
+    fn configures_youtube_wrapper_and_cookies() {
+        let config = from_toml(
+            "[downloads.youtube]\nyt_dlp_path='dev/youtube-wrapper.sh'\n\
+             cookies_file='dev/youtube.cookies'",
+        )
+        .unwrap();
+        assert_eq!(
+            config.downloads.youtube.yt_dlp_path,
+            "dev/youtube-wrapper.sh"
+        );
+        assert_eq!(
+            config.downloads.youtube.cookies_file.as_deref(),
+            Some(std::path::Path::new("dev/youtube.cookies"))
+        );
+        assert!(from_toml("[downloads.youtube]\ncookies_file=''").is_err());
+        assert!(
+            from_toml("[downloads.youtube]\nplayer_js_variant='tv'").is_err()
+        );
     }
 
     /// Automatic execution is inert by default; finite policy is strict TOML.

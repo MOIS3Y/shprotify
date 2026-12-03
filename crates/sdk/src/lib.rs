@@ -40,6 +40,7 @@ mod address;
 mod audio_analysis;
 mod catalog;
 mod discovery;
+mod downloads;
 mod error;
 mod favorites;
 mod history;
@@ -63,6 +64,10 @@ pub use discovery::{
     CandidateKind, DiscoveryCandidate, DiscoveryCredit, DiscoveryFeed,
     DiscoveryJob, DiscoveryStatus, PersonalPicks, PicksProvider,
     Recommendation, RecommendationPage, WeeklyTop, WishlistDecision,
+};
+pub use downloads::{
+    DownloadFormat, DownloadJob, DownloadPage, DownloadSearch, DownloadSource,
+    DownloadStatus,
 };
 pub use error::{ApiError, Error, RetryAfter};
 pub use favorites::{
@@ -114,6 +119,9 @@ pub struct Capabilities {
     pub playback_ticket_ttl_seconds: u32,
     /// Whether the acquisition provider is enabled.
     pub downloads_enabled: bool,
+    /// Encoding used for downloads without an explicit request.
+    #[serde(default)]
+    pub download_format: DownloadFormat,
     /// Whether interval automation is enabled.
     pub automation_enabled: bool,
     /// Whether local audio analysis is enabled.

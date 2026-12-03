@@ -10,7 +10,8 @@ use crate::{
     config::DownloadsConfig,
     db::{self, downloads::Work},
     downloads::{
-        DownloadError, DownloadJob, Result, SearchRequest, storage::Storage,
+        DownloadError, DownloadFormat, DownloadJob, Result, SearchRequest,
+        Target, storage::Storage,
     },
     library::metadata::ScannedFile,
     providers::youtube,
@@ -25,6 +26,14 @@ use tokio::{
     sync::{Mutex, Semaphore, watch},
     task::JoinSet,
 };
+
+/// Result of checking existing source and content identity.
+#[derive(PartialEq, Eq)]
+enum ExistingAudio {
+    New,
+    Reused,
+    Missing,
+}
 
 /// Application-owned acquisition service; clones share limits and shutdown.
 #[derive(Clone)]
@@ -244,7 +253,8 @@ impl DownloadService {
         self.available()?;
         let target =
             db::downloads::target(&self.0.pool, user, request).await?;
-        self.admit(user, &target, None, None).await
+        self.admit(user, &target, None, None, DownloadFormat::Original)
+            .await
     }
 
     /// Accept only an owned recent search selection, revalidating current
@@ -253,26 +263,97 @@ impl DownloadService {
         &self,
         user: i64,
         source: i64,
+        format: Option<DownloadFormat>,
     ) -> Result<DownloadJob> {
         self.available()?;
-        let (old, video, duration) =
+        let (mut old, source) =
             db::downloads::select(&self.0.pool, user, source).await?;
-        let mut current =
+        if matches!(
+            old.request,
+            SearchRequest::Youtube {
+                candidate_id: None,
+                ..
+            }
+        ) {
+            old.title = source.title;
+            old.artists = source.channel.into_iter().collect();
+        }
+        old.source_duration_seconds = source.duration_seconds;
+        let current = self.revalidate(user, &old, false).await?;
+        self.admit(
+            user,
+            &current,
+            Some(&source.video_id),
+            None,
+            format.unwrap_or_else(|| self.format()),
+        )
+        .await
+    }
+
+    /// Queue a direct link as a single download that survives client exit.
+    pub(crate) async fn download_link(
+        &self,
+        user: i64,
+        url: String,
+        candidate_id: Option<i64>,
+        format: Option<DownloadFormat>,
+    ) -> Result<DownloadJob> {
+        self.available()?;
+        let video = crate::downloads::youtube_link(&url)?;
+        let mut target = db::downloads::target(
+            &self.0.pool,
+            user,
+            SearchRequest::Youtube { url, candidate_id },
+        )
+        .await?;
+        target.lookup_source = true;
+        self.admit(
+            user,
+            &target,
+            Some(&video),
+            None,
+            format.unwrap_or_else(|| self.format()),
+        )
+        .await
+    }
+
+    /// Recheck that selected audio still refers to the same catalog intent.
+    async fn revalidate(
+        &self,
+        user: i64,
+        old: &Target,
+        retry: bool,
+    ) -> Result<Target> {
+        let mut target =
             db::downloads::target(&self.0.pool, user, old.request.clone())
                 .await?;
-        if current.title != old.title
-            || current.artists != old.artists
-            || current.candidate.as_ref().and_then(|c| c.mbid.as_ref())
+        if matches!(
+            old.request,
+            SearchRequest::Youtube {
+                candidate_id: None,
+                ..
+            }
+        ) {
+            target.title.clone_from(&old.title);
+            target.artists.clone_from(&old.artists);
+        }
+        if target.title != old.title
+            || target.artists != old.artists
+            || target.candidate.as_ref().and_then(|c| c.mbid.as_ref())
                 != old.candidate.as_ref().and_then(|c| c.mbid.as_ref())
-            || (old.recording_id.is_some()
-                && current.recording_id != old.recording_id)
+            || old.recording_id.is_some_and(|id| {
+                target.recording_id != Some(id)
+                    && (!retry || target.recording_id.is_some())
+            })
         {
             return Err(DownloadError::Conflict(
                 "Target changed; search sources again",
             ));
         }
-        current.source_duration_seconds = duration;
-        self.admit(user, &current, Some(&video), None).await
+        target.recording_id = old.recording_id.or(target.recording_id);
+        target.source_duration_seconds = old.source_duration_seconds;
+        target.lookup_source = old.lookup_source;
+        Ok(target)
     }
 
     /// Explicit retry rechecks visibility, limits and the original source
@@ -284,12 +365,16 @@ impl DownloadService {
     ) -> Result<DownloadJob> {
         self.available()?;
         let job = db::downloads::job(&self.0.pool, user, id).await?;
-        if !matches!(
-            job.status.as_str(),
-            "failed" | "cancelled" | "interrupted"
-        ) {
+        let completed =
+            job.operation == "download" && job.status == "completed";
+        if !completed
+            && !matches!(
+                job.status.as_str(),
+                "failed" | "cancelled" | "interrupted"
+            )
+        {
             return Err(DownloadError::Conflict(
-                "Only unsuccessful jobs can be retried",
+                "Only terminal downloads or unsuccessful searches can be retried",
             ));
         }
         let journaled: bool = sqlx::query_scalar(
@@ -303,32 +388,36 @@ impl DownloadService {
                 "Import awaits server recovery",
             ));
         }
-        let old = db::downloads::work(&self.0.pool, id).await?;
-        let mut target = db::downloads::target(
-            &self.0.pool,
-            user,
-            old.target.request.clone(),
-        )
-        .await?;
-        if job.operation == "download"
-            && (target.title != old.target.title
-                || target.artists != old.target.artists
-                || target.candidate.as_ref().and_then(|c| c.mbid.as_ref())
-                    != old
-                        .target
-                        .candidate
-                        .as_ref()
-                        .and_then(|c| c.mbid.as_ref())
-                || (old.target.recording_id.is_some()
-                    && target.recording_id != old.target.recording_id))
+        let mut old = db::downloads::work(&self.0.pool, id).await?.target;
+        if let Some(recording) = job.recording_id.or(old.recording_id)
+            && db::recordings::find(&self.0.pool, recording)
+                .await?
+                .is_none()
         {
-            return Err(DownloadError::Conflict(
-                "Target changed; search sources again",
-            ));
+            old.recording_id = None;
+            if matches!(old.request, SearchRequest::Recording { .. }) {
+                old.request = SearchRequest::Query {
+                    title: old.title.clone(),
+                    artists: old.artists.clone(),
+                };
+            }
         }
-        target.source_duration_seconds = old.target.source_duration_seconds;
-        self.admit(user, &target, job.video_id.as_deref(), Some(id))
-            .await
+        let mut target = if job.operation == "download" {
+            self.revalidate(user, &old, true).await?
+        } else {
+            db::downloads::target(&self.0.pool, user, old.request).await?
+        };
+        if completed {
+            target.recording_id = job.recording_id.or(target.recording_id);
+        }
+        self.admit(
+            user,
+            &target,
+            job.video_id.as_deref(),
+            Some(id),
+            job.format,
+        )
+        .await
     }
 
     /// Seal admission, stop provider process groups and drain critical
@@ -354,6 +443,11 @@ impl DownloadService {
         Ok(())
     }
 
+    /// Default encoding advertised to clients when they leave it unspecified.
+    pub(crate) fn format(&self) -> DownloadFormat {
+        self.0.config.format
+    }
+
     /// Require the explicitly configured managed root.
     fn storage(&self) -> Result<&Storage> {
         self.0.storage.as_ref().ok_or(DownloadError::Failed(
@@ -368,6 +462,7 @@ impl DownloadService {
         target: &crate::downloads::Target,
         video: Option<&str>,
         retry: Option<i64>,
+        format: DownloadFormat,
     ) -> Result<DownloadJob> {
         let mut workers = self.0.workers.lock().await;
         if workers.stopping {
@@ -385,6 +480,7 @@ impl DownloadService {
             target,
             video,
             retry,
+            format,
         )
         .await?;
         self.spawn(&mut workers, job.id);
@@ -455,21 +551,22 @@ impl DownloadService {
         if !db::downloads::claim(&self.0.pool, id).await? {
             return Ok(());
         }
-        let work = db::downloads::work(&self.0.pool, id).await?;
+        let mut work = db::downloads::work(&self.0.pool, id).await?;
         tracing::info!(job_id=id, user_id=work.user_id,
             operation=%work.job.operation, "Acquisition job started");
-        if work.job.operation == "download"
-            && self.try_reuse(&work, None).await?
-        {
-            return Ok(());
-        }
         if work.job.operation == "download" {
-            db::download_import::check_policy(
-                &self.0.pool,
-                &work.target,
-                &self.0.config.import,
-            )
-            .await?;
+            match self.try_reuse(&work, None).await? {
+                ExistingAudio::Reused => return Ok(()),
+                ExistingAudio::Missing => {}
+                ExistingAudio::New => {
+                    db::download_import::check_policy(
+                        &self.0.pool,
+                        &work.target,
+                        &self.0.config.import,
+                    )
+                    .await?
+                }
+            }
         }
         let stage = if work.job.operation == "download" {
             Some(self.storage()?.stage(id).map_err(|_| {
@@ -485,12 +582,32 @@ impl DownloadService {
         };
         let operation = async {
             if let Some(stage) = &stage {
+                if work.target.lookup_source {
+                    let source = youtube::search(&self.0.config, &work.target)
+                        .await?
+                        .into_iter()
+                        .next()
+                        .ok_or(DownloadError::Failed(
+                            "This video has no eligible audio",
+                        ))?;
+                    if work.target.candidate_id.is_none() {
+                        work.target.title = source.title;
+                        work.target.artists =
+                            source.channel.into_iter().collect();
+                    }
+                    work.target.source_duration_seconds =
+                        source.duration_seconds;
+                    work.target.lookup_source = false;
+                    db::downloads::save_target(&self.0.pool, id, &work.target)
+                        .await?;
+                }
                 youtube::download(
                     &self.0.config,
                     work.job.video_id.as_deref().ok_or(
                         DownloadError::Failed("Missing source identity"),
                     )?,
                     stage,
+                    work.job.format,
                 )
                 .await?;
                 Ok(None)
@@ -555,7 +672,7 @@ impl DownloadService {
             } else {
                 0
             };
-            // Remuxing may temporarily retain both the input and output file.
+            // Postprocessing can retain both the input and output file.
             if size > self.0.config.max_file_bytes.saturating_mul(2) {
                 return Err(DownloadError::Failed(
                     "Download exceeds disk size limit",
@@ -579,6 +696,11 @@ impl DownloadService {
             )
         })?;
         let source = self.probe(path.clone()).await?;
+        if !work.job.format.accepts(&source.format) {
+            return Err(DownloadError::Failed(
+                "Downloaded audio is not in the requested format",
+            ));
+        }
         if let Some(expected) = work.target.source_duration_seconds {
             let actual = source.properties.duration_ms.unwrap_or(0);
             let expected = expected.saturating_mul(1000);
@@ -598,7 +720,8 @@ impl DownloadService {
             .sha256
             .as_deref()
             .ok_or(DownloadError::Failed("Missing audio content hash"))?;
-        if self.try_reuse(work, Some(hash)).await? {
+        let existing = self.try_reuse(work, Some(hash)).await?;
+        if existing == ExistingAudio::Reused {
             return Ok(());
         }
         if *self.0.shutdown.borrow() {
@@ -611,12 +734,14 @@ impl DownloadService {
             .await?;
             return Ok(());
         }
-        db::download_import::check_policy(
-            &self.0.pool,
-            &work.target,
-            &self.0.config.import,
-        )
-        .await?;
+        if existing == ExistingAudio::New {
+            db::download_import::check_policy(
+                &self.0.pool,
+                &work.target,
+                &self.0.config.import,
+            )
+            .await?;
+        }
         let storage = self.storage()?;
         let object = storage.object(hash, &source.format);
         let name = object
@@ -649,16 +774,21 @@ impl DownloadService {
         &self,
         work: &Work,
         hash: Option<&str>,
-    ) -> Result<bool> {
+    ) -> Result<ExistingAudio> {
         let video = work
             .job
             .video_id
             .as_deref()
             .ok_or(DownloadError::Failed("Missing source identity"))?;
-        let Some((recording, file)) =
-            db::download_import::existing(&self.0.pool, video, hash).await?
+        let Some((recording, file)) = db::download_import::existing(
+            &self.0.pool,
+            video,
+            work.job.format,
+            hash,
+        )
+        .await?
         else {
-            return Ok(false);
+            return Ok(ExistingAudio::New);
         };
         if self.0.config.import.duplicates
             == crate::downloads::policy::DuplicatePolicy::Reject
@@ -670,13 +800,28 @@ impl DownloadService {
         let existing = db::audio_files::find(&self.0.pool, recording, file)
             .await?
             .ok_or(DownloadError::NotFound)?;
-        let actual = self.probe(PathBuf::from(existing.path)).await?;
         let registered: Option<String> = sqlx::query_scalar(
             "SELECT sha256 FROM audio_file_hashes WHERE file_id=?",
         )
         .bind(file)
         .fetch_optional(&self.0.pool)
         .await?;
+        if work.job.retry_of.is_some()
+            && let Some(registered) = registered.as_deref()
+            && let Ok(path) =
+                self.storage()?.checked_object(&existing.path, registered)
+            && matches!(tokio::fs::symlink_metadata(path).await,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        {
+            if hash.is_some_and(|hash| hash != registered) {
+                return Err(DownloadError::Failed(
+                    "YouTube returned different audio; existing entry was kept",
+                ));
+            }
+            // Let the normal journal publish the exact missing object.
+            return Ok(ExistingAudio::Missing);
+        }
+        let actual = self.probe(PathBuf::from(existing.path)).await?;
         let expected = hash.or(registered.as_deref());
         if expected.is_none() || actual.sha256.as_deref() != expected {
             return Err(DownloadError::Failed(
@@ -691,7 +836,7 @@ impl DownloadService {
             &self.0.config.import,
         )
         .await?;
-        Ok(true)
+        Ok(ExistingAudio::Reused)
     }
 
     /// Decode/probe and hash on a blocking worker with explicit physical
@@ -759,11 +904,6 @@ pub(crate) mod tests {
             .unwrap()
     }
 
-    /// Quote fixture paths as literal POSIX shell arguments.
-    fn quote(path: &Path) -> String {
-        format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
-    }
-
     /// Persistent database, managed storage and a controllable external
     /// process.
     pub(crate) struct Fixture {
@@ -787,37 +927,23 @@ pub(crate) mod tests {
             let fixture = root.join("source audio.wav");
             fs::write(&fixture, crate::library::metadata::tests::wave())
                 .unwrap();
+            fs::write(
+                root.join("fixture.mp3"),
+                include_bytes!("../../tests/support/download-silence.mp3"),
+            )
+            .unwrap();
+            fs::write(
+                root.join("fixture.flac"),
+                include_bytes!("../../tests/support/download-silence.flac"),
+            )
+            .unwrap();
             fs::write(root.join("mode"), "ok").unwrap();
             let script = root.join("fake yt-dlp");
             let shell = executable("sh");
-            let cp = quote(&executable("cp"));
-            let cat = quote(&executable("cat"));
-            let sleep = quote(&executable("sleep"));
-            let script_text = format!(
-                r#"#!{shell}
-for arg do
-    if [ "$arg" = '--dump-single-json' ]; then
-        printf '%s\n' '{{"entries":[{{"id":"abcdefghijk",
-"title":"Video title","channel":"Artist","duration":1}}]}}'
-        exit 0
-    fi
-done
-case "$({cat} {mode})" in
-    fail) printf '%s\n' 'password=DO_NOT_LEAK' >&2; exit 1 ;;
-    corrupt) printf 'not audio' > audio.wav ;;
-    extra) {cp} {fixture} audio.wav; printf junk > extra ;;
-    slow) printf part > audio.part
-        {sleep} 30 &
-        printf '%s\n' "$!" > {pid}
-        wait ;;
-    *) {cp} {fixture} audio.wav ;;
-esac
-"#,
-                shell = shell.display(),
-                fixture = quote(&fixture),
-                mode = quote(&root.join("mode")),
-                pid = quote(&root.join("child.pid"))
-            );
+            let fixture =
+                include_str!("../../tests/support/yt-dlp-fixture.sh");
+            let body = fixture.split_once('\n').unwrap().1;
+            let script_text = format!("#!{}\n{body}", shell.display());
             fs::write(&script, script_text).unwrap();
             fs::set_permissions(&script, fs::Permissions::from_mode(0o700))
                 .unwrap();
@@ -838,6 +964,7 @@ esac
             let mut config = config;
             config.youtube.enabled = true;
             config.youtube.yt_dlp_path = script.to_str().unwrap().into();
+            config.youtube.ffmpeg_path = "sh".into();
             let storage = Storage::prepare(&config.directory, &[]).unwrap();
             let service = DownloadService::new(
                 pool.clone(),
@@ -928,7 +1055,7 @@ esac
     {
         let f = Fixture::new().await;
         let source = f.source().await;
-        let job = f.service.download(1, source).await.unwrap();
+        let job = f.service.download(1, source, None).await.unwrap();
         let job = f.wait(1, job.id).await;
         assert_eq!(job.status, "completed", "{:?}", job.message);
         let recording =
@@ -968,10 +1095,11 @@ esac
         .fetch_one(&f.pool)
         .await
         .unwrap();
-        let same_bytes = f.service.download(1, second_source).await.unwrap();
+        let same_bytes =
+            f.service.download(1, second_source, None).await.unwrap();
         assert_eq!(f.wait(1, same_bytes.id).await.file_id, Some(file.id));
         f.mode("fail");
-        let repeated = f.service.download(1, source).await.unwrap();
+        let repeated = f.service.download(1, source, None).await.unwrap();
         let repeated = f.wait(1, repeated.id).await;
         assert_eq!(repeated.status, "completed");
         assert_eq!(repeated.file_id, Some(file.id));
@@ -997,11 +1125,17 @@ esac
     async fn isolates_errors_and_retries_without_registering_invalid_files() {
         let f = Fixture::new().await;
         let source = f.source().await;
-        for mode in ["fail", "corrupt", "extra"] {
+        for mode in ["blocked", "fail", "corrupt", "extra"] {
             f.mode(mode);
-            let job = f.service.download(1, source).await.unwrap();
+            let job = f.service.download(1, source, None).await.unwrap();
             let failed = f.wait(1, job.id).await;
             assert_eq!(failed.status, "failed");
+            if mode == "blocked" {
+                assert_eq!(
+                    failed.message.as_deref(),
+                    Some("YouTube requires sign-in to verify this request")
+                );
+            }
             assert!(
                 !serde_json::to_string(&failed)
                     .unwrap()
@@ -1015,7 +1149,9 @@ esac
             assert_eq!(count, 0);
         }
         f.mode("ok");
-        let jobs = db::downloads::jobs(&f.pool, 1, 1, 0).await.unwrap();
+        let jobs = db::downloads::jobs(&f.pool, 1, 1, 0, false, None)
+            .await
+            .unwrap();
         let job = f.service.retry(1, jobs[0].id).await.unwrap();
         assert_eq!(job.retry_of, Some(jobs[0].id));
         assert_eq!(f.wait(1, job.id).await.status, "completed");
@@ -1023,7 +1159,6 @@ esac
             f.service.retry(2, job.id).await,
             Err(DownloadError::NotFound)
         ));
-        assert!(f.service.retry(1, job.id).await.is_err());
         f.service.close().await;
         f.pool.close().await;
     }
@@ -1035,7 +1170,7 @@ esac
         let f = Fixture::new().await;
         let source = f.source().await;
         f.mode("slow");
-        let job = f.service.download(1, source).await.unwrap();
+        let job = f.service.download(1, source, None).await.unwrap();
         let pid = f.child().await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         let active = db::downloads::job(&f.pool, 1, job.id).await.unwrap();
@@ -1122,7 +1257,7 @@ esac
             config,
             Some(f.storage.clone()),
         );
-        let job = service.download(1, source).await.unwrap();
+        let job = service.download(1, source, None).await.unwrap();
         let pid = f.child().await;
         let failed = f.wait(1, job.id).await;
         assert_eq!(failed.status, "failed");
@@ -1150,6 +1285,7 @@ esac
             &target,
             Some("abcdefghijk"),
             None,
+            crate::downloads::DownloadFormat::Original,
         )
         .await
         .unwrap();
@@ -1219,7 +1355,7 @@ mod failure_tests {
                 config,
                 Some(f.storage.clone()),
             );
-            let job = service.download(1, source).await.unwrap();
+            let job = service.download(1, source, None).await.unwrap();
             let failed = f.wait(1, job.id).await;
             assert_eq!(failed.status, "failed");
             assert_eq!(failed.file_id, None);
@@ -1250,6 +1386,7 @@ mod failure_tests {
             &target,
             Some("abcdefghijk"),
             None,
+            crate::downloads::DownloadFormat::Original,
         )
         .await
         .unwrap();

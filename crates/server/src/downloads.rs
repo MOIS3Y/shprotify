@@ -10,7 +10,48 @@ use crate::discovery::CandidateData;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-/// Source resolution input; no arbitrary URL, path or executable arguments.
+/// Requested encoding for a managed download.
+#[derive(
+    Debug,
+    Default,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Deserialize,
+    Serialize,
+    sqlx::Type,
+    ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(rename_all = "snake_case")]
+pub(crate) enum DownloadFormat {
+    /// Preserve the source codec.
+    #[default]
+    Original,
+    /// Encode MPEG Layer III audio.
+    Mp3,
+    /// Encode FLAC audio.
+    Flac,
+}
+
+impl DownloadFormat {
+    /// Format requested from the audio postprocessor.
+    pub(crate) fn audio_format(self) -> &'static str {
+        match self {
+            Self::Original => "best",
+            Self::Mp3 => "mp3",
+            Self::Flac => "flac",
+        }
+    }
+
+    /// Check the detected codec when an explicit conversion was requested.
+    pub(crate) fn accepts(self, detected: &str) -> bool {
+        self == Self::Original || detected == self.audio_format()
+    }
+}
+
+/// Source resolution input; only single-video YouTube links are accepted.
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum SearchRequest {
@@ -23,6 +64,13 @@ pub(crate) enum SearchRequest {
     Candidate {
         /// Discovery identity; releases/playlists are not single audio files.
         id: i64,
+    },
+    /// Look up one video by its public YouTube URL.
+    Youtube {
+        /// Single-video watch or share URL.
+        url: String,
+        /// Optional Discovery target visible to the current account.
+        candidate_id: Option<i64>,
     },
     /// Search explicitly without creating shared catalog rows yet.
     Query {
@@ -46,6 +94,9 @@ pub(crate) struct Target {
     pub(crate) recording_id: Option<i64>,
     /// Candidate used for feedback reconciliation after acquisition.
     pub(crate) candidate_id: Option<i64>,
+    /// Direct-link jobs resolve metadata on the worker before downloading.
+    #[serde(default)]
+    pub(crate) lookup_source: bool,
     /// Approximate source duration selected by the user, if known.
     #[serde(default)]
     pub(crate) source_duration_seconds: Option<i64>,
@@ -122,9 +173,17 @@ pub(crate) struct DownloadJob {
     pub(crate) operation: String,
     /// Queued, running, verifying, importing, or a terminal state.
     pub(crate) status: String,
+    /// Encoding selected at download admission and retained for retries.
+    pub(crate) format: DownloadFormat,
     /// YouTube ID selected for a download; null for searches.
     pub(crate) video_id: Option<String>,
-    /// Previous failed/cancelled/interrupted job for an explicit retry.
+    /// Display title captured when the job was queued.
+    #[sqlx(default)]
+    pub(crate) title: Option<String>,
+    /// Wishlist or Discovery item that started the job.
+    #[sqlx(default)]
+    pub(crate) candidate_id: Option<i64>,
+    /// Previous job for an explicit retry.
     pub(crate) retry_of: Option<i64>,
     /// Whether the owner requested cancellation before the import boundary.
     pub(crate) cancel_requested: bool,
@@ -179,4 +238,38 @@ pub(crate) fn video_id(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Extract a stable ID from a single-video YouTube link. The provider receives
+/// a canonical URL built from this ID, never the input URL.
+pub(crate) fn youtube_link(value: &str) -> Result<String> {
+    let invalid = DownloadError::Invalid("Enter a link to one YouTube video");
+    let url = reqwest::Url::parse(value.trim()).map_err(|_| invalid)?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return Err(DownloadError::Invalid("Use a public HTTPS YouTube link"));
+    }
+    let id = match (url.host_str(), url.path()) {
+        (
+            Some(
+                "youtube.com" | "www.youtube.com" | "m.youtube.com"
+                | "music.youtube.com",
+            ),
+            "/watch",
+        ) => url
+            .query_pairs()
+            .find(|(key, _)| key == "v")
+            .map(|(_, value)| value.into_owned()),
+        (Some("youtube.com" | "www.youtube.com" | "m.youtube.com"), path) => {
+            path.strip_prefix("/shorts/").map(str::to_owned)
+        }
+        (Some("youtu.be"), path) => path.strip_prefix('/').map(str::to_owned),
+        _ => None,
+    };
+    id.filter(|id| video_id(id)).ok_or_else(|| {
+        DownloadError::Invalid("Enter a link to one YouTube video")
+    })
 }

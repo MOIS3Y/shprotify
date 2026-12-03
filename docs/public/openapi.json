@@ -811,6 +811,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "download_format": {
+            "$ref": "#/components/schemas/DownloadFormat",
+            "description": "Configured default encoding for download requests."
+          },
           "downloads_enabled": {
             "description": "Whether the experimental acquisition provider is enabled.",
             "type": "boolean"
@@ -843,6 +847,7 @@
           "collection_limit",
           "playback_ticket_ttl_seconds",
           "downloads_enabled",
+          "download_format",
           "automation_enabled",
           "audio_analysis_enabled"
         ],
@@ -1090,6 +1095,34 @@
         ],
         "type": "object"
       },
+      "DecisionPage": {
+        "description": "Page of saved discovery decisions.",
+        "properties": {
+          "items": {
+            "description": "Current candidate metadata and local matches.",
+            "items": {
+              "$ref": "#/components/schemas/Recommendation"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "description": "Page size.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number skipped.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "limit",
+          "offset"
+        ],
+        "type": "object"
+      },
       "DiscoveryAutomation": {
         "additionalProperties": false,
         "description": "Personal schedules are explicitly enabled per existing feed through HTTP.",
@@ -1205,12 +1238,29 @@
         ],
         "type": "object"
       },
+      "DownloadFormat": {
+        "description": "Requested encoding for a managed download.",
+        "enum": [
+          "original",
+          "mp3",
+          "flac"
+        ],
+        "type": "string"
+      },
       "DownloadJob": {
         "description": "Persisted, owned search/download state; paths and subprocess logs stay\nprivate.",
         "properties": {
           "cancel_requested": {
             "description": "Whether the owner requested cancellation before the import boundary.",
             "type": "boolean"
+          },
+          "candidate_id": {
+            "description": "Wishlist or Discovery item that started the job.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "created_at": {
             "description": "Creation time in Unix seconds.",
@@ -1238,6 +1288,10 @@
               "null"
             ]
           },
+          "format": {
+            "$ref": "#/components/schemas/DownloadFormat",
+            "description": "Encoding selected at download admission and retained for retries."
+          },
           "id": {
             "description": "Durable positive job ID.",
             "format": "int64",
@@ -1263,7 +1317,7 @@
             ]
           },
           "retry_of": {
-            "description": "Previous failed/cancelled/interrupted job for an explicit retry.",
+            "description": "Previous job for an explicit retry.",
             "format": "int64",
             "type": [
               "integer",
@@ -1273,6 +1327,13 @@
           "status": {
             "description": "Queued, running, verifying, importing, or a terminal state.",
             "type": "string"
+          },
+          "title": {
+            "description": "Display title captured when the job was queued.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "total_bytes": {
             "description": "Expected encoded size, when the provider reports it reliably.",
@@ -1294,6 +1355,7 @@
           "id",
           "operation",
           "status",
+          "format",
           "cancel_requested",
           "downloaded_bytes",
           "created_at"
@@ -1301,19 +1363,64 @@
         "type": "object"
       },
       "DownloadRequest": {
-        "additionalProperties": false,
-        "description": "Selection must originate from this account's recent successful search.",
-        "properties": {
-          "source_id": {
-            "description": "Owned source ID; no URLs, paths or yt-dlp flags are accepted.",
-            "format": "int64",
-            "type": "integer"
+        "description": "Download one owned selection or a single public YouTube video.",
+        "oneOf": [
+          {
+            "properties": {
+              "format": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DownloadFormat",
+                    "description": "Output encoding, or the configured default when omitted."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "source_id": {
+                "description": "Owned source ID from a completed lookup.",
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "source_id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "candidate_id": {
+                "description": "Optional Discovery target visible to the current account.",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "format": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DownloadFormat",
+                    "description": "Output encoding, or the configured default when omitted."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "url": {
+                "description": "Single-video watch or share URL.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "source_id"
-        ],
-        "type": "object"
+        ]
       },
       "DuplicateFile": {
         "description": "One observed file sharing its digest with another catalog file.",
@@ -2087,6 +2194,10 @@
       "JobPage": {
         "description": "Owned job history page, newest first.",
         "properties": {
+          "has_more": {
+            "description": "Whether a subsequent page has any entries.",
+            "type": "boolean"
+          },
           "items": {
             "description": "Terminal and active jobs belonging to the current account.",
             "items": {
@@ -2108,7 +2219,8 @@
         "required": [
           "items",
           "limit",
-          "offset"
+          "offset",
+          "has_more"
         ],
         "type": "object"
       },
@@ -4324,7 +4436,7 @@
         "type": "object"
       },
       "SearchRequest": {
-        "description": "Source resolution input; no arbitrary URL, path or executable arguments.",
+        "description": "Source resolution input; only single-video YouTube links are accepted.",
         "oneOf": [
           {
             "description": "Acquire a file for an existing recording without changing its metadata.",
@@ -4364,6 +4476,34 @@
             },
             "required": [
               "id",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Look up one video by its public YouTube URL.",
+            "properties": {
+              "candidate_id": {
+                "description": "Optional Discovery target visible to the current account.",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "youtube"
+                ],
+                "type": "string"
+              },
+              "url": {
+                "description": "Single-video watch or share URL.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "url",
               "kind"
             ],
             "type": "object"
@@ -4894,32 +5034,31 @@
         "type": "object"
       },
       "WishlistPage": {
-        "description": "Wishlist page retains wanted candidates after source collection refreshes.",
-        "properties": {
-          "items": {
-            "description": "Current candidate metadata/local matches without suppression filters.",
-            "items": {
-              "$ref": "#/components/schemas/Recommendation"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DecisionPage"
+          },
+          {
+            "properties": {
+              "in_library": {
+                "description": "Number of saved candidates matched to registered audio.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "total": {
+                "description": "Number of saved candidates across all pages.",
+                "format": "int64",
+                "type": "integer"
+              }
             },
-            "type": "array"
-          },
-          "limit": {
-            "description": "Page size.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "offset": {
-            "description": "Number skipped.",
-            "format": "int64",
-            "type": "integer"
+            "required": [
+              "total",
+              "in_library"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "items",
-          "limit",
-          "offset"
         ],
-        "type": "object"
+        "description": "Wanted candidates plus library availability across all saved items."
       }
     },
     "securitySchemes": {
@@ -6674,7 +6813,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WishlistPage"
+                  "$ref": "#/components/schemas/DecisionPage"
                 }
               }
             },
@@ -7655,7 +7794,7 @@
         "operationId": "downloads_list_jobs",
         "parameters": [
           {
-            "description": "Maximum items to return; between 1 and 100, default 50.",
+            "description": "Maximum items to return.",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -7668,7 +7807,7 @@
             }
           },
           {
-            "description": "Number of resources to skip; nonnegative, default zero.",
+            "description": "Number of resources to skip.",
             "in": "query",
             "name": "offset",
             "required": false,
@@ -7676,6 +7815,26 @@
               "default": 0,
               "format": "int64",
               "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Omit search jobs from the history.",
+            "in": "query",
+            "name": "downloads_only",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Limit results to jobs that target this Discovery item.",
+            "in": "query",
+            "name": "candidate_id",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
               "type": "integer"
             }
           }
@@ -7779,7 +7938,7 @@
             "personal_key": []
           }
         ],
-        "summary": "Queue one selected source from an owned search completed within the last\nhour.",
+        "summary": "Queue an owned recent source selection or one public YouTube link.",
         "tags": [
           "Downloads"
         ]
@@ -7965,7 +8124,7 @@
             "personal_key": []
           }
         ],
-        "summary": "Explicitly retry unsuccessful work after rechecking access and resource\nlimits.",
+        "summary": "Repeat a terminal download or retry an unsuccessful search.",
         "tags": [
           "Downloads"
         ]

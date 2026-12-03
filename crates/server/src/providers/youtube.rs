@@ -1,16 +1,20 @@
 //! Experimental YouTube adapter using a separately updatable yt-dlp process.
 //!
-//! No user URLs, shell commands, ambient configuration, cookies or plugins.
+//! Only canonical video URLs and server-owned options reach the process.
+//! Optional credentials are copied to a private per-process file.
 //! Provider output is bounded and never persisted as diagnostic text. Process
 //! groups are killed on cancellation, timeout, parse failure and shutdown,
 //! including FFmpeg/JavaScript descendants. This is not an OS sandbox.
 
 use crate::{
     config::DownloadsConfig,
-    downloads::{DownloadError, Result, Source, Target, text, video_id},
+    downloads::{
+        DownloadError, DownloadFormat, Result, Source, Target, text, video_id,
+    },
 };
 use serde_json::Value;
 use std::{path::Path, process::Stdio};
+use tempfile::NamedTempFile;
 use tokio::{io::AsyncReadExt, process::Command};
 
 /// Kill the isolated Unix process group even when the awaiting future drops.
@@ -36,25 +40,28 @@ fn tool(value: &str) -> Result<std::path::PathBuf> {
     if path.components().count() > 1 {
         return std::path::absolute(path).map_err(DownloadError::from);
     }
-    Ok(std::env::var_os("PATH")
-        .and_then(|paths| {
-            std::env::split_paths(&paths)
-                .map(|dir| dir.join(value))
-                .find(|candidate| candidate.is_file())
-        })
-        .unwrap_or_else(|| path.to_owned()))
+    let found = std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(value))
+            .find(|candidate| candidate.is_file())
+    });
+    match found {
+        Some(path) => std::path::absolute(path).map_err(DownloadError::from),
+        None => Ok(path.to_owned()),
+    }
 }
 
-/// Create only trusted, fixed flags; requests become a final single argument.
+/// Build the fixed command for the bundled executable or operator wrapper.
 fn command(config: &DownloadsConfig) -> Result<Command> {
-    let mut command = Command::new(tool(&config.youtube.yt_dlp_path)?);
+    let youtube = &config.youtube;
+    let mut command = Command::new(tool(&youtube.yt_dlp_path)?);
     let path = std::env::var_os("PATH").unwrap_or_default();
     command
         .env_clear()
         .env("PATH", path)
         .env("LANG", "C.UTF-8")
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .process_group(0)
         .args([
@@ -64,7 +71,7 @@ fn command(config: &DownloadsConfig) -> Result<Command> {
             "--no-remote-components",
             "--no-js-runtimes",
             "--js-runtimes",
-            &format!("deno:{}", tool(&config.youtube.deno_path)?.display()),
+            &format!("deno:{}", tool(&youtube.deno_path)?.display()),
             "--no-playlist",
             "--no-warnings",
             "--no-colors",
@@ -80,6 +87,38 @@ fn command(config: &DownloadsConfig) -> Result<Command> {
             "youtube.*",
         ]);
     Ok(command)
+}
+
+/// Give yt-dlp a disposable jar because it writes cookies back on exit.
+async fn set_cookies(
+    config: &DownloadsConfig,
+    command: &mut Command,
+) -> Result<Option<NamedTempFile>> {
+    let Some(source) = config.youtube.cookies_file.clone() else {
+        return Ok(None);
+    };
+    let jar = tokio::task::spawn_blocking(move || {
+        use std::{fs, io};
+        if !fs::metadata(&source)?.is_file() {
+            return Err(io::Error::other(
+                "Cookie source must be a regular file",
+            ));
+        }
+        let mut source = fs::File::open(source)?;
+        let mut jar = NamedTempFile::new()?;
+        io::copy(&mut source, &mut jar)?;
+        Ok::<_, io::Error>(jar)
+    })
+    .await
+    .map_err(|_| DownloadError::Failed("Cannot prepare YouTube cookies"))?
+    .map_err(|_| {
+        DownloadError::Failed(
+            "Cannot read the configured YouTube cookies file",
+        )
+    })?;
+    let path = std::path::absolute(jar.path())?;
+    command.arg("--cookies").arg(path);
+    Ok(Some(jar))
 }
 
 /// Start a child whose descendants cannot outlive the owning provider future.
@@ -100,6 +139,41 @@ fn spawn(
     Ok((child, ProcessGroup(pid)))
 }
 
+/// Keep a bounded diagnostic sample and drain the pipe while waiting.
+async fn diagnostics(
+    mut stderr: tokio::process::ChildStderr,
+) -> Result<Vec<u8>> {
+    let mut sample = Vec::new();
+    (&mut stderr)
+        .take(16 * 1024)
+        .read_to_end(&mut sample)
+        .await?;
+    tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await?;
+    Ok(sample)
+}
+
+/// Translate known failures without disclosing raw provider output.
+fn provider_failure(bytes: &[u8], fallback: &'static str) -> DownloadError {
+    let diagnostic = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+    let message = if diagnostic.contains("sign in to confirm")
+        && diagnostic.contains("not a bot")
+    {
+        "YouTube requires sign-in to verify this request"
+    } else if diagnostic.contains("http error 429") {
+        "YouTube rate-limited the server (HTTP 429); try again later"
+    } else if diagnostic.contains("ffprobe and ffmpeg not found")
+        || diagnostic.contains("ffmpeg-location")
+            && diagnostic.contains("does not exist")
+    {
+        "FFmpeg or ffprobe is unavailable; check the server tool paths"
+    } else if diagnostic.contains("requested format is not available") {
+        "YouTube did not provide a supported audio format for this video"
+    } else {
+        fallback
+    };
+    DownloadError::Failed(message)
+}
+
 /// Resolve at most five results; flat search avoids resolving every CDN URL.
 /// The worker applies a separate 60-second search deadline.
 pub(crate) async fn search(
@@ -107,19 +181,32 @@ pub(crate) async fn search(
     target: &Target,
 ) -> Result<Vec<Source>> {
     let query = format!("{} {}", target.artists.join(" "), target.title);
+    let video = match &target.request {
+        crate::downloads::SearchRequest::Youtube { url, .. } => {
+            Some(crate::downloads::youtube_link(url)?)
+        }
+        _ => None,
+    };
     let mut command = command(config)?;
-    command.args([
-        "--flat-playlist",
-        "--dump-single-json",
-        "--",
-        &format!("ytsearch5:{}", query.trim()),
-    ]);
+    let _cookies = set_cookies(config, &mut command).await?;
+    command.arg("--dump-single-json");
+    let input = if let Some(id) = &video {
+        format!("https://www.youtube.com/watch?v={id}")
+    } else {
+        command.arg("--flat-playlist");
+        format!("ytsearch5:{}", query.trim())
+    };
+    command.args(["--", &input]);
     command.stdout(Stdio::piped());
     let (mut child, _group) = spawn(&mut command)?;
     let stdout = child
         .stdout
         .take()
         .ok_or(DownloadError::Failed("Cannot read yt-dlp search result"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or(DownloadError::Failed("Cannot read yt-dlp diagnostics"))?;
     let read = async move {
         let mut bytes = Vec::new();
         stdout
@@ -133,29 +220,44 @@ pub(crate) async fn search(
         }
         Ok::<_, DownloadError>(bytes)
     };
-    let (status, bytes) = tokio::try_join!(
+    let (status, bytes, diagnostic) = tokio::try_join!(
         async { child.wait().await.map_err(DownloadError::from) },
-        read
+        read,
+        diagnostics(stderr),
     )?;
     if !status.success() {
-        return Err(DownloadError::Failed(
+        return Err(provider_failure(
+            &diagnostic,
             "YouTube search failed; update yt-dlp or try again later",
         ));
     }
-    parse_search(&bytes, config.max_duration_seconds)
+    let data: Value = serde_json::from_slice(&bytes).map_err(|_| {
+        DownloadError::Failed("YouTube returned invalid search metadata")
+    })?;
+    if let Some(id) = video {
+        if data["id"].as_str() != Some(&id) || data.get("entries").is_some() {
+            return Err(DownloadError::Failed(
+                "Invalid YouTube video identity",
+            ));
+        }
+        return parse_entries(&[data], config.max_duration_seconds);
+    }
+    parse_search(&data, config.max_duration_seconds)
 }
 
 /// Validate provider metadata and retain stable video identity, not stream
 /// URLs.
-fn parse_search(bytes: &[u8], max_duration: u32) -> Result<Vec<Source>> {
-    let data: Value = serde_json::from_slice(bytes).map_err(|_| {
-        DownloadError::Failed("YouTube returned invalid search metadata")
-    })?;
+fn parse_search(data: &Value, max_duration: u32) -> Result<Vec<Source>> {
     let entries = data
         .get("entries")
         .and_then(Value::as_array)
         .filter(|e| e.len() <= 5)
         .ok_or(DownloadError::Failed("YouTube search format changed"))?;
+    parse_entries(entries, max_duration)
+}
+
+/// Apply the same provider result constraints to a search or a single URL.
+fn parse_entries(entries: &[Value], max_duration: u32) -> Result<Vec<Source>> {
     let mut results = Vec::new();
     for entry in entries {
         if entry.is_null() {
@@ -205,52 +307,67 @@ fn parse_search(bytes: &[u8], max_duration: u32) -> Result<Vec<Source>> {
     Ok(results)
 }
 
-/// Download one audio-only stream, preserving its lossy codec without
-/// recoding.
-/// FFmpeg may remux Opus from WebM into an Ogg container understood by Lofty.
+/// Download one audio stream and apply the requested output encoding.
 pub(crate) async fn download(
     config: &DownloadsConfig,
     id: &str,
     stage: &Path,
+    format: DownloadFormat,
 ) -> Result<()> {
     if !video_id(id) {
         return Err(DownloadError::Invalid("Invalid YouTube video ID"));
     }
     let mut command = command(config)?;
-    command.current_dir(stage).stdout(Stdio::null()).args([
-        "--quiet",
-        "--no-progress",
-        "--no-simulate",
-        "--abort-on-error",
-        "--format",
-        "bestaudio[acodec~='^(opus|mp4a)']",
-        "--extract-audio",
-        "--audio-format",
-        "best",
-        "--ffmpeg-location",
-        &config.youtube.ffmpeg_path,
-        "--max-filesize",
-        &config.max_file_bytes.to_string(),
-        "--match-filters",
-        &format!(
-            "duration <= {} & !is_live & live_status !=? is_upcoming \
+    let _cookies = set_cookies(config, &mut command).await?;
+    let ffmpeg = tool(&config.youtube.ffmpeg_path)?;
+    command
+        .current_dir(stage)
+        .stdout(Stdio::null())
+        .arg("--ffmpeg-location")
+        .arg(ffmpeg)
+        .args([
+            "--quiet",
+            "--no-progress",
+            "--no-simulate",
+            "--abort-on-error",
+            "--format",
+            "bestaudio[acodec~='^(opus|mp4a)']",
+            "--extract-audio",
+            "--audio-format",
+            format.audio_format(),
+            "--max-filesize",
+            &config.max_file_bytes.to_string(),
+            "--match-filters",
+            &format!(
+                "duration <= {} & !is_live & live_status !=? is_upcoming \
                     & live_status !=? post_live",
-            config.max_duration_seconds
-        ),
-        "--concurrent-fragments",
-        "1",
-        "--no-keep-video",
-        "--no-write-info-json",
-        "--no-write-thumbnail",
-        "--no-write-subs",
-        "--output",
-        "audio.%(ext)s",
-        "--",
-        &format!("https://www.youtube.com/watch?v={id}"),
-    ]);
+                config.max_duration_seconds
+            ),
+            "--concurrent-fragments",
+            "1",
+            "--no-keep-video",
+            "--no-write-info-json",
+            "--no-write-thumbnail",
+            "--no-write-subs",
+            "--output",
+            "audio.%(ext)s",
+        ]);
+    if format == DownloadFormat::Mp3 {
+        command.args(["--audio-quality", "0"]);
+    }
+    command.args(["--", &format!("https://www.youtube.com/watch?v={id}")]);
     let (mut child, _group) = spawn(&mut command)?;
-    if !child.wait().await?.success() {
-        return Err(DownloadError::Failed(
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or(DownloadError::Failed("Cannot read yt-dlp diagnostics"))?;
+    let (status, diagnostic) = tokio::try_join!(
+        async { child.wait().await.map_err(DownloadError::from) },
+        diagnostics(stderr),
+    )?;
+    if !status.success() {
+        return Err(provider_failure(
+            &diagnostic,
             "YouTube download failed; source unavailable or yt-dlp outdated",
         ));
     }
@@ -262,6 +379,37 @@ mod tests {
     //! Stable provider output contract and strict video-only input boundaries.
     use super::*;
 
+    /// The provider may rewrite its copy without modifying operator cookies.
+    #[tokio::test]
+    async fn uses_and_removes_a_private_copy_of_operator_cookies() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("operator.cookies");
+        let cookie_data = b"# Netscape HTTP Cookie File\n";
+        fs::write(&source, cookie_data).unwrap();
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o400))
+            .unwrap();
+        let mut config = DownloadsConfig::default();
+        config.youtube.cookies_file = Some(source.clone());
+        let mut command = command(&config).unwrap();
+        let jar = set_cookies(&config, &mut command).await.unwrap().unwrap();
+        let path = jar.path().to_owned();
+        assert_ne!(path, source);
+        let args: Vec<_> = command.as_std().get_args().collect();
+        assert_eq!(args[args.len() - 2], "--cookies");
+        assert_eq!(args[args.len() - 1], path.as_os_str());
+        assert_eq!(fs::read(&path).unwrap(), cookie_data);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o077,
+            0
+        );
+        fs::write(&path, "provider update").unwrap();
+        drop(jar);
+        assert!(!path.exists());
+        assert_eq!(fs::read(source).unwrap(), cookie_data);
+    }
+
     /// Partial results are bounded, deduplicated and filtered before display.
     #[test]
     fn parses_only_bounded_non_live_video_sources() {
@@ -272,17 +420,15 @@ mod tests {
             {"id":"01234567890", "title":"Live", "is_live":true},
             {"id":"ABCDEFGHIJK", "title":"Long", "duration":9999}, null
         ]});
-        let results =
-            parse_search(&serde_json::to_vec(&data).unwrap(), 1800).unwrap();
+        let results = parse_search(&data, 1800).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].duration_seconds, Some(223));
         assert_eq!(results[0].title, "Кино — Трек");
         for data in [
-            b"{}".as_slice(),
-            b"not json",
-            br#"{"entries":[{"id":"https://evil","title":"X"}]}"#,
+            serde_json::json!({}),
+            serde_json::json!({"entries":[{"id":"https://evil","title":"X"}]}),
         ] {
-            assert!(parse_search(data, 1800).is_err());
+            assert!(parse_search(&data, 1800).is_err());
         }
         for id in
             ["", "--exec=cmd", "../../file", "abcdefghij/", "яabcdefghij"]

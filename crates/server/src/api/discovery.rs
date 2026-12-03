@@ -313,15 +313,26 @@ struct JobPage {
     offset: i64,
 }
 
-/// Wishlist page retains wanted candidates after source collection refreshes.
+/// Page of saved discovery decisions.
 #[derive(Serialize, ToSchema)]
-struct WishlistPage {
-    /// Current candidate metadata/local matches without suppression filters.
+struct DecisionPage {
+    /// Current candidate metadata and local matches.
     items: Vec<Recommendation>,
     /// Page size.
     limit: i64,
     /// Number skipped.
     offset: i64,
+}
+
+/// Wanted candidates plus library availability across all saved items.
+#[derive(Serialize, ToSchema)]
+struct WishlistPage {
+    #[serde(flatten)]
+    page: DecisionPage,
+    /// Number of saved candidates across all pages.
+    total: i64,
+    /// Number of saved candidates matched to registered audio.
+    in_library: i64,
 }
 
 /// Keep expected domain failures stable and storage diagnostics private.
@@ -719,13 +730,17 @@ async fn get_wishlist(
 ) -> Result<Response, ApiError> {
     let page = page(query)?;
 
-    let items =
+    let wishlist =
         db::discovery::wishlist(&state.pool, user.id, page.limit, page.offset)
             .await?;
     Ok(private(Json(WishlistPage {
-        items,
-        limit: page.limit,
-        offset: page.offset,
+        page: DecisionPage {
+            items: wishlist.items,
+            limit: page.limit,
+            offset: page.offset,
+        },
+        total: wishlist.total,
+        in_library: wishlist.in_library,
     })))
 }
 
@@ -864,7 +879,7 @@ impl Default for DecisionQuery {
     operation_id = "list_discovery_feedback", params(DecisionQuery),
     security(("personal_key" = [])),responses(
         (status = 200, description = "Retained discovery decisions",
-            body = WishlistPage),
+            body = DecisionPage),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
         (status = 500, response = ErrorResponse)
@@ -894,7 +909,7 @@ async fn get_decisions(
         query.offset,
     )
     .await?;
-    Ok(private(Json(WishlistPage {
+    Ok(private(Json(DecisionPage {
         items,
         limit: query.limit,
         offset: query.offset,
@@ -1267,6 +1282,8 @@ mod tests {
         )
         .await
         .2;
+        assert_eq!(list["total"], 1);
+        assert_eq!(list["in_library"], 0);
         assert_eq!(&list["items"][0]["id"], id);
         assert_eq!(&list["items"][0]["candidate"], candidate);
     }

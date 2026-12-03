@@ -153,6 +153,7 @@ pub(crate) fn router_with_services(
         .merge(clients::router(
             &client_settings,
             downloads_service.enabled(),
+            downloads_service.format(),
             automation_config.enabled,
             audio_analysis.enabled(),
         ))

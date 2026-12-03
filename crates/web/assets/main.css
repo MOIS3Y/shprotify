@@ -1699,3 +1699,303 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   .for-you-wave h2 { padding-inline-end: 3rem; }
 }
 .icon-button.wave-indicator { color: var(--accent); }
+
+.downloads-page,
+.download-form,
+.download-fields,
+.download-tabs,
+.download-search-results {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+}
+
+.downloads-page h1,
+.downloads-page h2,
+.download-form > p,
+.download-search-results p {
+  margin: 0;
+}
+
+.downloads-page > .scan-history h2,
+.download-search-results h2 {
+  font-size: 1.125rem;
+}
+
+.download-card .download-tabs {
+  max-width: 36rem;
+  margin-block-start: 1.15rem;
+}
+
+.download-card:has(.download-format-field [data-state="open"][role="listbox"]) {
+  z-index: 1;
+}
+
+@media (max-width: 515px) {
+  .download-card .for-you-wave-copy > p { padding-inline-end: 3rem; }
+}
+
+.download-dialog-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: .2rem;
+}
+
+.download-tab-list {
+  display: inline-flex;
+  justify-self: start;
+  gap: .25rem;
+  padding: .25rem;
+  border-radius: .5rem;
+  background: light-dark(var(--primary-color-3), var(--primary-color-5));
+}
+
+.download-tab-list [role="tab"] {
+  padding: .35rem .65rem;
+  border: 0;
+  border-radius: .3rem;
+  background: transparent;
+  color: var(--muted-ink);
+  font: inherit;
+  font-size: .85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.download-tab-list [aria-selected="true"] {
+  background: light-dark(var(--primary-color), var(--primary-color-6));
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink);
+}
+
+.download-tabs :is([role="tab"], [role="tabpanel"]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.download-tab-list [data-disabled="true"] { cursor: default; }
+
+.download-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+}
+
+.download-url-field { grid-column: 1 / -1; }
+
+.download-fields label {
+  display: grid;
+  gap: .375rem;
+  font-size: .875rem;
+  min-width: 0;
+}
+
+.download-fields input {
+  width: 100%;
+  min-width: 0;
+}
+
+.download-form-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+
+.download-format-field {
+  anchor-scope: --download-format;
+}
+
+.download-format-field [aria-haspopup="listbox"] {
+  min-width: 7rem;
+  width: 100%;
+  anchor-name: --download-format;
+}
+
+.download-format-field [role="listbox"] {
+  position: fixed;
+  top: auto;
+  left: auto;
+  min-width: 7rem;
+  position-anchor: --download-format;
+  top: anchor(bottom);
+  left: anchor(left);
+  position-try-fallbacks: flip-block;
+  position-visibility: anchors-visible;
+}
+
+.download-format-field [role="listbox"][data-state] { animation: none; }
+.download-format-field [role="listbox"][data-state="open"] { opacity: 1; }
+.download-format-field [role="option"] { gap: .5rem; }
+
+.download-actions,
+.download-source {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.download-source {
+  justify-content: space-between;
+  padding: .75rem 1rem;
+  overflow-wrap: anywhere;
+}
+
+.download-dialog-body .download-source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.download-source + .download-source { border-top: 1px solid var(--line); }
+
+.download-history-table {
+  min-width: 36rem;
+}
+
+.download-history-table td:last-child {
+  width: 9.5rem;
+  white-space: nowrap;
+}
+
+.download-row-progress {
+  display: inline-flex;
+  align-items: center;
+  height: 2.25rem;
+  padding-inline: .75rem;
+}
+
+.wishlist-empty[data-slot="card"] {
+  display: grid;
+  justify-items: center;
+  gap: .6rem;
+  padding: clamp(1.5rem, 4vw, 2.75rem) 1rem;
+  text-align: center;
+}
+
+.wishlist-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  aspect-ratio: 1;
+  margin-bottom: .2rem;
+  border-radius: .75rem;
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  color: var(--accent);
+}
+
+.wishlist-empty h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.wishlist-empty p {
+  max-width: 34ch;
+  margin: 0 0 .4rem;
+  color: var(--muted-ink);
+}
+
+.wishlist-progress {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .55rem;
+  color: var(--muted-ink);
+  font-size: .875rem;
+}
+
+.wishlist-progress strong {
+  color: var(--accent);
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.wishlist-acquisition,
+.wishlist-action-space {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.external-row[data-wishlist="true"] { --wishlist-action-size: 2.25rem; }
+
+.wishlist-action-space {
+  width: var(--wishlist-action-size);
+  height: var(--wishlist-action-size);
+}
+
+.external-row[data-wishlist="true"] .external-row-links {
+  display: grid;
+  grid-template-columns: 8.5rem 8.25rem;
+  gap: 0;
+  font-size: .875rem;
+}
+
+.wishlist-availability {
+  justify-self: end;
+  padding-inline-end: .75rem;
+}
+
+.wishlist-library {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  width: fit-content;
+  white-space: nowrap;
+}
+
+.wishlist-library-tooltip {
+  position: relative;
+  width: fit-content;
+}
+
+.wishlist-tooltip-content {
+  position: absolute;
+  z-index: 3;
+  inset-block-end: calc(100% + .4rem);
+  inset-inline-start: 0;
+  width: max-content;
+  max-width: 13rem;
+  padding: .45rem .65rem;
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  background: var(--panel);
+  box-shadow: 0 .25rem .75rem rgb(0 0 0 / 15%);
+  color: var(--ink);
+  font-size: .8rem;
+}
+
+.wishlist-source {
+  min-width: 0;
+  padding-inline-start: .75rem;
+  border-inline-start: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .external-row[data-wishlist="true"] {
+    --wishlist-action-size: 44px;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: .375rem .75rem;
+  }
+
+  .external-row[data-wishlist="true"] .external-row-links {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    grid-template-columns: 8rem minmax(0, 1fr);
+  }
+
+  .external-row[data-wishlist="true"] .external-row-actions {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .external-row[data-wishlist="true"] .external-row-actions button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 515px) {
+  .wishlist-summary .for-you-wave-copy > p { padding-inline-end: 3rem; }
+}

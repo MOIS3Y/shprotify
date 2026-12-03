@@ -13,7 +13,9 @@ use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::error::{ApiError, ErrorResponse};
-use crate::{auth::CurrentUser, config::ClientSettings, db};
+use crate::{
+    auth::CurrentUser, config::ClientSettings, db, downloads::DownloadFormat,
+};
 
 /// Immutable subset of server policy useful before a client signs in.
 #[derive(Clone, Serialize, ToSchema)]
@@ -34,6 +36,8 @@ struct Capabilities {
     playback_ticket_ttl_seconds: u32,
     /// Whether the experimental acquisition provider is enabled.
     downloads_enabled: bool,
+    /// Configured default encoding for download requests.
+    download_format: DownloadFormat,
     /// Whether interval automation is enabled.
     automation_enabled: bool,
     /// Local audio analysis and similarity are available.
@@ -53,6 +57,7 @@ struct PageLimits {
 pub(super) fn router(
     settings: &ClientSettings,
     downloads_enabled: bool,
+    download_format: DownloadFormat,
     automation_enabled: bool,
     audio_analysis_enabled: bool,
 ) -> OpenApiRouter {
@@ -70,6 +75,7 @@ pub(super) fn router(
             batch_limit: 100,
             playback_ticket_ttl_seconds: settings.ticket_ttl_seconds,
             downloads_enabled,
+            download_format,
             automation_enabled,
             audio_analysis_enabled,
         })

@@ -914,26 +914,57 @@ pub(crate) async fn feedback(
     })
 }
 
-/// Retain acquisition intent independently of refresh membership or
-/// visibility.
+/// A page and its account-wide totals from the same catalog snapshot.
+pub(crate) struct Wishlist {
+    /// Saved candidates on the requested page.
+    pub(crate) items: Vec<Recommendation>,
+    /// Number of saved candidates.
+    pub(crate) total: i64,
+    /// Number of saved candidates matched to registered audio.
+    pub(crate) in_library: i64,
+}
+
+/// Count live matches with the same resolver used for the visible rows.
 pub(crate) async fn wishlist(
     pool: &SqlitePool,
     user: i64,
     limit: i64,
     offset: i64,
-) -> Result<Vec<Recommendation>, DiscoveryError> {
-    decisions(
-        pool,
-        user,
-        DecisionFilter {
-            reaction: None,
-            hidden: None,
-            wanted: Some(true),
-        },
-        limit,
-        offset,
-    )
-    .await
+) -> Result<Wishlist, DiscoveryError> {
+    const BATCH_SIZE: i64 = 100;
+    let filter = DecisionFilter {
+        reaction: None,
+        hidden: None,
+        wanted: Some(true),
+    };
+    let mut tx = pool.begin().await?;
+    let mut page = Wishlist {
+        items: Vec::new(),
+        total: 0,
+        in_library: 0,
+    };
+    let page_range = offset..offset.saturating_add(limit);
+    loop {
+        let rows =
+            decision_rows(&mut tx, user, &filter, BATCH_SIZE, page.total)
+                .await?;
+        if rows.is_empty() {
+            break;
+        }
+        let last = (rows.len() as i64) < BATCH_SIZE;
+        for item in decorate(&mut tx, user, rows, false).await? {
+            page.in_library += i64::from(item.has_registered_audio);
+            if page_range.contains(&page.total) {
+                page.items.push(item);
+            }
+            page.total += 1;
+        }
+        if last {
+            break;
+        }
+    }
+    tx.commit().await?;
+    Ok(page)
 }
 
 /// Filters for retained personal decisions, including old collections.
@@ -955,7 +986,21 @@ pub(crate) async fn decisions(
     offset: i64,
 ) -> Result<Vec<Recommendation>, DiscoveryError> {
     let mut tx = pool.begin().await?;
-    let rows = sqlx::query_as(
+    let rows = decision_rows(&mut tx, user, &filter, limit, offset).await?;
+    let result = decorate(&mut tx, user, rows, false).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+/// Read raw decision rows so pagination and totals use the same filter.
+async fn decision_rows(
+    connection: &mut SqliteConnection,
+    user: i64,
+    filter: &DecisionFilter,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<ItemRow>, DiscoveryError> {
+    Ok(sqlx::query_as(
         "SELECT c.id,c.document,f.version,f.reaction, \
         f.hidden,f.wanted,0.0 weight,'[]' reasons FROM discovery_feedback f \
         JOIN discovery_candidates c ON c.id=f.candidate_id \
@@ -972,11 +1017,8 @@ pub(crate) async fn decisions(
     .bind(filter.wanted)
     .bind(limit)
     .bind(offset)
-    .fetch_all(&mut *tx)
-    .await?;
-    let result = decorate(&mut tx, user, rows, false).await?;
-    tx.commit().await?;
-    Ok(result)
+    .fetch_all(connection)
+    .await?)
 }
 
 /// Read only unexpired responses; credentials are never part of cache keys.
@@ -1322,6 +1364,14 @@ pub(crate) mod tests {
         assert_eq!(items[0].local_id, Some(1));
         assert_eq!(items[0].match_method.as_deref(), Some("mbid"));
         assert_eq!(items[1].local_id, None);
+        sqlx::query(
+            "INSERT INTO audio_files (recording_id,path,format) \
+            VALUES (1,'/music/wish.flac','flac')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        set_wanted(&pool, 1, items[0].id, 0, true).await.unwrap();
         let id = items[1].id;
         assert!(matches!(
             candidate(&pool, 2, id).await,
@@ -1352,8 +1402,15 @@ pub(crate) mod tests {
             admit(&pool, 1, &FeedRequest::Chart {}, 0).await.unwrap();
         assert_eq!(refresh.feed_id, first.id);
         complete(&pool, &refresh, generated(vec![])).await.unwrap();
-        assert_eq!(wishlist(&pool, 1, 50, 0).await.unwrap()[0].id, id);
-        assert!(wishlist(&pool, 2, 50, 0).await.unwrap().is_empty());
+        for offset in [0, 1, 2] {
+            let wishlist = wishlist(&pool, 1, 1, offset).await.unwrap();
+            assert_eq!(wishlist.total, 2);
+            assert_eq!(wishlist.in_library, 1);
+            assert_eq!(wishlist.items.len(), usize::from(offset < 2));
+        }
+        let other = wishlist(&pool, 2, 50, 0).await.unwrap();
+        assert_eq!((other.total, other.in_library), (0, 0));
+        assert!(other.items.is_empty());
         let recordings: i64 =
             sqlx::query_scalar("SELECT count(*) FROM recordings")
                 .fetch_one(&pool)

@@ -67,37 +67,14 @@ fn executable(name: &str) -> Result<PathBuf> {
         .with_context(|| format!("Missing fixture tool {name}"))
 }
 
-/// Quote generated paths as literal POSIX shell arguments.
-fn quote(path: &Path) -> String {
-    format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
-}
-
 /// Simulate source selection and either a provider failure or validated audio.
 pub fn provider(root: &Path) -> Result<PathBuf> {
     let script = root.join("fake-downloader");
     fs::write(root.join("download.wav"), acquired_wave())?;
     fs::write(root.join("provider-mode"), "fail")?;
-    let contents = format!(
-        r#"#!{shell}
-for argument do
-    if [ "$argument" = '--dump-single-json' ]; then
-        printf '%s\n' '{{"entries":[{{"id":"abcdefghijk",
-"title":"Local fixture","channel":"Offline artist","duration":1}}]}}'
-        exit 0
-    fi
-done
-if [ "$({cat} {mode})" = fail ]; then
-    printf '%s\n' 'fixture-secret-must-not-leak' >&2
-    exit 1
-fi
-{cp} {source} audio.wav
-"#,
-        shell = executable("sh")?.display(),
-        cat = quote(&executable("cat")?),
-        cp = quote(&executable("cp")?),
-        mode = quote(&root.join("provider-mode")),
-        source = quote(&root.join("download.wav")),
-    );
+    let fixture = include_str!("../support/yt-dlp-e2e.sh");
+    let body = fixture.split_once('\n').unwrap().1;
+    let contents = format!("#!{}\n{body}", executable("sh")?.display());
     fs::write(&script, contents)?;
     fs::set_permissions(&script, fs::Permissions::from_mode(0o700))?;
     Ok(script)
