@@ -2,13 +2,18 @@
 
 use std::future::Future;
 
-use dioxus::{hooks::UseResourceState, prelude::*};
+use dioxus::{hooks::UseResourceState, prelude::*, router::Navigator};
 use dioxus_icons::lucide::{
-    AudioLines, ChevronRight, Disc3, ExternalLink, LayoutGrid, Pencil, Table2,
-    UserRound,
+    ArrowDown, ArrowUp, AudioLines, ChevronDown, ChevronRight, Disc3,
+    ExternalLink, LayoutGrid, Pencil, Table2, UserRound,
+};
+use dioxus_primitives::select::{
+    Select, SelectItemIndicator, SelectList, SelectOption, SelectTrigger,
+    SelectValue,
 };
 use shprotify_core::{
-    ArtistSummary, Connection, EntityKind, Error, Recording, Release,
+    ArtistSummary, CatalogSort, Connection, EntityKind, Error, Recording,
+    Release,
 };
 
 use crate::{
@@ -127,24 +132,210 @@ fn LayoutPicker(section: LayoutSection) -> Element {
     }
 }
 
-/// Browse paginated releases in a grid or a table.
-#[component]
-pub(crate) fn ReleaseList() -> Element {
-    rsx! { Releases { artist_id: None } }
+const RELEASE_SORTS: &[CatalogSort] = &[
+    CatalogSort::Title,
+    CatalogSort::Artist,
+    CatalogSort::Kind,
+    CatalogSort::TrackCount,
+    CatalogSort::Duration,
+];
+const ARTIST_SORTS: &[CatalogSort] = &[
+    CatalogSort::Name,
+    CatalogSort::ReleaseCount,
+    CatalogSort::RecordingCount,
+];
+const TRACK_COLUMNS: &[(CatalogSort, &str, &str)] = &[
+    (CatalogSort::Title, "Title", ""),
+    (CatalogSort::Artist, "Artist", "track-artist-cell"),
+    (CatalogSort::Release, "Release", "track-release-cell"),
+    (CatalogSort::Year, "Year", "track-year-cell table-number"),
+    (CatalogSort::Duration, "Duration", "table-number"),
+];
+
+/// The selected order and one-based page of a library route.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct BrowseQuery {
+    sort: Option<CatalogSort>,
+    descending: bool,
+    page: Option<i64>,
+}
+
+impl From<&str> for BrowseQuery {
+    fn from(query: &str) -> Self {
+        let mut browse = Self::default();
+        for (key, value) in query.split('&').filter_map(|s| s.split_once('='))
+        {
+            match key {
+                "sort" => {
+                    browse.sort = RELEASE_SORTS
+                        .iter()
+                        .copied()
+                        .chain(ARTIST_SORTS.iter().copied())
+                        .chain(
+                            TRACK_COLUMNS.iter().map(|(field, _, _)| *field),
+                        )
+                        .find(|sort| sort.as_str() == value)
+                }
+                "order" => browse.descending = value == "desc",
+                "page" => browse.page = value.parse().ok().filter(|n| *n > 1),
+                _ => {}
+            }
+        }
+        browse
+    }
+}
+
+impl std::fmt::Display for BrowseQuery {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(sort) = self.sort {
+            let order = if self.descending { "desc" } else { "asc" };
+            write!(out, "sort={}&order={order}", sort.as_str())?;
+        }
+        if let Some(page) = self.page {
+            if self.sort.is_some() {
+                out.write_str("&")?;
+            }
+            write!(out, "page={page}")?;
+        }
+        Ok(())
+    }
+}
+
+impl BrowseQuery {
+    fn validated(
+        mut self,
+        default: CatalogSort,
+        columns: impl IntoIterator<Item = CatalogSort>,
+    ) -> Self {
+        let selected = self
+            .sort
+            .filter(|sort| columns.into_iter().any(|key| key == *sort));
+        self.descending = selected.is_some() && self.descending;
+        self.sort = Some(selected.unwrap_or(default));
+        self
+    }
+
+    fn sorted_by(self, sort: CatalogSort) -> Self {
+        Self {
+            sort: Some(sort),
+            descending: self.sort == Some(sort) && !self.descending,
+            page: None,
+        }
+    }
+
+    fn offset(self, limit: i64) -> i64 {
+        (self.page.unwrap_or(1) - 1).saturating_mul(limit)
+    }
+}
+
+fn navigate_browse(navigator: Navigator, route: &Route, browse: BrowseQuery) {
+    let target = match route {
+        Route::Home { .. } => Route::Home { browse },
+        Route::Releases { .. } => Route::Releases { browse },
+        Route::Artists { .. } => Route::Artists { browse },
+        Route::Tracks { .. } => Route::Tracks { browse },
+        _ => return,
+    };
+    navigator.push(target);
 }
 
 #[component]
-fn Releases(artist_id: Option<i64>) -> Element {
+fn SortHeader(
+    label: &'static str,
+    field: CatalogSort,
+    browse: Option<BrowseQuery>,
+    #[props(default)] class: &'static str,
+) -> Element {
+    let navigator = use_navigator();
+    let route = use_route::<Route>();
+    let selected = browse.filter(|query| query.sort == Some(field));
+    let order = selected.map(|query| {
+        if query.descending {
+            "descending"
+        } else {
+            "ascending"
+        }
+    });
+    rsx! {
+        th { scope: "col", class, aria_sort: order,
+            if let Some(browse) = browse {
+                button { r#type: "button", class: "catalog-sort",
+                    onclick: move |_| navigate_browse(
+                        navigator, &route, browse.sorted_by(field)
+                    ),
+                    "{label}"
+                    span { class: "catalog-sort-arrow", aria_hidden: "true",
+                        if selected.is_some_and(|query| query.descending) {
+                            ArrowDown { size: ".85rem" }
+                        } else {
+                            ArrowUp { size: ".85rem" }
+                        }
+                    }
+                }
+            } else {
+                "{label}"
+            }
+        }
+    }
+}
+
+#[component]
+fn BrowsePagination(
+    browse: BrowseQuery,
+    limit: i64,
+    total: Option<i64>,
+) -> Element {
+    let navigator = use_navigator();
+    let route = use_route::<Route>();
+    rsx! {
+        PageNavigation {
+            page: browse.page.unwrap_or(1),
+            last: total.unwrap_or(0).saturating_sub(1).max(0) / limit.max(1) + 1,
+            on_page: move |page| navigate_browse(navigator, &route, BrowseQuery {
+                page: (page > 1).then_some(page),
+                sort: browse.sort.filter(|key| *key != CatalogSort::Id),
+                ..browse
+            })
+        }
+    }
+}
+
+/// Browse paginated releases in a grid or a table.
+#[component]
+pub(crate) fn ReleaseList(browse: BrowseQuery) -> Element {
+    rsx! { Releases { artist_id: None, browse: Some(browse) } }
+}
+
+#[component]
+fn Releases(artist_id: Option<i64>, browse: Option<BrowseQuery>) -> Element {
     let offset = use_signal(|| 0);
     let layout = use_context::<CatalogLayouts>().releases;
+    let browse = browse.map(|query| {
+        query.validated(CatalogSort::Id, RELEASE_SORTS.iter().copied())
+    });
+    let mut read_browse = use_reactive!(|browse| browse);
     let query = use_catalog(move |connection, limit| {
-        let offset = offset();
+        let browse = read_browse();
+        let offset = match browse {
+            Some(query) => query.offset(limit),
+            None => offset(),
+        };
         async move {
             match artist_id {
                 Some(id) => {
                     connection.artist_releases(id, limit, offset).await
                 }
-                None => connection.releases(limit, offset).await,
+                None => {
+                    let query = browse.unwrap_or_default();
+                    connection
+                        .sorted_releases(
+                            limit,
+                            offset,
+                            query.sort.unwrap_or(CatalogSort::Id),
+                            query.descending,
+                        )
+                        .await
+                }
             }
         }
     });
@@ -163,7 +354,7 @@ fn Releases(artist_id: Option<i64>) -> Element {
                 if page.items.is_empty() {
                     p { "No releases on this page." }
                 } else if layout() == CatalogLayout::Table {
-                    ReleaseTable { releases: page.items.clone() }
+                    ReleaseTable { releases: page.items.clone(), browse }
                 } else {
                     div { class: "release-grid",
                         for release in &page.items {
@@ -171,24 +362,33 @@ fn Releases(artist_id: Option<i64>) -> Element {
                         }
                     }
                 }
-                Pagination { offset, limit: page.limit, total: page.total }
+                if let Some(browse) = browse {
+                    BrowsePagination { browse, limit: page.limit, total: page.total }
+                } else {
+                    Pagination { offset, limit: page.limit, total: page.total }
+                }
             })}
         }
     }
 }
 
 #[component]
-fn ReleaseTable(releases: Vec<Release>) -> Element {
+fn ReleaseTable(
+    releases: Vec<Release>,
+    browse: Option<BrowseQuery>,
+) -> Element {
     rsx! {
         div { class: "table-frame", tabindex: "0", role: "region", aria_label: "Releases table",
             table { class: "catalog-table", aria_label: "Releases",
                 thead {
                     tr {
-                        th { scope: "col", "Title" }
-                        th { scope: "col", "Artist" }
-                        th { scope: "col", "Type" }
-                        th { scope: "col", class: "table-number", "Tracks" }
-                        th { scope: "col", class: "table-number", "Duration" }
+                        SortHeader { label: "Title", field: CatalogSort::Title, browse }
+                        SortHeader { label: "Artist", field: CatalogSort::Artist, browse }
+                        SortHeader { label: "Type", field: CatalogSort::Kind, browse }
+                        SortHeader { label: "Tracks", field: CatalogSort::TrackCount, browse,
+                            class: "table-number" }
+                        SortHeader { label: "Duration", field: CatalogSort::Duration, browse,
+                            class: "table-number" }
                     }
                 }
                 tbody {
@@ -251,12 +451,23 @@ fn ReleaseCard(release: Release) -> Element {
 
 /// Browse paginated artists with release and recording counts.
 #[component]
-pub(crate) fn ArtistList() -> Element {
-    let offset = use_signal(|| 0);
+pub(crate) fn ArtistList(browse: BrowseQuery) -> Element {
     let layout = use_context::<CatalogLayouts>().artists;
+    let browse =
+        browse.validated(CatalogSort::Id, ARTIST_SORTS.iter().copied());
+    let mut read_browse = use_reactive!(|browse| browse);
     let query = use_catalog(move |connection, limit| {
-        let offset = offset();
-        async move { connection.artists(limit, offset).await }
+        let browse = read_browse();
+        async move {
+            connection
+                .sorted_artists(
+                    limit,
+                    browse.offset(limit),
+                    browse.sort.unwrap_or(CatalogSort::Id),
+                    browse.descending,
+                )
+                .await
+        }
     });
     rsx! {
         section {
@@ -268,7 +479,7 @@ pub(crate) fn ArtistList() -> Element {
                 if page.items.is_empty() {
                     p { "No artists on this page." }
                 } else if layout() == CatalogLayout::Table {
-                    ArtistTable { artists: page.items.clone() }
+                    ArtistTable { artists: page.items.clone(), browse }
                 } else {
                     div { class: "artist-grid",
                         for artist in &page.items {
@@ -276,7 +487,7 @@ pub(crate) fn ArtistList() -> Element {
                         }
                     }
                 }
-                Pagination { offset, limit: page.limit, total: page.total }
+                BrowsePagination { browse, limit: page.limit, total: page.total }
             })}
         }
     }
@@ -306,15 +517,17 @@ fn ArtistCard(artist: ArtistSummary) -> Element {
 }
 
 #[component]
-fn ArtistTable(artists: Vec<ArtistSummary>) -> Element {
+fn ArtistTable(artists: Vec<ArtistSummary>, browse: BrowseQuery) -> Element {
     rsx! {
         div { class: "table-frame", tabindex: "0", role: "region", aria_label: "Artists table",
             table { class: "catalog-table artist-table", aria_label: "Artists",
                 thead {
                     tr {
-                        th { scope: "col", "Name" }
-                        th { scope: "col", class: "table-number", "Releases" }
-                        th { scope: "col", class: "table-number", "Recordings" }
+                        SortHeader { label: "Name", field: CatalogSort::Name, browse: Some(browse) }
+                        SortHeader { label: "Releases", field: CatalogSort::ReleaseCount,
+                            browse: Some(browse), class: "table-number" }
+                        SortHeader { label: "Recordings", field: CatalogSort::RecordingCount,
+                            browse: Some(browse), class: "table-number" }
                     }
                 }
                 tbody {
@@ -349,7 +562,7 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
     });
     rsx! {
         section {
-            Link { to: Route::Artists {}, "Back to artists" }
+            Link { to: Route::Artists { browse: Default::default() }, "Back to artists" }
             {query_view(query, |artist| rsx! {
                 div { class: "release-detail",
                     Cover {
@@ -400,26 +613,105 @@ fn ArtistRecordings(id: i64) -> Element {
     })
 }
 
+#[css_module("/src/controls/select/style.css")]
+struct SelectStyles;
+
+#[component]
+fn CompactTrackSort(browse: BrowseQuery) -> Element {
+    let navigator = use_navigator();
+    let mut read_browse = use_reactive!(|browse| browse);
+    let selected = use_memo(move || read_browse().sort);
+    let order_label = if browse.descending {
+        "Descending. Switch to ascending"
+    } else {
+        "Ascending. Switch to descending"
+    };
+    rsx! {
+        div { class: "compact-track-sort", role: "group", aria_label: "Track sorting",
+            Select::<CatalogSort> {
+                class: SelectStyles::dx_select,
+                value: Some(ReadSignal::from(selected)),
+                on_value_change: move |field: Option<CatalogSort>| {
+                    if let Some(field) = field {
+                        let browse = browse.sorted_by(field);
+                        navigator.push(Route::Tracks { browse });
+                    }
+                },
+                SelectTrigger {
+                    class: SelectStyles::dx_select_trigger,
+                    aria_label: "Sort tracks by",
+                    SelectValue {}
+                    span { aria_hidden: "true", ChevronDown { size: "1rem" } }
+                }
+                SelectList { class: SelectStyles::dx_select_list, aria_label: "Sort tracks by",
+                    for (index, &(field, label, _)) in TRACK_COLUMNS.iter().enumerate() {
+                        SelectOption::<CatalogSort> {
+                            index, value: field, text_value: label,
+                            class: SelectStyles::dx_select_option,
+                            "{label}"
+                            SelectItemIndicator { "✓" }
+                        }
+                    }
+                }
+            }
+            Button {
+                variant: ButtonVariant::Outline,
+                aria_label: order_label, title: order_label,
+                onclick: move |_| {
+                    let browse = browse.sorted_by(selected().unwrap_or(CatalogSort::Title));
+                    navigator.push(Route::Tracks { browse });
+                },
+                span { aria_hidden: "true",
+                    if browse.descending {
+                        ArrowDown { size: "1rem" }
+                    } else {
+                        ArrowUp { size: "1rem" }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Browse the library's recordings by title.
 #[component]
-pub(crate) fn TracksPage() -> Element {
-    let offset = use_signal(|| 0);
+pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
+    let browse = browse.validated(
+        CatalogSort::Title,
+        TRACK_COLUMNS.iter().map(|(key, _, _)| *key),
+    );
+    let mut read_browse = use_reactive!(|browse| browse);
     let query = use_catalog(move |connection, limit| {
-        let start = offset();
-        async move { connection.recordings(limit, start).await }
+        let browse = read_browse();
+        async move {
+            connection
+                .sorted_recordings(
+                    limit,
+                    browse.offset(limit),
+                    browse.sort.unwrap_or(CatalogSort::Title),
+                    browse.descending,
+                )
+                .await
+        }
     });
     use_page_favorites(query, |recording| recording.id);
 
     rsx! {
         section { class: "tracks-page",
-            header { class: "catalog-toolbar", h1 { "Tracks" } }
+            header { class: "catalog-toolbar",
+                h1 { "Tracks" }
+                CompactTrackSort { browse }
+            }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
                     p { "No tracks found." }
                 } else {
-                    {recording_table(&page.items, "Tracks")}
-                    Pagination { offset, limit: page.limit, total: page.total }
+                    {render_recordings(
+                        page.items.iter().map(|r| (r.id, r)),
+                        "Tracks", None, Some(browse)
+                    )}
                 }
+                BrowsePagination { browse, limit: page.limit, total: page.total }
             })}
         }
     }
@@ -443,15 +735,33 @@ pub(crate) fn recording_rows<'a>(
     label: &str,
     playlist: Option<(i64, i64)>,
 ) -> Element {
+    render_recordings(recordings, label, playlist, None)
+}
+
+fn render_recordings<'a>(
+    recordings: impl Iterator<Item = (i64, &'a Recording)>,
+    label: &str,
+    playlist: Option<(i64, i64)>,
+    browse: Option<BrowseQuery>,
+) -> Element {
     let player: Player = consume_context();
     let current_id = player.current_recording();
     rsx! {
         div { class: "table-frame",
-            table { class: "catalog-table tracks-table", aria_label: label,
+            table {
+                class: if browse.is_some() { "catalog-table tracks-table library-tracks-table" }
+                    else { "catalog-table tracks-table" },
+                aria_label: label,
                 thead { tr {
-                    th { scope: "col", "Title" }
-                    th { scope: "col", class: "track-artist-cell", "Artist" }
-                    th { scope: "col", class: "table-number", "Duration" }
+                    if browse.is_some() {
+                        for &(field, label, class) in TRACK_COLUMNS {
+                            SortHeader { label, field, browse, class }
+                        }
+                    } else {
+                        th { scope: "col", "Title" }
+                        th { scope: "col", class: "track-artist-cell", "Artist" }
+                        th { scope: "col", class: "table-number", "Duration" }
+                    }
                     th { scope: "col", class: "track-quality-cell", "Quality" }
                     th { scope: "col", class: "track-controls-cell",
                         "Playback"
@@ -459,7 +769,7 @@ pub(crate) fn recording_rows<'a>(
                 } }
                 tbody {
                     for (key, recording) in recordings {
-                        {recording_table_row(key, recording, current_id, playlist)}
+                        {recording_table_row(key, recording, current_id, playlist, browse.is_some())}
                     }
                 }
             }
@@ -472,14 +782,33 @@ fn recording_table_row(
     recording: &Recording,
     current_id: Option<i64>,
     playlist: Option<(i64, i64)>,
+    show_release: bool,
 ) -> Element {
     let id = recording.id;
     let current = playlist.is_none() && current_id == Some(id);
     let length = duration(recording.duration_ms);
     rsx! {
         tr { key: "{key}", aria_current: current.then_some("true"),
-            td { {recording_title(recording)} }
+            td {
+                {recording_title(recording)}
+                if show_release && (recording.release.is_some() || recording.year.is_some()) {
+                    div { class: "track-release-inline muted",
+                        if recording.release.is_some() {
+                            {recording_release(recording)}
+                        }
+                        if let Some(year) = recording.year {
+                            span { "{year}" }
+                        }
+                    }
+                }
+            }
             td { class: "track-artist-cell", {credits(&recording.artists)} }
+            if show_release {
+                td { class: "track-release-cell muted", {recording_release(recording)} }
+                td { class: "track-year-cell table-number muted",
+                    {recording.year.map_or_else(|| "–".to_owned(), |year| year.to_string())}
+                }
+            }
             td { class: "table-number muted",
                 {length.as_deref().unwrap_or("–")}
             }
@@ -493,6 +822,18 @@ fn recording_table_row(
                 )}
             }
         }
+    }
+}
+
+fn recording_release(recording: &Recording) -> Element {
+    if let Some(release) = &recording.release {
+        rsx! {
+            Link { to: Route::ReleaseDetail { id: release.id },
+                "{release.title}"
+            }
+        }
+    } else {
+        rsx! { "–" }
     }
 }
 
@@ -535,7 +876,7 @@ pub(crate) fn Detail(id: i64) -> Element {
     });
     rsx! {
         section {
-            Link { to: Route::Releases {}, "Back to releases" }
+            Link { to: Route::Releases { browse: Default::default() }, "Back to releases" }
             {query_view(query, |release| rsx! {
                 div { class: "release-detail",
                     Cover {
@@ -916,6 +1257,19 @@ pub(crate) fn Pagination(
         || page.saturating_add(i64::from(has_more)),
         |total| total.saturating_sub(1).max(0) / limit + 1,
     );
+    rsx! {
+        PageNavigation { page, last,
+            on_page: move |number: i64| offset.set((number - 1).saturating_mul(limit)),
+        }
+    }
+}
+
+#[component]
+fn PageNavigation(
+    page: i64,
+    last: i64,
+    on_page: EventHandler<i64>,
+) -> Element {
     if page == 1 && last == 1 {
         return rsx! {};
     }
@@ -923,7 +1277,7 @@ pub(crate) fn Pagination(
         styled_pagination::Pagination {
             page,
             last,
-            on_page: move |number: i64| offset.set((number - 1).saturating_mul(limit)),
+            on_page,
         }
     }
 }

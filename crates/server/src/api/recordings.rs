@@ -20,7 +20,7 @@ use crate::{
 };
 
 use crate::library::browse::{
-    RecordingDetail, RecordingQuery, RecordingSummary,
+    RecordingDetail, RecordingListItem, RecordingQuery, RecordingSummary,
 };
 
 use super::error::{ApiError, ErrorResponse};
@@ -52,7 +52,7 @@ struct CreateRecording {
 #[derive(Serialize, ToSchema)]
 struct RecordingPage {
     /// Recordings with complete ordered credits; empty beyond the last page.
-    items: Vec<RecordingSummary>,
+    items: Vec<RecordingListItem>,
     /// Effective maximum number of recordings in this response.
     limit: i64,
     /// Total rows matching this filter in the same read snapshot.

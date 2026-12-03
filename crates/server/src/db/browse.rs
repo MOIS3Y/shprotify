@@ -3,7 +3,8 @@
 use crate::library::{
     browse::{
         ArtistQuery, ArtistSummary, LibraryStats, RecordingDetail,
-        RecordingQuery, RecordingSummary, ReleaseQuery, ReleaseSummary,
+        RecordingListItem, RecordingQuery, RecordingSummary, ReleaseQuery,
+        ReleaseSummary,
     },
     release_tracks::ReleaseTrack,
 };
@@ -13,7 +14,7 @@ use sqlx::{SqlitePool, types::Json};
 pub(crate) async fn recordings(
     pool: &SqlitePool,
     q: &RecordingQuery,
-) -> Result<(Vec<RecordingSummary>, i64), sqlx::Error> {
+) -> Result<(Vec<RecordingListItem>, i64), sqlx::Error> {
     let mut tx = pool.begin().await?;
     let total = sqlx::query_scalar(
         "SELECT count(*) FROM client_recordings r \
@@ -29,18 +30,47 @@ pub(crate) async fn recordings(
     .fetch_one(&mut *tx)
     .await?;
     let items = sqlx::query_as(
-        "SELECT * FROM client_recordings r \
-        WHERE (?1 IS NULL OR EXISTS(SELECT 1 FROM recording_artists a \
-            WHERE a.recording_id=r.id AND a.artist_id=?1)) \
-        AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t \
-            WHERE t.recording_id=r.id AND t.release_id=?2)) \
-        AND (?3 IS NULL OR r.has_audio=?3) ORDER BY \
-        CASE WHEN ?4='duration' THEN duration_ms IS NULL ELSE 0 END, \
-        CASE WHEN ?4='title' AND ?5=0 THEN title END COLLATE NOCASE ASC, \
-        CASE WHEN ?4='title' AND ?5=1 THEN title END COLLATE NOCASE DESC, \
-        CASE WHEN ?4='duration' AND ?5=0 THEN duration_ms END ASC, \
-        CASE WHEN ?4='duration' AND ?5=1 THEN duration_ms END DESC, \
-        CASE WHEN ?5=0 THEN id END ASC, CASE WHEN ?5=1 THEN id END DESC \
+        "WITH candidates AS (
+            SELECT r.*, album.id AS release_id,
+                album.title AS release_title,
+                COALESCE(c.first_release_year, album.release_year) AS year,
+                CASE WHEN ?4='artist' THEN (
+                    SELECT a.name FROM recording_artists credit
+                    JOIN artists a ON a.id=credit.artist_id
+                    WHERE credit.recording_id=r.id
+                    ORDER BY credit.position LIMIT 1
+                ) END AS lead_artist
+            FROM client_recordings r
+            JOIN recordings c ON c.id=r.id
+            LEFT JOIN releases album ON album.id=(
+                SELECT min(t.release_id) FROM release_tracks t
+                WHERE t.recording_id=r.id
+            )
+            WHERE (?1 IS NULL OR EXISTS(SELECT 1 FROM recording_artists a
+                WHERE a.recording_id=r.id AND a.artist_id=?1))
+            AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t
+                WHERE t.recording_id=r.id AND t.release_id=?2))
+            AND (?3 IS NULL OR r.has_audio=?3)
+        )
+        SELECT *, CASE WHEN release_id IS NOT NULL THEN
+            json_object('id', release_id, 'title', release_title)
+        END AS release
+        FROM candidates
+        ORDER BY CASE ?4 WHEN 'duration' THEN duration_ms IS NULL
+            WHEN 'artist' THEN lead_artist IS NULL
+            WHEN 'release' THEN release_title IS NULL
+            WHEN 'year' THEN year IS NULL ELSE 0 END,
+        CASE WHEN ?5=0 THEN CASE ?4 WHEN 'title' THEN title
+            WHEN 'artist' THEN lead_artist WHEN 'release' THEN release_title
+            END END COLLATE catalog_name ASC,
+        CASE WHEN ?5=1 THEN CASE ?4 WHEN 'title' THEN title
+            WHEN 'artist' THEN lead_artist WHEN 'release' THEN release_title
+            END END COLLATE catalog_name DESC,
+        CASE WHEN ?5=0 THEN CASE ?4 WHEN 'duration' THEN duration_ms
+            WHEN 'year' THEN year END END ASC,
+        CASE WHEN ?5=1 THEN CASE ?4 WHEN 'duration' THEN duration_ms
+            WHEN 'year' THEN year END END DESC,
+        CASE WHEN ?5=0 THEN id END ASC, CASE WHEN ?5=1 THEN id END DESC
         LIMIT ?6 OFFSET ?7",
     )
     .bind(q.artist_id)
@@ -111,19 +141,38 @@ pub(crate) async fn releases(
     .fetch_one(&mut *tx)
     .await?;
     let items = sqlx::query_as(
-        "SELECT r.*, (SELECT release_year FROM releases WHERE id=r.id) \
-        AS release_year FROM client_releases r \
-        WHERE (?1 IS NULL OR EXISTS(SELECT 1 FROM release_artists a \
-            WHERE a.release_id=r.id AND a.artist_id=?1)) \
-        AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t \
-            WHERE t.release_id=r.id AND t.recording_id=?2)) \
-        AND (?3 IS NULL OR r.kind=?3) AND (?4 IS NULL OR r.has_audio=?4) \
-        ORDER BY CASE WHEN ?5='duration' THEN duration_ms IS NULL ELSE 0 END, \
-        CASE WHEN ?5='title' AND ?6=0 THEN title END COLLATE NOCASE ASC, \
-        CASE WHEN ?5='title' AND ?6=1 THEN title END COLLATE NOCASE DESC, \
-        CASE WHEN ?5='duration' AND ?6=0 THEN duration_ms END ASC, \
-        CASE WHEN ?5='duration' AND ?6=1 THEN duration_ms END DESC, \
-        CASE WHEN ?6=0 THEN id END ASC, CASE WHEN ?6=1 THEN id END DESC \
+        "WITH candidates AS (
+            SELECT r.*, c.release_year,
+                CASE WHEN ?5='artist' THEN (
+                    SELECT a.name FROM release_artists credit
+                    JOIN artists a ON a.id=credit.artist_id
+                    WHERE credit.release_id=r.id
+                    ORDER BY credit.position LIMIT 1
+                ) END AS lead_artist,
+                CASE WHEN r.kind='other' THEN 'release'
+                    ELSE r.kind END AS kind_label
+            FROM client_releases r
+            JOIN releases c ON c.id=r.id
+            WHERE (?1 IS NULL OR EXISTS(SELECT 1 FROM release_artists a
+                WHERE a.release_id=r.id AND a.artist_id=?1))
+            AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t
+                WHERE t.release_id=r.id AND t.recording_id=?2))
+            AND (?3 IS NULL OR r.kind=?3) AND (?4 IS NULL OR r.has_audio=?4)
+        )
+        SELECT * FROM candidates
+        ORDER BY CASE ?5 WHEN 'duration' THEN duration_ms IS NULL
+            WHEN 'artist' THEN lead_artist IS NULL ELSE 0 END,
+        CASE WHEN ?6=0 THEN CASE ?5 WHEN 'title' THEN title
+            WHEN 'artist' THEN lead_artist WHEN 'kind' THEN kind_label
+            END END COLLATE catalog_name ASC,
+        CASE WHEN ?6=1 THEN CASE ?5 WHEN 'title' THEN title
+            WHEN 'artist' THEN lead_artist WHEN 'kind' THEN kind_label
+            END END COLLATE catalog_name DESC,
+        CASE WHEN ?6=0 THEN CASE ?5 WHEN 'duration' THEN duration_ms
+            WHEN 'track_count' THEN track_count END END ASC,
+        CASE WHEN ?6=1 THEN CASE ?5 WHEN 'duration' THEN duration_ms
+            WHEN 'track_count' THEN track_count END END DESC,
+        CASE WHEN ?6=0 THEN id END ASC, CASE WHEN ?6=1 THEN id END DESC
         LIMIT ?7 OFFSET ?8",
     )
     .bind(q.artist_id)
@@ -165,8 +214,12 @@ pub(crate) async fn artists(
         .await?;
     let items = sqlx::query_as(
         "SELECT * FROM client_artists ORDER BY \
-        CASE WHEN ?1='name' AND ?2=0 THEN name END COLLATE NOCASE ASC, \
-        CASE WHEN ?1='name' AND ?2=1 THEN name END COLLATE NOCASE DESC, \
+        CASE WHEN ?1='name' AND ?2=0 THEN name END COLLATE catalog_name ASC, \
+        CASE WHEN ?1='name' AND ?2=1 THEN name END COLLATE catalog_name DESC, \
+        CASE WHEN ?2=0 THEN CASE ?1 WHEN 'release_count' THEN release_count
+            WHEN 'recording_count' THEN recording_count END END ASC, \
+        CASE WHEN ?2=1 THEN CASE ?1 WHEN 'release_count' THEN release_count
+            WHEN 'recording_count' THEN recording_count END END DESC, \
         CASE WHEN ?2=0 THEN id END ASC, CASE WHEN ?2=1 THEN id END DESC \
         LIMIT ?3 OFFSET ?4",
     )

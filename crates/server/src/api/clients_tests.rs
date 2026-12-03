@@ -244,6 +244,72 @@ async fn catalog_pages_have_counts_filters_audio_and_stable_sorting() {
     f.pool.close().await;
 }
 
+/// Sort across page boundaries using the same metadata returned to clients.
+#[tokio::test]
+async fn library_sort_uses_displayed_release_year_and_credits() {
+    let f = setup(true).await;
+    sqlx::raw_sql(
+        "UPDATE releases SET title='Язык', release_year=2002 WHERE id=1;
+         UPDATE releases SET title='буква', release_year=2001 WHERE id=2;
+         UPDATE recordings SET first_release_year=1998 WHERE id=1;
+         INSERT INTO recordings(id,title) VALUES(4,'Unreleased');
+         INSERT INTO release_tracks
+             (release_id,recording_id,disc_number,position) VALUES(2,1,1,2);",
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+
+    let (_, _, page) = request(
+        &f,
+        "GET",
+        "/api/v1/recordings?sort=release&limit=1&offset=1",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(page["total"], 4);
+    assert_eq!(page["items"][0]["id"], 1);
+    assert_eq!(
+        page["items"][0]["release"],
+        json!({"id": 1, "title": "Язык"})
+    );
+    assert_eq!(page["items"][0]["year"], 1998);
+
+    for (path, expected) in [
+        ("recordings?sort=release", vec![3, 1, 2, 4]),
+        ("recordings?sort=year&order=desc", vec![2, 3, 1, 4]),
+        ("recordings?sort=artist&order=desc", vec![2, 1, 4, 3]),
+        ("releases?sort=artist&order=desc", vec![2, 1]),
+        ("releases?sort=kind", vec![1, 2]),
+        ("releases?sort=track_count", vec![2, 1]),
+        ("artists?sort=recording_count&order=desc", vec![2, 1]),
+        ("artists?sort=release_count&order=desc", vec![2, 1]),
+    ] {
+        let path = format!("/api/v1/{path}");
+        let (status, _, page) = request(&f, "GET", &path, None, None).await;
+        assert_eq!(status, 200, "{path}: {page}");
+        let ids: Vec<_> = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(ids, expected, "{path}");
+    }
+
+    let (_, _, page) = request(
+        &f,
+        "GET",
+        "/api/v1/recordings?sort=year&order=desc&limit=1",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(page["items"][0]["year"], 2002);
+    f.pool.close().await;
+}
+
 /// Release projections count occurrences; repeated recordings keep positions.
 #[tokio::test]
 async fn release_tracks_batch_recordings_and_distinguish_partial_audio() {

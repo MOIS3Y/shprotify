@@ -675,6 +675,25 @@
         ],
         "type": "object"
       },
+      "BrowseRelease": {
+        "description": "A recording's representative release in catalog lists.",
+        "properties": {
+          "id": {
+            "description": "Stable release ID.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "description": "Release title used for display and sorting.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
       "Candidate": {
         "description": "Proposal without its binary image; image preview uses a separate route.",
         "properties": {
@@ -3655,6 +3674,40 @@
         ],
         "description": "A recording detail with its catalog-confirmed external identity."
       },
+      "RecordingListItem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RecordingSummary",
+            "description": "Ordered recording credits and registered files."
+          },
+          {
+            "properties": {
+              "release": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/BrowseRelease",
+                    "description": "Associated release with the lowest catalog ID, when present."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "year": {
+                "description": "Recorded first release year, falling back to the displayed release.",
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "A recording list row with the metadata used for library sorting."
+      },
       "RecordingPage": {
         "description": "Bounded catalog slice; identifier order is the default.",
         "properties": {
@@ -3665,7 +3718,7 @@
           "items": {
             "description": "Recordings with complete ordered credits; empty beyond the last page.",
             "items": {
-              "$ref": "#/components/schemas/RecordingSummary"
+              "$ref": "#/components/schemas/RecordingListItem"
             },
             "type": "array"
           },
@@ -5363,7 +5416,7 @@
             }
           },
           {
-            "description": "id or name, default id.",
+            "description": "id, name, release_count or recording_count; default id.",
             "in": "query",
             "name": "sort",
             "required": false,
@@ -5587,7 +5640,7 @@
             }
           },
           {
-            "description": "id, title or duration; default id.",
+            "description": "id, title, artist, release, year or duration; default id.",
             "in": "query",
             "name": "sort",
             "required": false,
@@ -5713,7 +5766,7 @@
             }
           },
           {
-            "description": "id, title or duration; default id.",
+            "description": "id, title, artist, kind, track_count or duration; default id.",
             "in": "query",
             "name": "sort",
             "required": false,
@@ -11082,7 +11135,7 @@
             }
           },
           {
-            "description": "id, title or duration; default id.",
+            "description": "id, title, artist, release, year or duration; default id.",
             "in": "query",
             "name": "sort",
             "required": false,
@@ -11902,7 +11955,7 @@
             }
           },
           {
-            "description": "id, title or duration; default id.",
+            "description": "id, title, artist, kind, track_count or duration; default id.",
             "in": "query",
             "name": "sort",
             "required": false,
@@ -12104,7 +12157,7 @@
             }
           },
           {
-            "description": "id, title or duration; default id.",
+            "description": "id, title, artist, kind, track_count or duration; default id.",
             "in": "query",
             "name": "sort",
             "required": false,

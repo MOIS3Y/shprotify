@@ -11,12 +11,26 @@ pub(crate) enum Sort {
     /// Stable creation/identifier order; default for existing clients.
     #[default]
     Id,
-    /// Recording/release display title, SQLite NOCASE order.
+    /// Recording/release display title, case-insensitive Unicode order.
     Title,
-    /// Artist display name, SQLite NOCASE order.
+    /// Artist display name, case-insensitive Unicode order.
     Name,
     /// Representative duration, unknown values last in either direction.
     Duration,
+    /// First credited artist's name, unknown values last.
+    Artist,
+    /// Representative release title, unknown values last.
+    Release,
+    /// Recording year, unknown values last.
+    Year,
+    /// Release classification in display order by name.
+    Kind,
+    /// Number of track occurrences on the release.
+    TrackCount,
+    /// Number of releases crediting the artist.
+    ReleaseCount,
+    /// Number of recordings crediting the artist.
+    RecordingCount,
 }
 impl Sort {
     /// Bind a controlled label; it is never interpolated into SQL.
@@ -26,6 +40,13 @@ impl Sort {
             Self::Title => "title",
             Self::Name => "name",
             Self::Duration => "duration",
+            Self::Artist => "artist",
+            Self::Release => "release",
+            Self::Year => "year",
+            Self::Kind => "kind",
+            Self::TrackCount => "track_count",
+            Self::ReleaseCount => "release_count",
+            Self::RecordingCount => "recording_count",
         }
     }
 }
@@ -83,7 +104,7 @@ pub(crate) struct RecordingQuery {
     /// Filter registered, non-removing audio; no filesystem availability
     /// claim.
     pub(crate) has_audio: Option<bool>,
-    /// id, title or duration; default id.
+    /// id, title, artist, release, year or duration; default id.
     pub(crate) sort: Sort,
     /// asc or desc, default asc.
     pub(crate) order: Order,
@@ -106,8 +127,18 @@ impl RecordingQuery {
     /// Reject unsupported sort/filter input before SQL execution.
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
         validate(self.limit, self.offset, &[self.artist_id, self.release_id])?;
-        if matches!(self.sort, Sort::Name) {
-            return Err("Use id, title or duration sort");
+        if !matches!(
+            self.sort,
+            Sort::Id
+                | Sort::Title
+                | Sort::Artist
+                | Sort::Release
+                | Sort::Year
+                | Sort::Duration
+        ) {
+            return Err(
+                "Use id, title, artist, release, year or duration sort",
+            );
         }
         Ok(())
     }
@@ -133,7 +164,7 @@ pub(crate) struct ReleaseQuery {
     pub(crate) kind: Option<ReleaseKind>,
     /// Whether at least one known track has registered audio.
     pub(crate) has_audio: Option<bool>,
-    /// id, title or duration; default id.
+    /// id, title, artist, kind, track_count or duration; default id.
     pub(crate) sort: Sort,
     /// asc or desc, default asc.
     pub(crate) order: Order,
@@ -161,8 +192,18 @@ impl ReleaseQuery {
             self.offset,
             &[self.artist_id, self.recording_id],
         )?;
-        if matches!(self.sort, Sort::Name) {
-            return Err("Use id, title or duration sort");
+        if !matches!(
+            self.sort,
+            Sort::Id
+                | Sort::Title
+                | Sort::Artist
+                | Sort::Kind
+                | Sort::TrackCount
+                | Sort::Duration
+        ) {
+            return Err(
+                "Use id, title, artist, kind, track_count or duration sort",
+            );
         }
         Ok(())
     }
@@ -179,7 +220,7 @@ pub(crate) struct ArtistQuery {
     /// Number of artists skipped.
     #[param(minimum = 0, default = 0)]
     pub(crate) offset: i64,
-    /// id or name, default id.
+    /// id, name, release_count or recording_count; default id.
     pub(crate) sort: Sort,
     /// asc or desc, default asc.
     pub(crate) order: Order,
@@ -199,8 +240,11 @@ impl ArtistQuery {
     /// Reject sort keys belonging to other catalog entities.
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
         validate(self.limit, self.offset, &[])?;
-        if !matches!(self.sort, Sort::Id | Sort::Name) {
-            return Err("Use id or name sort");
+        if !matches!(
+            self.sort,
+            Sort::Id | Sort::Name | Sort::ReleaseCount | Sort::RecordingCount
+        ) {
+            return Err("Use id, name, release_count or recording_count sort");
         }
         Ok(())
     }
@@ -244,6 +288,29 @@ pub(crate) struct RecordingSummary {
     pub(crate) artwork_url: Option<String>,
     /// True when audio_file_count is positive.
     pub(crate) has_audio: bool,
+}
+
+/// A recording's representative release in catalog lists.
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+pub(crate) struct BrowseRelease {
+    /// Stable release ID.
+    id: i64,
+    /// Release title used for display and sorting.
+    title: String,
+}
+
+/// A recording list row with the metadata used for library sorting.
+#[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
+pub(crate) struct RecordingListItem {
+    /// Ordered recording credits and registered files.
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    recording: RecordingSummary,
+    /// Associated release with the lowest catalog ID, when present.
+    #[sqlx(json(nullable))]
+    release: Option<BrowseRelease>,
+    /// Recorded first release year, falling back to the displayed release.
+    year: Option<u16>,
 }
 
 /// A recording detail with its catalog-confirmed external identity.

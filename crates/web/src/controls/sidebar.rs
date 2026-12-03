@@ -152,7 +152,7 @@ pub(crate) fn SidebarTrigger() -> Element {
 pub(crate) fn SidebarBrand(children: Element) -> Element {
     let state: SidebarState = use_context();
     rsx! {
-        Link { class: "sidebar-brand", to: Route::Home {},
+        Link { class: "sidebar-brand", to: Route::Home { browse: Default::default() },
             aria_label: "Shprotify", title: "Shprotify",
             onclick: move |_| state.close_drawer(),
             {children}
@@ -174,25 +174,30 @@ pub(crate) fn SidebarLink(
         || matches!(
             (&to, &current),
             (
-                Route::Releases {},
-                Route::Home {} | Route::ReleaseDetail { .. }
-            ) | (Route::Artists {}, Route::ArtistDetail { .. })
-                | (Route::Tracks {}, Route::RecordingDetail { .. })
-                | (
-                    Route::Playlists {},
-                    Route::CreatePlaylist {}
-                        | Route::PlaylistDetail { .. }
-                        | Route::EditPlaylist { .. }
-                )
-                | (
-                    Route::ForYou {},
-                    Route::Rediscover {}
-                        | Route::Unheard {}
-                        | Route::BeyondLibrary {}
-                        | Route::ListenBrainzPicks {}
-                        | Route::LastFmPicks {}
-                        | Route::WeeklyTop {}
-                )
+                Route::Releases { .. },
+                Route::Home { .. }
+                    | Route::Releases { .. }
+                    | Route::ReleaseDetail { .. }
+            ) | (
+                Route::Artists { .. },
+                Route::Artists { .. } | Route::ArtistDetail { .. }
+            ) | (
+                Route::Tracks { .. },
+                Route::Tracks { .. } | Route::RecordingDetail { .. }
+            ) | (
+                Route::Playlists {},
+                Route::CreatePlaylist {}
+                    | Route::PlaylistDetail { .. }
+                    | Route::EditPlaylist { .. }
+            ) | (
+                Route::ForYou {},
+                Route::Rediscover {}
+                    | Route::Unheard {}
+                    | Route::BeyondLibrary {}
+                    | Route::ListenBrainzPicks {}
+                    | Route::LastFmPicks {}
+                    | Route::WeeklyTop {}
+            )
         );
     rsx! {
         li {

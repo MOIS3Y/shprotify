@@ -66,6 +66,11 @@ async fn connect_with_migrations(
         .filename(path)
         .create_if_missing(true)
         .foreign_keys(true)
+        .collation("catalog_name", |left, right| {
+            left.chars()
+                .flat_map(char::to_lowercase)
+                .cmp(right.chars().flat_map(char::to_lowercase))
+        })
         .journal_mode(SqliteJournalMode::Wal)
         .busy_timeout(Duration::from_secs(5));
     let pool = SqlitePoolOptions::new()

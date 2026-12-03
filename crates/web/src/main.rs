@@ -57,18 +57,18 @@ fn main() {
 #[derive(Clone, PartialEq, Routable)]
 enum Route {
     #[layout(Shell)]
-    #[route("/")]
-    Home {},
-    #[route("/releases")]
-    Releases {},
+    #[route("/?:..browse")]
+    Home { browse: catalog::BrowseQuery },
+    #[route("/releases?:..browse")]
+    Releases { browse: catalog::BrowseQuery },
     #[route("/releases/:id")]
     ReleaseDetail { id: i64 },
-    #[route("/artists")]
-    Artists {},
+    #[route("/artists?:..browse")]
+    Artists { browse: catalog::BrowseQuery },
     #[route("/artists/:id")]
     ArtistDetail { id: i64 },
-    #[route("/tracks")]
-    Tracks {},
+    #[route("/tracks?:..browse")]
+    Tracks { browse: catalog::BrowseQuery },
     #[route("/favorites")]
     Favorites {},
     #[redirect("/wave", || Route::ForYou {})]
@@ -249,15 +249,15 @@ fn Library() -> Element {
                         SidebarGroup {
                             SidebarGroupLabel { "Library" }
                             SidebarMenu {
-                                SidebarLink { to: Route::Releases {}, label: "Releases",
+                                SidebarLink { to: Route::Releases { browse: Default::default() }, label: "Releases",
                                     Disc3 { size: "1rem" }
                                     span { "Releases" }
                                 }
-                                SidebarLink { to: Route::Artists {}, label: "Artists",
+                                SidebarLink { to: Route::Artists { browse: Default::default() }, label: "Artists",
                                     Users { size: "1rem" }
                                     span { "Artists" }
                                 }
-                                SidebarLink { to: Route::Tracks {}, label: "Tracks",
+                                SidebarLink { to: Route::Tracks { browse: Default::default() }, label: "Tracks",
                                     Music2 { size: "1rem" }
                                     span { "Tracks" }
                                 }
@@ -360,14 +360,14 @@ fn Library() -> Element {
 
 #[cfg(target_arch = "wasm32")]
 #[component]
-fn Home() -> Element {
-    rsx! { catalog::ReleaseList {} }
+fn Home(browse: catalog::BrowseQuery) -> Element {
+    rsx! { catalog::ReleaseList { browse } }
 }
 
 #[cfg(target_arch = "wasm32")]
 #[component]
-fn Releases() -> Element {
-    rsx! { catalog::ReleaseList {} }
+fn Releases(browse: catalog::BrowseQuery) -> Element {
+    rsx! { catalog::ReleaseList { browse } }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -426,8 +426,8 @@ fn ServerAnalysisHistory() -> Element {
 
 #[cfg(target_arch = "wasm32")]
 #[component]
-fn Artists() -> Element {
-    rsx! { catalog::ArtistList {} }
+fn Artists(browse: catalog::BrowseQuery) -> Element {
+    rsx! { catalog::ArtistList { browse } }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -438,8 +438,8 @@ fn ArtistDetail(id: i64) -> Element {
 
 #[cfg(target_arch = "wasm32")]
 #[component]
-fn Tracks() -> Element {
-    rsx! { catalog::TracksPage {} }
+fn Tracks(browse: catalog::BrowseQuery) -> Element {
+    rsx! { catalog::TracksPage { browse } }
 }
 
 #[cfg(target_arch = "wasm32")]

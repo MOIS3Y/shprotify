@@ -90,6 +90,66 @@ pub struct ArtistSummary {
     pub artwork_url: Option<String>,
 }
 
+/// Server-side catalog sort keys. Each collection supports its own fields.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CatalogSort {
+    /// Stable catalog identifier.
+    Id,
+    /// Release or recording title.
+    Title,
+    /// Artist name.
+    Name,
+    /// First credited artist.
+    Artist,
+    /// Representative recording release.
+    Release,
+    /// Recording year.
+    Year,
+    /// Representative duration.
+    Duration,
+    /// Release type.
+    Kind,
+    /// Track occurrences on a release.
+    TrackCount,
+    /// Releases crediting an artist.
+    ReleaseCount,
+    /// Recordings crediting an artist.
+    RecordingCount,
+}
+
+impl CatalogSort {
+    /// Return the key accepted by the HTTP API.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Id => "id",
+            Self::Title => "title",
+            Self::Name => "name",
+            Self::Artist => "artist",
+            Self::Release => "release",
+            Self::Year => "year",
+            Self::Duration => "duration",
+            Self::Kind => "kind",
+            Self::TrackCount => "track_count",
+            Self::ReleaseCount => "release_count",
+            Self::RecordingCount => "recording_count",
+        }
+    }
+
+    fn query(self, descending: bool) -> [(&'static str, &'static str); 2] {
+        let order = if descending { "desc" } else { "asc" };
+        [("sort", self.as_str()), ("order", order)]
+    }
+}
+
+/// Representative release credited to a recording in catalog lists.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct BrowseRelease {
+    /// Stable release identifier.
+    pub id: i64,
+    /// Display title.
+    pub title: String,
+}
+
 /// Recording independent from its positions on releases.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Recording {
@@ -107,6 +167,10 @@ pub struct Recording {
     pub has_audio: bool,
     /// Registered files in the server's documented order.
     pub files: Vec<AudioFile>,
+    /// Representative release, supplied by catalog lists.
+    pub release: Option<BrowseRelease>,
+    /// Recording year with an edition-year fallback, supplied by lists.
+    pub year: Option<u16>,
     /// Catalog genre labels, supplied by the detail endpoint.
     #[serde(default)]
     pub genres: Vec<String>,
@@ -225,6 +289,32 @@ impl Client {
             .await
     }
 
+    /// Read a page of releases in a chosen order.
+    ///
+    /// Sort by ID, title, artist, kind, track count or duration.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unsupported sort key, invalid pagination,
+    /// or a failed request.
+    pub async fn sorted_releases(
+        &self,
+        session: Option<&Credential>,
+        limit: i64,
+        offset: i64,
+        sort: CatalogSort,
+        descending: bool,
+    ) -> Result<ReleasePage, Error> {
+        self.catalog_page(
+            "releases",
+            session,
+            limit,
+            offset,
+            sort.query(descending),
+        )
+        .await
+    }
+
     /// Load a release by its stable catalog ID.
     ///
     /// # Errors
@@ -267,6 +357,32 @@ impl Client {
     ) -> Result<Page<ArtistSummary>, Error> {
         self.catalog_page("artists", session, limit, offset, None)
             .await
+    }
+
+    /// Read a page of artists in a chosen order.
+    ///
+    /// Sort by ID, name, release count or recording count.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unsupported sort key, invalid pagination,
+    /// or a failed request.
+    pub async fn sorted_artists(
+        &self,
+        session: Option<&Credential>,
+        limit: i64,
+        offset: i64,
+        sort: CatalogSort,
+        descending: bool,
+    ) -> Result<Page<ArtistSummary>, Error> {
+        self.catalog_page(
+            "artists",
+            session,
+            limit,
+            offset,
+            sort.query(descending),
+        )
+        .await
     }
 
     /// Load a page of releases crediting the artist.
@@ -333,6 +449,32 @@ impl Client {
             limit,
             offset,
             Some(("sort", "title")),
+        )
+        .await
+    }
+
+    /// Read a page of recordings in a chosen order.
+    ///
+    /// Sort by ID, title, artist, release, year or duration.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unsupported sort key, invalid pagination,
+    /// or a failed request.
+    pub async fn sorted_recordings(
+        &self,
+        session: Option<&Credential>,
+        limit: i64,
+        offset: i64,
+        sort: CatalogSort,
+        descending: bool,
+    ) -> Result<Page<Recording>, Error> {
+        self.catalog_page(
+            "recordings",
+            session,
+            limit,
+            offset,
+            sort.query(descending),
         )
         .await
     }
@@ -496,19 +638,19 @@ impl Client {
         .await
     }
 
-    async fn catalog_page<T: DeserializeOwned>(
+    async fn catalog_page<'a, T: DeserializeOwned>(
         &self,
         path: &str,
         session: Option<&Credential>,
         limit: i64,
         offset: i64,
-        query_pair: Option<(&str, &str)>,
+        query_pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) -> Result<T, Error> {
         let mut url = self.address.endpoint(path);
         url.query_pairs_mut()
             .append_pair("limit", &limit.to_string())
             .append_pair("offset", &offset.to_string())
-            .extend_pairs(query_pair);
+            .extend_pairs(query_pairs);
         self.transport
             .send(
                 Method::GET,

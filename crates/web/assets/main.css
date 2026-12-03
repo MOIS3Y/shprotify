@@ -442,6 +442,26 @@ a:focus-visible { outline: 2px solid var(--link); outline-offset: 4px; }
   white-space: nowrap;
 }
 
+.catalog-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .2rem .15rem;
+  margin: -.2rem -.15rem;
+  border: 0;
+  border-radius: .25rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.catalog-sort:is(:hover, :focus-visible) { color: var(--ink); }
+.catalog-sort:focus-visible { outline: 2px solid var(--accent); }
+.catalog-sort-arrow { display: inline-flex; opacity: 0; }
+th[aria-sort] .catalog-sort-arrow,
+.catalog-sort:is(:hover, :focus-visible) .catalog-sort-arrow { opacity: 1; }
+th[aria-sort] .catalog-sort { color: var(--accent); }
+
 .table-title {
   display: inline-flex;
   align-items: center;
@@ -767,6 +787,12 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .tracks-table tr[aria-current="true"] .table-title { color: var(--accent); }
 .tracks-table .track-controls-cell { width: 1%; text-align: end; }
+.library-tracks-table .track-controls-cell {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+.tracks-table .track-release-cell { width: 23%; }
+.track-release-inline, .compact-track-sort { display: none; }
 .tracks-table .track-quality-cell { width: 1%; white-space: nowrap; }
 .audio-quality {
   display: inline-block;
@@ -813,6 +839,24 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   }
   .tracks-table .track-artist-cell,
   .tracks-table .track-quality-cell { display: none; }
+  .library-tracks-table thead { visibility: hidden; }
+  .library-tracks-table .track-controls-cell { white-space: normal; }
+  .library-tracks-table :is(.track-release-cell, .track-year-cell) {
+    display: none;
+  }
+  .compact-track-sort {
+    display: flex;
+    align-items: center;
+    gap: .35rem;
+  }
+  .track-release-inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .15rem .5rem;
+    margin-block-start: .2rem;
+    font-size: .75rem;
+  }
   .history-table .history-date-cell, .history-table .history-listened-cell { display: none; }
   .history-inline {
     display: flex;

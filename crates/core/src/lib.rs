@@ -20,11 +20,11 @@ pub use playlists::PlaylistSnapshot;
 use shprotify_sdk::Client;
 pub use shprotify_sdk::{
     Account, AccountPage, AccountProfile, AccountRole, Artist, ArtistSummary,
-    Artwork, AudioFile, AudioTags, Capabilities, Credential, EntityKind,
-    Error, FavoritePage, MediaTicket, Page, PlaybackReport, Queue, Reaction,
-    ReactionBatch, ReactionState, Recording, RecordingBatch, Release,
-    ReleasePage, ScanIssue, ScanJob, ScanPage, ScanStatus, SearchPage,
-    ServerAddress, Track,
+    Artwork, AudioFile, AudioTags, BrowseRelease, Capabilities, CatalogSort,
+    Credential, EntityKind, Error, FavoritePage, MediaTicket, Page,
+    PlaybackReport, Queue, Reaction, ReactionBatch, ReactionState, Recording,
+    RecordingBatch, Release, ReleasePage, ScanIssue, ScanJob, ScanPage,
+    ScanStatus, SearchPage, ServerAddress, Track,
 };
 pub use shprotify_sdk::{
     AudioAnalysisJob, AudioAnalysisStatus, SimilarStatus, SimilarTracks,
@@ -381,6 +381,29 @@ impl Connection {
         self.client.releases(self.credential(), limit, offset).await
     }
 
+    /// Read a sorted page of releases with the current session.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::sorted_releases`] for supported keys and request errors.
+    pub async fn sorted_releases(
+        &self,
+        limit: i64,
+        offset: i64,
+        sort: CatalogSort,
+        descending: bool,
+    ) -> Result<ReleasePage, Error> {
+        self.client
+            .sorted_releases(
+                self.credential(),
+                limit,
+                offset,
+                sort,
+                descending,
+            )
+            .await
+    }
+
     /// Read a release by catalog ID.
     ///
     /// # Errors
@@ -410,6 +433,23 @@ impl Connection {
         offset: i64,
     ) -> Result<Page<ArtistSummary>, Error> {
         self.client.artists(self.credential(), limit, offset).await
+    }
+
+    /// Read a sorted page of artists with the current session.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::sorted_artists`] for supported keys and request errors.
+    pub async fn sorted_artists(
+        &self,
+        limit: i64,
+        offset: i64,
+        sort: CatalogSort,
+        descending: bool,
+    ) -> Result<Page<ArtistSummary>, Error> {
+        self.client
+            .sorted_artists(self.credential(), limit, offset, sort, descending)
+            .await
     }
 
     /// Read an artist by catalog ID.
@@ -465,6 +505,29 @@ impl Connection {
     ) -> Result<Page<Recording>, Error> {
         self.client
             .recordings(self.credential(), limit, offset)
+            .await
+    }
+
+    /// Read a sorted page of recordings with the current session.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::sorted_recordings`] for supported keys and request errors.
+    pub async fn sorted_recordings(
+        &self,
+        limit: i64,
+        offset: i64,
+        sort: CatalogSort,
+        descending: bool,
+    ) -> Result<Page<Recording>, Error> {
+        self.client
+            .sorted_recordings(
+                self.credential(),
+                limit,
+                offset,
+                sort,
+                descending,
+            )
             .await
     }
 

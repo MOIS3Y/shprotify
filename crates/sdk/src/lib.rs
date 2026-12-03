@@ -57,8 +57,9 @@ pub use audio_analysis::{
     AudioAnalysisJob, AudioAnalysisStatus, SimilarStatus, SimilarTracks,
 };
 pub use catalog::{
-    Artist, ArtistSummary, Artwork, AudioTags, EntityKind, Page, Recording,
-    RecordingBatch, Release, ReleasePage, SearchHit, SearchPage, Track,
+    Artist, ArtistSummary, Artwork, AudioTags, BrowseRelease, CatalogSort,
+    EntityKind, Page, Recording, RecordingBatch, Release, ReleasePage,
+    SearchHit, SearchPage, Track,
 };
 pub use discovery::{
     CandidateKind, DiscoveryCandidate, DiscoveryCredit, DiscoveryFeed,
