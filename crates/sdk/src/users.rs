@@ -203,6 +203,28 @@ impl Client {
         .json()
     }
 
+    /// Permanently delete a member account after confirming its username.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if access is denied, the username differs, the
+    /// account is missing or protected, or it has active imports.
+    pub async fn delete_account(
+        &self,
+        session: &Credential,
+        id: i64,
+        name: &str,
+    ) -> Result<(), Error> {
+        self.admin_request(
+            Method::POST,
+            &format!("users/{id}/deletion"),
+            session,
+            Some(json!({"name": name})),
+        )
+        .await?
+        .no_content()
+    }
+
     /// End all password sessions for one account.
     ///
     /// # Errors

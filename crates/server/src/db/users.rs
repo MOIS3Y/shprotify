@@ -2,7 +2,7 @@
 
 use crate::auth::{Role, User};
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sqlx::{SqliteExecutor, SqlitePool};
 use utoipa::ToSchema;
 
 /// Validated editable identity and contact fields.
@@ -109,8 +109,8 @@ pub(crate) async fn revoke(
 }
 
 /// Resolve a key or unexpired session digest using current account rights.
-pub(crate) async fn authenticate(
-    pool: &SqlitePool,
+pub(crate) async fn authenticate<'a>(
+    executor: impl SqliteExecutor<'a>,
     digest: &str,
 ) -> Result<Option<User>, sqlx::Error> {
     sqlx::query_as(
@@ -121,8 +121,78 @@ pub(crate) async fn authenticate(
     )
     .bind(digest)
     .bind(digest)
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await
+}
+
+/// Reasons a member account could not be deleted.
+pub(crate) enum DeleteError {
+    /// The caller's credential is no longer active.
+    Unauthorized,
+    /// The caller no longer has administrator access.
+    Forbidden,
+    /// The account no longer exists.
+    NotFound,
+    /// An administrator account cannot be deleted.
+    Protected,
+    /// The confirmation differs from the current username.
+    NameMismatch,
+    /// An active download or import still owns work on disk.
+    ActiveImports,
+    /// The transaction failed in storage.
+    Storage(sqlx::Error),
+}
+
+impl From<sqlx::Error> for DeleteError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Storage(error)
+    }
+}
+
+/// Delete a member by ID, atomically checking credentials and confirmation.
+/// A pending import journal must remain available to the importer.
+pub(crate) async fn delete_member(
+    pool: &SqlitePool,
+    caller_digest: &str,
+    id: i64,
+    confirmation: &str,
+) -> Result<(), DeleteError> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let caller = authenticate(&mut *tx, caller_digest)
+        .await?
+        .ok_or(DeleteError::Unauthorized)?;
+    if caller.role != Role::Admin {
+        return Err(DeleteError::Forbidden);
+    }
+    let (name, role): (String, Role) =
+        sqlx::query_as("SELECT name, role FROM users WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(DeleteError::NotFound)?;
+    if role != Role::Member {
+        return Err(DeleteError::Protected);
+    }
+    if name != confirmation {
+        return Err(DeleteError::NameMismatch);
+    }
+    let active: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM download_jobs j WHERE j.user_id = ? AND (\
+            j.status IN ('queued', 'running', 'verifying', 'importing') OR \
+            EXISTS(SELECT 1 FROM download_imports i WHERE i.job_id = j.id)))",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if active {
+        return Err(DeleteError::ActiveImports);
+    }
+    sqlx::query("DELETE FROM users WHERE id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Change permissions without replacing account, keys, or personal data.

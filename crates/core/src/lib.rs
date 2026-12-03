@@ -342,6 +342,21 @@ impl Connection {
             .await
     }
 
+    /// Permanently delete a member after confirming its current username.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::delete_account`] for authorization and request errors.
+    pub async fn delete_account(
+        &self,
+        id: i64,
+        name: &str,
+    ) -> Result<(), Error> {
+        self.client
+            .delete_account(self.require_credential()?, id, name)
+            .await
+    }
+
     /// Revoke all password sessions for the target account.
     ///
     /// # Errors

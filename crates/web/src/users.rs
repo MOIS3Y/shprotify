@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{Pencil, Plus, Users, X};
+use dioxus_icons::lucide::{Pencil, Plus, Trash2, Users, X};
 use dioxus_primitives::{
     dialog::{DialogContent, DialogRoot, DialogTitle},
     toast::{ToastOptions, use_toast},
@@ -46,6 +46,7 @@ enum Confirmation {
 enum AccountDialog {
     Create,
     Edit(i64),
+    Delete(i64),
 }
 
 fn admin_id(app: AppState) -> Option<i64> {
@@ -92,7 +93,7 @@ fn UserManagement(initial_dialog: Option<AccountDialog>) -> Element {
 
 #[component]
 fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
-    let offset = use_signal(|| 0);
+    let mut offset = use_signal(|| 0);
     let mut dialog = use_signal(|| initial_dialog);
     let nav = use_navigator();
     let close_dialog = use_callback(move |()| {
@@ -112,6 +113,17 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                     .items
                     .is_empty();
             Ok((page, has_more))
+        }
+    });
+    use_effect(move || {
+        if listing.state()() == UseResourceState::Ready
+            && let Some(Some(Ok((page, _)))) = listing.read().as_ref()
+            && page.items.is_empty()
+        {
+            let start = *offset.peek();
+            if start > 0 {
+                offset.set(start.saturating_sub(page.limit.max(1)));
+            }
         }
     });
     let saved = move |_| {
@@ -170,11 +182,21 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                                             td { class: "user-date-col", AccountDate { timestamp: account.updated_at } }
                                             td { class: "user-date-col", AccountDate { timestamp: account.last_login_at } }
                                             td { class: "user-actions-col",
-                                                Button {
-                                                    variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                                                    aria_label: "Edit {account.name}", title: "Edit {account.name}",
-                                                    onclick: move |_| dialog.set(Some(AccountDialog::Edit(id))),
-                                                    Pencil { size: "1rem" }
+                                                div { class: "user-row-actions",
+                                                    Button {
+                                                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                                                        aria_label: "Edit {account.name}", title: "Edit {account.name}",
+                                                        onclick: move |_| dialog.set(Some(AccountDialog::Edit(id))),
+                                                        Pencil { size: "1rem" }
+                                                    }
+                                                    if account.role == "member" {
+                                                        Button {
+                                                            variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                                                            aria_label: "Delete {account.name}", title: "Delete {account.name}",
+                                                            onclick: move |_| dialog.set(Some(AccountDialog::Delete(id))),
+                                                            Trash2 { size: "1rem" }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -194,6 +216,12 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                 UserEditor {
                     key: "{id}", id, admin_id,
                     on_close: close_dialog, on_saved: saved,
+                }
+            },
+            Some(AccountDialog::Delete(id)) => rsx! {
+                DeleteAccount {
+                    key: "{id}", id,
+                    on_close: close_dialog, on_deleted: saved,
                 }
             },
             None => rsx! {},
@@ -223,6 +251,91 @@ fn UserEditor(
     rsx! {
         UserDialog { on_close,
             {query_view(query, |_| rsx! {})}
+        }
+    }
+}
+
+#[component]
+fn DeleteAccount(
+    id: i64,
+    on_close: EventHandler<()>,
+    on_deleted: EventHandler<()>,
+) -> Element {
+    let app: AppState = use_context();
+    let toast = use_toast();
+    let mut confirmation = use_signal(String::new);
+    let mut error = use_signal(|| None::<String>);
+    let mut busy = use_signal(|| false);
+    let account = use_catalog(move |connection, _| async move {
+        connection.managed_account(id).await
+    });
+    rsx! {
+        UserDialog { title: "Delete user", busy: busy(), on_close,
+            {query_view(account, |account| {
+                if account.role != "member" {
+                    return rsx! {
+                        p { role: "alert", "Administrator accounts cannot be deleted." }
+                    };
+                }
+                let name = &account.name;
+                let expected_name = name.clone();
+                let matches_name = *confirmation.read() == *name;
+                rsx! {
+                    p { "This permanently deletes the account, its playlists, and other personal data. Imported music stays in the library." }
+                    form { class: "user-form", aria_label: "Delete user",
+                        onsubmit: move |event: FormEvent| {
+                            event.prevent_default();
+                            if *busy.peek() || *confirmation.peek() != expected_name {
+                                return;
+                            }
+                            let Some((revision, connection)) = app.snapshot() else {
+                                return;
+                            };
+                            let name = confirmation();
+                            busy.set(true);
+                            error.set(None);
+                            spawn(async move {
+                                let result = connection.delete_account(id, &name).await;
+                                busy.set(false);
+                                if revision != *app.revision.peek() {
+                                    return;
+                                }
+                                match app.check(revision, result) {
+                                    Ok(()) => {
+                                        toast.success("Account deleted.".into(), ToastOptions::new());
+                                        on_deleted.call(());
+                                    }
+                                    Err(failure) => error.set(Some(error_message(&failure))),
+                                }
+                            });
+                        },
+                        label {
+                            span { "Type " strong { "{name}" } " to confirm." }
+                            Input {
+                                aria_label: "Confirm username", name: "confirmation",
+                                autocomplete: "off", autocapitalize: "none", "spellcheck": "false",
+                                maxlength: 64, required: true, disabled: busy(),
+                                value: confirmation(),
+                                oninput: move |event: FormEvent| {
+                                    confirmation.set(event.value());
+                                    error.set(None);
+                                },
+                            }
+                        }
+                        if let Some(message) = error.read().as_ref() {
+                            p { class: "error", role: "alert", "{message}" }
+                        }
+                        div { class: "user-edit-actions",
+                            Button { r#type: "button", variant: ButtonVariant::Outline,
+                                disabled: busy(), onclick: move |_| on_close.call(()), "Cancel"
+                            }
+                            Button { r#type: "submit", variant: ButtonVariant::Destructive,
+                                disabled: busy() || !matches_name, "Delete user"
+                            }
+                        }
+                    }
+                }
+            })}
         }
     }
 }
@@ -614,12 +727,16 @@ fn RoleField(
     }
 }
 
-fn error_details(error: &Error) -> ToastOptions {
+fn error_message(error: &Error) -> String {
     let message = match error {
         Error::Http(response) => response.message().map(str::to_owned),
         _ => None,
     };
+    message.unwrap_or_else(|| error.to_string())
+}
+
+fn error_details(error: &Error) -> ToastOptions {
     ToastOptions::new()
-        .description(message.unwrap_or_else(|| error.to_string()))
+        .description(error_message(error))
         .duration(Duration::from_secs(10))
 }

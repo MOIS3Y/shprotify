@@ -1153,6 +1153,20 @@
         ],
         "type": "object"
       },
+      "DeleteUser": {
+        "additionalProperties": false,
+        "description": "Exact username confirmation for permanent account deletion.",
+        "properties": {
+          "name": {
+            "description": "Current sign-in name as stored, without normalization.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "DiscoveryAutomation": {
         "additionalProperties": false,
         "description": "Personal schedules are explicitly enabled per existing feed through HTTP.",
@@ -12794,6 +12808,75 @@
           }
         ],
         "summary": "Save an account edit as one transaction, keeping its stable identifier.",
+        "tags": [
+          "Admin: Users"
+        ]
+      }
+    },
+    "/api/v1/users/{id}/deletion": {
+      "post": {
+        "operationId": "delete_user",
+        "parameters": [
+          {
+            "description": "Account ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteUser"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Account deleted"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Delete a member and their personal data after confirming their username.",
         "tags": [
           "Admin: Users"
         ]

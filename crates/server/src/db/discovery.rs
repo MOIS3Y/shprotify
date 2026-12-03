@@ -210,12 +210,13 @@ pub(crate) async fn save_manual_wish(
     // Manual candidates have no shared origin or feed membership. Only the
     // owning account's feedback makes this candidate visible.
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO discovery_candidates (identity_key,kind,document) \
-         VALUES (?,'recording',?) ON CONFLICT(identity_key) DO UPDATE \
+        "INSERT INTO discovery_candidates (identity_key,kind,document,owner_id) \
+         VALUES (?,'recording',?,?) ON CONFLICT(identity_key) DO UPDATE \
          SET identity_key=excluded.identity_key RETURNING id",
     )
     .bind(entry.identity())
     .bind(Json(&entry))
+    .bind(user)
     .fetch_one(&mut *tx)
     .await?;
     let changed = sqlx::query(

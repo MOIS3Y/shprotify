@@ -1105,7 +1105,12 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 .user-dialog-body time, .user-table time {
   font-variant-numeric: tabular-nums;
 }
-.user-table .user-actions-col { width: 5rem; text-align: end; }
+.user-table .user-actions-col { width: 6rem; text-align: end; }
+.user-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: .25rem;
+}
 .user-management .catalog-pagination { margin: .75rem 0; }
 .user-editor-overlay[data-state="closed"] { display: none; }
 .user-dialog-body {
@@ -1169,7 +1174,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 @media (max-width: 420px) {
   .user-table th, .user-table td { padding-inline: .5rem; }
   .user-table .user-role-col { width: 34%; }
-  .user-table .user-actions-col { width: 4rem; }
+  .user-table .user-actions-col { width: 5.25rem; }
 }
 
 .server-management, .server-section, .scan-history, .scan-issues {

@@ -281,7 +281,7 @@ async fn schema_documents_every_administrative_operation() {
             }
         }
     }
-    assert_eq!(count, 42);
+    assert_eq!(count, 43);
     assert!(schema["paths"]["/api/v1/artists"]["get"]["security"].is_null());
     assert_eq!(
         schema["components"]["schemas"]["Role"]["enum"],

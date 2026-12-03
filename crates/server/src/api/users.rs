@@ -5,10 +5,10 @@ use super::{
     pagination::Pagination,
 };
 use crate::{
-    auth::{self, Admin, Role, User},
+    auth::{self, Admin, CurrentCredential, Role, User},
     db::{
         self,
-        users::{ManagedUser, Profile},
+        users::{DeleteError, ManagedUser, Profile},
     },
 };
 use axum::{
@@ -31,6 +31,7 @@ pub(super) fn router(pool: SqlitePool) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(create_user, list_users))
         .routes(routes!(get_user, update_user))
+        .routes(routes!(delete_user))
         .routes(routes!(set_role))
         .routes(routes!(set_password))
         .routes(routes!(issue_key, revoke_keys))
@@ -103,6 +104,14 @@ struct SetPassword {
     /// Exact 12–1024 UTF-8 bytes, without control characters.
     #[schema(format = Password)]
     password: String,
+}
+
+/// Exact username confirmation for permanent account deletion.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct DeleteUser {
+    /// Current sign-in name as stored, without normalization.
+    name: String,
 }
 
 /// Bounded public identities, visible only to administrators.
@@ -265,6 +274,53 @@ async fn update_user(
         .await
         .map_err(profile_error)?,
     ))
+}
+
+/// Delete a member and their personal data after confirming their username.
+#[utoipa::path(post, path = "/users/{id}/deletion", tag = "Admin: Users",
+    operation_id = "delete_user", request_body = DeleteUser,
+    params(("id" = i64, Path, minimum = 1, description = "Account ID")),
+    security(("personal_key" = [])), responses(
+        (status = 204, description = "Account deleted"),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 403, response = ErrorResponse),
+        (status = 404, response = ErrorResponse),
+        (status = 409, response = ErrorResponse),
+        (status = 413, response = ErrorResponse),
+        (status = 415, response = ErrorResponse),
+        (status = 422, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn delete_user(
+    caller: CurrentCredential,
+    State(pool): State<SqlitePool>,
+    id: Result<Path<i64>, PathRejection>,
+    input: Result<Json<DeleteUser>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    if caller.user.role != Role::Admin {
+        return Err(ApiError::Forbidden);
+    }
+    let id = account_id(id)?;
+    let Json(input) = input?;
+    db::users::delete_member(&pool, &caller.digest, id, &input.name)
+        .await
+        .map_err(|error| match error {
+            DeleteError::Unauthorized => ApiError::Unauthorized,
+            DeleteError::Forbidden => ApiError::Forbidden,
+            DeleteError::NotFound => ApiError::NotFound,
+            DeleteError::Protected => {
+                ApiError::Conflict("Administrator accounts cannot be deleted")
+            }
+            DeleteError::NameMismatch => {
+                ApiError::Conflict("Enter the current username exactly")
+            }
+            DeleteError::ActiveImports => ApiError::Conflict(
+                "Wait for this user's active imports to finish or be cancelled",
+            ),
+            DeleteError::Storage(error) => error.into(),
+        })?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Replace permissions; admin required even when changing one's own role.
@@ -632,6 +688,7 @@ mod tests {
                 ("HEAD", "/api/v1/users"),
                 ("GET", "/api/v1/users/invalid"),
                 ("PUT", "/api/v1/users/invalid"),
+                ("POST", "/api/v1/users/invalid/deletion"),
                 ("HEAD", "/api/v1/users/1"),
                 ("POST", "/api/v1/users"),
                 ("PUT", "/api/v1/users/invalid/role"),
@@ -684,6 +741,7 @@ mod tests {
         for (method, suffix, body) in [
             ("GET", "", None),
             ("PUT", "", Some(json!({"profile":{"name":"alice"}}))),
+            ("POST", "/deletion", Some(json!({"name":"alice"}))),
             ("PUT", "/role", Some(json!({"role":"member"}))),
             (
                 "PUT",
@@ -790,6 +848,186 @@ mod tests {
                 .2["items"],
             json!([])
         );
+        fixture.pool.close().await;
+    }
+
+    /// Deletion rejects protected, renamed and importing accounts.
+    #[tokio::test]
+    async fn deletion_revalidates_current_role_name_and_imports() {
+        let fixture = Fixture::new().await;
+        db::users::set_role(&fixture.pool, "member", Role::Admin)
+            .await
+            .unwrap();
+        let target = "/api/v1/users/2/deletion";
+        assert_eq!(
+            fixture
+                .admin("POST", target, Some(json!({"name":"member"})))
+                .await
+                .0,
+            StatusCode::CONFLICT
+        );
+        fixture
+            .admin(
+                "PUT",
+                "/api/v1/users/2",
+                Some(json!({
+                    "profile": {"name":"renamed"}, "role":"member"
+                })),
+            )
+            .await;
+        for name in ["member", "Renamed", "renamed "] {
+            let (status, _, body) = fixture
+                .admin("POST", target, Some(json!({"name":name})))
+                .await;
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(
+                body["error"]["message"],
+                "Enter the current username exactly"
+            );
+        }
+        sqlx::raw_sql(
+            "INSERT INTO download_jobs (id,user_id,operation,status,target)
+             VALUES (1,2,'download','importing','{}');
+             INSERT INTO download_imports (job_id,sha256,path)
+             VALUES (1,'digest','test-path');",
+        )
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+        for state in ["queued", "running", "verifying", "importing"] {
+            sqlx::query("UPDATE download_jobs SET status = ? WHERE id = 1")
+                .bind(state)
+                .execute(&fixture.pool)
+                .await
+                .unwrap();
+            let (status, _, body) = fixture
+                .admin("POST", target, Some(json!({"name":"renamed"})))
+                .await;
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(
+                body["error"]["message"],
+                "Wait for this user's active imports to finish or be cancelled"
+            );
+        }
+        assert!(db::users::find(&fixture.pool, 2).await.unwrap().is_some());
+        fixture.pool.close().await;
+    }
+
+    /// Personal data and credentials cascade, while shared media survives.
+    #[tokio::test]
+    async fn member_deletion_cascades_and_preserves_shared_catalog() {
+        let fixture = Fixture::new().await;
+        db::sessions::set_password(&fixture.pool, "member", "fixture-hash")
+            .await
+            .unwrap();
+        let credential = db::sessions::credential(&fixture.pool, "member")
+            .await
+            .unwrap()
+            .unwrap();
+        let token = auth::session_token().unwrap();
+        db::sessions::create(
+            &fixture.pool,
+            &credential,
+            &auth::digest(&token),
+            3600,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let wish = db::discovery::save_manual_wish(
+            &fixture.pool,
+            2,
+            "Private wish",
+            "Private artist",
+            None,
+        )
+        .await
+        .unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO recordings (id,title) VALUES (1,'Imported audio');
+             INSERT INTO audio_files (id,recording_id,path,format)
+             VALUES (1,1,'/managed.flac','flac');
+             INSERT INTO downloaded_sources (video_id,format,recording_id,file_id)
+             VALUES ('abcdefghijk','flac',1,1);
+             INSERT INTO playlists (id,user_id,name,is_public)
+             VALUES (1,2,'Published',1),(2,1,'Other account',0);
+             INSERT INTO playlist_tracks VALUES (1,1,1),(2,1,1);
+             INSERT INTO playback_events
+                (user_id,event_id,recording_id,started_at,listened_ms,kind)
+             VALUES (2,'event',1,1,1,'full');
+             INSERT INTO recording_reactions VALUES (2,1,'like','now');
+             INSERT INTO playback_queues VALUES (2,1,1,0);
+             INSERT INTO playback_queue_tracks VALUES (2,1,1);
+             INSERT INTO metadata_link_revisions
+                (link_type,link_id,old_recording_id,new_recording_id,user_id)
+             VALUES ('file',1,1,1,2);
+             INSERT INTO download_jobs
+                (user_id,operation,status,target,recording_id,file_id)
+             VALUES (2,'download','completed','{}',1,1);",
+        )
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO discovery_download_links VALUES (?,1)")
+            .bind(wish.id)
+            .execute(&fixture.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            fixture
+                .admin(
+                    "POST",
+                    "/api/v1/users/2/deletion",
+                    Some(json!({"name":"member"}))
+                )
+                .await
+                .0,
+            StatusCode::NO_CONTENT
+        );
+        for credential in [&token, &fixture.member] {
+            assert_eq!(
+                request(
+                    &fixture.app,
+                    "GET",
+                    "/api/v1/me",
+                    Some(credential),
+                    None
+                )
+                .await
+                .0,
+                StatusCode::UNAUTHORIZED
+            );
+        }
+        for (query, expected) in [
+            ("SELECT count(*) FROM user_passwords", 0),
+            ("SELECT count(*) FROM user_sessions", 0),
+            ("SELECT count(*) FROM playback_events", 0),
+            ("SELECT count(*) FROM recording_reactions", 0),
+            ("SELECT count(*) FROM playback_queues", 0),
+            ("SELECT count(*) FROM playback_queue_tracks", 0),
+            ("SELECT count(*) FROM discovery_feedback", 0),
+            ("SELECT count(*) FROM discovery_candidates", 0),
+            ("SELECT count(*) FROM discovery_download_links", 0),
+            ("SELECT count(*) FROM download_jobs", 0),
+            ("SELECT count(*) FROM users", 1),
+            ("SELECT count(*) FROM playlists", 1),
+            ("SELECT count(*) FROM playlist_tracks", 1),
+            ("SELECT count(*) FROM recordings", 1),
+            ("SELECT count(*) FROM audio_files", 1),
+            ("SELECT count(*) FROM downloaded_sources", 1),
+        ] {
+            let count: i64 = sqlx::query_scalar(query)
+                .fetch_one(&fixture.pool)
+                .await
+                .unwrap();
+            assert_eq!(count, expected, "{query}");
+        }
+        let revision_author: Option<i64> =
+            sqlx::query_scalar("SELECT user_id FROM metadata_link_revisions")
+                .fetch_one(&fixture.pool)
+                .await
+                .unwrap();
+        assert_eq!(revision_author, None);
         fixture.pool.close().await;
     }
 
