@@ -2854,6 +2854,14 @@
             "description": "Free-text description, empty when omitted on create/metadata\nreplacement.",
             "type": "string"
           },
+          "duration_ms": {
+            "description": "Total catalog duration in milliseconds when all tracks have durations.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "id": {
             "description": "Stable account-scoped resource ID.",
             "format": "int64",
@@ -2866,6 +2874,11 @@
           "name": {
             "description": "User-selected display name, including names shared by other playlists.",
             "type": "string"
+          },
+          "track_count": {
+            "description": "Number of track occurrences, including repeats.",
+            "format": "int64",
+            "type": "integer"
           },
           "updated_at": {
             "description": "Last effective mutation time; the version distinguishes timestamp ties.",
@@ -2884,7 +2897,8 @@
           "is_public",
           "version",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "track_count"
         ],
         "type": "object"
       },

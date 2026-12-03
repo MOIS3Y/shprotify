@@ -3,6 +3,25 @@
 use crate::playlists::{Playlist, PlaylistDetails, PlaylistTrack};
 use sqlx::{SqliteConnection, SqlitePool, types::Json};
 
+// Use the catalog duration for every occurrence, including repeats.
+macro_rules! playlist_columns {
+    ($prefix:literal $(, $suffix:literal)?) => {
+        concat!(
+            $prefix,
+            "id, name, description, version, created_at, updated_at, \
+            is_public, \
+            (SELECT count(*) FROM playlist_tracks t \
+                WHERE t.playlist_id = playlists.id) AS track_count, \
+            (SELECT CASE WHEN count(c.duration_ms) = count(*) \
+                    THEN sum(c.duration_ms) END \
+                FROM playlist_tracks t \
+                JOIN client_recordings c ON c.id = t.recording_id \
+                WHERE t.playlist_id = playlists.id) AS duration_ms"
+            $(, $suffix)?
+        )
+    };
+}
+
 /// Expected playlist failures without exposing another owner's resources.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PlaylistError {
@@ -36,15 +55,24 @@ pub(crate) async fn create(
     user: i64,
     details: PlaylistDetails,
 ) -> Result<Playlist, sqlx::Error> {
+    create_on(&mut *pool.acquire().await?, user, details).await
+}
+
+/// Insert an empty playlist on a connection or within a transaction.
+pub(super) async fn create_on(
+    connection: &mut SqliteConnection,
+    user: i64,
+    details: PlaylistDetails,
+) -> Result<Playlist, sqlx::Error> {
     sqlx::query_as(
         "INSERT INTO playlists (user_id, name, description) VALUES (?, ?, ?) \
         RETURNING id, name, description, version, created_at, updated_at, \
-        is_public",
+        is_public, 0 AS track_count, NULL AS duration_ms",
     )
     .bind(user)
     .bind(details.name)
     .bind(details.description)
-    .fetch_one(pool)
+    .fetch_one(connection)
     .await
 }
 
@@ -55,11 +83,11 @@ pub(crate) async fn list(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<Playlist>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT id, name, description, version, created_at, updated_at, \
-        is_public \
-        FROM playlists WHERE user_id = ? ORDER BY id LIMIT ? OFFSET ?",
-    )
+    sqlx::query_as(playlist_columns!(
+        "SELECT ",
+        " FROM playlists WHERE user_id = ? \
+        ORDER BY id LIMIT ? OFFSET ?"
+    ))
     .bind(user)
     .bind(limit)
     .bind(offset)
@@ -77,16 +105,15 @@ pub(crate) async fn find(
 }
 
 /// Read metadata using an existing transaction or pooled connection.
-async fn read(
+pub(super) async fn read(
     connection: &mut SqliteConnection,
     user: i64,
     id: i64,
 ) -> Result<Option<Playlist>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT id, name, description, version, created_at, updated_at, \
-        is_public \
-        FROM playlists WHERE user_id = ? AND id = ?",
-    )
+    sqlx::query_as(playlist_columns!(
+        "SELECT ",
+        " FROM playlists WHERE user_id = ? AND id = ?"
+    ))
     .bind(user)
     .bind(id)
     .fetch_optional(connection)
@@ -118,14 +145,13 @@ async fn update(
     name: &str,
     description: &str,
 ) -> Result<Playlist, sqlx::Error> {
-    sqlx::query_as(
+    sqlx::query_as(playlist_columns!(
         "UPDATE playlists SET name = ?, description = ?, \
         version = version + 1, \
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
         WHERE user_id = ? AND id = ? \
-        RETURNING id, name, description, version, created_at, updated_at, \
-        is_public",
-    )
+        RETURNING "
+    ))
     .bind(name)
     .bind(description)
     .bind(user)
@@ -182,15 +208,17 @@ pub(crate) async fn tracks(
     offset: i64,
 ) -> Result<TrackSnapshot, PlaylistError> {
     let mut tx = pool.begin().await?;
-    let playlist = read(&mut tx, user, id)
-        .await?
-        .ok_or(PlaylistError::NotFound)?;
+    let version = sqlx::query_scalar(
+        "SELECT version FROM playlists WHERE user_id = ? AND id = ?",
+    )
+    .bind(user)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(PlaylistError::NotFound)?;
     let items = read_tracks(&mut tx, id, limit, offset).await?;
     tx.commit().await?;
-    Ok(TrackSnapshot {
-        version: playlist.version,
-        items,
-    })
+    Ok(TrackSnapshot { version, items })
 }
 
 /// Read track occurrences inside the same snapshot as their visibility check.
@@ -224,13 +252,12 @@ pub(crate) async fn publish(
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let mut playlist = editable(&mut tx, user, id, version).await?;
     if playlist.is_public != is_public {
-        playlist = sqlx::query_as(
+        playlist = sqlx::query_as(playlist_columns!(
             "UPDATE playlists SET is_public = ?, version = version + 1, \
             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
             WHERE user_id = ? AND id = ? \
-            RETURNING id, name, description, version, created_at, updated_at, \
-            is_public",
-        )
+            RETURNING "
+        ))
         .bind(is_public)
         .bind(user)
         .bind(id)
@@ -247,11 +274,11 @@ pub(crate) async fn published(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<Playlist>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT id, name, description, version, created_at, updated_at, \
-        is_public FROM playlists WHERE is_public = 1 ORDER BY id \
-        LIMIT ? OFFSET ?",
-    )
+    sqlx::query_as(playlist_columns!(
+        "SELECT ",
+        " FROM playlists WHERE is_public = 1 \
+        ORDER BY id LIMIT ? OFFSET ?"
+    ))
     .bind(limit)
     .bind(offset)
     .fetch_all(pool)
@@ -271,10 +298,10 @@ async fn read_published(
     connection: &mut SqliteConnection,
     id: i64,
 ) -> Result<Option<Playlist>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT id, name, description, version, created_at, updated_at, \
-        is_public FROM playlists WHERE id = ? AND is_public = 1",
-    )
+    sqlx::query_as(playlist_columns!(
+        "SELECT ",
+        " FROM playlists WHERE id = ? AND is_public = 1"
+    ))
     .bind(id)
     .fetch_optional(connection)
     .await
@@ -289,15 +316,16 @@ pub(crate) async fn published_tracks(
     offset: i64,
 ) -> Result<TrackSnapshot, PlaylistError> {
     let mut tx = pool.begin().await?;
-    let playlist = read_published(&mut tx, id)
-        .await?
-        .ok_or(PlaylistError::NotFound)?;
+    let version = sqlx::query_scalar(
+        "SELECT version FROM playlists WHERE id = ? AND is_public = 1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(PlaylistError::NotFound)?;
     let items = read_tracks(&mut tx, id, limit, offset).await?;
     tx.commit().await?;
-    Ok(TrackSnapshot {
-        version: playlist.version,
-        items,
-    })
+    Ok(TrackSnapshot { version, items })
 }
 
 /// Replace all ordered occurrences atomically, rejecting stale or invalid

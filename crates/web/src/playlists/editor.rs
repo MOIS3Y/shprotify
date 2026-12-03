@@ -29,6 +29,7 @@ pub(super) fn PlaylistEditor(
     id: i64,
     on_close: EventHandler<()>,
     on_saved: EventHandler<()>,
+    busy: Signal<bool>,
 ) -> Element {
     let mut query = use_catalog(move |connection, _| async move {
         let snapshot = connection.playlist_snapshot(id).await?;
@@ -53,20 +54,16 @@ pub(super) fn PlaylistEditor(
         Ok((snapshot, recordings))
     });
     let on_reload = move |_| query.restart();
-    let busy = use_signal(|| false);
 
     rsx! {
-        section { class: "playlist-editor", aria_labelledby: "playlist-editor-heading",
-            header {
-                h2 { id: "playlist-editor-heading", "Edit tracks" }
-                p { class: "muted", "Drag to reorder, or use Enter and the arrow keys." }
-            }
+        div { class: "playlist-editor",
+            p { class: "muted", "Drag to reorder, or use Enter and the arrow keys." }
             {query_view(query, |(snapshot, recordings)| {
                 let items = snapshot.tracks.iter()
                     .map(|track| draft_track(track, recordings.get(&track.recording_id)))
                     .collect::<Vec<_>>();
                 rsx! {
-                    DragAndDropList { items, aria_label: "Playlist order",
+                    DragAndDropList { key: "{snapshot.version}", items, aria_label: "Playlist order",
                         DragAndDropInstructions { class: "sidebar-sr-only" }
                         div { inert: busy().then_some(""), SortableTracks {} }
                         DragAndDropLiveRegion { class: "sidebar-sr-only" }

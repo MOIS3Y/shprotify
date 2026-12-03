@@ -69,6 +69,10 @@ pub(crate) struct Playlist {
     pub(crate) created_at: String,
     /// Last effective mutation time; the version distinguishes timestamp ties.
     pub(crate) updated_at: String,
+    /// Number of track occurrences, including repeats.
+    pub(crate) track_count: i64,
+    /// Total catalog duration in milliseconds when all tracks have durations.
+    pub(crate) duration_ms: Option<i64>,
 }
 
 /// One ordered occurrence of a recording in a playlist.

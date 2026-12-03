@@ -1216,15 +1216,7 @@ pub(crate) async fn export_playlist(
             "Feed has no eligible local recordings",
         ));
     }
-    let playlist: crate::playlists::Playlist = sqlx::query_as(
-        "INSERT INTO playlists (user_id,name,description) VALUES (?,?,?) \
-        RETURNING id,name,description,version,created_at,updated_at,is_public",
-    )
-    .bind(user)
-    .bind(details.name)
-    .bind(details.description)
-    .fetch_one(&mut *tx)
-    .await?;
+    let playlist = super::playlists::create_on(&mut tx, user, details).await?;
     sqlx::query(
         "INSERT INTO playlist_tracks \
         (playlist_id,position,recording_id) \
@@ -1234,6 +1226,9 @@ pub(crate) async fn export_playlist(
     .bind(Json(&recordings))
     .execute(&mut *tx)
     .await?;
+    let playlist = super::playlists::read(&mut tx, user, playlist.id)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
     tx.commit().await?;
     Ok((playlist, recordings.len(), total - recordings.len()))
 }

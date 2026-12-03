@@ -208,7 +208,7 @@ fn Library() -> Element {
         player::Player::new(account.as_ref().map(|account| account.id))
     });
     favorites::provide_favorites(player);
-    use_context_provider(playlists::PlaylistUi::new);
+    playlists::provide_playlist_ui(player);
     let is_admin = account
         .as_ref()
         .is_some_and(|account| account.role == "admin");

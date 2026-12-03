@@ -25,6 +25,12 @@ pub struct Playlist {
     pub created_at: String,
     /// Last effective edit timestamp in UTC.
     pub updated_at: String,
+    /// Number of track occurrences, including repeats.
+    #[serde(default)]
+    pub track_count: Option<i64>,
+    /// Total catalog duration in milliseconds when all tracks have durations.
+    #[serde(default)]
+    pub duration_ms: Option<i64>,
 }
 
 /// A page of the account's playlists in ascending ID order.

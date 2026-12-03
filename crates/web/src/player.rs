@@ -63,6 +63,7 @@ pub(crate) enum Mix {
 enum QueueSource {
     Mix(Mix),
     Favorites,
+    Playlist(i64),
 }
 
 struct Loaded {
@@ -168,8 +169,14 @@ impl Player {
         self.run(app, Action::SignOut).await;
     }
 
-    /// Replace the queue with the playlist's playable occurrences.
-    pub(crate) async fn start_playlist(self, app: AppState, id: i64) {
+    /// Return the active playlist's play state, if this queue came from it.
+    pub(crate) fn playlist_playing(self, id: i64) -> Option<bool> {
+        (*self.source.read() == Some(QueueSource::Playlist(id)))
+            .then(|| (self.playing)())
+    }
+
+    /// Pause or resume this playlist, or replace the queue to start it.
+    pub(crate) async fn toggle_playlist(self, app: AppState, id: i64) {
         self.run(app, Action::Playlist { id, start: None }).await;
     }
 
@@ -328,6 +335,11 @@ impl Player {
             }
             Action::Release(id) => {
                 self.play_release(connection, &queue, id).await
+            }
+            Action::Playlist { id, start: None }
+                if *self.source.peek() == Some(QueueSource::Playlist(id)) =>
+            {
+                self.toggle(connection, &queue).await
             }
             Action::Playlist { id, start } => {
                 self.play_playlist(connection, &queue, id, start).await
@@ -638,7 +650,9 @@ impl Player {
             return Ok(());
         };
         self.start_collection(connection, queue, &ids, None, start)
-            .await
+            .await?;
+        self.source.set(Some(QueueSource::Playlist(id)));
+        Ok(())
     }
 
     async fn start_collection(

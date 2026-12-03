@@ -8,16 +8,22 @@ pub(crate) use picker::PlaylistPicker;
 use std::collections::{HashMap, HashSet};
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{ArrowLeft, ListMusic, Pencil, Play, Plus, Trash2};
-use dioxus_primitives::toast::{ToastOptions, use_toast};
+use dioxus_icons::lucide::{
+    ArrowLeft, ListMusic, ListOrdered, Pause, Pencil, Play, Plus, Trash2, X,
+};
+use dioxus_primitives::{
+    dialog::{DialogContent, DialogRoot, DialogTitle},
+    toast::{ToastOptions, use_toast},
+};
 use shprotify_core::{Error, Playlist, PlaylistPage as PlaylistMetadataPage};
 
 use crate::{
     Route,
-    catalog::{Pagination, query_view, recording_rows, use_catalog},
+    catalog::{Pagination, duration, query_view, recording_rows, use_catalog},
     controls::{
         alert_dialog::ConfirmDialog,
         button::{Button, ButtonVariant},
+        card::Card,
         input::Input,
     },
     favorites::use_favorite_ids,
@@ -29,17 +35,24 @@ use crate::{
 pub(crate) struct PlaylistUi {
     target: Signal<Option<i64>>,
     revision: Signal<u64>,
+    toggle_playback: Callback<i64>,
+}
+
+/// Share playlist controls across routes within the signed-in session.
+pub(crate) fn provide_playlist_ui(player: Player) {
+    let app: AppState = use_context();
+    // Queue assembly can still be running when the user opens a playlist.
+    let toggle_playback = use_callback(move |id| {
+        spawn(async move { player.toggle_playlist(app, id).await });
+    });
+    use_context_provider(|| PlaylistUi {
+        target: Signal::new(None),
+        revision: Signal::new(0),
+        toggle_playback,
+    });
 }
 
 impl PlaylistUi {
-    /// Track which recording is being added within the current session.
-    pub(crate) fn new() -> Self {
-        Self {
-            target: Signal::new(None),
-            revision: Signal::new(0),
-        }
-    }
-
     /// Open the shared playlist picker for this recording.
     pub(crate) fn open(&mut self, recording_id: i64) {
         self.target.set(Some(recording_id));
@@ -56,7 +69,9 @@ fn signed_in(app: AppState) -> bool {
 fn use_playlists(
     offset: Signal<i64>,
 ) -> Resource<Option<Result<(PlaylistMetadataPage, bool), Error>>> {
+    let ui: PlaylistUi = use_context();
     use_catalog(move |connection, limit| {
+        let _ = (ui.revision)();
         let start = offset();
         async move {
             let page = connection.playlists(limit, start).await?;
@@ -71,28 +86,58 @@ fn use_playlists(
     })
 }
 
-/// Browse owned playlists with a link to create a private playlist.
+/// Browse and manage the signed-in account's playlists.
 #[component]
 pub(crate) fn PlaylistsPage() -> Element {
     let app: AppState = use_context();
+    let mut creating = use_signal(|| false);
+    let busy = use_signal(|| false);
+    let nav = use_navigator();
     rsx! {
         section { class: "playlist-page",
-            header { class: "catalog-toolbar",
-                h1 { "Playlists" }
-                if signed_in(app) {
-                    Link { to: Route::CreatePlaylist {}, class: "playlist-link",
-                        Plus { size: "1rem" }
-                        "New playlist"
+            h1 { "Playlists" }
+            Card { class: "for-you-wave playlist-hero",
+                div { class: "for-you-wave-copy",
+                    h2 { "Your playlists" }
+                    p { "Collect tracks for any mood and play them in the order you choose." }
+                    if signed_in(app) {
+                        Button { onclick: move |_| creating.set(true),
+                            Plus { size: "1rem" }
+                            "New playlist"
+                        }
+                    } else {
+                        Link { to: Route::Account {}, "Sign in to view playlists" }
                     }
+                }
+                div { class: "for-you-wave-art", aria_hidden: "true",
+                    ListMusic { size: "3.25rem" }
                 }
             }
             if signed_in(app) {
                 PlaylistList {}
-            } else {
-                Link { to: Route::Account {}, "Sign in to view playlists" }
+                if creating() {
+                    PlaylistDialog {
+                        title: "New playlist", busy,
+                        on_close: move |_| creating.set(false),
+                        PlaylistForm {
+                            busy,
+                            on_saved: move |playlist: Playlist| {
+                                creating.set(false);
+                                nav.push(Route::PlaylistDetail { id: playlist.id });
+                            },
+                            on_cancel: move |_| creating.set(false),
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PlaylistEdit {
+    Details(i64),
+    Tracks(i64),
 }
 
 #[component]
@@ -101,6 +146,7 @@ fn PlaylistList() -> Element {
     let toast = use_toast();
     let mut offset = use_signal(|| 0);
     let mut query = use_playlists(offset);
+    let mut editing = use_signal(|| None::<PlaylistEdit>);
     let mut target = use_signal(|| None::<Playlist>);
     let mut open = use_signal(|| false);
     let mut deleting = use_signal(|| false);
@@ -119,21 +165,13 @@ fn PlaylistList() -> Element {
             if page.items.is_empty() {
                 p { class: "muted", "No playlists yet." }
             } else {
-                ul { class: "catalog-list playlist-list",
+                ul { class: "playlist-grid",
                     for playlist in &page.items {
-                        li { key: "{playlist.id}", class: "playlist-list-row",
-                            Link { class: "catalog-row", to: Route::PlaylistDetail { id: playlist.id },
-                                ListMusic { size: "1rem" }
-                                div {
-                                    strong { "{playlist.name}" }
-                                    if !playlist.description.is_empty() {
-                                        p { class: "muted", "{playlist.description}" }
-                                    }
-                                }
-                            }
-                            PlaylistActions {
+                        li { key: "{playlist.id}",
+                            PlaylistCard {
                                 playlist: playlist.clone(),
                                 disabled: deleting(),
+                                on_edit: move |edit| editing.set(Some(edit)),
                                 on_delete: move |playlist| {
                                     target.set(Some(playlist));
                                     open.set(true);
@@ -145,6 +183,13 @@ fn PlaylistList() -> Element {
             }
             Pagination { offset, limit: page.limit, has_more: *has_more }
         })}
+        if let Some(edit) = editing() {
+            PlaylistEditDialog {
+                edit,
+                on_close: move |_| editing.set(None),
+                on_saved: move |_| editing.set(None),
+            }
+        }
         if let Some(playlist) = target.read().as_ref() {
             ConfirmDialog {
                 open: open(),
@@ -180,28 +225,174 @@ fn PlaylistList() -> Element {
 }
 
 #[component]
-fn PlaylistActions(
+fn PlaylistCard(
     playlist: Playlist,
     disabled: bool,
+    on_edit: EventHandler<PlaylistEdit>,
     on_delete: EventHandler<Playlist>,
 ) -> Element {
-    let navigator = use_navigator();
     let id = playlist.id;
     rsx! {
-        div { class: "track-actions",
-            Button {
-                variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                disabled, aria_label: "Edit playlist {playlist.name}",
-                title: "Edit playlist",
-                onclick: move |_| { navigator.push(Route::EditPlaylist { id }); },
-                Pencil { size: "1rem" }
+        Card { class: "playlist-card",
+            PlaylistArtwork {}
+            div { class: "playlist-card-copy",
+                h2 {
+                    Link { to: Route::PlaylistDetail { id }, "{playlist.name}" }
+                }
+                if !playlist.description.is_empty() {
+                    p { class: "playlist-description muted", "{playlist.description}" }
+                }
+                PlaylistStats {
+                    track_count: playlist.track_count,
+                    duration_ms: playlist.duration_ms,
+                }
             }
-            Button {
-                variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                disabled, aria_label: "Delete playlist {playlist.name}",
-                title: "Delete playlist",
-                onclick: move |_| on_delete.call(playlist.clone()),
-                Trash2 { size: "1rem" }
+            div { class: "playlist-card-actions",
+                PlaylistPlaybackButton {
+                    id, name: playlist.name.clone(),
+                    has_tracks: playlist.track_count != Some(0), compact: true,
+                }
+                Button {
+                    variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                    aria_label: "Edit playlist {playlist.name}", title: "Edit playlist",
+                    onclick: move |_| on_edit.call(PlaylistEdit::Details(id)),
+                    Pencil { size: "1rem" }
+                }
+                Button {
+                    variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                    disabled: playlist.track_count == Some(0),
+                    aria_label: "Edit tracks in {playlist.name}", title: "Edit tracks",
+                    onclick: move |_| on_edit.call(PlaylistEdit::Tracks(id)),
+                    ListOrdered { size: "1rem" }
+                }
+                Button {
+                    variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                    disabled, aria_label: "Delete playlist {playlist.name}",
+                    title: "Delete playlist",
+                    onclick: move |_| on_delete.call(playlist.clone()),
+                    Trash2 { size: "1rem" }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn PlaylistPlaybackButton(
+    id: i64,
+    name: String,
+    has_tracks: bool,
+    #[props(default)] compact: bool,
+) -> Element {
+    let player: Player = use_context();
+    let ui: PlaylistUi = use_context();
+    let playback = player.playlist_playing(id);
+    let label = match playback {
+        Some(true) => "Pause playlist",
+        Some(false) => "Resume playlist",
+        None => "Play playlist",
+    };
+    rsx! {
+        Button {
+            variant: ButtonVariant::Primary,
+            "data-size": if compact { "icon-sm" } else { "default" },
+            disabled: player.busy() || (playback.is_none() && !has_tracks),
+            aria_label: "{label} {name}",
+            title: compact.then_some(label),
+            onclick: move |_| ui.toggle_playback.call(id),
+            if playback == Some(true) { Pause { size: "1rem" } }
+            else { Play { size: "1rem" } }
+            if !compact { "{label}" }
+        }
+    }
+}
+
+#[component]
+fn PlaylistArtwork() -> Element {
+    rsx! {
+        div { class: "playlist-artwork", aria_hidden: "true",
+            ListMusic { size: "1.75rem" }
+        }
+    }
+}
+
+#[component]
+fn PlaylistStats(
+    track_count: Option<i64>,
+    duration_ms: Option<i64>,
+) -> Element {
+    let length = duration(duration_ms);
+    rsx! {
+        p { class: "playlist-stats muted",
+            if let Some(count) = track_count {
+                span { if count == 1 { "1 track" } else { "{count} tracks" } }
+            }
+            if let Some(length) = length {
+                if track_count.is_some() {
+                    span { aria_hidden: "true", "·" }
+                }
+                span { aria_label: "Total duration {length}", "{length}" }
+            }
+        }
+    }
+}
+
+#[component]
+fn PlaylistEditDialog(
+    edit: PlaylistEdit,
+    on_close: EventHandler<()>,
+    on_saved: EventHandler<()>,
+) -> Element {
+    let busy = use_signal(|| false);
+    let mut ui: PlaylistUi = use_context();
+    let title = match edit {
+        PlaylistEdit::Details(_) => "Edit playlist",
+        PlaylistEdit::Tracks(_) => "Edit tracks",
+    };
+    let saved = use_callback(move |()| {
+        on_saved.call(());
+        *ui.revision.write() += 1;
+    });
+    rsx! {
+        PlaylistDialog { title, busy, on_close,
+            match edit {
+                PlaylistEdit::Details(id) => rsx! {
+                    EditPlaylistForm { id, busy,
+                        on_saved: move |_| saved.call(()), on_cancel: on_close,
+                    }
+                },
+                PlaylistEdit::Tracks(id) => rsx! {
+                    editor::PlaylistEditor { id, busy, on_close, on_saved: saved }
+                },
+            }
+        }
+    }
+}
+
+#[component]
+fn PlaylistDialog(
+    title: &'static str,
+    busy: Signal<bool>,
+    on_close: EventHandler<()>,
+    children: Element,
+) -> Element {
+    rsx! {
+        DialogRoot {
+            class: "metadata-overlay", open: true,
+            on_open_change: move |visible: bool| {
+                if !visible && !busy() { on_close.call(()); }
+            },
+            DialogContent { class: "metadata-dialog playlist-edit-dialog",
+                header {
+                    DialogTitle { "{title}" }
+                    Button {
+                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                        disabled: busy(), aria_label: "Close dialog",
+                        onclick: move |_| on_close.call(()),
+                        X { size: "1rem" }
+                    }
+                }
+                div { class: "playlist-dialog-body", {children} }
             }
         }
     }
@@ -221,12 +412,20 @@ fn BackToPlaylists() -> Element {
 #[component]
 pub(crate) fn CreatePlaylistPage() -> Element {
     let app: AppState = use_context();
+    let nav = use_navigator();
+    let busy = use_signal(|| false);
     rsx! {
         section { class: "playlist-page",
             BackToPlaylists {}
             h1 { "New playlist" }
             if signed_in(app) {
-                PlaylistForm {}
+                Card { class: "playlist-form-card",
+                    PlaylistForm { busy,
+                        on_saved: move |playlist: Playlist| {
+                            nav.push(Route::PlaylistDetail { id: playlist.id });
+                        },
+                    }
+                }
             } else {
                 Link { to: Route::Account {}, "Sign in to create a playlist" }
             }
@@ -238,12 +437,18 @@ pub(crate) fn CreatePlaylistPage() -> Element {
 #[component]
 pub(crate) fn EditPlaylistPage(id: i64) -> Element {
     let app: AppState = use_context();
+    let nav = use_navigator();
+    let busy = use_signal(|| false);
     rsx! {
         section { class: "playlist-page",
             BackToPlaylists {}
             h1 { "Edit playlist" }
             if signed_in(app) {
-                EditPlaylistForm { id }
+                Card { class: "playlist-form-card",
+                    EditPlaylistForm { id, busy,
+                        on_saved: move |_| { nav.push(Route::Playlists {}); },
+                    }
+                }
             } else {
                 Link { to: Route::Account {}, "Sign in to edit this playlist" }
             }
@@ -252,14 +457,20 @@ pub(crate) fn EditPlaylistPage(id: i64) -> Element {
 }
 
 #[component]
-fn EditPlaylistForm(id: i64) -> Element {
+fn EditPlaylistForm(
+    id: i64,
+    busy: Signal<bool>,
+    on_saved: EventHandler<Playlist>,
+    on_cancel: Option<EventHandler<()>>,
+) -> Element {
     let mut query = use_catalog(move |connection, _| async move {
         connection.playlist(id).await
     });
     query_view(query, |playlist| {
         rsx! {
             PlaylistForm {
-                key: "{playlist.version}", playlist: playlist.clone(),
+                key: "{playlist.version}", playlist: playlist.clone(), busy,
+                on_saved, on_cancel,
                 on_reload: move |_| query.restart(),
             }
         }
@@ -270,9 +481,11 @@ fn EditPlaylistForm(id: i64) -> Element {
 fn PlaylistForm(
     playlist: Option<Playlist>,
     on_reload: Option<EventHandler<()>>,
+    on_cancel: Option<EventHandler<()>>,
+    on_saved: EventHandler<Playlist>,
+    mut busy: Signal<bool>,
 ) -> Element {
     let app: AppState = use_context();
-    let nav = use_navigator();
     let toast = use_toast();
     let mut name = use_signal(|| {
         playlist
@@ -284,7 +497,6 @@ fn PlaylistForm(
             .as_ref()
             .map_or_else(String::new, |p| p.description.clone())
     });
-    let mut busy = use_signal(|| false);
     let mut conflict = use_signal(|| false);
     let target = playlist.as_ref().map(|p| (p.id, p.version));
     rsx! {
@@ -314,11 +526,12 @@ fn PlaylistForm(
                 }
                 busy.set(false);
                 match result {
-                    Ok(_) if target.is_some() => {
-                        toast.success("Playlist updated".into(), ToastOptions::new());
-                        nav.push(Route::Playlists {});
+                    Ok(playlist) => {
+                        if target.is_some() {
+                            toast.success("Playlist updated".into(), ToastOptions::new());
+                        }
+                        on_saved.call(playlist);
                     }
-                    Ok(playlist) => { nav.push(Route::PlaylistDetail { id: playlist.id }); }
                     Err(error) if target.is_some() && error.is_conflict() => conflict.set(true),
                     Err(error) => toast.error(
                         "Could not save playlist".into(),
@@ -347,9 +560,17 @@ fn PlaylistForm(
                     }
                 }
             }
-            Button { r#type: "submit",
-                disabled: busy() || conflict() || name.read().trim().is_empty(),
-                if target.is_some() { "Save changes" } else { "Create playlist" }
+            div { class: "playlist-edit-actions",
+                if let Some(cancel) = on_cancel {
+                    Button { r#type: "button", variant: ButtonVariant::Outline,
+                        disabled: busy(), onclick: move |_| cancel.call(()),
+                        "Cancel"
+                    }
+                }
+                Button { r#type: "submit",
+                    disabled: busy() || conflict() || name.read().trim().is_empty(),
+                    if target.is_some() { "Save changes" } else { "Create playlist" }
+                }
             }
         }
     }
@@ -373,10 +594,8 @@ pub(crate) fn PlaylistPage(id: i64) -> Element {
 
 #[component]
 fn PlaylistView(id: i64) -> Element {
-    let app: AppState = use_context();
-    let player: Player = use_context();
-    let mut ui: PlaylistUi = use_context();
-    let mut editing = use_signal(|| false);
+    let ui: PlaylistUi = use_context();
+    let mut editing = use_signal(|| None::<PlaylistEdit>);
     let mut offset = use_signal(|| 0);
     let query = use_catalog(move |connection, limit| {
         let _ = (ui.revision)();
@@ -432,55 +651,71 @@ fn PlaylistView(id: i64) -> Element {
             .unwrap_or_default()
     });
 
-    query_view(query, |(playlist, page, recordings, has_more)| {
-        let has_tracks = !page.items.is_empty() || page.offset > 0;
-        rsx! {
-            header { class: "playlist-detail-heading",
-                div {
-                    h1 { "{playlist.name}" }
-                    if !playlist.description.is_empty() {
-                        p { class: "muted", "{playlist.description}" }
+    rsx! {
+        {query_view(query, |(playlist, page, recordings, has_more)| {
+            let has_tracks = playlist.track_count.map_or_else(
+                || !page.items.is_empty() || page.offset > 0,
+                |count| count > 0,
+            );
+            rsx! {
+                Card { class: "playlist-card playlist-detail-heading",
+                    PlaylistArtwork {}
+                    div { class: "playlist-card-copy",
+                        h1 { "{playlist.name}" }
+                        if !playlist.description.is_empty() {
+                            p { class: "playlist-description muted", "{playlist.description}" }
+                        }
+                        PlaylistStats {
+                            track_count: playlist.track_count,
+                            duration_ms: playlist.duration_ms,
+                        }
+                        div { class: "recording-actions",
+                            PlaylistPlaybackButton {
+                                id, name: playlist.name.clone(), has_tracks,
+                            }
+                            Button { variant: ButtonVariant::Outline,
+                                onclick: move |_| editing.set(Some(PlaylistEdit::Details(id))),
+                                Pencil { size: "1rem" }
+                                "Edit playlist"
+                            }
+                            if has_tracks {
+                                Button { variant: ButtonVariant::Outline,
+                                    onclick: move |_| editing.set(Some(PlaylistEdit::Tracks(id))),
+                                    ListOrdered { size: "1rem" }
+                                    "Edit tracks"
+                                }
+                            }
+                        }
                     }
                 }
-                if has_tracks && !editing() {
-                    div { class: "recording-actions",
-                        Button {
-                            onclick: move |_| async move { player.start_playlist(app, id).await },
-                            disabled: player.busy(),
-                            Play { size: "1rem" }
-                            "Play playlist"
-                        }
-                        Button { variant: ButtonVariant::Outline,
-                            onclick: move |_| editing.set(true),
-                            "Edit tracks"
-                        }
+                if page.items.is_empty() {
+                    if page.offset > 0 {
+                        Button { onclick: move |_| offset.set(0), "Back to first page" }
+                    } else {
+                        p { class: "muted", "No tracks in this playlist yet." }
                     }
+                } else {
+                    {recording_rows(page.items.iter().filter_map(|track| {
+                        let recording = recordings.get(&track.recording_id)?;
+                        Some((track.position, recording))
+                    }), "Playlist tracks", Some((id, page.version)))}
+                    Pagination { offset, limit: page.limit, has_more: *has_more }
                 }
             }
-            if editing() {
-                editor::PlaylistEditor { id,
-                    on_close: move |_| editing.set(false),
-                    on_saved: move |_| {
-                        editing.set(false);
+        })}
+        if let Some(edit) = editing() {
+            PlaylistEditDialog {
+                edit,
+                on_close: move |_| editing.set(None),
+                on_saved: move |_| {
+                    editing.set(None);
+                    if matches!(edit, PlaylistEdit::Tracks(_)) {
                         offset.set(0);
-                        *ui.revision.write() += 1;
-                    },
-                }
-            } else if page.items.is_empty() {
-                if page.offset > 0 {
-                    Button { onclick: move |_| offset.set(0), "Back to first page" }
-                } else {
-                    p { class: "muted", "No tracks in this playlist yet." }
-                }
-            } else {
-                {recording_rows(page.items.iter().filter_map(|track| {
-                    let recording = recordings.get(&track.recording_id)?;
-                    Some((track.position, recording))
-                }), "Playlist tracks", Some((id, page.version)))}
-                Pagination { offset, limit: page.limit, has_more: *has_more }
+                    }
+                },
             }
         }
-    })
+    }
 }
 
 /// Open the playlist selection menu for a recording.

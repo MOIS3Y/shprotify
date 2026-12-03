@@ -1232,6 +1232,51 @@ mod tests {
         fixture.pool.close().await;
     }
 
+    #[tokio::test]
+    async fn reports_playlist_totals_for_ordered_occurrences() {
+        let fixture = Fixture::new().await;
+        sqlx::query(
+            "INSERT INTO audio_files (recording_id, path, format, duration_ms)
+            VALUES (1, '/one.flac', 'flac', 11000),
+                   (1, '/one.mp3', 'mp3', 12000)",
+        )
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+
+        let collection = "/api/v1/me/playlists";
+        let created = fixture
+            .alice("POST", collection, Some(json!({"name":"Totals"})))
+            .await;
+        assert_eq!(created.2["track_count"], 0);
+        assert!(created.2["duration_ms"].is_null());
+
+        let url = "/api/v1/me/playlists/1";
+        let tracks = "/api/v1/me/playlists/1/tracks";
+        let updated = fixture
+            .alice(
+                "PUT",
+                tracks,
+                Some(json!({"version":1,"recording_ids":[1,2,1]})),
+            )
+            .await;
+        assert_eq!(updated.2["track_count"], 3);
+        assert!(updated.2["duration_ms"].is_null());
+
+        sqlx::query(
+            "INSERT INTO audio_files (recording_id, path, format, duration_ms)
+            VALUES (2, '/two.flac', 'flac', 23000)",
+        )
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+        let detail = fixture.alice("GET", url, None).await.2;
+        assert_eq!(detail["track_count"], 3);
+        assert_eq!(detail["duration_ms"], 45000);
+        let list = fixture.alice("GET", collection, None).await.2;
+        assert_eq!(list["items"][0], detail);
+    }
+
     /// Every route authenticates before parsing; admin does not bypass
     /// ownership.
     #[tokio::test]

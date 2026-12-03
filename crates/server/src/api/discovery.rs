@@ -1512,6 +1512,7 @@ mod tests {
         assert_eq!(exported.2["included"], 2);
         assert_eq!(exported.2["skipped"], 1);
         assert_eq!(exported.2["playlist"]["is_public"], false);
+        assert_eq!(exported.2["playlist"]["track_count"], 2);
         let recording = item["local_id"].as_i64().unwrap();
         let reaction_path =
             format!("/api/v1/me/recordings/{recording}/reaction");
