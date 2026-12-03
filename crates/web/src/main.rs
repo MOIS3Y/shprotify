@@ -40,7 +40,7 @@ mod users;
 #[cfg(target_arch = "wasm32")]
 use dioxus::prelude::*;
 #[cfg(target_arch = "wasm32")]
-use session::{AccountPage, AppState, Login};
+use session::{AccountPage, AppState, Login, SessionActions};
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
@@ -227,6 +227,10 @@ fn Library() -> Element {
             }
             signing_out.set(false);
         });
+    });
+    use_context_provider(|| SessionActions {
+        sign_out,
+        signing_out,
     });
 
     rsx! {

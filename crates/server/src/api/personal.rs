@@ -5,8 +5,8 @@ use super::{
     pagination::Pagination,
 };
 use crate::{
-    auth::{CurrentUser, User},
-    db,
+    auth::CurrentUser,
+    db::{self, users::ManagedUser},
     library::reactions::{Favorite, Reaction, ReactionState},
 };
 use axum::{
@@ -15,6 +15,8 @@ use axum::{
         Path, Query, State,
         rejection::{JsonRejection, PathRejection, QueryRejection},
     },
+    http::header,
+    response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -57,15 +59,21 @@ struct FavoritePage {
     total: i64,
 }
 
-/// Read the authenticated identity without credential information.
+/// Read the authenticated account's own profile without credentials.
 #[utoipa::path(get, path = "/me", tag = "Account",
     security(("personal_key" = [])), responses(
-        (status = 200, body = User, description = "Current account"),
+        (status = 200, body = ManagedUser, description = "Current account"),
         (status = 401, response = ErrorResponse),
         (status = 500, response = ErrorResponse)
     ))]
-async fn me(CurrentUser(user): CurrentUser) -> Json<User> {
-    Json(user)
+async fn me(
+    CurrentUser(user): CurrentUser,
+    State(pool): State<SqlitePool>,
+) -> Result<Response, ApiError> {
+    let profile = db::users::profile(&pool, user.id)
+        .await?
+        .ok_or(ApiError::Unauthorized)?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(profile)).into_response())
 }
 
 /// Read an assessment; neutral returns null for existing recordings.
@@ -319,7 +327,11 @@ mod tests {
         let (status, me) =
             request(&app, "GET", "/api/v1/me", Some(&alice_key), None).await;
         assert_eq!(status, 200);
-        assert_eq!(me, json!({"id":alice.id,"name":"alice","role":"member"}));
+        assert_eq!(me["id"], alice.id);
+        assert_eq!(me["name"], "alice");
+        assert_eq!(me["role"], "member");
+        assert!(me["created_at"].is_i64());
+        assert!(me["last_login_at"].is_null());
         let (_, empty) = request(
             &app,
             "GET",

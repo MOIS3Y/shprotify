@@ -17,7 +17,7 @@ pub(crate) struct Profile {
     pub(crate) email: Option<String>,
 }
 
-/// Account details for administrators, without credential material.
+/// Account details visible to the owner and administrators.
 #[derive(Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct ManagedUser {
     /// Stable account identity and current role.
@@ -260,7 +260,7 @@ pub(crate) async fn list(
     .await
 }
 
-/// Read the administrative profile for a stable account ID.
+/// Read account profile details for a stable account ID.
 pub(crate) async fn profile(
     pool: &SqlitePool,
     id: i64,

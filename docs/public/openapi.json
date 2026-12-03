@@ -2476,7 +2476,7 @@
             "type": "object"
           }
         ],
-        "description": "Account details for administrators, without credential material."
+        "description": "Account details visible to the owner and administrators."
       },
       "ManualWish": {
         "additionalProperties": false,
@@ -6796,7 +6796,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/ManagedUser"
                 }
               }
             },
@@ -6814,7 +6814,7 @@
             "personal_key": []
           }
         ],
-        "summary": "Read the authenticated identity without credential information.",
+        "summary": "Read the authenticated account's own profile without credentials.",
         "tags": [
           "Account"
         ]

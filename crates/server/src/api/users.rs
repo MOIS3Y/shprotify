@@ -1117,7 +1117,7 @@ mod tests {
             )
             .await;
             assert_eq!(status, StatusCode::OK);
-            assert_eq!(me, json!({"id":2,"name":"renamed","role":"member"}));
+            assert_eq!(me, updated);
         }
         assert_eq!(login("member").await.0, StatusCode::UNAUTHORIZED);
         assert_eq!(

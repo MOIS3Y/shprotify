@@ -150,11 +150,11 @@ pub struct Account {
     pub name: String,
     /// Current permission role.
     pub role: String,
-    /// Given name, returned by administrative profile operations.
+    /// Given name, when supplied with the profile.
     pub first_name: Option<String>,
-    /// Family name, returned by administrative profile operations.
+    /// Family name, when supplied with the profile.
     pub last_name: Option<String>,
-    /// Contact email, returned by administrative profile operations.
+    /// Contact email, when supplied with the profile.
     pub email: Option<String>,
     /// Recorded account creation time in Unix seconds.
     pub created_at: Option<i64>,

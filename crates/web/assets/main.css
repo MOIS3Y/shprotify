@@ -613,9 +613,52 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   .header-search-form > input { font-size: 16px; }
 }
 
-.server-info { margin-block-start: 2rem; }
-.server-info dl { display: grid; grid-template-columns: auto 1fr; gap: .25rem 1rem; }
-.server-info dd { margin: 0; overflow-wrap: anywhere; }
+.account-page {
+  display: grid;
+  min-width: 0;
+  gap: 1.25rem;
+}
+.account-page h1, .account-panel h2 { margin: 0; }
+.account-hero .for-you-wave-copy { overflow-wrap: anywhere; }
+.account-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+}
+.account-grid > .login { width: 100%; }
+.account-panel[data-slot="card"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  gap: 1rem;
+  border: 1px solid var(--line);
+  border-radius: .85rem;
+  background: var(--panel);
+}
+.account-panel dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: .55rem 1rem;
+  width: 100%;
+  margin: 0;
+  font-size: .875rem;
+}
+.account-panel dt { color: var(--muted-ink); }
+.account-panel dd { margin: 0; overflow-wrap: anywhere; }
+.account-panel time { font-variant-numeric: tabular-nums; }
+.account-panel > :is(button, .account-link) { margin-block-start: auto; }
+.account-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  font-size: .875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.account-link:hover { text-decoration: underline; }
 
 .track-entry {
   display: grid;
@@ -1895,6 +1938,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 
 @media (max-width: 515px) {
   .for-you-wave[data-slot="card"] { grid-template-columns: minmax(0, 1fr); }
+  .account-hero[data-slot="card"] { min-block-size: 9.5rem; }
   .for-you-wave-art {
     position: absolute;
     top: .7rem;

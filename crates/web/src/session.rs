@@ -1,17 +1,28 @@
 //! Session actions and presentation for the current browser tab.
 
 use dioxus::prelude::*;
+use dioxus_icons::lucide::{ArrowRight, LogOut, UserRound};
 use shprotify_core::{Connection, Error};
 
 use crate::{
-    browser,
+    Route, browser,
     controls::{
         button::Button,
         card::{Card, CardHeader, CardTitle},
         input::Input,
     },
+    history::displayed_date,
     player::Player,
 };
+
+/// Share logout and its pending state with the page and sidebar.
+#[derive(Clone, Copy)]
+pub(crate) struct SessionActions {
+    /// Flush playback and sign out of the current browser session.
+    pub(crate) sign_out: EventHandler<()>,
+    /// Whether logout is in progress.
+    pub(crate) signing_out: Signal<bool>,
+}
 
 /// App-wide connection state shared with route queries and the player.
 #[derive(Clone, Copy)]
@@ -177,30 +188,102 @@ pub(crate) fn Login() -> Element {
     }
 }
 
-/// Show the current account and the server policy.
+/// Show the signed-in profile, browser session, and server details.
 #[component]
 pub(crate) fn AccountPage() -> Element {
     let state: AppState = use_context();
-    let account = state
-        .connection
-        .read()
-        .as_ref()
-        .and_then(|connection| connection.account().cloned());
-    let Some(account) = account else {
-        return rsx! { Login {} ServerInfo {} };
+    let actions: SessionActions = use_context();
+    let player: Player = use_context();
+    let connection = state.connection.read();
+    let Some(connection) = connection.as_ref() else {
+        return rsx! {};
     };
+    let Some(account) = connection.account() else {
+        return rsx! {
+            section { class: "account-page",
+                h1 { "Account" }
+                div { class: "account-grid",
+                    Login {}
+                    ServerInfo {}
+                }
+            }
+        };
+    };
+    let is_admin = account.role == "admin";
+    let role = if is_admin { "Administrator" } else { "Member" };
+    let full_name =
+        [account.first_name.as_deref(), account.last_name.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+    let email = account.email.as_deref().unwrap_or("Not set");
+    let signing_out = (actions.signing_out)();
     rsx! {
-        section { class: "account",
+        section { class: "account-page",
             h1 { "Account" }
-            p { "{account.name}" }
-            p { class: "muted", "{account.role}" }
+            Card { class: "for-you-wave account-hero",
+                div { class: "for-you-wave-copy",
+                    h2 { "{account.name}" }
+                    p { "{role}" }
+                }
+                div { class: "for-you-wave-art", aria_hidden: "true",
+                    UserRound { size: "3.25rem" }
+                }
+            }
+            div { class: "account-grid",
+                Card { class: "account-panel",
+                    h2 { "Profile" }
+                    dl {
+                        if !full_name.is_empty() {
+                            dt { "Name" }
+                            dd { "{full_name}" }
+                        }
+                        dt { "Email" }
+                        dd { "{email}" }
+                        if let Some(created) = account.created_at {
+                            dt { "Member since" }
+                            dd { AccountTime { timestamp: created } }
+                        }
+                    }
+                    if is_admin {
+                        Link { class: "account-link", to: Route::Users {},
+                            "Manage users" ArrowRight { size: "1rem" }
+                        }
+                    }
+                }
+                Card { class: "account-panel",
+                    h2 { "Browser session" }
+                    dl {
+                        if let Some(last_login) = account.last_login_at {
+                            dt { "Last sign-in" }
+                            dd { AccountTime { timestamp: last_login } }
+                        }
+                        if let Some(expires_at) = connection.expires_at() {
+                            dt { "Expires" }
+                            dd { AccountTime { timestamp: expires_at } }
+                        }
+                    }
+                    Button { r#type: "button", disabled: signing_out || player.busy(),
+                        onclick: move |_| actions.sign_out.call(()),
+                        LogOut { size: "1rem" }
+                        if signing_out { "Signing out…" } else { "Sign out" }
+                    }
+                }
+                ServerInfo { is_admin }
+            }
         }
-        ServerInfo {}
     }
 }
 
 #[component]
-fn ServerInfo() -> Element {
+fn AccountTime(timestamp: i64) -> Element {
+    let (local, utc) = displayed_date(timestamp);
+    rsx! { time { datetime: "{utc}", title: "{utc}", "{local}" } }
+}
+
+#[component]
+fn ServerInfo(#[props(default)] is_admin: bool) -> Element {
     let state: AppState = use_context();
     let connection = state.connection.read();
     let Some(connection) = connection.as_ref() else {
@@ -214,7 +297,7 @@ fn ServerInfo() -> Element {
         "Private"
     };
     rsx! {
-        section { class: "server-info",
+        Card { class: "account-panel",
             h2 { "Server" }
             dl {
                 dt { "Address" }
@@ -223,6 +306,11 @@ fn ServerInfo() -> Element {
                 dd { "{policy.server_version}" }
                 dt { "Catalog" }
                 dd { "{catalog}" }
+            }
+            if is_admin {
+                Link { class: "account-link", to: Route::Server {},
+                    "Manage server" ArrowRight { size: "1rem" }
+                }
             }
         }
     }
