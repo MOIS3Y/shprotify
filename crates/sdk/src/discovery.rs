@@ -135,6 +135,17 @@ pub struct DiscoveryCandidate {
     pub duration_ms: Option<i64>,
 }
 
+/// Location of a manually entered track in the current wishlist.
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+pub struct WishlistSave {
+    /// Stable candidate identifier.
+    pub id: i64,
+    /// Whether the account had already saved this manual entry.
+    pub already_saved: bool,
+    /// Zero-based position in the current wishlist order.
+    pub position: i64,
+}
+
 /// Current wishlist state and its concurrency precondition.
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 pub struct WishlistDecision {
@@ -406,6 +417,30 @@ impl Client {
             false,
         )
         .await
+    }
+
+    /// Save a track entered by hand and return its wishlist location.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for invalid display metadata, denied access or transport.
+    pub async fn add_wishlist_track(
+        &self,
+        session: &Credential,
+        title: &str,
+        artist: &str,
+        url: Option<&str>,
+    ) -> Result<WishlistSave, Error> {
+        let body = serde_json::json!({ "title": title, "artist": artist, "url": url });
+        self.transport
+            .send(
+                Method::POST,
+                self.address.endpoint("me/discovery/wishlist"),
+                Some(&session.access_token),
+                Some(body.to_string()),
+            )
+            .await?
+            .json()
     }
 
     /// Update the wishlist flag without changing the candidate's reaction.

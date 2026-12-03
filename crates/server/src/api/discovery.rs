@@ -8,7 +8,7 @@ use crate::{
     auth::CurrentUser,
     db::{
         self,
-        discovery::{DiscoveryError, DiscoveryJob, Feed},
+        discovery::{DiscoveryError, DiscoveryJob, Feed, WishlistSave},
     },
     discovery::{
         FeedRequest, Feedback, PicksProvider, Preferences, Profile,
@@ -65,7 +65,7 @@ pub(super) fn router(
         .routes(routes!(get_candidate))
         .routes(routes!(set_feedback))
         .routes(routes!(set_wanted))
-        .routes(routes!(get_wishlist))
+        .routes(routes!(get_wishlist, add_wishlist_track))
         .routes(routes!(get_decisions))
         .routes(routes!(list_jobs))
         .routes(routes!(get_job))
@@ -466,6 +466,47 @@ async fn create_feed(
 ) -> Result<Response, ApiError> {
     let Json(input) = input?;
     Ok(accepted(state.service.start(user.id, input).await?))
+}
+
+/// Display metadata and optional information link for a manually saved track.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct ManualWish {
+    /// Track title.
+    title: String,
+    /// Display name of the credited artist.
+    artist: String,
+    /// Optional HTTP(S) page; the server does not fetch it.
+    url: Option<String>,
+}
+
+/// Save a manual wishlist track or return the existing entry's position.
+#[utoipa::path(post, path = "/me/discovery/wishlist", tag = "Discovery",
+    operation_id = "add_wishlist_track", request_body = ManualWish,
+    security(("personal_key" = [])), responses(
+        (status = 200, body = WishlistSave, description = "Saved wishlist entry"),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 413, response = ErrorResponse),
+        (status = 415, response = ErrorResponse),
+        (status = 422, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn add_wishlist_track(
+    CurrentUser(user): CurrentUser,
+    State(state): State<DiscoveryState>,
+    input: Result<Json<ManualWish>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(input) = input?;
+    let saved = db::discovery::save_manual_wish(
+        &state.pool,
+        user.id,
+        &input.title,
+        &input.artist,
+        input.url.as_deref(),
+    )
+    .await?;
+    Ok(private(Json(saved)))
 }
 
 /// List only this account's saved discovery collections.
@@ -1558,6 +1599,68 @@ mod tests {
 
     /// Authentication wins over malformed IDs/bodies; filters are bounded.
     #[tokio::test]
+    async fn saves_manual_wishes_privately_and_returns_duplicate_position() {
+        let f = Fixture::new().await;
+        let path = "/api/v1/me/discovery/wishlist";
+        let wish = json!({
+            "title": "North Wind", "artist": "Сова",
+            "url": "https://artist.example/track"
+        });
+        let (status, _, saved) =
+            request(&f.app, "POST", path, Some(&f.alice), Some(wish.clone()))
+                .await;
+        assert_eq!(status, 200);
+        let id = saved["id"].as_i64().unwrap();
+        assert_eq!(saved["already_saved"], false);
+        assert_eq!(saved["position"], 0);
+
+        let other_entry = json!({"title":"Other track", "artist":"Сова"});
+        assert_eq!(
+            request(&f.app, "POST", path, Some(&f.alice), Some(other_entry))
+                .await
+                .0,
+            200
+        );
+        let (_, _, duplicate) = request(
+            &f.app,
+            "POST",
+            path,
+            Some(&f.alice),
+            Some(json!({"title":" north   WIND ", "artist":"сова"})),
+        )
+        .await;
+        assert_eq!(
+            duplicate,
+            json!({"id": id, "already_saved":true, "position":1})
+        );
+        let (_, _, list) =
+            request(&f.app, "GET", path, Some(&f.alice), None).await;
+        assert_eq!(list["total"], 2);
+        assert_eq!(list["items"][1]["candidate"]["url"], wish["url"]);
+
+        let item = format!("/api/v1/me/discovery/candidates/{id}");
+        assert_eq!(
+            request(&f.app, "GET", &item, Some(&f.bob), None).await.0,
+            404
+        );
+        let (_, _, other) =
+            request(&f.app, "POST", path, Some(&f.bob), Some(wish)).await;
+        assert_ne!(other["id"], id);
+        for url in ["javascript:alert(1)", "https://user:pass@example.com/"] {
+            let input =
+                json!({"title":"Invalid link", "artist":"Сова", "url":url});
+            assert_eq!(
+                request(&f.app, "POST", path, Some(&f.alice), Some(input))
+                    .await
+                    .0,
+                422
+            );
+        }
+        f.service.close().await;
+        f.pool.close().await;
+    }
+
+    #[tokio::test]
     async fn validates_requests_and_documents_personal_operations() {
         let f = Fixture::new().await;
         let root = "/api/v1/me/discovery";
@@ -1577,6 +1680,7 @@ mod tests {
             ("PUT", "/candidates/1/feedback"),
             ("PUT", "/candidates/1/wanted"),
             ("GET", "/wishlist"),
+            ("POST", "/wishlist"),
             ("GET", "/feedback"),
             ("GET", "/jobs"),
             ("GET", "/jobs/1"),
@@ -1648,7 +1752,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 21);
+        assert_eq!(count, 22);
         f.service.close().await;
         f.pool.close().await;
     }

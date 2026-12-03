@@ -1,7 +1,8 @@
 //! Local file imports and their entry point from the Wishlist.
 
 use dioxus::{html::FileData, prelude::*};
-use dioxus_icons::lucide::{ArrowLeft, CloudUpload, LoaderCircle, Upload};
+use dioxus_icons::lucide::{ArrowLeft, CloudUpload, LoaderCircle, Upload, X};
+use dioxus_primitives::dialog::{DialogContent, DialogRoot, DialogTitle};
 use shprotify_core::{ImportSource, UploadTarget};
 
 use crate::{
@@ -34,6 +35,7 @@ pub(crate) fn UploadPage(candidate: Option<i64>) -> Element {
         })
         .unwrap_or_default();
     let mut refresh = use_signal(|| 0u64);
+    let busy = use_signal(|| false);
     rsx! {
         section { class: "downloads-page",
             if candidate.is_some() {
@@ -54,7 +56,7 @@ pub(crate) fn UploadPage(candidate: Option<i64>) -> Element {
                         }
                         if let Some(limit) = limit {
                             UploadForm {
-                                limit,
+                                limit, busy,
                                 target: candidate.map(UploadTarget::Candidate),
                                 on_queued: move |_| refresh += 1,
                             }
@@ -77,15 +79,66 @@ pub(crate) fn UploadPage(candidate: Option<i64>) -> Element {
     }
 }
 
+/// Import directly into a Wishlist recording without leaving the page.
+#[component]
+pub(crate) fn WishlistUploadDialog(
+    item: super::WishlistTarget,
+    limit: u64,
+    mut open: Signal<bool>,
+    on_queued: EventHandler<()>,
+) -> Element {
+    let busy = use_signal(|| false);
+    let artists = item.artists.join(", ");
+    rsx! {
+        DialogRoot {
+            class: "metadata-overlay",
+            open: open(),
+            on_open_change: move |visible| {
+                if !busy() { open.set(visible); }
+            },
+            DialogContent { class: "metadata-dialog wishlist-upload-dialog",
+                header {
+                    DialogTitle { "Upload audio file" }
+                    Button {
+                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                        aria_label: "Close upload form",
+                        disabled: busy(),
+                        onclick: move |_| open.set(false),
+                        X { size: "1rem" }
+                    }
+                }
+                if open() {
+                    div { class: "download-dialog-body",
+                        p {
+                            strong { "{item.title}" }
+                            if !artists.is_empty() {
+                                span { class: "muted", " · {artists}" }
+                            }
+                        }
+                        UploadForm {
+                            limit, busy, target: Some(UploadTarget::Candidate(item.id)),
+                            on_queued: move |_| {
+                                on_queued.call(());
+                                open.set(false);
+                            },
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 fn UploadForm(
     limit: u64,
+    mut busy: Signal<bool>,
     target: Option<UploadTarget>,
     on_queued: EventHandler<()>,
 ) -> Element {
     let app: AppState = use_context();
     let mut selected = use_signal(|| None::<FileData>);
-    let mut busy = use_signal(|| false);
+
     let mut input_version = use_signal(|| 0u64);
     let mut failure = use_signal(|| None::<String>);
     let limit_label = file_size(limit as i64);
@@ -109,11 +162,11 @@ fn UploadForm(
                 );
                 if revision != *app.revision.peek() { return; }
                 busy.set(false);
-                on_queued.call(());
                 match result {
                     Ok(_) => {
                         selected.set(None);
                         input_version += 1;
+                        on_queued.call(());
                     }
                     Err(error) => failure.set(Some(error_message(&error))),
                 }

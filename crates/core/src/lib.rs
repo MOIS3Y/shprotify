@@ -33,6 +33,7 @@ pub use shprotify_sdk::{
     CandidateKind, DiscoveryCandidate, DiscoveryCredit, DiscoveryFeed,
     DiscoveryJob, DiscoveryStatus, PersonalPicks, PicksProvider,
     Recommendation, RecommendationPage, WeeklyTop, WishlistDecision,
+    WishlistSave,
 };
 pub use shprotify_sdk::{
     DownloadFormat, DownloadJob, DownloadPage, DownloadSearch, DownloadSource,
@@ -1038,6 +1039,22 @@ impl Connection {
     ) -> Result<RecommendationPage, Error> {
         self.client
             .wishlist(self.require_credential()?, limit, offset)
+            .await
+    }
+
+    /// Save a track entered by hand and return its wishlist location.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and valid display metadata.
+    pub async fn add_wishlist_track(
+        &self,
+        title: &str,
+        artist: &str,
+        url: Option<&str>,
+    ) -> Result<WishlistSave, Error> {
+        self.client
+            .add_wishlist_track(self.require_credential()?, title, artist, url)
             .await
     }
 

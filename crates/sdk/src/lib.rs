@@ -64,6 +64,7 @@ pub use discovery::{
     CandidateKind, DiscoveryCandidate, DiscoveryCredit, DiscoveryFeed,
     DiscoveryJob, DiscoveryStatus, PersonalPicks, PicksProvider,
     Recommendation, RecommendationPage, WeeklyTop, WishlistDecision,
+    WishlistSave,
 };
 pub use downloads::{
     DownloadFormat, DownloadJob, DownloadPage, DownloadSearch, DownloadSource,

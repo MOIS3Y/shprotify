@@ -145,6 +145,110 @@ pub(crate) async fn feed_status(
     Ok((feed, job))
 }
 
+/// Result of saving a manually entered track to a private wishlist.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct WishlistSave {
+    /// Candidate in the signed-in account's wishlist.
+    pub(crate) id: i64,
+    /// Whether this account had already saved the manual entry.
+    pub(crate) already_saved: bool,
+    /// Zero-based position in the current wishlist order.
+    pub(crate) position: i64,
+}
+
+/// Save a manual entry once per account and normalized artist/title pair.
+pub(crate) async fn save_manual_wish(
+    pool: &SqlitePool,
+    user: i64,
+    title: &str,
+    artist: &str,
+    url: Option<&str>,
+) -> Result<WishlistSave, DiscoveryError> {
+    let title = crate::discovery::text(title, 255)
+        .map_err(|_| DiscoveryError::Invalid("Enter a track title"))?;
+    let artist = crate::discovery::text(artist, 255)
+        .map_err(|_| DiscoveryError::Invalid("Enter an artist name"))?;
+    let normalized = |value: &str| {
+        value
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    let pair =
+        serde_json::to_string(&[normalized(&title), normalized(&artist)])?;
+    let mut entry = CandidateData {
+        kind: CandidateKind::Recording,
+        title,
+        artists: vec![Credit {
+            name: artist,
+            mbid: None,
+        }],
+        mbid: None,
+        provider: "manual".into(),
+        external_id: format!("{user}:{}", crate::discovery::digest(&pair)),
+        url: url
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+            .map(str::to_owned),
+        release_date: None,
+        release_title: None,
+        duration_ms: None,
+    };
+    entry.validate().map_err(|_| {
+        DiscoveryError::Invalid(
+            "Enter an HTTP or HTTPS source link without credentials",
+        )
+    })?;
+    if let Some(url) = &mut entry.url {
+        *url = reqwest::Url::parse(url)
+            .map_err(|_| DiscoveryError::Invalid("Invalid source link"))?
+            .into();
+    }
+
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    // Manual candidates have no shared origin or feed membership. Only the
+    // owning account's feedback makes this candidate visible.
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO discovery_candidates (identity_key,kind,document) \
+         VALUES (?,'recording',?) ON CONFLICT(identity_key) DO UPDATE \
+         SET identity_key=excluded.identity_key RETURNING id",
+    )
+    .bind(entry.identity())
+    .bind(Json(&entry))
+    .fetch_one(&mut *tx)
+    .await?;
+    let changed = sqlx::query(
+        "INSERT INTO discovery_feedback \
+           (user_id,candidate_id,version,hidden,wanted,changed_at) \
+         VALUES (?,?,1,0,1,strftime('%Y-%m-%dT%H:%M:%fZ','now')) \
+         ON CONFLICT(user_id,candidate_id) DO UPDATE SET wanted=1, \
+           version=version+1,changed_at=excluded.changed_at WHERE wanted=0",
+    )
+    .bind(user)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        != 0;
+    let position: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM discovery_feedback f \
+         JOIN discovery_feedback saved ON saved.user_id=f.user_id \
+         WHERE saved.user_id=? AND saved.candidate_id=? AND f.wanted=1 \
+         AND (f.changed_at,f.candidate_id)>(saved.changed_at,saved.candidate_id)",
+    )
+    .bind(user)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(WishlistSave {
+        id,
+        already_saved: !changed,
+        position,
+    })
+}
+
 /// Change only the wishlist flag, retaining both kinds of reactions.
 pub(crate) async fn set_wanted(
     pool: &SqlitePool,
