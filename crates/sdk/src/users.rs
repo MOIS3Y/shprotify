@@ -17,6 +17,30 @@ pub enum AccountRole {
     Admin,
 }
 
+/// Editable sign-in name and optional contact information.
+#[derive(Clone, Default, PartialEq, Eq, Serialize)]
+pub struct AccountProfile {
+    /// Sign-in name; the server normalizes it and enforces uniqueness.
+    pub name: String,
+    /// Given name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_name: Option<String>,
+    /// Family name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_name: Option<String>,
+    /// Contact email.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CreateAccount<'a> {
+    #[serde(flatten)]
+    profile: &'a AccountProfile,
+    password: &'a str,
+    role: AccountRole,
+}
+
 /// A bounded page of accounts in ID order.
 #[derive(Clone, Deserialize)]
 pub struct AccountPage {
@@ -75,14 +99,66 @@ impl Client {
         password: &str,
         role: AccountRole,
     ) -> Result<Account, Error> {
+        self.create_account_with_profile(
+            session,
+            &AccountProfile {
+                name: name.into(),
+                ..AccountProfile::default()
+            },
+            password,
+            role,
+        )
+        .await
+    }
+
+    /// Provision a password account with contact details.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid input, a duplicate name, or failures.
+    pub async fn create_account_with_profile(
+        &self,
+        session: &Credential,
+        profile: &AccountProfile,
+        password: &str,
+        role: AccountRole,
+    ) -> Result<Account, Error> {
         self.admin_request(
             Method::POST,
             "users",
             session,
-            Some(json!({"name": name, "password": password, "role": role})),
+            Some(json!(CreateAccount {
+                profile,
+                password,
+                role
+            })),
         )
         .await?
         .json_status(StatusCode::CREATED)
+    }
+
+    /// Save a profile and optional role and password changes atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if input is invalid, the name is taken, the account
+    /// does not exist, or the request fails.
+    pub async fn update_account(
+        &self,
+        session: &Credential,
+        id: i64,
+        profile: &AccountProfile,
+        role: Option<AccountRole>,
+        password: Option<&str>,
+    ) -> Result<Account, Error> {
+        self.admin_request(
+            Method::PUT,
+            &format!("users/{id}"),
+            session,
+            Some(json!({"profile": profile, "role": role, "password": password})),
+        )
+        .await?
+        .json()
     }
 
     /// Replace the permissions on an existing account.

@@ -382,7 +382,7 @@ fn PlaylistDialog(
             on_open_change: move |visible: bool| {
                 if !visible && !busy() { on_close.call(()); }
             },
-            DialogContent { class: "metadata-dialog playlist-edit-dialog",
+            DialogContent { class: "metadata-dialog playlist-edit-dialog", tabindex: "-1",
                 header {
                     DialogTitle { "{title}" }
                     Button {

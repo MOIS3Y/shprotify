@@ -1,13 +1,15 @@
 //! Password credentials and independently revocable, expiring sessions.
 
 use crate::auth::User;
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 /// Credential snapshot used to reject login racing with a password reset.
 #[derive(sqlx::FromRow)]
 pub(crate) struct Credential {
     /// Account owning the credential.
     pub(crate) user_id: i64,
+    /// Sign-in name at the time the credential was read.
+    name: String,
     /// Salted Argon2id PHC string, never exposed to clients or logs.
     pub(crate) hash: String,
 }
@@ -18,7 +20,7 @@ pub(crate) async fn credential(
     name: &str,
 ) -> Result<Option<Credential>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT p.user_id, p.hash FROM user_passwords p \
+        "SELECT p.user_id, u.name, p.hash FROM user_passwords p \
         JOIN users u ON u.id = p.user_id WHERE u.name = ?",
     )
     .bind(name)
@@ -46,30 +48,42 @@ pub(crate) async fn set_password_by_id(
     hash: &str,
 ) -> Result<User, sqlx::Error> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let user: User =
-        sqlx::query_as("SELECT id, name, role FROM users WHERE id = ?")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-    sqlx::query(
-        "INSERT INTO user_passwords (user_id, hash) VALUES (?, ?) \
-        ON CONFLICT(user_id) DO UPDATE SET hash = excluded.hash",
+    let user: User = sqlx::query_as(
+        "UPDATE users SET updated_at = unixepoch() \
+         WHERE id = ? RETURNING id, name, role",
     )
-    .bind(user.id)
-    .bind(hash)
-    .execute(&mut *tx)
+    .bind(id)
+    .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("DELETE FROM user_sessions WHERE user_id = ?")
-        .bind(user.id)
-        .execute(&mut *tx)
-        .await?;
+    replace_password(&mut tx, id, hash).await?;
     tx.commit().await?;
     Ok(user)
 }
 
+/// Replace the hash and revoke sessions inside the caller's transaction.
+pub(super) async fn replace_password(
+    connection: &mut SqliteConnection,
+    id: i64,
+    hash: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO user_passwords (user_id, hash) VALUES (?, ?) \
+        ON CONFLICT(user_id) DO UPDATE SET hash = excluded.hash",
+    )
+    .bind(id)
+    .bind(hash)
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query("DELETE FROM user_sessions WHERE user_id = ?")
+        .bind(id)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
 /// Persist a digest only if the verified password snapshot is still current.
 /// Add the configured seconds to the database clock and return Unix expiry,
-/// or None if the password changed during hashing. Existing rows keep expiry.
+/// or None if the login name or password changed during verification.
 pub(crate) async fn create(
     pool: &SqlitePool,
     credential: &Credential,
@@ -82,15 +96,25 @@ pub(crate) async fn create(
         .await?;
     let expiry = sqlx::query_scalar(
         "INSERT INTO user_sessions (digest, user_id, expires_at) \
-        SELECT ?, user_id, unixepoch() + ? FROM user_passwords \
-        WHERE user_id = ? AND hash = ? RETURNING expires_at",
+        SELECT ?, p.user_id, unixepoch() + ? FROM user_passwords p \
+        JOIN users u ON u.id = p.user_id \
+        WHERE p.user_id = ? AND p.hash = ? AND u.name = ? RETURNING expires_at",
     )
     .bind(digest)
     .bind(i64::from(lifetime_seconds))
     .bind(credential.user_id)
     .bind(&credential.hash)
+    .bind(&credential.name)
     .fetch_optional(&mut *tx)
     .await?;
+    if expiry.is_some() {
+        sqlx::query(
+            "UPDATE users SET last_login_at = unixepoch() WHERE id = ?",
+        )
+        .bind(credential.user_id)
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
     Ok(expiry)
 }

@@ -3,9 +3,12 @@
 use std::time::Duration;
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{ArrowLeft, Plus};
-use dioxus_primitives::toast::{ToastOptions, use_toast};
-use shprotify_core::{AccountRole, Error};
+use dioxus_icons::lucide::{Pencil, Plus, Users, X};
+use dioxus_primitives::{
+    dialog::{DialogContent, DialogRoot, DialogTitle},
+    toast::{ToastOptions, use_toast},
+};
+use shprotify_core::{Account, AccountProfile, AccountRole, Error};
 
 use crate::{
     Route,
@@ -13,20 +16,21 @@ use crate::{
     controls::{
         alert_dialog::ConfirmDialog,
         button::{Button, ButtonVariant},
-        card::{Card, CardHeader, CardTitle},
+        card::Card,
         input::Input,
         switch::Switch,
     },
+    history::displayed_date,
     session::AppState,
 };
 
 enum Change {
-    Create(String, String, AccountRole),
+    Create(AccountProfile, String, AccountRole),
     Edit {
         id: i64,
+        profile: AccountProfile,
         role: Option<AccountRole>,
         password: String,
-        saved_role: Signal<AccountRole>,
     },
     RevokeSessions(i64),
 }
@@ -38,6 +42,12 @@ enum Confirmation {
     RevokeSessions,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum AccountDialog {
+    Create,
+    Edit(i64),
+}
+
 fn admin_id(app: AppState) -> Option<i64> {
     app.connection
         .read()
@@ -47,20 +57,51 @@ fn admin_id(app: AppState) -> Option<i64> {
         .map(|account| account.id)
 }
 
-/// List users with links to their forms.
+/// List accounts and open their editor from the table.
 #[component]
 pub(crate) fn UsersPage() -> Element {
-    let app: AppState = use_context();
-    if admin_id(app).is_none() {
-        return rsx! { h1 { "Users" } p { "Administrator access is required." } };
-    }
-    rsx! { UserList {} }
+    rsx! { UserManagement {} }
+}
+
+/// Open the creation dialog from a direct link.
+#[component]
+pub(crate) fn CreateUserPage() -> Element {
+    rsx! { UserManagement { initial_dialog: AccountDialog::Create } }
+}
+
+/// Open the editor from a direct link to an account.
+#[component]
+pub(crate) fn EditUserPage(id: i64) -> Element {
+    rsx! { UserManagement { initial_dialog: AccountDialog::Edit(id) } }
 }
 
 #[component]
-fn UserList() -> Element {
+fn UserManagement(initial_dialog: Option<AccountDialog>) -> Element {
+    let app: AppState = use_context();
+    rsx! {
+        section { class: "user-management",
+            h1 { "Users" }
+            if let Some(admin_id) = admin_id(app) {
+                UserList { admin_id, initial_dialog }
+            } else {
+                p { "Administrator access is required." }
+            }
+        }
+    }
+}
+
+#[component]
+fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
     let offset = use_signal(|| 0);
-    let listing = use_catalog(move |connection, limit| {
+    let mut dialog = use_signal(|| initial_dialog);
+    let nav = use_navigator();
+    let close_dialog = use_callback(move |()| {
+        dialog.set(None);
+        if initial_dialog.is_some() {
+            nav.replace(Route::Users {});
+        }
+    });
+    let mut listing = use_catalog(move |connection, limit| {
         let start = offset();
         async move {
             let page = connection.accounts(limit, start).await?;
@@ -73,31 +114,69 @@ fn UserList() -> Element {
             Ok((page, has_more))
         }
     });
+    let saved = move |_| {
+        listing.restart();
+        close_dialog.call(());
+    };
     rsx! {
-        section { class: "user-management",
-            header { class: "catalog-toolbar",
-                h1 { "Users" }
-                Link { to: Route::CreateUser {}, class: "users-create",
+        Card { class: "for-you-wave users-hero",
+            div { class: "for-you-wave-copy",
+                h2 { "User accounts" }
+                p { "Control who can access your server and manage their roles, passwords, and sessions." }
+                Button { onclick: move |_| dialog.set(Some(AccountDialog::Create)),
                     Plus { size: "1rem" }
-                    "Create user"
+                    "Add user"
                 }
             }
+            div { class: "for-you-wave-art", aria_hidden: "true",
+                Users { size: "3.25rem" }
+            }
+        }
             {query_view(listing, |(page, has_more)| rsx! {
                 div { class: "table-frame",
                     table { class: "catalog-table user-table", aria_label: "User accounts",
                         thead { tr {
                             th { scope: "col", "Username" }
                             th { scope: "col", class: "user-role-col", "Role" }
+                            th { scope: "col", class: "user-date-col", "Created" }
+                            th { scope: "col", class: "user-date-col", "Updated" }
+                            th { scope: "col", class: "user-date-col", "Last sign-in" }
                             th { scope: "col", class: "user-actions-col", "Actions" }
                         } }
                         tbody {
                             for account in &page.items {
-                                tr { key: "{account.id}",
-                                    th { scope: "row", "{account.name}" }
-                                    td { "{account.role}" }
-                                    td { class: "user-actions-col",
-                                        Link { to: Route::EditUser { id: account.id },
-                                            aria_label: "Edit {account.name}", "Edit"
+                                {
+                                    let id = account.id;
+                                    let role = match account.role.as_str() {
+                                        "admin" => "Administrator",
+                                        "member" => "Member",
+                                        role => role,
+                                    };
+                                    let name = [account.first_name.as_deref(), account.last_name.as_deref()]
+                                        .into_iter().flatten().collect::<Vec<_>>().join(" ");
+                                    rsx! {
+                                        tr { key: "{id}",
+                                            th { scope: "row",
+                                                "{account.name}"
+                                                if !name.is_empty() {
+                                                    span { class: "user-contact", "{name}" }
+                                                }
+                                                if let Some(email) = &account.email {
+                                                    span { class: "user-contact", "{email}" }
+                                                }
+                                            }
+                                            td { class: "user-role", "{role}" }
+                                            td { class: "user-date-col", AccountDate { timestamp: account.created_at } }
+                                            td { class: "user-date-col", AccountDate { timestamp: account.updated_at } }
+                                            td { class: "user-date-col", AccountDate { timestamp: account.last_login_at } }
+                                            td { class: "user-actions-col",
+                                                Button {
+                                                    variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                                                    aria_label: "Edit {account.name}", title: "Edit {account.name}",
+                                                    onclick: move |_| dialog.set(Some(AccountDialog::Edit(id))),
+                                                    Pencil { size: "1rem" }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -107,77 +186,86 @@ fn UserList() -> Element {
                     Pagination { offset, limit: page.limit, has_more: *has_more }
                 }
             })}
-        }
-    }
-}
-
-/// Open the dedicated account creation form.
-#[component]
-pub(crate) fn CreateUserPage() -> Element {
-    let app: AppState = use_context();
-    rsx! {
-        UserFormPage { title: "Create user",
-            if let Some(admin_id) = admin_id(app) {
-                CreateAccount { admin_id }
-            } else {
-                p { "Administrator access is required." }
-            }
-        }
-    }
-}
-
-/// Load the selected account for editing, including on direct navigation.
-#[component]
-pub(crate) fn EditUserPage(id: i64) -> Element {
-    let app: AppState = use_context();
-    rsx! {
-        UserFormPage { title: "Edit user",
-            if let Some(admin_id) = admin_id(app) {
-                UserEditor { id, admin_id }
-            } else {
-                p { "Administrator access is required." }
-            }
+        match dialog() {
+            Some(AccountDialog::Create) => rsx! {
+                CreateAccount { admin_id, on_close: close_dialog, on_saved: saved }
+            },
+            Some(AccountDialog::Edit(id)) => rsx! {
+                UserEditor {
+                    key: "{id}", id, admin_id,
+                    on_close: close_dialog, on_saved: saved,
+                }
+            },
+            None => rsx! {},
         }
     }
 }
 
 #[component]
-fn UserFormPage(title: String, children: Element) -> Element {
-    rsx! {
-        section { class: "user-management user-form-page",
-            Link { to: Route::Users {}, class: "users-back",
-                ArrowLeft { size: "1rem" }
-                "Users"
-            }
-            h1 { "{title}" }
-            {children}
-        }
-    }
-}
-
-#[component]
-fn UserEditor(id: i64, admin_id: i64) -> Element {
+fn UserEditor(
+    id: i64,
+    admin_id: i64,
+    on_close: EventHandler<()>,
+    on_saved: EventHandler<()>,
+) -> Element {
     let query = use_catalog(move |connection, _| async move {
         connection.managed_account(id).await
     });
-    query_view(query, |account| {
-        rsx! {
+    if query.state()() == UseResourceState::Ready
+        && let Some(Some(Ok(account))) = query.read().as_ref()
+    {
+        return rsx! {
             EditAccount {
-                id,
-                name: account.name.clone(),
-                role: account.role.clone(),
-                admin_id,
+                account: account.clone(), admin_id, on_close, on_saved,
             }
+        };
+    }
+    rsx! {
+        UserDialog { on_close,
+            {query_view(query, |_| rsx! {})}
         }
-    })
+    }
 }
 
-fn use_account_change(admin_id: i64) -> (EventHandler<Change>, Signal<bool>) {
+#[component]
+fn UserDialog(
+    #[props(default = "Edit user")] title: &'static str,
+    #[props(default)] busy: bool,
+    #[props(default = true)] open: bool,
+    on_close: EventHandler<()>,
+    children: Element,
+) -> Element {
+    rsx! {
+        DialogRoot {
+            class: "metadata-overlay user-editor-overlay", open,
+            on_open_change: move |visible: bool| {
+                if open && !visible && !busy { on_close.call(()); }
+            },
+            // Clicks on static content must keep focus inside the dialog.
+            DialogContent { class: "metadata-dialog", tabindex: "-1",
+                header {
+                    DialogTitle { "{title}" }
+                    Button {
+                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                        disabled: busy, aria_label: "Close dialog",
+                        onclick: move |_| on_close.call(()),
+                        X { size: "1rem" }
+                    }
+                }
+                div { class: "user-dialog-body", {children} }
+            }
+        }
+    }
+}
+
+fn use_account_change(
+    admin_id: i64,
+    mut busy: Signal<bool>,
+    on_saved: EventHandler<()>,
+) -> EventHandler<Change> {
     let app: AppState = use_context();
     let toast = use_toast();
-    let navigator = use_navigator();
-    let mut busy = use_signal(|| false);
-    let apply = use_callback(move |change: Change| {
+    use_callback(move |change: Change| {
         if *busy.peek() {
             return;
         }
@@ -186,12 +274,12 @@ fn use_account_change(admin_id: i64) -> (EventHandler<Change>, Signal<bool>) {
         };
         busy.set(true);
         spawn(async move {
-            let created = matches!(change, Change::Create(..));
+            let saved = !matches!(change, Change::RevokeSessions(_));
             let (result, message, end_session, refresh_account) = match change
             {
-                Change::Create(name, password, role) => (
+                Change::Create(profile, password, role) => (
                     connection
-                        .create_account(&name, &password, role)
+                        .create_account_with_profile(&profile, &password, role)
                         .await
                         .map(drop),
                     "Account created.",
@@ -200,50 +288,28 @@ fn use_account_change(admin_id: i64) -> (EventHandler<Change>, Signal<bool>) {
                 ),
                 Change::Edit {
                     id,
+                    profile,
                     role,
                     password,
-                    mut saved_role,
                 } => {
-                    let password_changed = !password.is_empty();
-                    let mut role_saved = false;
-                    let result = async {
-                        if let Some(role) = role {
-                            connection.set_account_role(id, role).await?;
-                            saved_role.set(role);
-                            role_saved = true;
-                        }
-                        if password_changed {
-                            connection
-                                .reset_account_password(id, &password)
-                                .await?;
-                        }
-                        Ok(())
-                    }
-                    .await;
-                    if role_saved && let Err(error) = &result {
-                        busy.set(false);
-                        if revision == *app.revision.peek() {
-                            toast.error(
-                                "Role saved, but password reset failed".into(),
-                                error_details(error),
-                            );
-                            let _ = app.check(revision, result);
-                        }
-                        return;
-                    }
+                    let password =
+                        (!password.is_empty()).then_some(password.as_str());
                     (
-                        result,
-                        match (role_saved, password_changed) {
-                            (true, true) => {
-                                "Role and password saved. Sessions revoked."
-                            }
-                            (_, true) => {
-                                "Password reset and sessions revoked."
-                            }
-                            (_, false) => "Role updated.",
+                        connection
+                            .update_account(id, &profile, role, password)
+                            .await
+                            .map(drop),
+                        if password.is_some() {
+                            "Account updated. Password sessions revoked."
+                        } else {
+                            "Account updated."
                         },
-                        id == admin_id && password_changed,
-                        id == admin_id && role_saved,
+                        id == admin_id && password.is_some(),
+                        id == admin_id
+                            && (role.is_some()
+                                || connection.account().is_some_and(
+                                    |account| account.name != profile.name,
+                                )),
                     )
                 }
                 Change::RevokeSessions(id) => (
@@ -253,11 +319,12 @@ fn use_account_change(admin_id: i64) -> (EventHandler<Change>, Signal<bool>) {
                     false,
                 ),
             };
-            busy.set(false);
             if revision != *app.revision.peek() {
+                busy.set(false);
                 return;
             }
             if let Err(error) = app.check(revision, result) {
+                busy.set(false);
                 toast
                     .error("User update failed".into(), error_details(&error));
                 return;
@@ -267,90 +334,119 @@ fn use_account_change(admin_id: i64) -> (EventHandler<Change>, Signal<bool>) {
             if end_session {
                 connection.clear_session();
                 app.update(connection, true);
-            } else if refresh_account {
-                if let Some(credential) = connection.credential().cloned() {
-                    match app.check(
-                        revision,
-                        connection.restore_session(credential).await,
-                    ) {
-                        Ok(()) if revision == *app.revision.peek() => {
-                            app.update(connection, false)
-                        }
-                        Err(error) if !error.is_unauthorized() => toast.error(
-                            "Could not refresh your account".into(),
-                            error_details(&error),
-                        ),
-                        _ => {}
-                    }
+            } else if refresh_account
+                && let Some(credential) = connection.credential().cloned()
+            {
+                let refreshed = connection.restore_session(credential).await;
+                if revision != *app.revision.peek() {
+                    busy.set(false);
+                    return;
                 }
-            } else if created {
-                navigator.replace(Route::Users {});
+                match app.check(revision, refreshed) {
+                    Ok(()) => app.update(connection, false),
+                    Err(error) if !error.is_unauthorized() => toast.error(
+                        "Could not refresh your account".into(),
+                        error_details(&error),
+                    ),
+                    _ => {}
+                }
             }
+            if saved {
+                on_saved.call(());
+            }
+            busy.set(false);
         });
-    });
-
-    (apply, busy)
+    })
 }
 
 #[component]
-fn CreateAccount(admin_id: i64) -> Element {
-    let (apply, busy) = use_account_change(admin_id);
+fn CreateAccount(
+    admin_id: i64,
+    on_close: EventHandler<()>,
+    on_saved: EventHandler<()>,
+) -> Element {
+    let busy = use_signal(|| false);
+    let apply = use_account_change(admin_id, busy, on_saved);
     let disabled = busy();
-    let mut password = use_signal(String::new);
+    let profile = use_signal(AccountProfile::default);
+    let password = use_signal(String::new);
     let role = use_signal(AccountRole::default);
     rsx! {
-        Card {
+        UserDialog { title: "Create user", busy: disabled, on_close,
             form { class: "user-form", aria_label: "Create user",
                 onsubmit: move |event: FormEvent| {
                     event.prevent_default();
                     apply.call(Change::Create(
-                        field(&event, "name"),
-                        std::mem::take(&mut *password.write()),
+                        profile(),
+                        password(),
                         role(),
                     ));
                 },
-                label { "Username"
-                    Input { name: "name", required: true, autocomplete: "off" }
-                }
-                PasswordField { password }
+                ProfileFields { profile, disabled }
+                PasswordField { password, disabled }
                 RoleField { label_id: "create-user-role", role, disabled }
-                Button { r#type: "submit", disabled, "Create user" }
+                div { class: "user-edit-actions",
+                    Button { r#type: "button", variant: ButtonVariant::Outline,
+                        disabled, onclick: move |_| on_close.call(()), "Cancel"
+                    }
+                    Button { r#type: "submit", disabled, "Create user" }
+                }
             }
         }
     }
 }
 
 #[component]
-fn EditAccount(id: i64, name: String, role: String, admin_id: i64) -> Element {
-    let (apply, busy) = use_account_change(admin_id);
+fn EditAccount(
+    account: Account,
+    admin_id: i64,
+    on_close: EventHandler<()>,
+    on_saved: EventHandler<()>,
+) -> Element {
+    let busy = use_signal(|| false);
+    let mut confirming = use_signal(|| false);
+    let apply = use_account_change(admin_id, busy, on_saved);
     let disabled = busy();
+    let id = account.id;
     let own_account = id == admin_id;
-    let mut password = use_signal(String::new);
-    let initial_role = if role == "admin" {
+    let password = use_signal(String::new);
+    let initial_role = if account.role == "admin" {
         AccountRole::Admin
     } else {
         AccountRole::Member
     };
     let selected_role = use_signal(|| initial_role);
-    let saved_role = use_signal(|| initial_role);
-    let toast = use_toast();
-    let mut save = move || {
+    let initial_profile = AccountProfile {
+        name: account.name.clone(),
+        first_name: account.first_name,
+        last_name: account.last_name,
+        email: account.email,
+    };
+    let profile = use_signal(|| initial_profile.clone());
+    let save = move || {
         let role = selected_role();
         apply.call(Change::Edit {
             id,
-            role: (role != saved_role()).then_some(role),
-            password: std::mem::take(&mut *password.write()),
-            saved_role,
+            profile: profile(),
+            role: (role != initial_role).then_some(role),
+            password: password(),
         });
     };
-    let dirty = selected_role() != saved_role() || !password.read().is_empty();
+    let role = selected_role();
+    let changing_password = !password.read().is_empty();
+    let demoting = own_account
+        && initial_role == AccountRole::Admin
+        && role == AccountRole::Member;
+    let dirty = role != initial_role
+        || changing_password
+        || *profile.read() != initial_profile;
     let role_label = format!("edit-user-{id}-role");
     let mut confirmation = use_signal(|| Confirmation::RevokeSessions);
-    let mut dialog_open = use_signal(|| false);
     let mut ask = move |action| {
         confirmation.set(action);
-        dialog_open.set(true);
+        confirming.set(true);
     };
+    let name = &account.name;
     let (title, description, action_label) = match confirmation() {
         Confirmation::DemoteSelf => (
             "Change your role?",
@@ -360,7 +456,11 @@ fn EditAccount(id: i64, name: String, role: String, admin_id: i64) -> Element {
         ),
         Confirmation::SavePassword => (
             "Save password change?",
-            format!("All password sessions for {name} will end."),
+            if demoting {
+                "Your password sessions will end and your account will become a member.".into()
+            } else {
+                format!("All password sessions for {name} will end.")
+            },
             "Save changes",
         ),
         Confirmation::RevokeSessions => (
@@ -372,32 +472,27 @@ fn EditAccount(id: i64, name: String, role: String, admin_id: i64) -> Element {
         ),
     };
     rsx! {
-        Card {
-            CardHeader { CardTitle { "Manage {name}" } }
+        UserDialog { open: !confirming(), busy: disabled, on_close,
             form { class: "user-form", aria_label: "Edit user",
                 onsubmit: move |event: FormEvent| {
                     event.prevent_default();
                     if disabled || !dirty { return; }
-                    let demoting = own_account && selected_role() != saved_role()
-                        && selected_role() == AccountRole::Member;
-                    let changing_password = !password.read().is_empty();
-                    if demoting && changing_password {
-                        toast.error(
-                            "Save these changes separately".into(),
-                            ToastOptions::new().description(
-                                "Reset your password first, then sign in again to change your role."
-                            ),
-                        );
+                    if changing_password {
+                        ask(Confirmation::SavePassword);
                     } else if demoting {
                         ask(Confirmation::DemoteSelf);
-                    } else if changing_password {
-                        ask(Confirmation::SavePassword);
                     } else {
                         save();
                     }
                 },
+                ProfileFields { profile, disabled }
                 RoleField { label_id: role_label, role: selected_role, disabled }
-                PasswordField { password, required: false }
+                PasswordField { password, required: false, disabled }
+                dl { class: "user-dates",
+                    div { dt { "Created" } dd { AccountDate { timestamp: account.created_at } } }
+                    div { dt { "Updated" } dd { AccountDate { timestamp: account.updated_at } } }
+                    div { dt { "Last sign-in" } dd { AccountDate { timestamp: account.last_login_at } } }
+                }
                 div { class: "user-edit-actions",
                     Button { r#type: "button", variant: ButtonVariant::Outline, disabled,
                         onclick: move |_| ask(Confirmation::RevokeSessions),
@@ -408,8 +503,8 @@ fn EditAccount(id: i64, name: String, role: String, admin_id: i64) -> Element {
             }
         }
         ConfirmDialog {
-            open: dialog_open(),
-            on_open_change: move |open| dialog_open.set(open),
+            open: confirming(),
+            on_open_change: move |open| confirming.set(open),
             title, description, action_label,
             on_confirm: move |_| {
                 match confirmation() {
@@ -425,10 +520,11 @@ fn EditAccount(id: i64, name: String, role: String, admin_id: i64) -> Element {
 fn PasswordField(
     mut password: Signal<String>,
     #[props(default = true)] required: bool,
+    disabled: bool,
 ) -> Element {
     rsx! {
         label { "New password"
-            Input { r#type: "password", name: "password", required,
+            Input { r#type: "password", name: "password", required, disabled,
                 placeholder: (!required).then_some("Leave blank to keep the current password"),
                 autocomplete: "new-password",
                 value: password(),
@@ -438,11 +534,63 @@ fn PasswordField(
     }
 }
 
-fn field(event: &FormEvent, name: &str) -> String {
-    match event.get_first(name) {
-        Some(FormValue::Text(value)) => value,
-        _ => String::new(),
+#[component]
+fn AccountDate(timestamp: Option<i64>) -> Element {
+    if let Some(timestamp) = timestamp {
+        let (local, utc) = displayed_date(timestamp);
+        rsx! { time { datetime: "{utc}", title: "{utc}", "{local}" } }
+    } else {
+        rsx! { span { title: "Not recorded", aria_label: "Not recorded", "—" } }
     }
+}
+
+#[component]
+fn ProfileFields(
+    mut profile: Signal<AccountProfile>,
+    disabled: bool,
+) -> Element {
+    let values = profile.read();
+    rsx! {
+        label { "Username"
+            Input { name: "name", required: true, disabled, maxlength: 64,
+                value: values.name.clone(), autocomplete: "off",
+                oninput: move |event: FormEvent| profile.write().name = event.value(),
+            }
+        }
+        div { class: "user-names",
+            label { "First name"
+                Input { name: "first_name", disabled,
+                    value: values.first_name.as_deref().unwrap_or_default(),
+                    autocomplete: "off",
+                    oninput: move |event: FormEvent| {
+                        profile.write().first_name = optional_text(event.value());
+                    },
+                }
+            }
+            label { "Last name"
+                Input { name: "last_name", disabled,
+                    value: values.last_name.as_deref().unwrap_or_default(),
+                    autocomplete: "off",
+                    oninput: move |event: FormEvent| {
+                        profile.write().last_name = optional_text(event.value());
+                    },
+                }
+            }
+        }
+        label { "Email"
+            Input { name: "email", r#type: "email", disabled, maxlength: 254,
+                value: values.email.as_deref().unwrap_or_default(),
+                autocomplete: "off",
+                oninput: move |event: FormEvent| {
+                    profile.write().email = optional_text(event.value());
+                },
+            }
+        }
+    }
+}
+
+fn optional_text(value: String) -> Option<String> {
+    (!value.is_empty()).then_some(value)
 }
 
 #[component]

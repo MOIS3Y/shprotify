@@ -85,7 +85,7 @@ pub use playlists::{
     Playlist, PlaylistPage, PlaylistTrack, PlaylistTrackPage,
 };
 pub use scans::{ScanIssue, ScanJob, ScanPage, ScanStatus};
-pub use users::{AccountPage, AccountRole};
+pub use users::{AccountPage, AccountProfile, AccountRole};
 pub use wave::{WaveRequest, WaveTrack};
 
 use http::Method;
@@ -142,7 +142,7 @@ pub struct PageLimits {
 }
 
 /// Current account identity.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 pub struct Account {
     /// Stable account identifier.
     pub id: i64,
@@ -150,6 +150,18 @@ pub struct Account {
     pub name: String,
     /// Current permission role.
     pub role: String,
+    /// Given name, returned by administrative profile operations.
+    pub first_name: Option<String>,
+    /// Family name, returned by administrative profile operations.
+    pub last_name: Option<String>,
+    /// Contact email, returned by administrative profile operations.
+    pub email: Option<String>,
+    /// Recorded account creation time in Unix seconds.
+    pub created_at: Option<i64>,
+    /// Recorded profile, role or password change in Unix seconds.
+    pub updated_at: Option<i64>,
+    /// Recorded successful password login in Unix seconds.
+    pub last_login_at: Option<i64>,
 }
 
 /// An opaque password session returned by the server.

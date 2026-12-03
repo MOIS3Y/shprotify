@@ -161,7 +161,7 @@ pub(crate) fn WishlistDownloadDialog(
             class: "metadata-overlay",
             open: open(),
             on_open_change: move |visible| open.set(visible),
-            DialogContent { class: "metadata-dialog",
+            DialogContent { class: "metadata-dialog", tabindex: "-1",
                 header {
                     DialogTitle { "Download from YouTube" }
                     Button {

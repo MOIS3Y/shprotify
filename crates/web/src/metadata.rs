@@ -76,7 +76,7 @@ pub(crate) fn MetadataDialog(
             on_open_change: move |visible: bool| {
                 if !*saving.peek() { open.set(visible); }
             },
-            DialogContent { class: "metadata-dialog",
+            DialogContent { class: "metadata-dialog", tabindex: "-1",
                 header {
                     DialogTitle { "Edit metadata" }
                     Button {

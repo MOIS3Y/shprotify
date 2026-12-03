@@ -61,7 +61,7 @@ struct Session {
     expires_at: i64,
 }
 
-/// Issue a session with the configured lifetime (default: 30 days).
+/// Issue a session with the configured lifetime and record the sign-in time.
 /// Unknown users, key-only accounts and wrong passwords all return 401.
 #[utoipa::path(post, path = "/auth/login", tag = "Authentication",
     request_body = Login, responses(

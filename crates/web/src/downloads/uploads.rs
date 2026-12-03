@@ -96,7 +96,7 @@ pub(crate) fn WishlistUploadDialog(
             on_open_change: move |visible| {
                 if !busy() { open.set(visible); }
             },
-            DialogContent { class: "metadata-dialog wishlist-upload-dialog",
+            DialogContent { class: "metadata-dialog wishlist-upload-dialog", tabindex: "-1",
                 header {
                     DialogTitle { "Upload audio file" }
                     Button {

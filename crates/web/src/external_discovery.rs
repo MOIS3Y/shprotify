@@ -528,7 +528,7 @@ fn ManualWishDialog(
             on_open_change: move |visible: bool| {
                 if !visible && !busy() { on_close.call(()); }
             },
-            DialogContent { class: "metadata-dialog",
+            DialogContent { class: "metadata-dialog", tabindex: "-1",
                 header { DialogTitle { "Add to wishlist" } }
                 form { class: "metadata-fields wishlist-entry-form",
                     onsubmit: move |event| async move {

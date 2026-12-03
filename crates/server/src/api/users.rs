@@ -6,7 +6,10 @@ use super::{
 };
 use crate::{
     auth::{self, Admin, Role, User},
-    db,
+    db::{
+        self,
+        users::{ManagedUser, Profile},
+    },
 };
 use axum::{
     Json,
@@ -27,7 +30,7 @@ use zeroize::Zeroizing;
 pub(super) fn router(pool: SqlitePool) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(create_user, list_users))
-        .routes(routes!(get_user))
+        .routes(routes!(get_user, update_user))
         .routes(routes!(set_role))
         .routes(routes!(set_password))
         .routes(routes!(issue_key, revoke_keys))
@@ -42,6 +45,12 @@ pub(super) fn router(pool: SqlitePool) -> OpenApiRouter {
 struct CreateUser {
     /// Unique name: 1–64 ASCII letters, digits, '.', '_' or '-'.
     name: String,
+    /// Optional given name.
+    first_name: Option<String>,
+    /// Optional family name.
+    last_name: Option<String>,
+    /// Optional contact email.
+    email: Option<String>,
     /// Exact 12–1024 UTF-8 bytes, without control characters.
     #[schema(format = Password)]
     password: String,
@@ -49,6 +58,33 @@ struct CreateUser {
     #[serde(default, deserialize_with = "required_role")]
     #[schema(default = "member")]
     role: Role,
+}
+
+/// Replace the profile and optionally edit permissions and the password.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct UpdateUser {
+    /// Updated username and contact details.
+    profile: ProfileInput,
+    /// Omit to keep the current role.
+    role: Option<Role>,
+    /// Omit to keep the current password and sessions.
+    #[schema(format = Password)]
+    password: Option<String>,
+}
+
+/// Complete editable profile. Null or omitted contact fields clear them.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct ProfileInput {
+    /// Unique name: 1–64 ASCII letters, digits, '.', '_' or '-'.
+    name: String,
+    /// Optional given name, up to 100 characters.
+    first_name: Option<String>,
+    /// Optional family name, up to 100 characters.
+    last_name: Option<String>,
+    /// Optional contact email, up to 254 bytes.
+    email: Option<String>,
 }
 
 /// Replace the target account role explicitly.
@@ -73,7 +109,7 @@ struct SetPassword {
 #[derive(Serialize, ToSchema)]
 struct UserPage {
     /// Account identities in ascending identifier order.
-    items: Vec<User>,
+    items: Vec<ManagedUser>,
     /// Maximum identities returned.
     limit: i64,
     /// Number of identities skipped.
@@ -94,7 +130,7 @@ struct IssuedKey {
 #[utoipa::path(post, path = "/users", tag = "Admin: Users",
     operation_id = "create_user", request_body = CreateUser,
     security(("personal_key" = [])), responses(
-        (status = 201, body = User, description = "Account created",
+        (status = 201, body = ManagedUser, description = "Account created",
             headers(("Location" = String, description = "Account URL"))),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
@@ -114,27 +150,19 @@ async fn create_user(
 ) -> Result<Response, ApiError> {
     let Json(input) = input?;
     let password = Zeroizing::new(input.password);
-    let name = auth::name(&input.name).map_err(|_| {
-        ApiError::Validation(
-            "Name must be 1–64 ASCII letters, digits, '.', '_' or '-'",
-        )
+    let profile = validate_profile(ProfileInput {
+        name: input.name,
+        first_name: input.first_name,
+        last_name: input.last_name,
+        email: input.email,
     })?;
     let hash = password_hash(password).await?;
-    let user = db::users::create_password(&pool, &name, input.role, &hash)
+    let user = db::users::create_password(&pool, &profile, input.role, &hash)
         .await
-        .map_err(|error| {
-            if error
-                .as_database_error()
-                .is_some_and(|e| e.is_unique_violation())
-            {
-                ApiError::Conflict("Account name already exists")
-            } else {
-                error.into()
-            }
-        })?;
+        .map_err(profile_error)?;
     Ok((
         StatusCode::CREATED,
-        [(header::LOCATION, format!("{}/{}", uri.path(), user.id))],
+        [(header::LOCATION, format!("{}/{}", uri.path(), user.user.id))],
         Json(user),
     )
         .into_response())
@@ -171,7 +199,7 @@ async fn list_users(
     operation_id = "get_user",
     params(("id" = i64, Path, minimum = 1, description = "Account ID")),
     security(("personal_key" = [])), responses(
-        (status = 200, body = User, description = "Account identity"),
+        (status = 200, body = ManagedUser, description = "Account profile"),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
         (status = 403, response = ErrorResponse),
@@ -182,11 +210,60 @@ async fn get_user(
     _admin: Admin,
     State(pool): State<SqlitePool>,
     id: Result<Path<i64>, PathRejection>,
-) -> Result<Json<User>, ApiError> {
+) -> Result<Json<ManagedUser>, ApiError> {
     Ok(Json(
-        db::users::find(&pool, account_id(id)?)
+        db::users::profile(&pool, account_id(id)?)
             .await?
             .ok_or(ApiError::NotFound)?,
+    ))
+}
+
+/// Save an account edit as one transaction, keeping its stable identifier.
+#[utoipa::path(put, path = "/users/{id}", tag = "Admin: Users",
+    operation_id = "update_user", request_body = UpdateUser,
+    params(("id" = i64, Path, minimum = 1, description = "Account ID")),
+    security(("personal_key" = [])), responses(
+        (status = 200, body = ManagedUser, description = "Updated account"),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 403, response = ErrorResponse),
+        (status = 404, response = ErrorResponse),
+        (status = 409, response = ErrorResponse),
+        (status = 413, response = ErrorResponse),
+        (status = 415, response = ErrorResponse),
+        (status = 422, response = ErrorResponse),
+        (status = 429, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn update_user(
+    _admin: Admin,
+    State(pool): State<SqlitePool>,
+    id: Result<Path<i64>, PathRejection>,
+    input: Result<Json<UpdateUser>, JsonRejection>,
+) -> Result<Json<ManagedUser>, ApiError> {
+    let id = account_id(id)?;
+    let Json(input) = input?;
+    let password = input.password.map(Zeroizing::new);
+    let profile = validate_profile(input.profile)?;
+    let hash = match password {
+        Some(password) => {
+            db::users::find(&pool, id)
+                .await?
+                .ok_or(ApiError::NotFound)?;
+            Some(password_hash(password).await?)
+        }
+        None => None,
+    };
+    Ok(Json(
+        db::users::update_profile(
+            &pool,
+            id,
+            &profile,
+            input.role,
+            hash.as_deref(),
+        )
+        .await
+        .map_err(profile_error)?,
     ))
 }
 
@@ -363,6 +440,64 @@ fn account_error(error: sqlx::Error) -> ApiError {
     }
 }
 
+fn profile_error(error: sqlx::Error) -> ApiError {
+    if error
+        .as_database_error()
+        .is_some_and(|e| e.is_unique_violation())
+    {
+        ApiError::Conflict("Account name already exists")
+    } else {
+        account_error(error)
+    }
+}
+
+fn validate_profile(input: ProfileInput) -> Result<Profile, ApiError> {
+    let name = auth::name(&input.name).map_err(|_| {
+        ApiError::Validation(
+            "Username must be 1–64 ASCII letters, digits, '.', '_' or '-'",
+        )
+    })?;
+    let first_name = profile_name(input.first_name)?;
+    let last_name = profile_name(input.last_name)?;
+    let email = optional_text(input.email);
+    if let Some(email) = &email
+        && (email.len() > 254
+            || email.chars().any(|c| c.is_whitespace() || c.is_control())
+            || !email.split_once('@').is_some_and(|(local, domain)| {
+                !local.is_empty()
+                    && !domain.is_empty()
+                    && !domain.contains('@')
+            }))
+    {
+        return Err(ApiError::Validation("Enter a valid contact email"));
+    }
+    Ok(Profile {
+        name,
+        first_name,
+        last_name,
+        email,
+    })
+}
+
+fn profile_name(value: Option<String>) -> Result<Option<String>, ApiError> {
+    let value = optional_text(value);
+    if value.as_ref().is_some_and(|name| {
+        name.chars().count() > 100 || name.chars().any(char::is_control)
+    }) {
+        return Err(ApiError::Validation(
+            "First and last names must be at most 100 characters without control characters",
+        ));
+    }
+    Ok(value)
+}
+
+fn optional_text(value: Option<String>) -> Option<String> {
+    value.and_then(|value| {
+        let trimmed = value.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    })
+}
+
 /// Validate and hash with the same bounded worker pool used by login.
 async fn password_hash(
     password: Zeroizing<String>,
@@ -496,6 +631,7 @@ mod tests {
                 ("GET", "/api/v1/users?limit=invalid"),
                 ("HEAD", "/api/v1/users"),
                 ("GET", "/api/v1/users/invalid"),
+                ("PUT", "/api/v1/users/invalid"),
                 ("HEAD", "/api/v1/users/1"),
                 ("POST", "/api/v1/users"),
                 ("PUT", "/api/v1/users/invalid/role"),
@@ -547,6 +683,7 @@ mod tests {
         }
         for (method, suffix, body) in [
             ("GET", "", None),
+            ("PUT", "", Some(json!({"profile":{"name":"alice"}}))),
             ("PUT", "/role", Some(json!({"role":"member"}))),
             (
                 "PUT",
@@ -640,12 +777,10 @@ mod tests {
         let (_, _, page) = fixture
             .admin("GET", "/api/v1/users?limit=1&offset=1", None)
             .await;
-        assert_eq!(
-            page["items"],
-            json!([{
-                "id":2, "name":"member", "role":"member"
-            }])
-        );
+        assert_eq!(page["items"][0]["id"], 2);
+        assert_eq!(page["items"][0]["name"], "member");
+        assert_eq!(page["items"][0]["role"], "member");
+        assert!(page["items"][0]["created_at"].is_i64());
         assert_eq!(page["limit"], 1);
         assert_eq!(page["offset"], 1);
         assert_eq!(
@@ -655,6 +790,119 @@ mod tests {
                 .2["items"],
             json!([])
         );
+        fixture.pool.close().await;
+    }
+
+    /// Renames preserve account ownership, credentials and recorded dates.
+    #[tokio::test]
+    async fn edits_profiles_and_records_only_successful_logins() {
+        let _guard = auth::password::test_guard().await;
+        let fixture = Fixture::new().await;
+        let password = "a strong password";
+        db::sessions::set_password(
+            &fixture.pool,
+            "member",
+            &auth::password::hash(Zeroizing::new(password.into()))
+                .await
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        let login = |name| {
+            request(
+                &fixture.app,
+                "POST",
+                "/api/v1/auth/login",
+                None,
+                Some(json!({"name": name, "password": password})),
+            )
+        };
+        assert_eq!(login("missing").await.0, StatusCode::UNAUTHORIZED);
+        let (_, _, before) =
+            fixture.admin("GET", "/api/v1/users/2", None).await;
+        assert!(before["last_login_at"].is_null());
+        let (status, _, session) = login("member").await;
+        assert_eq!(status, StatusCode::OK);
+        let token = session["access_token"].as_str().unwrap();
+        let endpoint = "/api/v1/users/2";
+        let (status, _, _) = fixture.admin("PUT", endpoint, Some(json!({
+            "profile": {"name": "OPERATOR", "email": "new@example.org"},
+            "role": "admin", "password": "other strong password"
+        }))).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(
+            fixture.admin("GET", endpoint, None).await.2["role"],
+            "member"
+        );
+        for invalid in [
+            json!({"profile": {"name":"member","email":"a@@b"}}),
+            json!({"profile": {"name":"member","first_name":"x".repeat(101)}}),
+            json!({"profile": {"name":"member","last_login_at":1}}),
+        ] {
+            assert_eq!(
+                fixture.admin("PUT", endpoint, Some(invalid)).await.0,
+                StatusCode::UNPROCESSABLE_ENTITY
+            );
+        }
+        sqlx::query(
+            "UPDATE users SET updated_at = 1, last_login_at = 2 WHERE id = 2",
+        )
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+        let (status, _, updated) = fixture
+            .admin(
+                "PUT",
+                endpoint,
+                Some(json!({
+                    "profile": {"name":" Renamed ", "first_name":" Анна ",
+                        "last_name":"Соколова", "email":"anna@example.org"}
+                })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(updated["id"], 2);
+        assert_eq!(updated["name"], "renamed");
+        assert_eq!(updated["first_name"], "Анна");
+        assert_eq!(updated["last_name"], "Соколова");
+        assert_eq!(updated["email"], "anna@example.org");
+        assert_eq!(updated["created_at"], before["created_at"]);
+        assert!(updated["updated_at"].as_i64().unwrap() > 1);
+        assert_eq!(updated["last_login_at"], 2);
+        for credential in [token, &fixture.member] {
+            let (status, _, me) = request(
+                &fixture.app,
+                "GET",
+                "/api/v1/me",
+                Some(credential),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(me, json!({"id":2,"name":"renamed","role":"member"}));
+        }
+        assert_eq!(login("member").await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            fixture.admin("GET", endpoint, None).await.2["last_login_at"],
+            2
+        );
+        assert_eq!(login("renamed").await.0, StatusCode::OK);
+        let (_, _, logged_in) = fixture.admin("GET", endpoint, None).await;
+        assert!(logged_in["last_login_at"].as_i64().unwrap() > 2);
+        assert_eq!(logged_in["updated_at"], updated["updated_at"]);
+        let (status, _, cleared) = fixture
+            .admin(
+                "PUT",
+                endpoint,
+                Some(json!({
+                    "profile": {"name":"renamed"}
+                })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(cleared["email"].is_null());
+        assert!(cleared["first_name"].is_null());
+        assert!(cleared["last_name"].is_null());
         fixture.pool.close().await;
     }
 
@@ -673,7 +921,12 @@ mod tests {
             )
             .await;
         assert_eq!(status, StatusCode::CREATED);
-        assert_eq!(user, json!({"id":3,"name":"alice","role":"member"}));
+        assert_eq!(user["id"], 3);
+        assert_eq!(user["name"], "alice");
+        assert_eq!(user["role"], "member");
+        assert!(user["created_at"].is_i64());
+        assert_eq!(user["created_at"], user["updated_at"]);
+        assert!(user["last_login_at"].is_null());
         assert_eq!(headers[header::LOCATION], "/api/v1/users/3");
         let keys: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM user_keys WHERE user_id = 3",
@@ -785,7 +1038,7 @@ mod tests {
                 Some(json!({"password":"another password"})),
             )
             .await;
-        assert_eq!(reset.2, user);
+        assert_eq!(reset.2, json!({"id":3,"name":"alice","role":"member"}));
         assert_eq!(
             request(&fixture.app, "GET", "/api/v1/me", Some(session), None)
                 .await
@@ -873,10 +1126,10 @@ mod tests {
         assert_eq!(favorites.2["items"][0]["recording_id"], 1);
         let (_, _, page) = fixture.admin("GET", "/api/v1/users", None).await;
         assert_eq!(page["items"].as_array().unwrap().len(), 3);
-        assert_eq!(
-            fixture.admin("GET", "/api/v1/users/3", None).await.2,
-            user
-        );
+        let (_, _, profile) =
+            fixture.admin("GET", "/api/v1/users/3", None).await;
+        assert_eq!(profile["created_at"], user["created_at"]);
+        assert!(profile["last_login_at"].is_i64());
         assert_eq!(fixture.admin("POST", "/api/v1/users", Some(json!({
             "name":"other-admin", "password":"long password", "role":"admin"
         }))).await.2["role"], "admin");

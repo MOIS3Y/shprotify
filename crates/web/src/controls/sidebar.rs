@@ -100,7 +100,7 @@ pub(crate) fn Sidebar(children: Element) -> Element {
             class: "sidebar-overlay",
             open: (state.drawer)(),
             on_open_change: move |open| state.drawer.set(open),
-            DialogContent { id: MOBILE_SIDEBAR.to_owned(), class: "sidebar-drawer".to_owned(),
+            DialogContent { id: MOBILE_SIDEBAR.to_owned(), class: "sidebar-drawer".to_owned(), tabindex: "-1",
                 DialogTitle { class: "sidebar-sr-only", "Navigation" }
                 button {
                     r#type: "button", class: "icon-button sidebar-drawer-close",

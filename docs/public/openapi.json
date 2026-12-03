@@ -1063,6 +1063,27 @@
         "additionalProperties": false,
         "description": "Provision a password account; normalize names using the CLI rules.",
         "properties": {
+          "email": {
+            "description": "Optional contact email.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "first_name": {
+            "description": "Optional given name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_name": {
+            "description": "Optional family name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "description": "Unique name: 1–64 ASCII letters, digits, '.', '_' or '-'.",
             "type": "string"
@@ -2384,6 +2405,65 @@
         ],
         "type": "object"
       },
+      "ManagedUser": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/User",
+            "description": "Stable account identity and current role."
+          },
+          {
+            "properties": {
+              "created_at": {
+                "description": "Creation time in Unix seconds, if recorded.",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "email": {
+                "description": "Contact email, independent of password login.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "first_name": {
+                "description": "Given name.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "last_login_at": {
+                "description": "Latest successful password login in Unix seconds, if recorded.",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "last_name": {
+                "description": "Family name.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "updated_at": {
+                "description": "Latest profile, role or password change in Unix seconds, if recorded.",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "Account details for administrators, without credential material."
+      },
       "ManualWish": {
         "additionalProperties": false,
         "description": "Display metadata and optional information link for a manually saved track.",
@@ -3072,6 +3152,41 @@
           "preferences",
           "artists",
           "tracks"
+        ],
+        "type": "object"
+      },
+      "ProfileInput": {
+        "additionalProperties": false,
+        "description": "Complete editable profile. Null or omitted contact fields clear them.",
+        "properties": {
+          "email": {
+            "description": "Optional contact email, up to 254 bytes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "first_name": {
+            "description": "Optional given name, up to 100 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_name": {
+            "description": "Optional family name, up to 100 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Unique name: 1–64 ASCII letters, digits, '.', '_' or '-'.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },
@@ -4900,6 +5015,39 @@
         ],
         "type": "object"
       },
+      "UpdateUser": {
+        "additionalProperties": false,
+        "description": "Replace the profile and optionally edit permissions and the password.",
+        "properties": {
+          "password": {
+            "description": "Omit to keep the current password and sessions.",
+            "format": "password",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ProfileInput",
+            "description": "Updated username and contact details."
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Role",
+                "description": "Omit to keep the current role."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "type": "object"
+      },
       "User": {
         "description": "Public account identity without credential information.",
         "properties": {
@@ -4930,7 +5078,7 @@
           "items": {
             "description": "Account identities in ascending identifier order.",
             "items": {
-              "$ref": "#/components/schemas/User"
+              "$ref": "#/components/schemas/ManagedUser"
             },
             "type": "array"
           },
@@ -5706,7 +5854,7 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
-        "summary": "Issue a session with the configured lifetime (default: 30 days).\nUnknown users, key-only accounts and wrong passwords all return 401.",
+        "summary": "Issue a session with the configured lifetime and record the sign-in time.\nUnknown users, key-only accounts and wrong passwords all return 401.",
         "tags": [
           "Authentication"
         ]
@@ -12467,7 +12615,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/ManagedUser"
                 }
               }
             },
@@ -12541,11 +12689,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/ManagedUser"
                 }
               }
             },
-            "description": "Account identity"
+            "description": "Account profile"
           },
           "400": {
             "$ref": "#/components/responses/ErrorResponse"
@@ -12569,6 +12717,83 @@
           }
         ],
         "summary": "Read an account identity without credentials; requires admin.",
+        "tags": [
+          "Admin: Users"
+        ]
+      },
+      "put": {
+        "operationId": "update_user",
+        "parameters": [
+          {
+            "description": "Account ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUser"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedUser"
+                }
+              }
+            },
+            "description": "Updated account"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Save an account edit as one transaction, keeping its stable identifier.",
         "tags": [
           "Admin: Users"
         ]

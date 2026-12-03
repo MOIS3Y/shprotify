@@ -19,9 +19,9 @@ pub use playlists::PlaylistSnapshot;
 
 use shprotify_sdk::Client;
 pub use shprotify_sdk::{
-    Account, AccountPage, AccountRole, Artist, ArtistSummary, Artwork,
-    AudioFile, AudioTags, Capabilities, Credential, EntityKind, Error,
-    FavoritePage, MediaTicket, Page, PlaybackReport, Queue, Reaction,
+    Account, AccountPage, AccountProfile, AccountRole, Artist, ArtistSummary,
+    Artwork, AudioFile, AudioTags, Capabilities, Credential, EntityKind,
+    Error, FavoritePage, MediaTicket, Page, PlaybackReport, Queue, Reaction,
     ReactionBatch, ReactionState, Recording, RecordingBatch, Release,
     ReleasePage, ScanIssue, ScanJob, ScanPage, ScanStatus, SearchPage,
     ServerAddress, Track,
@@ -265,6 +265,50 @@ impl Connection {
     ) -> Result<Account, Error> {
         self.client
             .create_account(self.require_credential()?, name, password, role)
+            .await
+    }
+
+    /// Create a password account with its contact details.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::create_account_with_profile`] for request errors.
+    pub async fn create_account_with_profile(
+        &self,
+        profile: &AccountProfile,
+        password: &str,
+        role: AccountRole,
+    ) -> Result<Account, Error> {
+        self.client
+            .create_account_with_profile(
+                self.require_credential()?,
+                profile,
+                password,
+                role,
+            )
+            .await
+    }
+
+    /// Save the account profile and optional role and password changes.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::update_account`] for validation and authorization errors.
+    pub async fn update_account(
+        &self,
+        id: i64,
+        profile: &AccountProfile,
+        role: Option<AccountRole>,
+        password: Option<&str>,
+    ) -> Result<Account, Error> {
+        self.client
+            .update_account(
+                self.require_credential()?,
+                id,
+                profile,
+                role,
+                password,
+            )
             .await
     }
 

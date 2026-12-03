@@ -1,7 +1,49 @@
 //! Local account management and revocable hashed bearer credentials.
 
 use crate::auth::{Role, User};
+use serde::Serialize;
 use sqlx::SqlitePool;
+use utoipa::ToSchema;
+
+/// Validated editable identity and contact fields.
+pub(crate) struct Profile {
+    /// Normalized sign-in name.
+    pub(crate) name: String,
+    /// Given name.
+    pub(crate) first_name: Option<String>,
+    /// Family name.
+    pub(crate) last_name: Option<String>,
+    /// Contact email address.
+    pub(crate) email: Option<String>,
+}
+
+/// Account details for administrators, without credential material.
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
+pub(crate) struct ManagedUser {
+    /// Stable account identity and current role.
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub(crate) user: User,
+    /// Given name.
+    pub(crate) first_name: Option<String>,
+    /// Family name.
+    pub(crate) last_name: Option<String>,
+    /// Contact email, independent of password login.
+    pub(crate) email: Option<String>,
+    /// Creation time in Unix seconds, if recorded.
+    pub(crate) created_at: Option<i64>,
+    /// Latest profile, role or password change in Unix seconds, if recorded.
+    pub(crate) updated_at: Option<i64>,
+    /// Latest successful password login in Unix seconds, if recorded.
+    pub(crate) last_login_at: Option<i64>,
+}
+
+macro_rules! managed_columns {
+    () => {
+        "id, name, role, first_name, last_name, email, \
+         created_at, updated_at, last_login_at"
+    };
+}
 
 /// Create an account and first credential atomically.
 pub(crate) async fn create(
@@ -11,7 +53,8 @@ pub(crate) async fn create(
 ) -> Result<User, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let user: User = sqlx::query_as(
-        "INSERT INTO users (name) VALUES (?) RETURNING id, name, role",
+        "INSERT INTO users (name, created_at, updated_at) \
+         VALUES (?, unixepoch(), unixepoch()) RETURNING id, name, role",
     )
     .bind(name)
     .fetch_one(&mut *tx)
@@ -89,7 +132,9 @@ pub(crate) async fn set_role(
     role: crate::auth::Role,
 ) -> Result<User, sqlx::Error> {
     sqlx::query_as(
-        "UPDATE users SET role = ? WHERE name = ? \
+        "UPDATE users SET role = ?1, \
+         updated_at = CASE WHEN role <> ?1 THEN unixepoch() ELSE updated_at END \
+         WHERE name = ?2 \
         RETURNING id, name, role",
     )
     .bind(role)
@@ -101,21 +146,26 @@ pub(crate) async fn set_role(
 /// Create a password account without implicitly issuing a permanent key.
 pub(crate) async fn create_password(
     pool: &SqlitePool,
-    name: &str,
+    profile: &Profile,
     role: Role,
     hash: &str,
-) -> Result<User, sqlx::Error> {
+) -> Result<ManagedUser, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let user: User = sqlx::query_as(
-        "INSERT INTO users (name, role) VALUES (?, ?) \
-        RETURNING id, name, role",
-    )
-    .bind(name)
+    let user: ManagedUser = sqlx::query_as(concat!(
+        "INSERT INTO users \
+        (name, role, first_name, last_name, email, created_at, updated_at) \
+        VALUES (?, ?, ?, ?, ?, unixepoch(), unixepoch()) RETURNING ",
+        managed_columns!()
+    ))
+    .bind(&profile.name)
     .bind(role)
+    .bind(&profile.first_name)
+    .bind(&profile.last_name)
+    .bind(&profile.email)
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query("INSERT INTO user_passwords (user_id, hash) VALUES (?, ?)")
-        .bind(user.id)
+        .bind(user.user.id)
         .bind(hash)
         .execute(&mut *tx)
         .await?;
@@ -123,19 +173,71 @@ pub(crate) async fn create_password(
     Ok(user)
 }
 
-/// Return public identities in stable identifier order, without credentials.
+/// Return managed accounts in stable identifier order.
 pub(crate) async fn list(
     pool: &SqlitePool,
     limit: i64,
     offset: i64,
-) -> Result<Vec<User>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT id, name, role FROM users ORDER BY id LIMIT ? OFFSET ?",
-    )
+) -> Result<Vec<ManagedUser>, sqlx::Error> {
+    sqlx::query_as(concat!(
+        "SELECT ",
+        managed_columns!(),
+        " FROM users ORDER BY id LIMIT ? OFFSET ?"
+    ))
     .bind(limit)
     .bind(offset)
     .fetch_all(pool)
     .await
+}
+
+/// Read the administrative profile for a stable account ID.
+pub(crate) async fn profile(
+    pool: &SqlitePool,
+    id: i64,
+) -> Result<Option<ManagedUser>, sqlx::Error> {
+    sqlx::query_as(concat!(
+        "SELECT ",
+        managed_columns!(),
+        " FROM users WHERE id = ?"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Save one edit atomically, including optional permissions and password.
+pub(crate) async fn update_profile(
+    pool: &SqlitePool,
+    id: i64,
+    profile: &Profile,
+    role: Option<Role>,
+    password_hash: Option<&str>,
+) -> Result<ManagedUser, sqlx::Error> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let account: ManagedUser = sqlx::query_as(concat!(
+        "UPDATE users SET name = ?1, first_name = ?2, last_name = ?3, \
+         email = ?4, role = COALESCE(?5, role), \
+         updated_at = CASE WHEN name IS NOT ?1 OR first_name IS NOT ?2 \
+            OR last_name IS NOT ?3 OR email IS NOT ?4 \
+            OR role IS NOT COALESCE(?5, role) OR ?6 \
+            THEN unixepoch() ELSE updated_at END \
+         WHERE id = ?7 RETURNING ",
+        managed_columns!()
+    ))
+    .bind(&profile.name)
+    .bind(&profile.first_name)
+    .bind(&profile.last_name)
+    .bind(&profile.email)
+    .bind(role)
+    .bind(password_hash.is_some())
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if let Some(hash) = password_hash {
+        super::sessions::replace_password(&mut tx, id, hash).await?;
+    }
+    tx.commit().await?;
+    Ok(account)
 }
 
 /// Find an account by stable identifier, without password or token material.
@@ -156,7 +258,9 @@ pub(crate) async fn set_role_by_id(
     role: Role,
 ) -> Result<User, sqlx::Error> {
     sqlx::query_as(
-        "UPDATE users SET role = ? WHERE id = ? RETURNING id, name, role",
+        "UPDATE users SET role = ?1, \
+         updated_at = CASE WHEN role <> ?1 THEN unixepoch() ELSE updated_at END \
+         WHERE id = ?2 RETURNING id, name, role",
     )
     .bind(role)
     .bind(id)
@@ -224,17 +328,23 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        let profile = Profile {
+            name: "alice".into(),
+            first_name: None,
+            last_name: None,
+            email: None,
+        };
         assert!(
-            create_password(&pool, "alice", Role::Admin, "reject")
+            create_password(&pool, &profile, Role::Admin, "reject")
                 .await
                 .is_err()
         );
         assert!(list(&pool, 50, 0).await.unwrap().is_empty());
-        let alice = create_password(&pool, "alice", Role::Member, "hash")
+        let alice = create_password(&pool, &profile, Role::Member, "hash")
             .await
             .unwrap();
         assert_eq!(
-            find(&pool, alice.id).await.unwrap().unwrap().role,
+            find(&pool, alice.user.id).await.unwrap().unwrap().role,
             Role::Member
         );
         let keys: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_keys")
@@ -243,7 +353,7 @@ mod tests {
             .unwrap();
         assert_eq!(keys, 0);
         assert!(
-            create_password(&pool, "alice", Role::Admin, "other")
+            create_password(&pool, &profile, Role::Admin, "other")
                 .await
                 .is_err()
         );
@@ -251,7 +361,7 @@ mod tests {
         let hash: String = sqlx::query_scalar(
             "SELECT hash FROM user_passwords WHERE user_id = ?",
         )
-        .bind(alice.id)
+        .bind(alice.user.id)
         .fetch_one(&pool)
         .await
         .unwrap();

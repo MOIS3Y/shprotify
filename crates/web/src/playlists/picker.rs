@@ -67,7 +67,7 @@ pub(crate) fn PlaylistPicker() -> Element {
             on_open_change: move |open: bool| {
                 if !open && !*busy.peek() { ui.target.set(None); }
             },
-            DialogContent { class: "playlist-dialog",
+            DialogContent { class: "playlist-dialog", tabindex: "-1",
                 DialogTitle { "Add to playlist" }
                 if let Some(recording) = recording {
                     PickPlaylists { key: "{recording}", recording, busy }

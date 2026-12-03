@@ -27,6 +27,7 @@ pub(crate) fn ConfirmDialog(
             on_open_change,
             AlertDialogContent {
                 class: Styles::dx_alert_dialog.to_string(),
+                tabindex: "-1",
                 AlertDialogTitle { class: Styles::dx_alert_dialog_title, "{title}" }
                 AlertDialogDescription {
                     class: Styles::dx_alert_dialog_description,
