@@ -151,6 +151,17 @@ const TRACK_COLUMNS: &[(CatalogSort, &str, &str)] = &[
     (CatalogSort::Year, "Year", "track-year-cell table-number"),
     (CatalogSort::Duration, "Duration", "table-number"),
 ];
+const TRACK_STATUS: (CatalogSort, &str, &str) =
+    (CatalogSort::Confirmed, "Status", "track-status-cell");
+
+fn track_sort_columns(
+    show_status: bool,
+) -> impl Iterator<Item = (CatalogSort, &'static str, &'static str)> {
+    TRACK_COLUMNS
+        .iter()
+        .copied()
+        .chain(show_status.then_some(TRACK_STATUS))
+}
 
 /// The selected order and one-based page of a library route.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -158,7 +169,6 @@ pub(crate) struct BrowseQuery {
     sort: Option<CatalogSort>,
     descending: bool,
     page: Option<i64>,
-    unconfirmed: bool,
 }
 
 impl From<&str> for BrowseQuery {
@@ -173,12 +183,12 @@ impl From<&str> for BrowseQuery {
                         .copied()
                         .chain(ARTIST_SORTS.iter().copied())
                         .chain(
-                            TRACK_COLUMNS.iter().map(|(field, _, _)| *field),
+                            track_sort_columns(true)
+                                .map(|(field, _, _)| field),
                         )
                         .find(|sort| sort.as_str() == value)
                 }
                 "order" => browse.descending = value == "desc",
-                "confirmed" => browse.unconfirmed = value == "false",
                 "page" => browse.page = value.parse().ok().filter(|n| *n > 1),
                 _ => {}
             }
@@ -198,12 +208,6 @@ impl std::fmt::Display for BrowseQuery {
                 out.write_str("&")?;
             }
             write!(out, "page={page}")?;
-        }
-        if self.unconfirmed {
-            if self.sort.is_some() || self.page.is_some() {
-                out.write_str("&")?;
-            }
-            out.write_str("confirmed=false")?;
         }
         Ok(())
     }
@@ -228,7 +232,6 @@ impl BrowseQuery {
             sort: Some(sort),
             descending: self.sort == Some(sort) && !self.descending,
             page: None,
-            ..self
         }
     }
 
@@ -626,7 +629,7 @@ fn ArtistRecordings(id: i64) -> Element {
 struct SelectStyles;
 
 #[component]
-fn CompactTrackSort(browse: BrowseQuery) -> Element {
+fn CompactTrackSort(browse: BrowseQuery, show_status: bool) -> Element {
     let navigator = use_navigator();
     let mut read_browse = use_reactive!(|browse| browse);
     let selected = use_memo(move || read_browse().sort);
@@ -653,7 +656,7 @@ fn CompactTrackSort(browse: BrowseQuery) -> Element {
                     span { aria_hidden: "true", ChevronDown { size: "1rem" } }
                 }
                 SelectList { class: SelectStyles::dx_select_list, aria_label: "Sort tracks by",
-                    for (index, &(field, label, _)) in TRACK_COLUMNS.iter().enumerate() {
+                    for (index, (field, label, _)) in track_sort_columns(show_status).enumerate() {
                         SelectOption::<CatalogSort> {
                             index, value: field, text_value: label,
                             class: SelectStyles::dx_select_option,
@@ -682,37 +685,27 @@ fn CompactTrackSort(browse: BrowseQuery) -> Element {
     }
 }
 
-/// Browse the library's recordings by title.
+/// Browse the library's recordings with server-side sorting and paging.
 #[component]
 pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
     let app: AppState = use_context();
-    let admin = can_edit(app);
-    let navigator = use_navigator();
+    let show_status = can_edit(app);
     let browse = browse.validated(
         CatalogSort::Title,
-        TRACK_COLUMNS.iter().map(|(key, _, _)| *key),
+        track_sort_columns(show_status).map(|(key, _, _)| key),
     );
     let mut read_browse = use_reactive!(|browse| browse);
     let query = use_catalog(move |connection, limit| {
         let browse = read_browse();
         async move {
-            let sort = browse.sort.unwrap_or(CatalogSort::Title);
-            let offset = browse.offset(limit);
-            if browse.unconfirmed && admin {
-                connection
-                    .recordings_with_status(
-                        limit,
-                        offset,
-                        sort,
-                        browse.descending,
-                        false,
-                    )
-                    .await
-            } else {
-                connection
-                    .sorted_recordings(limit, offset, sort, browse.descending)
-                    .await
-            }
+            connection
+                .sorted_recordings(
+                    limit,
+                    browse.offset(limit),
+                    browse.sort.unwrap_or(CatalogSort::Title),
+                    browse.descending,
+                )
+                .await
         }
     });
     use_page_favorites(query, |recording| recording.id);
@@ -721,21 +714,7 @@ pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
         section { class: "tracks-page",
             header { class: "catalog-toolbar",
                 h1 { "Tracks" }
-                div { class: "download-form-actions",
-                    if admin {
-                        Button {
-                            variant: if browse.unconfirmed { ButtonVariant::Primary } else { ButtonVariant::Outline },
-                            aria_pressed: browse.unconfirmed,
-                            onclick: move |_| {
-                                navigator.push(Route::Tracks { browse: BrowseQuery {
-                                    unconfirmed: !browse.unconfirmed, page: None, ..browse
-                                } });
-                            },
-                            "Unconfirmed"
-                        }
-                    }
-                    CompactTrackSort { browse }
-                }
+                CompactTrackSort { browse, show_status }
             }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
@@ -801,7 +780,10 @@ fn render_recordings<'a>(
                     }
                     th { scope: "col", class: "track-quality-cell", "Quality" }
                     if show_status {
-                        th { scope: "col", class: "track-status-cell", "Status" }
+                        SortHeader {
+                            label: TRACK_STATUS.1, field: TRACK_STATUS.0,
+                            class: TRACK_STATUS.2, browse,
+                        }
                     }
                     th { scope: "col", class: "track-controls-cell",
                         "Playback"

@@ -69,9 +69,9 @@ pub(crate) async fn recordings(
             WHEN 'artist' THEN lead_artist WHEN 'release' THEN release_title
             END END COLLATE catalog_name DESC,
         CASE WHEN ?5=0 THEN CASE ?4 WHEN 'duration' THEN duration_ms
-            WHEN 'year' THEN year END END ASC,
+            WHEN 'year' THEN year WHEN 'confirmed' THEN confirmed END END ASC,
         CASE WHEN ?5=1 THEN CASE ?4 WHEN 'duration' THEN duration_ms
-            WHEN 'year' THEN year END END DESC,
+            WHEN 'year' THEN year WHEN 'confirmed' THEN confirmed END END DESC,
         CASE WHEN ?5=0 THEN id END ASC, CASE WHEN ?5=1 THEN id END DESC
         LIMIT ?6 OFFSET ?7",
     )

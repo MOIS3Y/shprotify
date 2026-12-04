@@ -23,6 +23,8 @@ pub(crate) enum Sort {
     Release,
     /// Recording year, unknown values last.
     Year,
+    /// Editorial confirmation of a recording.
+    Confirmed,
     /// Release classification in display order by name.
     Kind,
     /// Number of track occurrences on the release.
@@ -43,6 +45,7 @@ impl Sort {
             Self::Artist => "artist",
             Self::Release => "release",
             Self::Year => "year",
+            Self::Confirmed => "confirmed",
             Self::Kind => "kind",
             Self::TrackCount => "track_count",
             Self::ReleaseCount => "release_count",
@@ -106,7 +109,7 @@ pub(crate) struct RecordingQuery {
     pub(crate) has_audio: Option<bool>,
     /// Limit results to reviewed or unreviewed recordings.
     pub(crate) confirmed: Option<bool>,
-    /// id, title, artist, release, year or duration; default id.
+    /// id, title, artist, release, year, duration or confirmed. Default id.
     pub(crate) sort: Sort,
     /// asc or desc, default asc.
     pub(crate) order: Order,
@@ -138,9 +141,10 @@ impl RecordingQuery {
                 | Sort::Release
                 | Sort::Year
                 | Sort::Duration
+                | Sort::Confirmed
         ) {
             return Err(
-                "Use id, title, artist, release, year or duration sort",
+                "Use id, title, artist, release, year, duration or confirmed sort",
             );
         }
         Ok(())

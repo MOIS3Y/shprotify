@@ -105,6 +105,8 @@ pub enum CatalogSort {
     Release,
     /// Recording year.
     Year,
+    /// Editorial confirmation of a recording.
+    Confirmed,
     /// Representative duration.
     Duration,
     /// Release type.
@@ -127,6 +129,7 @@ impl CatalogSort {
             Self::Artist => "artist",
             Self::Release => "release",
             Self::Year => "year",
+            Self::Confirmed => "confirmed",
             Self::Duration => "duration",
             Self::Kind => "kind",
             Self::TrackCount => "track_count",
@@ -458,7 +461,7 @@ impl Client {
 
     /// Read a page of recordings in a chosen order.
     ///
-    /// Sort by ID, title, artist, release, year or duration.
+    /// Sort by ID, title, artist, release, year, duration or confirmation.
     ///
     /// # Errors
     ///

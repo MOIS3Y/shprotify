@@ -244,6 +244,35 @@ async fn catalog_pages_have_counts_filters_audio_and_stable_sorting() {
     f.pool.close().await;
 }
 
+/// Order both review states before applying the page limit and offset.
+#[tokio::test]
+async fn library_confirmation_sort_precedes_pagination() {
+    let f = setup(true).await;
+    sqlx::query("UPDATE recordings SET confirmed=1 WHERE id IN (1,3)")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+
+    for (query, expected) in [
+        ("order=asc&limit=1", vec![2]),
+        ("order=asc&limit=2&offset=1", vec![1, 3]),
+        ("order=desc&limit=2", vec![3, 1]),
+    ] {
+        let path = format!("/api/v1/recordings?sort=confirmed&{query}");
+        let (status, _, page) = request(&f, "GET", &path, None, None).await;
+        assert_eq!(status, 200, "{path}: {page}");
+        assert_eq!(page["total"], 3);
+        let ids: Vec<_> = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(ids, expected, "{path}");
+    }
+    f.pool.close().await;
+}
+
 /// Sort across page boundaries using the same metadata returned to clients.
 #[tokio::test]
 async fn library_sort_uses_displayed_release_year_and_credits() {

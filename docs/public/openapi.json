@@ -5887,7 +5887,7 @@
             }
           },
           {
-            "description": "id, title, artist, release, year or duration; default id.",
+            "description": "id, title, artist, release, year, duration or confirmed. Default id.",
             "in": "query",
             "name": "sort",
             "required": false,
@@ -11644,7 +11644,7 @@
             }
           },
           {
-            "description": "id, title, artist, release, year or duration; default id.",
+            "description": "id, title, artist, release, year, duration or confirmed. Default id.",
             "in": "query",
             "name": "sort",
             "required": false,
