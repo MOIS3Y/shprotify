@@ -129,7 +129,7 @@ impl LyricsService {
             .map(|value| value.saturating_add(500) / 1000)
             .filter(|seconds| (1..=3600).contains(seconds));
         let signature = Sha256::digest(serde_json::to_vec(&(
-            "lrclib-v1",
+            "lrclib-v2",
             &metadata,
             &file.path,
             file.properties.duration_ms,
@@ -176,8 +176,7 @@ impl LyricsService {
             tokio::time::sleep_until(until).await;
         }
         let response = fetch.await;
-        remote.next_request =
-            Some(Instant::now() + Duration::from_millis(250));
+        remote.next_request = Some(Instant::now() + lrclib::REQUEST_GAP);
         let result = match response {
             Ok(lrclib::Response::Found(record)) => from_record(record),
             Ok(lrclib::Response::Missing) => Some(Lyrics::NotFound),
