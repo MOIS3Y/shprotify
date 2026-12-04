@@ -12,7 +12,7 @@ use crate::{
     downloads::{
         DownloadError, DownloadFormat, DownloadJob, ImportCredit, ImportDraft,
         ImportPlacement, ImportSource, Result, SaveImport, SearchRequest,
-        Target, storage::Storage,
+        Target, encoding, storage::Storage,
     },
     library::metadata::ScannedFile,
     providers::youtube,
@@ -111,6 +111,7 @@ impl DownloadService {
         &self,
         user: i64,
         request: SearchRequest,
+        format: Option<DownloadFormat>,
         body: impl AsyncRead + Send + 'static,
     ) -> Result<DownloadJob> {
         self.upload_limit()
@@ -129,6 +130,7 @@ impl DownloadService {
                 &self.0.config,
                 user,
                 &target,
+                format.unwrap_or_else(|| self.format()),
             )
             .await?;
             self.spawn(
@@ -152,6 +154,7 @@ impl DownloadService {
         &self,
         user: i64,
         url: String,
+        format: Option<DownloadFormat>,
         retry: Option<i64>,
     ) -> Result<DownloadJob> {
         self.upload_limit()
@@ -173,6 +176,7 @@ impl DownloadService {
             user,
             &target,
             retry,
+            format.unwrap_or_else(|| self.format()),
         )
         .await?;
         self.spawn(&mut workers, job.id, None);
@@ -678,7 +682,9 @@ impl DownloadService {
         if job.source == ImportSource::Direct {
             let old = db::downloads::work(&self.0.pool, id).await?;
             if let SearchRequest::Direct { url } = old.target.request {
-                return self.direct(user, url, Some(id)).await;
+                return self
+                    .direct(user, url, Some(job.format), Some(id))
+                    .await;
             }
             return Err(DownloadError::Invalid("Missing direct audio URL"));
         }
@@ -923,7 +929,6 @@ impl DownloadService {
                         DownloadError::Failed("Missing source identity"),
                     )?,
                     stage,
-                    work.job.format,
                 )
                 .await?;
                 Ok(None)
@@ -1123,12 +1128,41 @@ impl DownloadService {
     /// originals.
     async fn import(&self, work: &mut Work, stage: &Path) -> Result<()> {
         let id = work.job.id;
-        let path = Storage::artifact(stage).map_err(|_| {
+        let mut path = Storage::artifact(stage).map_err(|_| {
             DownloadError::Failed(
                 "Provider did not produce one complete audio file",
             )
         })?;
-        let source = self.probe(path.clone()).await?;
+        let mut source = self.probe(path.clone()).await?;
+        if !work.job.format.accepts(&source.format) {
+            let output = stage.join(format!(
+                "audio.converted.{}",
+                work.job.format.audio_format()
+            ));
+            let mut shutdown = self.0.shutdown.subscribe();
+            let timeout = Duration::from_secs(self.0.config.timeout_seconds);
+            let convert = encoding::convert(
+                &self.0.config.youtube.ffmpeg_path,
+                &path,
+                &output,
+                &source,
+                work.job.format,
+            );
+            tokio::select! {
+                biased;
+                _ = async { let _ = shutdown.wait_for(|stopping| *stopping).await; } => {
+                    return db::downloads::finish(&self.0.pool, id, "interrupted",
+                        Some("Server stopped during audio conversion")).await;
+                }
+                result = self.monitor(id, Some(stage)) => return result,
+                result = tokio::time::timeout(timeout, convert) => {
+                    result.map_err(|_| DownloadError::Failed("Audio conversion timed out"))??;
+                }
+            }
+            source = self.probe(output.clone()).await?;
+            tokio::fs::remove_file(&path).await?;
+            path = output;
+        }
         if matches!(
             work.job.source,
             ImportSource::Upload | ImportSource::Direct
@@ -1205,6 +1239,7 @@ impl DownloadService {
                 position: source.tags.track_number.filter(|n| *n > 0),
             });
         let draft = ImportDraft {
+            audio_properties: source.properties,
             recording_id: work.target.recording_id,
             metadata: SaveImport {
                 title: work.target.title.clone(),
@@ -1424,7 +1459,7 @@ pub(crate) mod tests {
             let mut config = config;
             config.youtube.enabled = true;
             config.youtube.yt_dlp_path = script.to_str().unwrap().into();
-            config.youtube.ffmpeg_path = "sh".into();
+            config.youtube.ffmpeg_path = script.to_str().unwrap().into();
             let storage = Storage::prepare(&config.directory, &[]).unwrap();
             let service = DownloadService::new(
                 pool.clone(),
@@ -1667,9 +1702,20 @@ pub(crate) mod tests {
         f.mode("slow");
         let job = f.service.download(1, source, None).await.unwrap();
         let pid = f.child().await;
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let active = db::downloads::job(&f.pool, 1, job.id).await.unwrap();
-        assert!(active.downloaded_bytes > 0);
+        // The worker samples progress asynchronously after the child starts.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let active =
+                    db::downloads::job(&f.pool, 1, job.id).await.unwrap();
+                assert_eq!(active.status, "running", "{active:?}");
+                if active.downloaded_bytes > 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("Running download must report bytes before cancellation");
         db::downloads::cancel(&f.pool, 1, job.id).await.unwrap();
         assert_eq!(f.wait(1, job.id).await.status, "cancelled");
         assert_process_stopped(pid).await;

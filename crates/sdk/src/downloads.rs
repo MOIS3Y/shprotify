@@ -153,6 +153,23 @@ pub struct SaveImport {
     pub release: Option<ImportPlacement>,
 }
 
+/// Measured properties of the file that will be published.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct ImportAudioProperties {
+    /// File size in bytes.
+    pub size_bytes: Option<i64>,
+    /// Audio duration in milliseconds.
+    pub duration_ms: Option<i64>,
+    /// Audio sampling frequency in hertz.
+    pub sample_rate_hz: Option<i64>,
+    /// Number of audio channels.
+    pub channels: Option<i64>,
+    /// PCM sample bit depth, when known and applicable.
+    pub bit_depth: Option<i64>,
+    /// Audio bitrate in bits per second.
+    pub bitrate_bps: Option<i64>,
+}
+
 /// Owned draft and scoped preview.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct ImportReview {
@@ -160,6 +177,10 @@ pub struct ImportReview {
     pub metadata: SaveImport,
     /// Existing recording if the file is attached to one.
     pub recording_id: Option<i64>,
+    /// Detected format of the staged audio, when reported by the server.
+    pub format: Option<String>,
+    /// Measured properties after any encoding or remuxing.
+    pub audio_properties: Option<ImportAudioProperties>,
     /// Short-lived URL for the preview audio.
     pub stream_url: String,
 }
@@ -178,6 +199,8 @@ pub struct DownloadJob {
     pub format: DownloadFormat,
     /// Selected YouTube video ID, when downloading.
     pub video_id: Option<String>,
+    /// Original public audio URL for a direct-link import.
+    pub source_url: Option<String>,
     /// Display title captured by the server.
     pub title: Option<String>,
     /// Catalog recording after successful import or reuse.
@@ -319,7 +342,7 @@ impl Client {
         .await
     }
 
-    /// Upload original audio and return its owned import job.
+    /// Upload audio using the server default and return its owned job.
     ///
     /// # Errors
     ///
@@ -332,6 +355,23 @@ impl Client {
         audio: UploadAudio,
         target: Option<UploadTarget>,
     ) -> Result<DownloadJob, Error> {
+        self.upload_audio_with_format(session, filename, audio, target, None)
+            .await
+    }
+
+    /// Send audio with an optional override of the server's import format.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for denied access, invalid data or failed admission.
+    pub async fn upload_audio_with_format(
+        &self,
+        session: &Credential,
+        filename: &str,
+        audio: UploadAudio,
+        target: Option<UploadTarget>,
+        format: Option<DownloadFormat>,
+    ) -> Result<DownloadJob, Error> {
         let mut url = self.address.endpoint(&format!("{IMPORTS}/uploads"));
         url.query_pairs_mut().append_pair("filename", filename);
         if let Some(target) = target {
@@ -340,6 +380,14 @@ impl Client {
                 UploadTarget::Candidate(id) => ("candidate_id", id),
             };
             url.query_pairs_mut().append_pair(field, &id.to_string());
+        }
+        if let Some(format) = format {
+            let format = match format {
+                DownloadFormat::Original => "original",
+                DownloadFormat::Mp3 => "mp3",
+                DownloadFormat::Flac => "flac",
+            };
+            url.query_pairs_mut().append_pair("format", format);
         }
         self.transport
             .upload(Method::POST, url, &session.access_token, audio)
@@ -407,10 +455,24 @@ impl Client {
         session: &Credential,
         url: &str,
     ) -> Result<DownloadJob, Error> {
+        self.import_link_with_format(session, url, None).await
+    }
+
+    /// Queue a public audio URL with an optional output format override.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for denied access, invalid URLs or failed admission.
+    pub async fn import_link_with_format(
+        &self,
+        session: &Credential,
+        url: &str,
+        format: Option<DownloadFormat>,
+    ) -> Result<DownloadJob, Error> {
         self.download_action(
             session,
             &format!("{IMPORTS}/links"),
-            Some(json!({"url":url}).to_string()),
+            Some(json!({"url":url,"format":format}).to_string()),
         )
         .await
     }

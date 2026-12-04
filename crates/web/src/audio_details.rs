@@ -17,28 +17,37 @@ use crate::{
 
 /// Show the format of the first registered file without extra API requests.
 pub(crate) fn quality_badge(files: &[AudioFile]) -> Element {
-    match files.first() {
-        Some(file) => {
-            let format = file.format.to_ascii_uppercase();
-            let bitrate = file
-                .bitrate_bps
-                .filter(|_| {
-                    matches!(
-                        file.format.as_str(),
-                        "mp3" | "aac" | "opus" | "vorbis"
-                    )
-                })
-                .map(kbps);
-            rsx! {
-                span { class: "audio-quality",
-                    "{format}"
-                    if let Some(bitrate) = bitrate {
-                        span { title: "{bitrate} kbps", " {bitrate}" }
-                    }
+    files.first().map_or_else(
+        || rsx! {},
+        |file| audio_quality_badge(&file.format, file.bitrate_bps, None, None),
+    )
+}
+
+/// Show the detected codec and any useful measured quality information.
+pub(crate) fn audio_quality_badge(
+    format: &str,
+    bitrate_bps: Option<i64>,
+    sample_rate_hz: Option<i64>,
+    bit_depth: Option<i64>,
+) -> Element {
+    let lossy = matches!(format, "mp3" | "aac" | "opus" | "vorbis");
+    let format = format.to_ascii_uppercase();
+    let bitrate = bitrate_bps.filter(|_| lossy).map(kbps);
+    rsx! {
+        span { class: "audio-quality",
+            "{format}"
+            if let Some(bitrate) = bitrate {
+                span { title: "{bitrate} kbps", " {bitrate}" }
+            }
+            if !lossy {
+                if let Some(hz) = sample_rate_hz {
+                    {" · "} {format!("{} kHz", hz as f64 / 1000.0)}
+                }
+                if let Some(bits) = bit_depth {
+                    " · {bits} bit"
                 }
             }
         }
-        None => rsx! {},
     }
 }
 

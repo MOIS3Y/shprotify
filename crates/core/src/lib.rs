@@ -37,8 +37,8 @@ pub use shprotify_sdk::{
 };
 pub use shprotify_sdk::{
     DownloadFormat, DownloadJob, DownloadPage, DownloadSearch, DownloadSource,
-    DownloadStatus, ImportCredit, ImportPlacement, ImportReview, ImportSource,
-    SaveImport, UploadAudio, UploadTarget,
+    DownloadStatus, ImportAudioProperties, ImportCredit, ImportPlacement,
+    ImportReview, ImportSource, SaveImport, UploadAudio, UploadTarget,
 };
 pub use shprotify_sdk::{
     HistoryPage, PlaybackEvent, PlaybackKind, Playlist, PlaylistPage,
@@ -1190,6 +1190,21 @@ impl Connection {
             .await
     }
 
+    /// Queue a public audio URL with an optional format override.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::import_link_with_format`] for admission errors.
+    pub async fn import_link_with_format(
+        &self,
+        url: &str,
+        format: Option<DownloadFormat>,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .import_link_with_format(self.require_credential()?, url, format)
+            .await
+    }
+
     /// Read the draft and scoped preview for an owned import.
     ///
     /// # Errors
@@ -1257,7 +1272,7 @@ impl Connection {
             .await
     }
 
-    /// Upload an original audio file to shared storage.
+    /// Upload audio to shared storage using the server format default.
     ///
     /// # Errors
     ///
@@ -1270,6 +1285,29 @@ impl Connection {
     ) -> Result<DownloadJob, Error> {
         self.client
             .upload_audio(self.require_credential()?, filename, audio, target)
+            .await
+    }
+
+    /// Send a local audio file with an optional format override.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::upload_audio_with_format`] for admission errors.
+    pub async fn upload_audio_with_format(
+        &self,
+        filename: &str,
+        audio: UploadAudio,
+        target: Option<UploadTarget>,
+        format: Option<DownloadFormat>,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .upload_audio_with_format(
+                self.require_credential()?,
+                filename,
+                audio,
+                target,
+                format,
+            )
             .await
     }
 

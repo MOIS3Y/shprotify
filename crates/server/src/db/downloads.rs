@@ -111,6 +111,7 @@ pub(crate) async fn target(
                 .filter(|name| crate::downloads::text(name).is_ok())
                 .unwrap_or("Audio import")
                 .into();
+            value.request = SearchRequest::Direct { url: url.into() };
         }
         SearchRequest::Query { title, artists } => {
             if artists.len() > 20 {
@@ -137,7 +138,9 @@ pub(crate) async fn job(
               json_extract(target,'$.candidate_id') IS NULL THEN \
               (SELECT title FROM recordings WHERE id=recording_id) END, \
               json_extract(target,'$.title')) AS title, \
-         json_extract(target,'$.candidate_id') AS candidate_id \
+         json_extract(target,'$.candidate_id') AS candidate_id,
+         CASE WHEN source='direct'
+              THEN json_extract(target,'$.request.url') END AS source_url
          FROM download_jobs WHERE user_id=? AND id=?",
     )
     .bind(user)
@@ -163,7 +166,9 @@ pub(crate) async fn jobs(
               json_extract(target,'$.candidate_id') IS NULL THEN \
               (SELECT title FROM recordings WHERE id=recording_id) END, \
               json_extract(target,'$.title')) AS title, \
-        json_extract(target,'$.candidate_id') AS candidate_id \
+        json_extract(target,'$.candidate_id') AS candidate_id,
+        CASE WHEN source='direct'
+             THEN json_extract(target,'$.request.url') END AS source_url
         FROM download_jobs WHERE user_id=? \
         AND (NOT ? OR operation='download') \
         AND (? IS NULL OR source=?) \
@@ -223,17 +228,17 @@ pub(crate) async fn review(
     id: i64,
     parent: &str,
     digest: &str,
-) -> Result<ImportDraft> {
-    let Json(draft) = sqlx::query_scalar(
+) -> Result<(ImportDraft, String)> {
+    let (Json(draft), format) = sqlx::query_as(
         "UPDATE import_drafts SET ticket_digest=?,parent_digest=?,
            expires_at=unixepoch()+900
          WHERE job_id=? AND EXISTS(SELECT 1 FROM download_jobs
           WHERE id=job_id AND user_id=? AND status='verifying' AND cancel_requested=0)
-         RETURNING draft",
+         RETURNING draft, format",
     )
     .bind(digest).bind(parent).bind(id).bind(user)
     .fetch_optional(pool).await?.ok_or(DownloadError::NotFound)?;
-    Ok(draft)
+    Ok((draft, format))
 }
 
 /// A preview grant can read only one ready job and dies with its credential.
@@ -307,6 +312,7 @@ pub(crate) async fn enqueue_upload(
     config: &DownloadsConfig,
     user: i64,
     target: &Target,
+    format: DownloadFormat,
 ) -> Result<DownloadJob> {
     enqueue_job(
         pool,
@@ -315,17 +321,19 @@ pub(crate) async fn enqueue_upload(
         target,
         Acquisition::Upload,
         None,
-        DownloadFormat::Original,
+        format,
     )
     .await
 }
 
+/// Reserve a direct-link transfer with its durable URL and encoding.
 pub(crate) async fn enqueue_direct(
     pool: &SqlitePool,
     config: &DownloadsConfig,
     user: i64,
     target: &Target,
     retry: Option<i64>,
+    format: DownloadFormat,
 ) -> Result<DownloadJob> {
     enqueue_job(
         pool,
@@ -334,7 +342,7 @@ pub(crate) async fn enqueue_direct(
         target,
         Acquisition::Direct,
         retry,
-        DownloadFormat::Original,
+        format,
     )
     .await
 }
@@ -429,7 +437,9 @@ async fn enqueue_job(
         (user_id, operation, target, target_key, video_id, retry_of, format, source) \
         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *, \
         json_extract(target,'$.title') AS title, \
-        json_extract(target,'$.candidate_id') AS candidate_id",
+        json_extract(target,'$.candidate_id') AS candidate_id,
+        CASE WHEN source='direct'
+             THEN json_extract(target,'$.request.url') END AS source_url",
     )
     .bind(user)
     .bind(operation)

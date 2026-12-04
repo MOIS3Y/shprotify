@@ -3,10 +3,11 @@
 //! A selected source is a user assertion, not an acoustic identity proof.
 //! Only the server validates and publishes files into managed storage.
 
+pub(crate) mod encoding;
 pub(crate) mod policy;
 pub(crate) mod storage;
 
-use crate::discovery::CandidateData;
+use crate::{discovery::CandidateData, library::audio_files::AudioProperties};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -226,6 +227,9 @@ pub(crate) struct SaveImport {
 pub(crate) struct ImportDraft {
     pub(crate) metadata: SaveImport,
     pub(crate) recording_id: Option<i64>,
+    /// Measured properties of the staged output after any conversion.
+    #[serde(default)]
+    pub(crate) audio_properties: AudioProperties,
 }
 
 /// Owned draft and short-lived link scoped to its staged audio.
@@ -233,6 +237,8 @@ pub(crate) struct ImportDraft {
 pub(crate) struct ImportReview {
     #[serde(flatten)]
     pub(crate) draft: ImportDraft,
+    /// Detected audio format of the staged file.
+    pub(crate) format: String,
     pub(crate) stream_url: String,
 }
 
@@ -293,6 +299,9 @@ pub(crate) struct DownloadJob {
     pub(crate) format: DownloadFormat,
     /// YouTube ID selected for a download; null for searches.
     pub(crate) video_id: Option<String>,
+    /// Original public audio link for an owned direct-link job.
+    #[sqlx(default)]
+    pub(crate) source_url: Option<String>,
     /// Display title captured when the job was queued.
     #[sqlx(default)]
     pub(crate) title: Option<String>,

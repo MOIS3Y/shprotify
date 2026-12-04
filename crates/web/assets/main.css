@@ -2018,7 +2018,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   font-size: 1.125rem;
 }
 
-.download-card .download-tabs {
+.download-card :is(.download-tabs, .import-link-fields) {
   max-width: 36rem;
   margin-block-start: 1.15rem;
 }
@@ -2186,6 +2186,24 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   width: 9.5rem;
   white-space: nowrap;
 }
+
+.import-history-empty[data-slot="card"] {
+  display: flex;
+  align-items: center;
+  gap: .9rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+}
+.import-history-empty-icon {
+  display: grid;
+  flex: 0 0 2.75rem;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: .65rem;
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  color: var(--accent);
+}
+.import-history-empty h3 { margin: 0; font-size: .95rem; }
+.import-history-empty p { margin: .25rem 0 0; color: var(--muted-ink); }
 
 .download-row-progress {
   display: inline-flex;
@@ -2423,6 +2441,12 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   flex: 1;
   gap: .3rem;
   min-width: 0;
+}
+.import-preview-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .3rem .6rem;
 }
 .import-preview-player, .import-preview-volume {
   display: flex;

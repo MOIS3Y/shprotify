@@ -8,9 +8,7 @@
 
 use crate::{
     config::DownloadsConfig,
-    downloads::{
-        DownloadError, DownloadFormat, Result, Source, Target, text, video_id,
-    },
+    downloads::{DownloadError, Result, Source, Target, text, video_id},
 };
 use serde_json::Value;
 use std::{path::Path, process::Stdio};
@@ -307,12 +305,11 @@ fn parse_entries(entries: &[Value], max_duration: u32) -> Result<Vec<Source>> {
     Ok(results)
 }
 
-/// Download one audio stream and apply the requested output encoding.
+/// Extract one audio stream while preserving the original codec.
 pub(crate) async fn download(
     config: &DownloadsConfig,
     id: &str,
     stage: &Path,
-    format: DownloadFormat,
 ) -> Result<()> {
     if !video_id(id) {
         return Err(DownloadError::Invalid("Invalid YouTube video ID"));
@@ -334,7 +331,7 @@ pub(crate) async fn download(
             "bestaudio[acodec~='^(opus|mp4a)']",
             "--extract-audio",
             "--audio-format",
-            format.audio_format(),
+            "best",
             "--max-filesize",
             &config.max_file_bytes.to_string(),
             "--match-filters",
@@ -352,9 +349,6 @@ pub(crate) async fn download(
             "--output",
             "audio.%(ext)s",
         ]);
-    if format == DownloadFormat::Mp3 {
-        command.args(["--audio-quality", "0"]);
-    }
     command.args(["--", &format!("https://www.youtube.com/watch?v={id}")]);
     let (mut child, _group) = spawn(&mut command)?;
     let stderr = child

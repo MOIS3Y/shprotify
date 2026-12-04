@@ -60,7 +60,7 @@ pub(crate) struct DownloadsConfig {
     pub(crate) enabled: bool,
     /// Exclusive managed root; must not overlap external library roots.
     pub(crate) directory: PathBuf,
-    /// Default output encoding for managed downloads.
+    /// Default output encoding for all managed imports.
     #[serde(deserialize_with = "download_format")]
     pub(crate) format: crate::downloads::DownloadFormat,
     /// Concurrent provider processes, including searches; 1–4.
@@ -71,7 +71,7 @@ pub(crate) struct DownloadsConfig {
     pub(crate) max_user_jobs: i64,
     /// Maximum encoded audio bytes per job; 1 MiB–1 GiB.
     pub(crate) max_file_bytes: u64,
-    /// Download deadline including provider resolution; 30–1800 seconds.
+    /// Deadline per transfer or conversion stage; 30–1800 seconds.
     pub(crate) timeout_seconds: u64,
     /// Maximum accepted source/audio duration; 1–14400 seconds.
     pub(crate) max_duration_seconds: u32,
@@ -130,7 +130,7 @@ pub(crate) struct YoutubeConfig {
     pub(crate) enabled: bool,
     /// yt-dlp binary or executable wrapper. Bare names use PATH.
     pub(crate) yt_dlp_path: String,
-    /// FFmpeg used for extraction and explicitly requested conversions.
+    /// FFmpeg for YouTube extraction and conversion of all imports.
     pub(crate) ffmpeg_path: String,
     /// Deno runtime for bundled yt-dlp EJS scripts.
     pub(crate) deno_path: String,

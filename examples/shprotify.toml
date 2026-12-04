@@ -147,7 +147,8 @@ enabled = false
 # Created with mode 0700; existing directories must already be private.
 # Keep configured to stream existing imports even when downloads are disabled.
 directory = ""
-# Default output format: original, mp3 or flac. Empty selects original.
+# Default for file uploads, direct links and YouTube: original, mp3 or flac.
+# Empty selects original.
 format = "original"
 # Concurrent searches/downloads/verifications/imports: 1..4.
 max_parallel_jobs = 2
@@ -156,7 +157,8 @@ max_pending_jobs = 20
 max_user_jobs = 3
 # Maximum encoded audio size: 1 MiB..1 GiB. Remuxing can use twice this space.
 max_file_bytes = 268435456
-# Provider download timeout: 30..1800 seconds. Source searches time out at 60 s.
+# Download and conversion timeout per stage: 30..1800 seconds.
+# Source searches time out at 60 s.
 timeout_seconds = 600
 # Maximum track/source duration: 1..14400 seconds. No live streams.
 max_duration_seconds = 1800
@@ -171,6 +173,7 @@ enabled = false
 # to a trusted executable wrapper that adds flags and forwards arguments.
 # yt-dlp must include yt-dlp-ejs. No runtime self-updates or script downloads.
 yt_dlp_path = "yt-dlp"
+# FFmpeg is also used for conversion of local uploads and direct links.
 ffmpeg_path = "ffmpeg"
 deno_path = "deno"
 

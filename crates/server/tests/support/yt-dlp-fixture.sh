@@ -1,6 +1,15 @@
 #!/bin/sh
 # Offline yt-dlp substitute for server download worker tests.
 root=${0%/*}
+if [ "$1" = '-nostdin' ]; then
+    for output do :; done
+    case "$output" in
+      *.mp3) cp "$root/fixture.mp3" "$output" ;;
+      *.flac) cp "$root/fixture.flac" "$output" ;;
+      *) exit 1 ;;
+    esac
+    exit $?
+fi
 lookup=false
 previous=
 ffmpeg=
@@ -41,7 +50,6 @@ case "$(cat "$root/mode")" in
     *)
         case "$format" in
             best) cp "$root/source audio.wav" audio.wav ;;
-            mp3|flac) cp "$root/fixture.$format" "audio.$format" ;;
             *) exit 1 ;;
         esac ;;
 esac

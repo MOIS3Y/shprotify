@@ -1,9 +1,9 @@
 //! Local file imports and their entry point from the Wishlist.
 
 use dioxus::{html::FileData, prelude::*};
-use dioxus_icons::lucide::{ArrowLeft, CloudUpload, Upload, X};
+use dioxus_icons::lucide::{ArrowLeft, CloudUpload, Download, Upload, X};
 use dioxus_primitives::dialog::{DialogContent, DialogRoot, DialogTitle};
-use shprotify_core::{ImportSource, UploadTarget};
+use shprotify_core::{DownloadFormat, ImportSource, UploadTarget};
 
 use crate::{
     Route,
@@ -16,9 +16,12 @@ use crate::{
     session::AppState,
 };
 
-use super::{DownloadHistory, error_message, review::ReviewFlow};
+use super::{
+    DownloadHistory, FormatSelect, error_message, review::ReviewFlow,
+    use_format_dialog_escape,
+};
 
-/// Let a signed-in user send original audio to the shared library.
+/// Let a signed-in user import audio to the shared library.
 #[component]
 pub(crate) fn UploadPage(
     candidate: Option<i64>,
@@ -87,7 +90,7 @@ fn UploadCard(
                 } else if candidate {
                     p { "Choose the audio file for your selected wishlist track." }
                 } else {
-                    p { "Add music from your device to the shared library. Files keep their original audio format." }
+                    p { "Add music from your device and review the track before saving." }
                 }
                 {children}
             }
@@ -127,10 +130,12 @@ fn UploadForm(
     on_close: Option<EventHandler<()>>,
     on_queued: EventHandler<()>,
 ) -> Element {
+    use_format_dialog_escape();
     let app: AppState = use_context();
     let mut review_id = use_signal(|| None::<i64>);
     let mut busy = use_signal(|| false);
     let mut selected = use_signal(|| None::<FileData>);
+    let format = use_signal(|| None::<DownloadFormat>);
 
     let mut input_version = use_signal(|| 0u64);
     let mut failure = use_signal(|| None::<String>);
@@ -160,7 +165,7 @@ fn UploadForm(
                 failure.set(None);
                 let result = app.check(
                     revision,
-                    connection.upload_audio(&file.name(), blob.into(), target).await,
+                    connection.upload_audio_with_format(&file.name(), blob.into(), target, format()).await,
                 );
                 if revision != *app.revision.peek() { return; }
                 busy.set(false);
@@ -196,7 +201,7 @@ fn UploadForm(
                 },
             }
             small { id: "import-file-limit", class: "muted", "Up to {limit_label} per file" }
-            div {
+            div { class: "download-form-actions",
                 Button {
                     r#type: "submit",
                     variant: ButtonVariant::Primary,
@@ -204,6 +209,7 @@ fn UploadForm(
                     Upload { size: "1rem" }
                     "Upload file"
                 }
+                FormatSelect { format, disabled: busy }
             }
             if let Some(error) = failure() {
                 span { class: "error", role: "alert", "{error}" }
@@ -256,6 +262,7 @@ fn DirectForm(on_changed: EventHandler<()>) -> Element {
     let app: AppState = use_context();
     let mut url = use_signal(String::new);
     let mut busy = use_signal(|| false);
+    let format = use_signal(|| None::<DownloadFormat>);
     let mut review = use_signal(|| None::<i64>);
     let mut error = use_signal(|| None::<String>);
     rsx! {
@@ -266,7 +273,7 @@ fn DirectForm(on_changed: EventHandler<()>) -> Element {
             }}
         }
         UploadCard { direct: true,
-            form { class: "metadata-fields",
+            form { class: "download-fields import-link-fields",
                 onsubmit: move |event: FormEvent| async move {
                     event.prevent_default();
                     if *busy.peek() { return; }
@@ -274,7 +281,7 @@ fn DirectForm(on_changed: EventHandler<()>) -> Element {
                     let input = url();
                     busy.set(true);
                     error.set(None);
-                    let result = app.check(revision, connection.import_link(input.trim()).await);
+                    let result = app.check(revision, connection.import_link_with_format(input.trim(), format()).await);
                     if revision != *app.revision.peek() { return; }
                     busy.set(false);
                     match result {
@@ -282,12 +289,18 @@ fn DirectForm(on_changed: EventHandler<()>) -> Element {
                         Err(failure) => error.set(Some(error_message(&failure))),
                     }
                 },
-                label { r#for: "import-direct-url", "Audio URL" }
-                Input { id: "import-direct-url", r#type: "url", placeholder: "https://…",
-                    value: url(), maxlength: "4096", required: true,
-                    oninput: move |event: FormEvent| url.set(event.value()),
+                label { class: "download-url-field", r#for: "import-direct-url", "Audio URL"
+                    Input { id: "import-direct-url", r#type: "url", placeholder: "https://…",
+                        value: url(), maxlength: "4096", required: true, disabled: busy(),
+                        oninput: move |event: FormEvent| url.set(event.value()),
+                    }
                 }
-                div { Button { r#type: "submit", disabled: busy(), "Download" } }
+                div { class: "download-form-actions",
+                    Button { r#type: "submit", disabled: busy(),
+                        Download { size: "1rem" } "Download"
+                    }
+                    FormatSelect { format, disabled: busy }
+                }
                 if let Some(message) = error() { p { class: "error", role: "alert", "{message}" } }
             }
         }

@@ -12,6 +12,7 @@ use shprotify_core::{
 
 use crate::{
     Route,
+    audio_details::audio_quality_badge,
     catalog::{query_view, use_catalog},
     controls::{
         button::{Button, ButtonVariant},
@@ -211,13 +212,24 @@ fn ReviewForm(
     let disabled = saving();
     let credits = metadata.read().artists.clone();
     let release = metadata.read().release.clone();
+    let audio = review.audio_properties.as_ref();
     rsx! {
         div { class: "import-audio-preview",
             div { class: "import-preview-icon", aria_hidden: "true",
                 Headphones { size: "1.25rem" }
             }
             div { class: "import-preview-controls",
-                strong { "Audio preview" }
+                div { class: "import-preview-heading",
+                    strong { "Audio preview" }
+                    if let Some(format) = &review.format {
+                        {audio_quality_badge(
+                            format,
+                            audio.and_then(|audio| audio.bitrate_bps),
+                            audio.and_then(|audio| audio.sample_rate_hz),
+                            audio.and_then(|audio| audio.bit_depth),
+                        )}
+                    }
+                }
                 if let Some(url) = stream() {
                     preview::AudioPreview { key: "{url}", url,
                         on_error: move |_| stream.set(None),

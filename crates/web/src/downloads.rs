@@ -3,7 +3,7 @@
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, Check, ChevronDown, ChevronRight, CloudDownload, Download,
-    ExternalLink, LoaderCircle, RotateCw, Search, X,
+    ExternalLink, History, LoaderCircle, RotateCw, Search, X,
 };
 use dioxus_primitives::{
     dialog::{DialogContent, DialogRoot, DialogTitle},
@@ -153,28 +153,7 @@ fn DownloadForm(
     on_close: Option<EventHandler<()>>,
     on_queued: EventHandler<()>,
 ) -> Element {
-    // Close the nested Select before Dioxus handles Escape on the dialog.
-    let escape = use_hook(|| {
-        document::eval(
-            "const closeSelect = event => {
-                if (event.key !== 'Escape') return;
-                const trigger = event.target.closest('.download-dialog-body')
-                    ?.querySelector('[aria-haspopup=listbox][aria-expanded=true]');
-                if (!trigger) return;
-                event.preventDefault();
-                event.stopImmediatePropagation();
-                trigger.click();
-                trigger.focus();
-            };
-            document.addEventListener('keydown', closeSelect, true);
-            await dioxus.recv();
-            document.removeEventListener('keydown', closeSelect, true);",
-        )
-    });
-    use_drop(move || {
-        let _ = escape.send(());
-    });
-
+    use_format_dialog_escape();
     let app: AppState = use_context();
     let mut review_id = use_signal(|| None::<i64>);
     let mut admitting = use_signal(|| false);
@@ -188,18 +167,7 @@ fn DownloadForm(
             .map(|t| t.artists.join(", "))
             .unwrap_or_default()
     });
-    let mut format = use_signal(|| None::<DownloadFormat>);
-    let selected_format = use_memo(move || {
-        Some(format().unwrap_or_else(|| {
-            app.connection
-                .read()
-                .as_ref()
-                .map_or(DownloadFormat::Original, |connection| {
-                    connection.capabilities().download_format
-                })
-        }))
-    });
-    let format_name = format_label(selected_format().unwrap_or_default());
+    let format = use_signal(|| None::<DownloadFormat>);
     let mut sources = use_signal(|| None::<Vec<DownloadSource>>);
     let mut busy = use_signal(|| false);
     let mut failure = use_signal(|| None::<String>);
@@ -362,31 +330,7 @@ fn DownloadForm(
                                 if by_link { Download { size: "1rem" } "Download" }
                                 else { Search { size: "1rem" } "Search" }
                             }
-                            Select::<DownloadFormat> {
-                                class: format!("{} download-format-field", SelectStyles::dx_select),
-                                value: Some(ReadSignal::from(selected_format)),
-                                disabled: busy,
-                                on_value_change: move |value| format.set(value),
-                                SelectTrigger {
-                                    class: SelectStyles::dx_select_trigger,
-                                    id: "download-format-{id}-{value}",
-                                    aria_label: "Download format: {format_name}",
-                                    SelectValue {}
-                                    span { aria_hidden: "true", ChevronDown { size: "1rem" } }
-                                }
-                                SelectList { class: SelectStyles::dx_select_list, aria_label: "Format",
-                                    for (index, format) in FORMATS.into_iter().enumerate() {
-                                        SelectOption::<DownloadFormat> {
-                                            index, value: format, text_value: format_label(format),
-                                            class: SelectStyles::dx_select_option,
-                                            {format_label(format)}
-                                            SelectItemIndicator {
-                                                span { aria_hidden: "true", Check { size: "1rem" } }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            FormatSelect { format, disabled: busy }
                         }
                     }
                 }
@@ -458,6 +402,77 @@ fn DownloadForm(
         }
     } else {
         rsx! { {body} {review} }
+    }
+}
+
+/// Keep Escape within the format list when it is open inside a dialog.
+fn use_format_dialog_escape() {
+    // Close the nested Select before Dioxus handles Escape on the dialog.
+    let escape = use_hook(|| {
+        document::eval(
+            "const closeSelect = event => {
+                if (event.key !== 'Escape') return;
+                const trigger = event.target.closest('.download-dialog-body')
+                    ?.querySelector('[aria-haspopup=listbox][aria-expanded=true]');
+                if (!trigger) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                trigger.click();
+                trigger.focus();
+            };
+            document.addEventListener('keydown', closeSelect, true);
+            await dioxus.recv();
+            document.removeEventListener('keydown', closeSelect, true);",
+        )
+    });
+    use_drop(move || {
+        let _ = escape.send(());
+    });
+}
+
+/// Expose the same format picker and configured default for every source.
+#[component]
+fn FormatSelect(
+    mut format: Signal<Option<DownloadFormat>>,
+    disabled: ReadSignal<bool>,
+) -> Element {
+    let app: AppState = use_context();
+    let selected = use_memo(move || {
+        Some(format().unwrap_or_else(|| {
+            app.connection
+                .read()
+                .as_ref()
+                .map_or_else(DownloadFormat::default, |connection| {
+                    connection.capabilities().download_format
+                })
+        }))
+    });
+    let label = format_label(selected().unwrap_or_default());
+    rsx! {
+        Select::<DownloadFormat> {
+            class: format!("{} download-format-field", SelectStyles::dx_select),
+            value: Some(ReadSignal::from(selected)),
+            disabled,
+            on_value_change: move |value| format.set(value),
+            SelectTrigger {
+                class: SelectStyles::dx_select_trigger,
+                aria_label: "Download format: {label}",
+                SelectValue {}
+                span { aria_hidden: "true", ChevronDown { size: "1rem" } }
+            }
+            SelectList { class: SelectStyles::dx_select_list, aria_label: "Format",
+                for (index, format) in FORMATS.into_iter().enumerate() {
+                    SelectOption::<DownloadFormat> {
+                        index, value: format, text_value: format_label(format),
+                        class: SelectStyles::dx_select_option,
+                        {format_label(format)}
+                        SelectItemIndicator {
+                            span { aria_hidden: "true", Check { size: "1rem" } }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -573,7 +588,22 @@ fn DownloadHistory(
             }
             if let Some(page) = page {
                 if page.items.is_empty() {
-                    p { class: "muted", "No imports on this page." }
+                    Card { class: "import-history-empty",
+                        div { class: "import-history-empty-icon", aria_hidden: "true",
+                            History { size: "1.25rem" }
+                        }
+                        div {
+                            h3 {
+                                if offset() > 0 { "No imports on this page" }
+                                else if source == Some(ImportSource::Upload) { "No uploads yet" }
+                                else if source.is_some() { "No downloads yet" }
+                                else { "No imports yet" }
+                            }
+                            if offset() == 0 {
+                                p { "Your activity will appear here when you start an import." }
+                            }
+                        }
+                    }
                 } else {
                     div { class: "table-frame", tabindex: "0", role: "region",
                         aria_label: "Import history",
@@ -624,7 +654,13 @@ fn HistoryRow(
     let source = job
         .video_id
         .as_ref()
-        .map(|id| format!("https://www.youtube.com/watch?v={id}"));
+        .map(|id| (format!("https://www.youtube.com/watch?v={id}"), "YouTube"))
+        .or_else(|| {
+            let url = job.source_url.as_ref().filter(|url| {
+                url.starts_with("https://") || url.starts_with("http://")
+            })?;
+            Some((url.clone(), "Direct link"))
+        });
     rsx! {
         tr {
             th { scope: "row",
@@ -641,9 +677,9 @@ fn HistoryRow(
                 }
             }
             td {
-                if let Some(url) = source {
+                if let Some((url, label)) = source {
                     a { class: "for-you-link", href: url, target: "_blank",
-                        rel: "noopener noreferrer", "YouTube"
+                        rel: "noopener noreferrer", "{label}"
                         ExternalLink { size: ".85rem" }
                     }
                 } else if job.source == ImportSource::Upload {

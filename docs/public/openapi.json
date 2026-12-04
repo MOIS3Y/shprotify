@@ -1207,6 +1207,17 @@
       "DirectRequest": {
         "additionalProperties": false,
         "properties": {
+          "format": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DownloadFormat",
+                "description": "Encoding override. Omit to use the server's import default."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "url": {
             "description": "Public HTTP(S) URL returning the original audio.",
             "type": "string"
@@ -1421,6 +1432,13 @@
           "source": {
             "$ref": "#/components/schemas/ImportSource",
             "description": "Channel that supplied the audio."
+          },
+          "source_url": {
+            "description": "Original public audio link for an owned direct-link job.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status": {
             "description": "Queued, running, verifying, ready, importing, or a terminal state.",
@@ -2258,6 +2276,10 @@
       "ImportDraft": {
         "description": "Current values suggested from tags or the selected source.",
         "properties": {
+          "audio_properties": {
+            "$ref": "#/components/schemas/AudioProperties",
+            "description": "Measured properties of the staged output after any conversion."
+          },
           "metadata": {
             "$ref": "#/components/schemas/SaveImport"
           },
@@ -2334,11 +2356,16 @@
           },
           {
             "properties": {
+              "format": {
+                "description": "Detected audio format of the staged file.",
+                "type": "string"
+              },
               "stream_url": {
                 "type": "string"
               }
             },
             "required": [
+              "format",
               "stream_url"
             ],
             "type": "object"
@@ -9213,6 +9240,15 @@
             "schema": {
               "format": "int64",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Encoding override. Omit to use the server's import default.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/DownloadFormat"
             }
           }
         ],

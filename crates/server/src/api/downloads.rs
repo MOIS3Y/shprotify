@@ -146,6 +146,8 @@ struct UploadQuery {
     recording_id: Option<i64>,
     /// Visible Wishlist/Discovery recording to associate with the file.
     candidate_id: Option<i64>,
+    /// Encoding override. Omit to use the server's import default.
+    format: Option<DownloadFormat>,
 }
 
 /// Keep domain errors safe and never expose subprocess output or filesystem
@@ -409,7 +411,10 @@ async fn upload(
     let stream = body.into_data_stream().map_err(std::io::Error::other);
     let reader = tokio_util::io::StreamReader::new(stream);
     Ok(accepted(
-        state.service.upload(user.id, request, reader).await?,
+        state
+            .service
+            .upload(user.id, request, query.format, reader)
+            .await?,
     ))
 }
 
@@ -515,6 +520,8 @@ async fn retry(
 struct DirectRequest {
     /// Public HTTP(S) URL returning the original audio.
     url: String,
+    /// Encoding override. Omit to use the server's import default.
+    format: Option<DownloadFormat>,
 }
 
 #[utoipa::path(post,path="/me/imports/links",tag="Imports",request_body=DirectRequest,
@@ -528,7 +535,10 @@ async fn direct(
 ) -> Result<Response, ApiError> {
     let Json(input) = input?;
     Ok(accepted(
-        state.service.direct(user.id, input.url, None).await?,
+        state
+            .service
+            .direct(user.id, input.url, input.format, None)
+            .await?,
     ))
 }
 
@@ -543,7 +553,7 @@ async fn review(
 ) -> Result<Response, ApiError> {
     let id = identifier(path)?;
     let token = crate::auth::media_token()?;
-    let draft = db::downloads::review(
+    let (draft, format) = db::downloads::review(
         &state.pool,
         credential.user.id,
         id,
@@ -553,6 +563,7 @@ async fn review(
     .await?;
     Ok(private(Json(ImportReview {
         draft,
+        format,
         stream_url: format!("/api/v1/me/imports/{id}/preview?ticket={token}"),
     })))
 }
@@ -759,6 +770,10 @@ mod tests {
             "ready"
         );
         assert_eq!(call(&app, "GET", &path, &bob, None).await.0, 404);
+        assert_eq!(draft["format"], "wav");
+        assert_eq!(draft["audio_properties"]["bitrate_bps"], 128_000);
+        assert_eq!(draft["audio_properties"]["sample_rate_hz"], 8000);
+        assert_eq!(draft["audio_properties"]["bit_depth"], 16);
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM recordings")
             .fetch_one(&f.pool)
             .await
@@ -898,6 +913,103 @@ mod tests {
                 .unwrap();
         assert_eq!(count, 1);
         f.pool.close().await;
+    }
+
+    /// Uploads use the configured encoding unless the request overrides it.
+    #[tokio::test]
+    async fn uploads_use_shared_default_and_accept_format_override() {
+        let mut f = Fixture::new().await;
+        f.service.close().await;
+        f.config.format = DownloadFormat::Flac;
+        f.service = DownloadService::new(
+            f.pool.clone(),
+            f.config.clone(),
+            Some(f.storage.clone()),
+        );
+        let (app, alice, _) = app(&f).await;
+        for (parameters, expected) in [
+            ("filename=default.wav", "flac"),
+            ("filename=custom.wav&format=mp3", "mp3"),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::post(format!(
+                        "/api/v1/me/imports/uploads?{parameters}"
+                    ))
+                    .header(header::AUTHORIZATION, format!("Bearer {alice}"))
+                    .header(header::CONTENT_TYPE, "application/octet-stream")
+                    .body(Body::from(crate::library::metadata::tests::wave()))
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::ACCEPTED);
+            let accepted: Value = serde_json::from_slice(
+                &to_bytes(response.into_body(), 16_384).await.unwrap(),
+            )
+            .unwrap();
+            assert_eq!(accepted["format"], expected);
+            let job = f.wait(1, accepted["id"].as_i64().unwrap()).await;
+            assert_eq!(job.status, "completed", "{job:?}");
+            let file = db::audio_files::find(
+                &f.pool,
+                job.recording_id.unwrap(),
+                job.file_id.unwrap(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(file.format, expected);
+        }
+        f.service.close().await;
+    }
+
+    /// The original URL and encoding survive history lookup and explicit retry.
+    #[tokio::test]
+    async fn direct_link_history_keeps_source_url_and_format_for_retry() {
+        let f = Fixture::new().await;
+        let (app, alice, bob) = app(&f).await;
+        let url = "https://audio.example.invalid/sample.wav?version=1";
+        let (status, _, job) = call(
+            &app,
+            "POST",
+            "/api/v1/me/imports/links",
+            &alice,
+            Some(json!({"url":url,"format":"flac"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+        assert_eq!(job["source_url"], url);
+        let id = job["id"].as_i64().unwrap();
+        let (_, _, history) = call(
+            &app,
+            "GET",
+            "/api/v1/me/imports?source=direct",
+            &alice,
+            None,
+        )
+        .await;
+        assert_eq!(history["items"][0]["source_url"], url);
+        let (_, _, history) =
+            call(&app, "GET", "/api/v1/me/imports?source=direct", &bob, None)
+                .await;
+        assert_eq!(history["items"], json!([]));
+        f.service.cancel(1, id).await.unwrap();
+        let terminal = f.wait(1, id).await;
+        assert!(matches!(terminal.status.as_str(), "cancelled" | "failed"));
+        let (status, _, retried) = call(
+            &app,
+            "POST",
+            &format!("/api/v1/me/imports/{id}/retry"),
+            &alice,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{retried}");
+        assert_eq!(retried["source_url"], url);
+        assert_eq!(retried["format"], "flac");
+        f.service.close().await;
     }
 
     /// Repeating a link reuses a readable object or restores its missing bytes.
