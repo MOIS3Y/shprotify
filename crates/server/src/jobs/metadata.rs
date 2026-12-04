@@ -10,7 +10,7 @@ use crate::{
         artwork,
         enrichment::{EntityKind, Proposal},
     },
-    providers::{Transport, acoustid, musicbrainz},
+    providers::{Transport, acoustid, artwork_url, musicbrainz},
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,8 @@ pub(crate) enum Action {
     EmbeddedArtwork,
     /// Fetch CAA front art for the confirmed release MBID.
     CoverArt,
+    /// Preview an image at a public URL supplied by an administrator.
+    ArtworkUrl,
     /// Optional fpcalc + AcoustID lookup of an associated recording file.
     Fingerprint,
 }
@@ -43,6 +45,7 @@ impl Action {
             Self::Lookup => "lookup",
             Self::EmbeddedArtwork => "embedded_artwork",
             Self::CoverArt => "cover_art",
+            Self::ArtworkUrl => "artwork_url",
             Self::Fingerprint => "fingerprint",
         }
     }
@@ -62,6 +65,8 @@ pub(crate) struct JobRequest {
     pub(crate) mbid: Option<String>,
     /// Registered source ID, required for embedded artwork or fingerprint.
     pub(crate) file_id: Option<i64>,
+    /// Public HTTP(S) image URL, required only for artwork_url.
+    pub(crate) url: Option<String>,
 }
 
 /// Admission failures separated from errors during accepted work.
@@ -172,11 +177,20 @@ impl MetadataService {
                 && !(kind == EntityKind::Recording
                     && matches!(input.action, Action::Search)))
             || (matches!(input.action, Action::Lookup) != input.mbid.is_some())
+            || (matches!(input.action, Action::ArtworkUrl)
+                != input.url.is_some())
         {
             return Err(StartError::Invalid(
                 "Invalid options for this action",
             ));
         }
+        let url = input
+            .url
+            .take()
+            .as_deref()
+            .map(artwork_url::parse)
+            .transpose()
+            .map_err(StartError::Invalid)?;
         if let Some(id) = &mut input.mbid {
             *id = crate::library::enrichment::mbid(id)
                 .map_err(StartError::Invalid)?;
@@ -197,8 +211,10 @@ impl MetadataService {
                 return Err(StartError::Invalid("Invalid search query"));
             }
         }
-        if !matches!(input.action, Action::EmbeddedArtwork)
-            && self.http.is_none()
+        if !matches!(
+            input.action,
+            Action::EmbeddedArtwork | Action::ArtworkUrl
+        ) && self.http.is_none()
         {
             return Err(StartError::Invalid("External metadata is disabled"));
         }
@@ -284,7 +300,7 @@ impl MetadataService {
         let service = self.clone();
         workers.tasks.spawn(async move {
             let action = input.action;
-            let result = service.execute(kind, input, path, entity.mbid).await;
+            let result = service.execute(kind, input, path, entity.mbid, url).await;
             let result = match result {
                 Ok(proposals) => {
                     db::metadata::finish(&service.pool, id, proposals)
@@ -322,12 +338,8 @@ impl MetadataService {
         input: JobRequest,
         path: Option<String>,
         confirmed: Option<String>,
+        url: Option<reqwest::Url>,
     ) -> Result<Vec<(Proposal, Option<Vec<u8>>)>> {
-        let source = if matches!(input.action, Action::EmbeddedArtwork) {
-            "embedded"
-        } else {
-            "cover_art_archive"
-        };
         let file = if let Some(path) = path {
             let roots = self.roots.clone();
             Some(
@@ -382,24 +394,37 @@ impl MetadataService {
                 .map(|p| (p, None))
                 .collect())
             }
-            Action::EmbeddedArtwork | Action::CoverArt => {
-                let art = if let Some(file) = file {
-                    tokio::task::spawn_blocking(move || {
-                        artwork::embedded(file)
-                    })
-                    .await??
-                } else {
-                    let http = self
-                        .http
-                        .as_ref()
-                        .ok_or_else(|| anyhow::anyhow!("Provider disabled"))?;
-                    musicbrainz::cover(
-                        http,
-                        confirmed
+            Action::EmbeddedArtwork
+            | Action::CoverArt
+            | Action::ArtworkUrl => {
+                let (source, art) = match input.action {
+                    Action::ArtworkUrl => {
+                        let url = url.ok_or_else(|| {
+                            anyhow::anyhow!("No artwork URL")
+                        })?;
+                        ("direct_url", artwork_url::download(url).await?)
+                    }
+                    Action::EmbeddedArtwork => {
+                        let file =
+                            file.ok_or_else(|| anyhow::anyhow!("No source"))?;
+                        let art = tokio::task::spawn_blocking(move || {
+                            artwork::embedded(file)
+                        })
+                        .await??;
+                        ("embedded", art)
+                    }
+                    _ => {
+                        let http = self.http.as_ref().ok_or_else(|| {
+                            anyhow::anyhow!("Provider disabled")
+                        })?;
+                        let mbid = confirmed
                             .as_deref()
-                            .ok_or_else(|| anyhow::anyhow!("No release ID"))?,
-                    )
-                    .await?
+                            .ok_or_else(|| anyhow::anyhow!("No release ID"))?;
+                        (
+                            "cover_art_archive",
+                            musicbrainz::cover(http, mbid).await?,
+                        )
+                    }
                 };
                 Ok(vec![(
                     Proposal {
@@ -434,6 +459,12 @@ impl MetadataService {
 
 /// Persist a useful message without copying provider URLs or local paths.
 fn failure_message(action: Action, error: &anyhow::Error) -> &'static str {
+    if matches!(action, Action::ArtworkUrl) {
+        return match error.downcast_ref::<reqwest::Error>() {
+            Some(error) if error.is_timeout() => "Image download timed out.",
+            _ => "Could not load a JPEG or PNG up to 5 MiB from this URL.",
+        };
+    }
     if matches!(action, Action::EmbeddedArtwork) {
         return if error.is::<artwork::MissingEmbeddedArtwork>() {
             "This audio file has no embedded artwork."
@@ -512,6 +543,7 @@ mod tests {
             artist: None,
             mbid: None,
             file_id: Some(1),
+            url: None,
         };
         // Persisted admission also prevents a second process starting work.
         sqlx::query(

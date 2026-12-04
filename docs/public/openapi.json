@@ -30,6 +30,7 @@
           "lookup",
           "embedded_artwork",
           "cover_art",
+          "artwork_url",
           "fingerprint"
         ],
         "type": "string"
@@ -2332,6 +2333,13 @@
           },
           "query": {
             "description": "Search text; omitted uses current name/title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Public HTTP(S) image URL, required only for artwork_url.",
             "type": [
               "string",
               "null"

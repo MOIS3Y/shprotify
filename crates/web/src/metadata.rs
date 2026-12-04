@@ -130,9 +130,7 @@ fn MetadataBody(
                     TabList { class: "for-you-tabs", aria_label: "Metadata editor",
                         TabTrigger { value: "manual", index: 0usize, "Details" }
                         TabTrigger { value: "lookup", index: 1usize, "MusicBrainz" }
-                        if kind != EntityKind::Artist {
-                            TabTrigger { value: "artwork", index: 2usize, "Artwork" }
-                        }
+                        TabTrigger { value: "artwork", index: 2usize, "Artwork" }
                     }
                     TabContent { class: "metadata-panel", value: "manual", index: 0usize,
                         ManualMetadata {
@@ -150,12 +148,10 @@ fn MetadataBody(
                             on_reload: reload,
                         }
                     }
-                    if kind != EntityKind::Artist {
-                        TabContent { class: "metadata-panel", value: "artwork", index: 2usize,
-                            artwork::ArtworkEditor {
-                                key: "{metadata.version}", kind, id, files, saving,
-                                metadata: metadata.clone(), on_saved, on_reload: reload,
-                            }
+                    TabContent { class: "metadata-panel", value: "artwork", index: 2usize,
+                        artwork::ArtworkEditor {
+                            key: "{metadata.version}", kind, id, files, saving,
+                            metadata: metadata.clone(), on_saved, on_reload: reload,
                         }
                     }
                 }

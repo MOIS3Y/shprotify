@@ -245,6 +245,7 @@ impl AutomationService {
                     artist: None,
                     mbid: entity.mbid,
                     file_id: None,
+                    url: None,
                 };
                 match self.metadata.start_automatic(kind, id, input).await {
                     Ok(job) => Some(job.id),

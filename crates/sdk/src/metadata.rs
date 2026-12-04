@@ -62,6 +62,8 @@ pub enum MetadataLookup<'a> {
     EmbeddedArtwork(i64),
     /// Fetch front artwork for a linked MusicBrainz release.
     CoverArt,
+    /// Fetch a preview of a public image URL supplied by the administrator.
+    ArtworkUrl(String),
 }
 
 /// Lifecycle of an accepted metadata lookup.
@@ -233,6 +235,9 @@ impl Client {
                 json!({"action":"embedded_artwork","file_id":file_id})
             }
             MetadataLookup::CoverArt => json!({"action":"cover_art"}),
+            MetadataLookup::ArtworkUrl(url) => {
+                json!({"action":"artwork_url","url":url})
+            }
         };
         self.metadata_write(
             Method::POST,

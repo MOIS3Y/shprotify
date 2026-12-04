@@ -763,6 +763,36 @@ mod tests {
         }
     }
 
+    /// URL previews are admin-only and reject invalid targets at admission.
+    #[tokio::test]
+    async fn artwork_url_validates_auth_and_rejects_nonpublic_links() {
+        let f = Fixture::new().await;
+        let path = "/api/v1/metadata/recording/1/jobs";
+        let input = json!({
+            "action": "artwork_url",
+            "url": "http://127.0.0.1/cover.png"
+        });
+        for (token, status) in [
+            (None, 401),
+            (Some(f.bob.as_str()), 403),
+            (Some(f.alice.as_str()), 422),
+        ] {
+            assert_eq!(
+                request(&f.app, "POST", path, token, Some(input.clone()))
+                    .await
+                    .0,
+                status,
+            );
+        }
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM metadata_jobs")
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
+        assert_eq!(count, 0);
+        f.pool.close().await;
+    }
+
     /// An admin can correct metadata; every other role is rejected first.
     #[tokio::test]
     async fn exposes_versioned_edits_without_leaking_administrative_data() {

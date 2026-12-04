@@ -1,7 +1,7 @@
 //! Preview and confirm versioned artwork edits from the metadata dialog.
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{Archive, FileMusic, ImagePlus, Trash2};
+use dioxus_icons::lucide::{Archive, FileMusic, ImagePlus, Link2, Trash2};
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
     ARTWORK_LIMIT_BYTES, ApplyMetadata, AudioFile, CatalogMetadata,
@@ -11,7 +11,10 @@ use shprotify_core::{
 use crate::{
     browser::ImageUrl,
     catalog::Cover,
-    controls::button::{Button, ButtonVariant},
+    controls::{
+        button::{Button, ButtonVariant},
+        input::Input,
+    },
     session::AppState,
 };
 
@@ -49,6 +52,7 @@ pub(super) fn ArtworkEditor(
     let mut file_id = use_signal(|| files.first().map(|file| file.id));
     let mut input_key = use_signal(|| 0u64);
     let mut fetching = use_signal(|| false);
+    let mut image_url = use_signal(String::new);
     let mut draft = use_signal(|| None::<Draft>);
     let mut preview_ready = use_signal(|| false);
     let mut failure = use_signal(|| None::<Failure>);
@@ -65,11 +69,12 @@ pub(super) fn ArtworkEditor(
         Some("manual_artwork") => "Uploaded image",
         Some("embedded") => "Embedded in an audio file",
         Some("cover_art_archive") => "Cover Art Archive",
+        Some("direct_url") => "Added from an image link",
         _ if has_cover => "Stored cover",
         _ if kind == EntityKind::Recording => {
             "Uses a release cover when available."
         }
-        _ => "No cover has been set for this release.",
+        _ => "No image has been set.",
     };
 
     let prepare = move |lookup: MetadataLookup<'static>,
@@ -108,6 +113,7 @@ pub(super) fn ArtworkEditor(
     };
     let mut choose_embedded = prepare;
     let mut choose_archive = prepare;
+    let mut choose_url = prepare;
 
     rsx! {
         div { class: "artwork-editor",
@@ -175,6 +181,36 @@ pub(super) fn ArtworkEditor(
                     },
                 }
                 small { id: "metadata-artwork-limit", class: "muted", "JPEG or PNG, up to 5 MiB" }
+            }
+            form { class: "artwork-source",
+                onsubmit: move |event: FormEvent| {
+                    event.prevent_default();
+                    let url = image_url.read().trim().to_owned();
+                    if !blocked && !url.is_empty() {
+                        choose_url(MetadataLookup::ArtworkUrl(url), "Image from link");
+                    }
+                },
+                label { r#for: "metadata-artwork-url",
+                    Link2 { size: "1rem" }
+                    "Image URL"
+                }
+                div { class: "metadata-input-action",
+                    Input {
+                        id: "metadata-artwork-url",
+                        r#type: "url",
+                        placeholder: "https://…",
+                        maxlength: "4096",
+                        disabled: blocked,
+                        value: image_url(),
+                        oninput: move |event: FormEvent| image_url.set(event.value()),
+                    }
+                    Button {
+                        r#type: "submit",
+                        variant: ButtonVariant::Outline,
+                        disabled: blocked || image_url.read().trim().is_empty(),
+                        "Preview"
+                    }
+                }
             }
             if kind == EntityKind::Recording && !files.is_empty() {
                 div { class: "artwork-source",

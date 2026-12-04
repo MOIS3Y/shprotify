@@ -1,6 +1,7 @@
 //! Read-only external metadata adapters; no automatic catalog writes.
 
 pub(crate) mod acoustid;
+pub(crate) mod artwork_url;
 pub(crate) mod discovery;
 pub(crate) mod musicbrainz;
 pub(crate) mod youtube;
