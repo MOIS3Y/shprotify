@@ -221,13 +221,17 @@ impl MetadataService {
         let path = if let Some(file) = input.file_id {
             let path: Option<String> = sqlx::query_scalar(match kind {
                 EntityKind::Recording => {
-                    "SELECT path FROM audio_files \
-                    WHERE id=? AND recording_id=?"
+                    "SELECT f.path FROM audio_files f \
+                    WHERE f.id=? AND f.recording_id=? \
+                    AND NOT EXISTS(SELECT 1 FROM file_removals d \
+                        WHERE d.file_id=f.id AND d.status='pending')"
                 }
                 EntityKind::Release => {
                     "SELECT f.path FROM audio_files f \
                     WHERE f.id=? AND EXISTS(SELECT 1 FROM release_tracks t \
-                    WHERE t.recording_id=f.recording_id AND t.release_id=?)"
+                    WHERE t.recording_id=f.recording_id AND t.release_id=?) \
+                    AND NOT EXISTS(SELECT 1 FROM file_removals d \
+                        WHERE d.file_id=f.id AND d.status='pending')"
                 }
                 EntityKind::Artist => {
                     return Err(StartError::Invalid(
@@ -430,6 +434,26 @@ impl MetadataService {
 
 /// Persist a useful message without copying provider URLs or local paths.
 fn failure_message(action: Action, error: &anyhow::Error) -> &'static str {
+    if matches!(action, Action::EmbeddedArtwork) {
+        return if error.is::<artwork::MissingEmbeddedArtwork>() {
+            "This audio file has no embedded artwork."
+        } else {
+            "Could not read a valid JPEG or PNG cover from this audio file."
+        };
+    }
+    if matches!(action, Action::CoverArt) {
+        return match error.downcast_ref::<reqwest::Error>() {
+            Some(error)
+                if error.status() == Some(reqwest::StatusCode::NOT_FOUND) =>
+            {
+                "Cover Art Archive has no front cover for this release."
+            }
+            Some(error) if error.is_timeout() => {
+                "Cover Art Archive request timed out."
+            }
+            _ => "Could not load a valid cover from Cover Art Archive.",
+        };
+    }
     if matches!(action, Action::Search | Action::Lookup)
         && let Some(error) = error.downcast_ref::<reqwest::Error>()
     {

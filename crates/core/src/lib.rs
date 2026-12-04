@@ -45,9 +45,10 @@ pub use shprotify_sdk::{
 };
 
 pub use shprotify_sdk::{
-    ApplyMetadata, CatalogMetadata, MetadataCandidate, MetadataCredit,
-    MetadataJob, MetadataJobDetails, MetadataJobStatus, MetadataLookup,
-    MetadataProposal, RecordingContext, RecordingRelease,
+    ARTWORK_LIMIT_BYTES, ApplyMetadata, CatalogMetadata, MetadataCandidate,
+    MetadataCredit, MetadataJob, MetadataJobDetails, MetadataJobStatus,
+    MetadataLookup, MetadataProposal, RecordingContext, RecordingRelease,
+    UploadArtwork,
 };
 
 /// A server connection and its current password session.
@@ -790,7 +791,7 @@ impl Connection {
             .await
     }
 
-    /// Start a MusicBrainz search or exact identity lookup.
+    /// Start an identity lookup or prepare an artwork candidate.
     ///
     /// # Errors
     ///
@@ -837,6 +838,53 @@ impl Connection {
     ) -> Result<CatalogMetadata, Error> {
         self.client
             .apply_metadata(self.require_credential()?, id, options)
+            .await
+    }
+
+    /// Store artwork using the current administrator session.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::put_artwork`] for image and request errors.
+    pub async fn put_artwork(
+        &self,
+        kind: EntityKind,
+        id: i64,
+        version: i64,
+        bytes: UploadArtwork,
+    ) -> Result<CatalogMetadata, Error> {
+        self.client
+            .put_artwork(self.require_credential()?, kind, id, version, bytes)
+            .await
+    }
+
+    /// Remove artwork using the current administrator session.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::delete_artwork`] for version and request errors.
+    pub async fn delete_artwork(
+        &self,
+        kind: EntityKind,
+        id: i64,
+        version: i64,
+    ) -> Result<(), Error> {
+        self.client
+            .delete_artwork(self.require_credential()?, kind, id, version)
+            .await
+    }
+
+    /// Read an artwork candidate using the current administrator session.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::preview_artwork`] for image and request errors.
+    pub async fn preview_artwork(
+        &self,
+        candidate: i64,
+    ) -> Result<Artwork, Error> {
+        self.client
+            .preview_artwork(self.require_credential()?, candidate)
             .await
     }
 

@@ -77,9 +77,10 @@ pub use favorites::{
 };
 pub use history::{HistoryPage, PlaybackEvent, PlaybackKind};
 pub use metadata::{
-    ApplyMetadata, CatalogMetadata, MetadataCandidate, MetadataCredit,
-    MetadataJob, MetadataJobDetails, MetadataJobStatus, MetadataLookup,
-    MetadataProposal, RecordingContext, RecordingRelease,
+    ARTWORK_LIMIT_BYTES, ApplyMetadata, CatalogMetadata, MetadataCandidate,
+    MetadataCredit, MetadataJob, MetadataJobDetails, MetadataJobStatus,
+    MetadataLookup, MetadataProposal, RecordingContext, RecordingRelease,
+    UploadArtwork,
 };
 pub use playback::{AudioFile, MediaTicket, PlaybackReport, Queue, QueueItem};
 pub use playlists::{

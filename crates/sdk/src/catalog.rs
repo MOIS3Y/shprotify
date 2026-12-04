@@ -694,11 +694,19 @@ impl Client {
         let response = self
             .get(&format!("artwork/{}/{id}", kind.path_segment()), session)
             .await?;
+        Artwork::from_response(response)
+    }
+}
+
+impl Artwork {
+    pub(crate) fn from_response(
+        response: crate::transport::Response,
+    ) -> Result<Self, Error> {
         let media_type = response.media_type.clone().unwrap_or_default();
         let bytes = response.expect_status(StatusCode::OK)?;
         if !matches!(media_type.as_str(), "image/jpeg" | "image/png") {
             return Err(Error::InvalidArtwork);
         }
-        Ok(Artwork { bytes, media_type })
+        Ok(Self { bytes, media_type })
     }
 }

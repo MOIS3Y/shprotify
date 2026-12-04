@@ -1,5 +1,7 @@
 //! Administrative catalog edits and confirmation of MusicBrainz matches.
 
+mod artwork;
+
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{ExternalLink, Pencil, Plus, Search, X};
 use dioxus_primitives::{
@@ -10,7 +12,7 @@ use dioxus_primitives::{
 };
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    ApplyMetadata, Artist, CatalogMetadata, EntityKind, Error,
+    ApplyMetadata, Artist, AudioFile, CatalogMetadata, EntityKind, Error,
     MetadataCandidate, MetadataJobStatus, MetadataLookup, RecordingContext,
 };
 
@@ -64,6 +66,7 @@ pub(crate) fn MetadataDialog(
     kind: EntityKind,
     id: i64,
     artists: Vec<Artist>,
+    #[props(default)] files: Vec<AudioFile>,
     mut open: Signal<bool>,
     on_changed: EventHandler<()>,
 ) -> Element {
@@ -88,11 +91,11 @@ pub(crate) fn MetadataDialog(
                 }
                 if open() {
                     MetadataBody {
-                        kind, id, artists, saving,
-                        on_saved: move |_| {
+                        kind, id, artists, files, saving,
+                        on_saved: move |notice: String| {
                             saving.set(false);
                             open.set(false);
-                            toast.success("Metadata saved".into(), ToastOptions::new());
+                            toast.success(notice, ToastOptions::new());
                             on_changed.call(());
                         }
                     }
@@ -107,8 +110,9 @@ fn MetadataBody(
     kind: EntityKind,
     id: i64,
     artists: Vec<Artist>,
+    files: Vec<AudioFile>,
     saving: Signal<bool>,
-    on_saved: EventHandler<()>,
+    on_saved: EventHandler<String>,
 ) -> Element {
     let mut query = use_catalog(move |connection, _| async move {
         connection.catalog_metadata(kind, id).await
@@ -126,20 +130,32 @@ fn MetadataBody(
                     TabList { class: "for-you-tabs", aria_label: "Metadata editor",
                         TabTrigger { value: "manual", index: 0usize, "Details" }
                         TabTrigger { value: "lookup", index: 1usize, "MusicBrainz" }
+                        if kind != EntityKind::Artist {
+                            TabTrigger { value: "artwork", index: 2usize, "Artwork" }
+                        }
                     }
                     TabContent { class: "metadata-panel", value: "manual", index: 0usize,
                         ManualMetadata {
                             key: "{metadata.version}", kind, id,
                             metadata: metadata.clone(), artists, saving,
-                            on_saved, on_reload: reload,
+                            on_saved: move |_| on_saved.call("Metadata saved".into()),
+                            on_reload: reload,
                         }
                     }
                     TabContent { class: "metadata-panel", value: "lookup", index: 1usize,
                         LookupMetadata {
                             key: "{metadata.version}", kind, id,
-                            metadata: metadata.clone(), saving, on_saved,
-                            artist_name,
+                            metadata: metadata.clone(), saving, artist_name,
+                            on_saved: move |_| on_saved.call("Metadata saved".into()),
                             on_reload: reload,
+                        }
+                    }
+                    if kind != EntityKind::Artist {
+                        TabContent { class: "metadata-panel", value: "artwork", index: 2usize,
+                            artwork::ArtworkEditor {
+                                key: "{metadata.version}", kind, id, files, saving,
+                                metadata: metadata.clone(), on_saved, on_reload: reload,
+                            }
                         }
                     }
                 }

@@ -93,7 +93,12 @@ impl ImageUrl {
             &options,
         )
         .ok()?;
-        web_sys::Url::create_object_url_with_blob(&blob)
+        Self::from_blob(&blob)
+    }
+
+    /// Preview a local file without first copying its bytes into WASM.
+    pub(crate) fn from_blob(blob: &web_sys::Blob) -> Option<Self> {
+        web_sys::Url::create_object_url_with_blob(blob)
             .ok()
             .map(Self)
     }

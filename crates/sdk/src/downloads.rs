@@ -288,7 +288,7 @@ impl Client {
             url.query_pairs_mut().append_pair(field, &id.to_string());
         }
         self.transport
-            .upload(url, &session.access_token, audio)
+            .upload(Method::POST, url, &session.access_token, audio)
             .await?
             .json_status(StatusCode::ACCEPTED)
     }

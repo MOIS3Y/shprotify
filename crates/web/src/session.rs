@@ -31,6 +31,8 @@ pub(crate) struct AppState {
     pub(crate) connection: Signal<Option<Connection>>,
     /// Changes with the session so late results cannot affect a new login.
     pub(crate) revision: Signal<u64>,
+    /// Changes after artwork edits so the player can refresh in place.
+    pub(crate) artwork_revision: Signal<u64>,
     /// Whether the previous credential expired or was rejected.
     pub(crate) expired: Signal<bool>,
 }
@@ -41,6 +43,7 @@ impl AppState {
         Self {
             connection: Signal::new(None),
             revision: Signal::new(0),
+            artwork_revision: Signal::new(0),
             expired: Signal::new(false),
         }
     }

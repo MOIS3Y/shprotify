@@ -987,10 +987,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
     let id = id();
     query_view(query, |recording| {
         let artwork = recording.artwork_url.as_deref();
-        let release_artwork_id = artwork
-            .and_then(|url| url.strip_prefix("/api/v1/artwork/release/"))
-            .and_then(|id| id.parse::<i64>().ok())
-            .filter(|&id| id > 0);
+        let release_artwork_id = artwork.and_then(artwork_release);
         rsx! {
             section { class: "recording-detail",
                 header { class: "release-detail recording-header",
@@ -1052,6 +1049,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                 if editable {
                     MetadataDialog { kind: EntityKind::Recording, id,
                         artists: recording.artists.clone(), open: edit,
+                        files: recording.files.clone(),
                         on_changed: move |_| query.restart(),
                     }
                 }
@@ -1174,6 +1172,14 @@ fn RecordingReleases(id: i64) -> Element {
             })}
         }
     }
+}
+
+/// Recognize a server-supplied release fallback without fetching its URL.
+pub(crate) fn artwork_release(url: &str) -> Option<i64> {
+    url.strip_prefix("/api/v1/artwork/release/")?
+        .parse::<i64>()
+        .ok()
+        .filter(|&id| id > 0)
 }
 
 /// Render a catalog cover fetched with the current session.

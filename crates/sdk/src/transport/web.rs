@@ -42,20 +42,21 @@ impl Transport {
         self.response(request, &signal).await
     }
 
-    /// Transfer the file-backed blob directly through Fetch.
+    /// Transfer a binary request body with the upload timeout.
     pub(crate) async fn upload(
         &self,
+        method: Method,
         url: Url,
         bearer: &str,
-        audio: Blob,
+        bytes: Blob,
     ) -> Result<Response, Error> {
         let signal =
             AbortSignal::timeout_with_u32(UPLOAD_TIMEOUT_SECONDS * 1000);
         let request = make_request(
-            Method::POST,
+            method,
             &url,
             Some(bearer),
-            Some(("application/octet-stream", audio.into())),
+            Some(("application/octet-stream", bytes.into())),
             &signal,
         )
         .map_err(|_| Error::Transport)?;

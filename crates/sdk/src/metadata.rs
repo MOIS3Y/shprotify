@@ -1,10 +1,21 @@
-//! Administrative metadata edits and MusicBrainz lookups.
+//! Administrative metadata edits, lookups, and artwork management.
 
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{Client, Credential, EntityKind, Error};
+use crate::{Artwork, Client, Credential, EntityKind, Error};
+
+/// Encoded JPEG or PNG passed to the native upload transport.
+#[cfg(not(target_arch = "wasm32"))]
+pub type UploadArtwork = Vec<u8>;
+
+/// File-backed JPEG or PNG passed directly to browser Fetch.
+#[cfg(target_arch = "wasm32")]
+pub type UploadArtwork = web_sys::Blob;
+
+/// Maximum encoded cover size accepted by the artwork API.
+pub const ARTWORK_LIMIT_BYTES: u64 = 5 * 1024 * 1024;
 
 /// Editable catalog fields and their concurrency precondition.
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -26,9 +37,15 @@ pub struct CatalogMetadata {
     pub release_year: Option<u16>,
     /// Confirmed MusicBrainz identity, if known.
     pub mbid: Option<String>,
+    /// Current stored cover identity, when the entity owns a cover.
+    #[serde(skip_serializing)]
+    pub artwork_digest: Option<String>,
+    /// Source of the current stored cover, if any.
+    #[serde(skip_serializing)]
+    pub artwork_source: Option<String>,
 }
 
-/// Query for an external catalog match.
+/// Query for a catalog match or an artwork candidate.
 pub enum MetadataLookup<'a> {
     /// Search by name. An empty query uses the current catalog name.
     Name(Option<&'a str>),
@@ -41,6 +58,10 @@ pub enum MetadataLookup<'a> {
     },
     /// Look up a specific MusicBrainz UUID.
     MusicBrainzId(&'a str),
+    /// Look for a cover embedded in the registered audio file.
+    EmbeddedArtwork(i64),
+    /// Fetch front artwork for a linked MusicBrainz release.
+    CoverArt,
 }
 
 /// Lifecycle of an accepted metadata lookup.
@@ -68,7 +89,7 @@ pub struct MetadataJob {
     pub message: Option<String>,
 }
 
-/// Suggested identity and display metadata from MusicBrainz.
+/// Suggested catalog metadata or artwork from a lookup.
 #[derive(Deserialize)]
 pub struct MetadataProposal {
     /// MusicBrainz ID when a match has a known identity.
@@ -81,6 +102,8 @@ pub struct MetadataProposal {
     pub recording_context: Option<RecordingContext>,
     /// Ordered provider artist credits.
     pub artists: Vec<MetadataCredit>,
+    /// Candidate image identity, present for artwork results.
+    pub artwork_digest: Option<String>,
 }
 
 /// Provider details accompanying a recording candidate.
@@ -183,7 +206,7 @@ impl Client {
             .json()
     }
 
-    /// Start a search or exact MusicBrainz lookup.
+    /// Start an identity lookup or prepare an artwork candidate.
     ///
     /// # Errors
     ///
@@ -206,6 +229,10 @@ impl Client {
             MetadataLookup::MusicBrainzId(mbid) => {
                 json!({"action":"lookup","mbid":mbid})
             }
+            MetadataLookup::EmbeddedArtwork(file_id) => {
+                json!({"action":"embedded_artwork","file_id":file_id})
+            }
+            MetadataLookup::CoverArt => json!({"action":"cover_art"}),
         };
         self.metadata_write(
             Method::POST,
@@ -255,6 +282,90 @@ impl Client {
         )
         .await?
         .json()
+    }
+
+    /// Store a JPEG or PNG using the entity's observed metadata version.
+    ///
+    /// # Errors
+    ///
+    /// Requires administrator access. Returns errors for invalid images,
+    /// stale versions, and request failures.
+    pub async fn put_artwork(
+        &self,
+        session: &Credential,
+        kind: EntityKind,
+        id: i64,
+        version: i64,
+        bytes: UploadArtwork,
+    ) -> Result<CatalogMetadata, Error> {
+        self.transport
+            .upload(
+                Method::PUT,
+                self.artwork_write_url(kind, id, version),
+                &session.access_token,
+                bytes,
+            )
+            .await?
+            .json()
+    }
+
+    /// Remove an entity's own cover using the observed metadata version.
+    ///
+    /// # Errors
+    ///
+    /// Requires administrator access. Returns errors for stale versions
+    /// and request failures.
+    pub async fn delete_artwork(
+        &self,
+        session: &Credential,
+        kind: EntityKind,
+        id: i64,
+        version: i64,
+    ) -> Result<(), Error> {
+        self.transport
+            .send(
+                Method::DELETE,
+                self.artwork_write_url(kind, id, version),
+                Some(&session.access_token),
+                None,
+            )
+            .await?
+            .expect_status(StatusCode::NO_CONTENT)
+            .map(|_| ())
+    }
+
+    /// Fetch the validated image for a pending artwork candidate.
+    ///
+    /// # Errors
+    ///
+    /// Requires administrator access. Returns errors for missing images,
+    /// invalid media types, and request failures.
+    pub async fn preview_artwork(
+        &self,
+        session: &Credential,
+        candidate: i64,
+    ) -> Result<Artwork, Error> {
+        let response = self
+            .get(
+                &format!("metadata/candidates/{candidate}/artwork"),
+                Some(session),
+            )
+            .await?;
+        Artwork::from_response(response)
+    }
+
+    fn artwork_write_url(
+        &self,
+        kind: EntityKind,
+        id: i64,
+        version: i64,
+    ) -> url::Url {
+        let mut url = self
+            .address
+            .endpoint(&format!("{}/artwork", entity_path(kind, id)));
+        url.query_pairs_mut()
+            .append_pair("version", &version.to_string());
+        url
     }
 
     async fn metadata_write(

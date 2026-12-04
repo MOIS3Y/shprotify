@@ -46,6 +46,11 @@ pub(crate) fn validate(data: Vec<u8>) -> Result<Artwork> {
     Ok(Artwork { data, mime, digest })
 }
 
+/// No cover image was present in the audio tags.
+#[derive(Debug, thiserror::Error)]
+#[error("No embedded picture")]
+pub(crate) struct MissingEmbeddedArtwork;
+
 /// Extract front-cover artwork from a securely opened regular file.
 /// Fall back to the first embedded image if no front-cover type is present.
 /// Explicit jobs keep the normal scanner's artwork-free fast path unchanged.
@@ -64,7 +69,7 @@ pub(crate) fn embedded(file: std::fs::File) -> Result<Artwork> {
         .copied()
         .find(|p| p.pic_type() == lofty::picture::PictureType::CoverFront)
         .or_else(|| pictures.first().copied())
-        .ok_or_else(|| anyhow::anyhow!("No embedded picture"))?;
+        .ok_or(MissingEmbeddedArtwork)?;
     validate(picture.data().to_vec())
 }
 

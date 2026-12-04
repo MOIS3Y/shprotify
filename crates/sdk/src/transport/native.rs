@@ -51,21 +51,22 @@ impl Transport {
         Self::response(request).await
     }
 
-    /// Transfer raw audio with the longer acquisition timeout.
+    /// Transfer a binary request body with the upload timeout.
     pub(crate) async fn upload(
         &self,
+        method: Method,
         url: Url,
         bearer: &str,
-        audio: Vec<u8>,
+        bytes: Vec<u8>,
     ) -> Result<Response, Error> {
         let request = self
             .0
-            .post(url)
+            .request(method, url)
             .timeout(Duration::from_secs(UPLOAD_TIMEOUT_SECONDS.into()))
             .bearer_auth(bearer)
             .header(header::ACCEPT, "application/json")
             .header(header::CONTENT_TYPE, "application/octet-stream")
-            .body(audio);
+            .body(bytes);
         Self::response(request).await
     }
 

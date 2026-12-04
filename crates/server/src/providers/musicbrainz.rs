@@ -249,6 +249,7 @@ pub(crate) async fn cover(http: &Transport, id: &str) -> Result<Artwork> {
         ))
         .send()
         .await?;
+    let response = response.error_for_status()?;
     let bytes = Transport::bytes(response, artwork::MAX_BYTES).await?;
     tokio::task::spawn_blocking(move || artwork::validate(bytes)).await?
 }

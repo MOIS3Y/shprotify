@@ -85,18 +85,6 @@ pub(crate) async fn run() -> Result<()> {
         return Err(error).context("Failed to recover audio analysis jobs");
     }
     let scans = ScanService::new(database.clone(), roots);
-    let metadata = match crate::jobs::metadata::MetadataService::new(
-        database.clone(),
-        scans.roots(),
-        config.metadata.clone(),
-    ) {
-        Ok(service) => service,
-        Err(error) => {
-            database.close().await;
-            return Err(error)
-                .context("Failed to initialize metadata adapters");
-        }
-    };
     if let Err(error) = db::discovery::recover(&database).await {
         database.close().await;
         return Err(error).context("Failed to recover discovery jobs");
@@ -125,6 +113,20 @@ pub(crate) async fn run() -> Result<()> {
             .context("Managed storage worker failed")??,
         )
     };
+    let mut media_roots = scans.roots().as_ref().clone();
+    media_roots.extend(storage.as_ref().map(|storage| storage.root.clone()));
+    let metadata = match crate::jobs::metadata::MetadataService::new(
+        database.clone(),
+        std::sync::Arc::new(media_roots.clone()),
+        config.metadata.clone(),
+    ) {
+        Ok(service) => service,
+        Err(error) => {
+            database.close().await;
+            return Err(error)
+                .context("Failed to initialize metadata adapters");
+        }
+    };
     let removals = crate::jobs::removals::RemovalService::new(
         database.clone(),
         storage.clone(),
@@ -142,12 +144,10 @@ pub(crate) async fn run() -> Result<()> {
         database.close().await;
         return Err(error).context("Failed to recover acquisition jobs");
     }
-    let mut analysis_roots = scans.roots().as_ref().clone();
-    analysis_roots.extend(downloads.media_root());
     let audio_analysis = crate::jobs::audio_analysis::AnalysisService::new(
         database.clone(),
         config.library.audio_analysis,
-        analysis_roots,
+        media_roots,
     );
     let automation = crate::jobs::automation::AutomationService::new(
         database.clone(),

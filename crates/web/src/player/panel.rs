@@ -15,7 +15,7 @@ use shprotify_core::EntityKind;
 
 use crate::{
     Route,
-    catalog::{Cover, credits},
+    catalog::{Cover, artwork_release, credits},
     controls::button::{Button, ButtonVariant},
     favorites::{DislikeButton, FavoriteButton, Favorites},
     playlists::PlaylistUi,
@@ -414,23 +414,32 @@ pub(crate) fn PlayerBar() -> Element {
 #[component]
 fn NowPlaying(id: i64, title: String, release_id: Option<i64>) -> Element {
     let app: AppState = use_context();
-    let recording = use_resource(move || async move {
-        let (revision, connection) = app.snapshot()?;
-        app.check(revision, connection.recording(id).await).ok()
-    });
-    let release = use_resource(move || async move {
-        let (revision, connection) = app.snapshot()?;
-        if let Some(source) = release_id {
-            return app.check(revision, connection.release(source).await).ok();
+    let artwork_revision = (app.artwork_revision)();
+    let recording = use_resource(move || {
+        (app.artwork_revision)();
+        async move {
+            let (revision, connection) = app.snapshot()?;
+            app.check(revision, connection.recording(id).await).ok()
         }
-        // Restored queues carry recording IDs. A unique match is unambiguous.
-        let page = app
-            .check(revision, connection.recording_releases(id, 1, 0).await)
-            .ok()?;
-        if page.total == 1 {
-            page.items.into_iter().next()
-        } else {
-            None
+    });
+    let release = use_resource(move || {
+        (app.artwork_revision)();
+        async move {
+            let (revision, connection) = app.snapshot()?;
+            if let Some(source) = release_id {
+                return app
+                    .check(revision, connection.release(source).await)
+                    .ok();
+            }
+            // Restored queues carry recording IDs. A unique match is unambiguous.
+            let page = app
+                .check(revision, connection.recording_releases(id, 1, 0).await)
+                .ok()?;
+            if page.total == 1 {
+                page.items.into_iter().next()
+            } else {
+                None
+            }
         }
     });
     use_effect(use_reactive((&title,), move |(title,)| {
@@ -463,10 +472,29 @@ fn NowPlaying(id: i64, title: String, release_id: Option<i64>) -> Element {
         .map(|recording| recording.artists.as_slice())
         .filter(|artists| !artists.is_empty());
     let release = release.as_ref().and_then(Option::as_ref);
+    let artwork = recording
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|recording| recording.artwork_url.as_deref());
+    let own_cover = artwork
+        .is_some_and(|url| url.starts_with("/api/v1/artwork/recording/"));
+    let fallback = if own_cover {
+        None
+    } else {
+        release
+            .filter(|release| release.artwork_url.is_some())
+            .map(|release| release.id)
+            .or_else(|| artwork.and_then(artwork_release))
+    };
+    let has_cover = own_cover || fallback.is_some();
     rsx! {
         div { class: "player-track",
-            if let Some(release) = release.filter(|release| release.artwork_url.is_some()) {
-                Cover { kind: EntityKind::Release, id: release.id, available: true }
+            if has_cover {
+                Cover {
+                    key: "{id}-{fallback:?}-{artwork_revision}",
+                    kind: EntityKind::Recording, id, available: true,
+                    release_artwork_id: fallback,
+                }
             } else {
                 span { class: "player-mark", aria_hidden: "true", AudioLines { size: "1.1rem" } }
             }
