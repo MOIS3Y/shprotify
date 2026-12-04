@@ -31,9 +31,15 @@ use crate::{
     session::AppState,
 };
 
+#[derive(Clone, Copy, PartialEq)]
+enum PlaylistTarget {
+    Recording(i64),
+    Catalog(crate::catalog::CatalogGroup),
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct PlaylistUi {
-    target: Signal<Option<i64>>,
+    target: Signal<Option<PlaylistTarget>>,
     revision: Signal<u64>,
     toggle_playback: Callback<i64>,
 }
@@ -55,7 +61,15 @@ pub(crate) fn provide_playlist_ui(player: Player) {
 impl PlaylistUi {
     /// Open the shared playlist picker for this recording.
     pub(crate) fn open(&mut self, recording_id: i64) {
-        self.target.set(Some(recording_id));
+        self.target
+            .set(Some(PlaylistTarget::Recording(recording_id)));
+    }
+    /// Open the shared playlist picker for every track in a catalog group.
+    pub(crate) fn open_catalog(
+        &mut self,
+        group: crate::catalog::CatalogGroup,
+    ) {
+        self.target.set(Some(PlaylistTarget::Catalog(group)));
     }
 }
 

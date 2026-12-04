@@ -15,7 +15,7 @@ use shprotify_core::EntityKind;
 
 use crate::{
     Route,
-    catalog::{Cover, artwork_release, credits},
+    catalog::{CatalogGroup, Cover, artwork_release, credits},
     controls::button::{Button, ButtonVariant},
     favorites::{DislikeButton, FavoriteButton, Favorites},
     playlists::PlaylistUi,
@@ -37,6 +37,7 @@ pub(crate) fn PlayActions(
     current: bool,
     playlist: Option<PlaylistPosition>,
     #[props(default)] show_labels: bool,
+    #[props(default)] card: bool,
     after_play: Option<Element>,
 ) -> Element {
     let player: Player = use_context();
@@ -64,7 +65,7 @@ pub(crate) fn PlayActions(
         "Play track"
     };
     let size = if show_labels { "default" } else { "icon-sm" };
-    let play_variant = if show_labels {
+    let play_variant = if show_labels || card {
         ButtonVariant::Primary
     } else {
         ButtonVariant::Ghost
@@ -88,7 +89,7 @@ pub(crate) fn PlayActions(
                 variant: play_variant, "data-size": size,
                 aria_label: label, title: label,
                 disabled: player.busy(),
-                onclick: move |_| async move { player.run(app, action).await },
+                onclick: move |_| player.dispatch(app, action),
                 if playing {
                     Pause { size: "1rem" }
                 } else {
@@ -131,40 +132,54 @@ pub(crate) fn TrackMoreActions(
         return rsx! {};
     }
     rsx! {
+        PlaybackMoreActions {
+            label: "More track actions",
+            on_enqueue: available.then(|| EventHandler::new(move |_| {
+                player.dispatch(app, Action::Enqueue { recording: recording_id, release: release_id });
+            })),
+            on_playlist: move |_| playlists.open(recording_id),
+            on_edit_metadata,
+        }
+    }
+}
+
+#[component]
+fn PlaybackMoreActions(
+    label: &'static str,
+    on_enqueue: Option<EventHandler<()>>,
+    on_playlist: EventHandler<()>,
+    on_edit_metadata: Option<EventHandler<()>>,
+) -> Element {
+    let player: Player = use_context();
+    let queue_action = usize::from(on_enqueue.is_some());
+    rsx! {
         DropdownMenu { class: "track-menu",
             DropdownMenuTrigger {
                 class: "icon-button track-menu-trigger",
-                aria_label: "More track actions",
+                aria_label: label,
                 EllipsisVertical { size: "1rem" }
             }
             DropdownMenuContent { class: "track-menu-popup",
-                if available {
+                if let Some(enqueue) = on_enqueue {
                     DropdownMenuItem::<()> {
                         class: "track-menu-item",
                         index: 0usize, value: (), disabled: player.busy(),
-                        on_select: move |()| {
-                            spawn(async move {
-                                player.run(app, Action::Enqueue {
-                                    recording: recording_id,
-                                    release: release_id,
-                                }).await;
-                            });
-                        },
+                        on_select: move |()| enqueue.call(()),
                         ListPlus { size: "1rem" }
                         "Add to queue"
                     }
                 }
                 DropdownMenuItem::<()> {
                     class: "track-menu-item",
-                    index: usize::from(available), value: (),
-                    on_select: move |()| playlists.open(recording_id),
+                    index: queue_action, value: (),
+                    on_select: move |()| on_playlist.call(()),
                     ListMusic { size: "1rem" }
                     "Add to playlist"
                 }
                 if let Some(edit) = on_edit_metadata {
                     DropdownMenuItem::<()> {
                         class: "track-menu-item",
-                        index: usize::from(available) + 1, value: (),
+                        index: queue_action + 1, value: (),
                         on_select: move |()| edit.call(()),
                         Pencil { size: "1rem" }
                         "Edit metadata"
@@ -175,10 +190,9 @@ pub(crate) fn TrackMoreActions(
     }
 }
 
-/// Replace the current queue with the release's playable tracks.
+/// Start a release from its detail page.
 #[component]
 pub(crate) fn PlayRelease(id: i64, available: bool) -> Element {
-    let player: Player = use_context();
     let app: AppState = use_context();
     if !available {
         return rsx! {};
@@ -187,17 +201,89 @@ pub(crate) fn PlayRelease(id: i64, available: bool) -> Element {
         .connection
         .read()
         .as_ref()
-        .is_some_and(|c| c.account().is_some())
+        .is_some_and(|connection| connection.account().is_some())
     {
         return rsx! { Link { to: Route::Account {}, "Sign in to play" } };
     }
+    rsx! { PlayCatalog { group: CatalogGroup::Release(id), show_label: true } }
+}
+
+#[component]
+fn PlayCatalog(
+    group: CatalogGroup,
+    #[props(default)] show_label: bool,
+    #[props(default)] table: bool,
+) -> Element {
+    let player: Player = use_context();
+    let app: AppState = use_context();
+    let playing = *player.source.read()
+        == Some(super::QueueSource::Catalog(group))
+        && (player.playing)();
+    let label = match (group, playing) {
+        (CatalogGroup::Artist(_), true) => "Pause artist",
+        (CatalogGroup::Artist(_), false) => "Play artist",
+        (CatalogGroup::Release(_), true) => "Pause release",
+        (CatalogGroup::Release(_), false) => "Play release",
+    };
     rsx! {
         Button {
-            class: "play-release",
-            disabled: player.busy(),
-            onclick: move |_| async move { player.run(app, Action::Release(id)).await },
-            Play { size: "1rem" }
-            "Play release"
+            variant: if table { ButtonVariant::Ghost } else { ButtonVariant::Primary },
+            class: if show_label { "play-release" } else { "catalog-card-play" },
+            "data-size": if show_label { "default" } else { "icon-sm" },
+            aria_label: label, title: label, disabled: player.busy(),
+            onclick: move |_| player.dispatch(app, Action::PlayCatalog(group)),
+            if playing { Pause { size: "1rem" } }
+            else { Play { size: "1rem" } }
+            if show_label { "{label}" }
+        }
+    }
+}
+
+/// Play, enqueue, or save an entire catalog collection.
+#[component]
+pub(crate) fn CatalogActions(
+    group: CatalogGroup,
+    available: bool,
+    #[props(default)] table: bool,
+) -> Element {
+    let player: Player = use_context();
+    let app: AppState = use_context();
+    let mut playlists: PlaylistUi = use_context();
+    if !available
+        || !app
+            .connection
+            .read()
+            .as_ref()
+            .is_some_and(|connection| connection.account().is_some())
+    {
+        return rsx! {};
+    }
+    let enqueue = move |_| player.dispatch(app, Action::EnqueueCatalog(group));
+    let mut menu_playlists = playlists;
+    rsx! {
+        div { class: if table { "recording-actions recording-row-actions" } else { "catalog-card-actions" },
+            PlayCatalog { group, table }
+            Button {
+                variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                class: "track-queue-action",
+                aria_label: "Add to queue", title: "Add to queue",
+                disabled: player.busy(), onclick: enqueue,
+                ListPlus { size: "1rem" }
+            }
+            Button {
+                variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                class: "track-playlist-action",
+                aria_label: "Add to playlist", title: "Add to playlist",
+                onclick: move |_| playlists.open_catalog(group),
+                ListMusic { size: "1rem" }
+            }
+            if table {
+                PlaybackMoreActions {
+                    label: "More playback actions",
+                    on_enqueue: move |_| player.dispatch(app, Action::EnqueueCatalog(group)),
+                    on_playlist: move |_| menu_playlists.open_catalog(group),
+                }
+            }
         }
     }
 }

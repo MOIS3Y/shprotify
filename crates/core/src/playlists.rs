@@ -167,13 +167,26 @@ impl Connection {
         id: i64,
         recording: i64,
     ) -> Result<Playlist, Error> {
+        self.append_playlist_tracks(id, &[recording]).await
+    }
+
+    /// Append ordered occurrences in one version-checked playlist update.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors from loading or replacing the current track order.
+    pub async fn append_playlist_tracks(
+        &self,
+        id: i64,
+        recordings: &[i64],
+    ) -> Result<Playlist, Error> {
         let snapshot = self.playlist_snapshot(id).await?;
         let mut ids: Vec<_> = snapshot
             .tracks
             .into_iter()
             .map(|track| track.recording_id)
             .collect();
-        ids.push(recording);
+        ids.extend_from_slice(recordings);
         self.replace_playlist_tracks(id, snapshot.version, &ids)
             .await
     }

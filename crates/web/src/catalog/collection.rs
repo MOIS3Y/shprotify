@@ -1,0 +1,66 @@
+//! Resolve whole catalog collections in the server's display order.
+
+use shprotify_core::{Connection, Error, Recording};
+
+/// An artist's credited recordings or an ordered release.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CatalogGroup {
+    Artist(i64),
+    Release(i64),
+}
+
+impl CatalogGroup {
+    /// The release to preserve on queue entries created from its track list.
+    pub(crate) fn release_id(self) -> Option<i64> {
+        match self {
+            Self::Release(id) => Some(id),
+            Self::Artist(_) => None,
+        }
+    }
+
+    /// Collect every matching recording. Return None if the destination
+    /// cannot hold the full collection.
+    pub(crate) async fn recording_ids(
+        self,
+        connection: &Connection,
+        maximum: usize,
+        accepts: impl Fn(&Recording) -> bool,
+    ) -> Result<Option<Vec<i64>>, Error> {
+        let limit = connection.capabilities().pagination.maximum.clamp(1, 100);
+        let mut offset = 0;
+        let mut ids = Vec::new();
+        loop {
+            let (recordings, next, has_more) = match self {
+                Self::Artist(id) => {
+                    let page = connection
+                        .artist_recordings(id, limit, offset)
+                        .await?;
+                    (page.items, page.offset + page.limit, page.has_more)
+                }
+                Self::Release(id) => {
+                    let page =
+                        connection.release_tracks(id, limit, offset).await?;
+                    let next = page.offset + page.limit;
+                    let recordings = page
+                        .items
+                        .into_iter()
+                        .map(|track| track.recording)
+                        .collect();
+                    (recordings, next, page.has_more)
+                }
+            };
+            for recording in
+                recordings.iter().filter(|recording| accepts(recording))
+            {
+                if ids.len() == maximum {
+                    return Ok(None);
+                }
+                ids.push(recording.id);
+            }
+            if !has_more {
+                return Ok(Some(ids));
+            }
+            offset = next;
+        }
+    }
+}

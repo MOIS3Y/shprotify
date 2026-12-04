@@ -357,7 +357,64 @@ a:focus-visible { outline: 2px solid var(--link); outline-offset: 4px; }
   box-shadow: none;
 }
 
-.release-card:hover > [data-slot="card"] {
+.catalog-card-art { position: relative; min-width: 0; border-radius: .6rem; }
+.catalog-card-art.artist-portrait { border-radius: 50%; }
+.catalog-card-cover-link { display: block; }
+.catalog-card-art:has(> .catalog-card-actions:not(:empty))::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgb(0 0 0 / 34%);
+  pointer-events: none;
+}
+.catalog-card-actions {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 33.333%;
+  inset-inline-start: 50%;
+  translate: -50% -50%;
+  display: flex;
+  align-items: center;
+  gap: .2rem;
+  padding: .2rem;
+  border-radius: 2rem;
+  background: rgb(15 17 17 / 88%);
+  box-shadow: 0 .2rem .7rem rgb(0 0 0 / 22%);
+}
+.catalog-card-actions:empty { display: none; }
+.catalog-card-actions button[data-size="icon-sm"] {
+  inline-size: 1.8rem;
+  block-size: 1.8rem;
+  border-radius: 50%;
+}
+.catalog-card-actions button[data-style="ghost"] { color: #fff; }
+.catalog-card-actions button[data-style="ghost"]:not(:disabled):hover {
+  background: rgb(255 255 255 / 18%);
+  color: #fff;
+}
+.catalog-card-actions button[data-style="primary"] { color: #141815; background: #eaf3ed; }
+.catalog-card-actions button[data-style="primary"]:not(:disabled):hover {
+  background: #b6e4cc;
+}
+
+@media (min-width: 641px) and (hover: hover) and (pointer: fine) {
+  .catalog-card-actions { opacity: 0; pointer-events: none; }
+  .catalog-card-art::after { opacity: 0; }
+  .release-card:is(:hover, :focus-within) .catalog-card-actions,
+  .release-card:is(:hover, :focus-within) .catalog-card-art::after { opacity: 1; }
+  .release-card:is(:hover, :focus-within) .catalog-card-actions { pointer-events: auto; }
+}
+@media (min-width: 641px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .catalog-card-art::after { transition: opacity .16s ease; }
+  .catalog-card-actions {
+    transform: translateY(-.8rem);
+    transition: opacity .16s ease, transform .2s ease-out;
+  }
+  .release-card:is(:hover, :focus-within) .catalog-card-actions { transform: none; }
+}
+
+.release-card:is(:hover, :focus-within, [aria-current="true"]) > [data-slot="card"] {
   border-color: var(--accent);
 }
 
@@ -374,6 +431,25 @@ a:focus-visible { outline: 2px solid var(--link); outline-offset: 4px; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.release-card [data-slot="card-title"] a { color: inherit; text-decoration: none; }
+.release-card [data-slot="card-title"] a:hover { text-decoration: underline; }
+
+.track-card-release {
+  margin: 0;
+  overflow: hidden;
+  font-size: .75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.track-card-details, .track-card-specs {
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+}
+.track-card-details { min-height: 1.8rem; justify-content: space-between; }
+.track-card-specs { min-width: 0; flex-wrap: wrap; font-size: .75rem; }
+.track-card-specs .audio-quality { white-space: nowrap; }
 
 .release-card [data-slot="card-description"] {
   overflow: hidden;
@@ -706,9 +782,19 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   gap: .35rem;
 }
 .track-entry > .recording-actions { flex-wrap: nowrap; }
-.track-menu { display: none; }
+.track-menu, .collection-table-summary { display: none; }
 
 @media (max-width: 767px) {
+  .catalog-table.collection-table { min-width: 0; }
+  .collection-table .collection-detail-cell { display: none; }
+  .collection-table :is(th, td) { padding-inline: .55rem; }
+  .collection-table .table-title { overflow-wrap: anywhere; }
+  .collection-table-summary {
+    display: block;
+    margin-block-start: .2rem;
+    font-size: .75rem;
+    overflow-wrap: anywhere;
+  }
   .track-entry-meta .audio-quality { display: none; }
   .track-entry-title .audio-quality { display: table; margin-block-start: .2rem; }
   .recording-row-actions { gap: .15rem; }
@@ -786,13 +872,13 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   border-inline-start-color: var(--accent);
 }
 .tracks-table tr[aria-current="true"] .table-title { color: var(--accent); }
-.tracks-table .track-controls-cell { width: 1%; text-align: end; }
+.catalog-table .track-controls-cell { width: 1%; text-align: end; }
 .library-tracks-table .track-controls-cell {
   overflow-wrap: normal;
   white-space: nowrap;
 }
 .tracks-table .track-release-cell { width: 23%; }
-.track-release-inline, .compact-track-sort { display: none; }
+.track-release-inline { display: none; }
 .tracks-table .track-quality-cell { width: 1%; white-space: nowrap; }
 .audio-quality {
   display: inline-block;
@@ -829,7 +915,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 .history-kind[data-counted="true"] { color: var(--accent); }
 
 @container tracks (max-width: 34rem) {
-  .tracks-table thead {
+  .tracks-table:not(.library-tracks-table) thead {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
@@ -839,15 +925,9 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   }
   .tracks-table .track-artist-cell,
   .tracks-table .track-quality-cell { display: none; }
-  .library-tracks-table thead { visibility: hidden; }
   .library-tracks-table .track-controls-cell { white-space: normal; }
   .library-tracks-table :is(.track-release-cell, .track-year-cell) {
     display: none;
-  }
-  .compact-track-sort {
-    display: flex;
-    align-items: center;
-    gap: .35rem;
   }
   .track-release-inline {
     display: flex;

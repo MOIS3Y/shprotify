@@ -14,7 +14,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::HtmlAudioElement;
 
-use crate::session::AppState;
+use crate::{catalog::CatalogGroup, session::AppState};
 
 mod expanded;
 mod media_session;
@@ -22,7 +22,7 @@ mod panel;
 mod volume;
 mod wave;
 pub(crate) use panel::{
-    PlayActions, PlayRelease, PlayerBar, TrackMoreActions,
+    CatalogActions, PlayActions, PlayRelease, PlayerBar, TrackMoreActions,
 };
 use wave::Wave;
 
@@ -69,6 +69,7 @@ enum QueueSource {
     Mix(Mix),
     Favorites,
     Playlist(i64),
+    Catalog(CatalogGroup),
 }
 
 struct Loaded {
@@ -104,7 +105,8 @@ enum Action<'a> {
         recording: i64,
         release: Option<i64>,
     },
-    Release(i64),
+    PlayCatalog(CatalogGroup),
+    EnqueueCatalog(CatalogGroup),
     Playlist {
         id: i64,
         start: Option<PlaylistPosition>,
@@ -358,8 +360,17 @@ impl Player {
                 )
                 .await
             }
-            Action::Release(id) => {
-                self.play_release(connection, &queue, id).await
+            Action::PlayCatalog(group) => {
+                if *self.source.peek() == Some(QueueSource::Catalog(group)) {
+                    self.toggle(connection, &queue).await
+                } else {
+                    self.catalog_collection(connection, &queue, group, true)
+                        .await
+                }
+            }
+            Action::EnqueueCatalog(group) => {
+                self.catalog_collection(connection, &queue, group, false)
+                    .await
             }
             Action::Playlist { id, start: None }
                 if *self.source.peek() == Some(QueueSource::Playlist(id)) =>
@@ -530,45 +541,66 @@ impl Player {
         Ok(())
     }
 
-    async fn play_release(
+    async fn catalog_collection(
         mut self,
         connection: &Connection,
         queue: &Queue,
-        id: i64,
+        group: CatalogGroup,
+        play: bool,
     ) -> Result<(), Error> {
         let maximum = connection.capabilities().collection_limit;
-        let page_size =
-            connection.capabilities().pagination.maximum.clamp(1, 100);
-        let mut offset = 0;
-        let mut ids = Vec::new();
-        loop {
-            let page =
-                connection.release_tracks(id, page_size, offset).await?;
-            for track in page.items {
-                if compatible(&track.recording).is_some() {
-                    ids.push(track.recording.id);
-                }
-                if ids.len() > maximum {
-                    self.notice.set(Some(
-                        "This release exceeds the playback queue limit."
-                            .into(),
-                    ));
-                    return Ok(());
-                }
-            }
-            if !page.has_more {
-                break;
-            }
-            offset = page.offset + page.limit.max(1);
-        }
+        let existing = if play { 0 } else { queue.items.len() };
+        let Some(ids) = group
+            .recording_ids(
+                connection,
+                maximum.saturating_sub(existing),
+                |recording| compatible(recording).is_some(),
+            )
+            .await?
+        else {
+            self.notice.set(Some(
+                "This collection exceeds the available queue space.".into(),
+            ));
+            return Ok(());
+        };
         if ids.is_empty() {
             self.notice.set(Some(
-                "No tracks in this release can play in this browser.".into(),
+                "No tracks in this collection can play in this browser."
+                    .into(),
             ));
             return Ok(());
         }
-        self.start_collection(connection, queue, &ids, Some(id), 1)
-            .await
+        let release = group.release_id();
+        if play {
+            self.start_collection(connection, queue, &ids, release, 1)
+                .await?;
+            self.source.set(Some(QueueSource::Catalog(group)));
+        } else {
+            let recordings: Vec<_> = queue
+                .items
+                .iter()
+                .map(|item| item.recording_id)
+                .chain(ids.iter().copied())
+                .collect();
+            let updated = connection
+                .replace_queue(
+                    queue.version,
+                    &recordings,
+                    queue.current_position,
+                    self.current_offset(queue),
+                )
+                .await?;
+            {
+                let mut sources = self.release_sources.write();
+                sources.resize(existing, None);
+                sources.resize(recordings.len(), release);
+            }
+            self.source.set(None);
+            self.queue.set(Some(updated));
+            self.notice
+                .set(Some(format!("Added {} tracks to queue.", ids.len())));
+        }
+        Ok(())
     }
 
     async fn play_favorites(

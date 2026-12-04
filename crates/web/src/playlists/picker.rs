@@ -20,7 +20,7 @@ use crate::{
     session::AppState,
 };
 
-use super::{PlaylistUi, error_message, use_playlists};
+use super::{PlaylistTarget, PlaylistUi, error_message, use_playlists};
 
 enum Outcome {
     Added,
@@ -59,18 +59,18 @@ impl Outcome {
 pub(crate) fn PlaylistPicker() -> Element {
     let mut ui: PlaylistUi = use_context();
     let busy = use_signal(|| false);
-    let recording = (ui.target)();
+    let target = (ui.target)();
     rsx! {
         DialogRoot {
             class: "playlist-overlay",
-            open: recording.is_some(),
+            open: target.is_some(),
             on_open_change: move |open: bool| {
                 if !open && !*busy.peek() { ui.target.set(None); }
             },
             DialogContent { class: "playlist-dialog", tabindex: "-1",
                 DialogTitle { "Add to playlist" }
-                if let Some(recording) = recording {
-                    PickPlaylists { key: "{recording}", recording, busy }
+                if let Some(target) = target {
+                    PickPlaylists { target, busy }
                 }
             }
         }
@@ -78,7 +78,7 @@ pub(crate) fn PlaylistPicker() -> Element {
 }
 
 #[component]
-fn PickPlaylists(recording: i64, mut busy: Signal<bool>) -> Element {
+fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
     let app: AppState = use_context();
     let mut ui: PlaylistUi = use_context();
     let toast = use_toast();
@@ -87,6 +87,7 @@ fn PickPlaylists(recording: i64, mut busy: Signal<bool>) -> Element {
     let mut selected = use_signal(BTreeMap::<i64, String>::new);
     let mut results = use_signal(BTreeMap::<i64, (String, Outcome)>::new);
     let count = selected.read().len();
+    let mut load_error = use_signal(|| None::<String>);
 
     let submit = move |_| async move {
         if *busy.peek() || selected.peek().is_empty() {
@@ -97,11 +98,45 @@ fn PickPlaylists(recording: i64, mut busy: Signal<bool>) -> Element {
         };
         let targets = selected.peek().clone();
         busy.set(true);
+        load_error.set(None);
+        let recordings = match target {
+            PlaylistTarget::Recording(id) => vec![id],
+            PlaylistTarget::Catalog(group) => {
+                let maximum = connection.capabilities().collection_limit;
+                let result = app.check(
+                    revision,
+                    group.recording_ids(&connection, maximum, |_| true).await,
+                );
+                if revision != *app.revision.peek() {
+                    busy.set(false);
+                    return;
+                }
+                let loaded = match result {
+                    Ok(Some(ids)) if !ids.is_empty() => Ok(ids),
+                    Ok(Some(_)) => {
+                        Err("This collection has no tracks.".into())
+                    }
+                    Ok(None) => Err(
+                        "This collection exceeds the playlist track limit."
+                            .into(),
+                    ),
+                    Err(error) => Err(error_message(&error)),
+                };
+                match loaded {
+                    Ok(ids) => ids,
+                    Err(message) => {
+                        busy.set(false);
+                        load_error.set(Some(message));
+                        return;
+                    }
+                }
+            }
+        };
         let mut changed = false;
         for (id, name) in targets {
             let result = app.check(
                 revision,
-                connection.append_playlist_track(id, recording).await,
+                connection.append_playlist_tracks(id, &recordings).await,
             );
             if revision != *app.revision.peek() {
                 return;
@@ -127,10 +162,13 @@ fn PickPlaylists(recording: i64, mut busy: Signal<bool>) -> Element {
             .all(|(_, outcome)| matches!(outcome, Outcome::Added))
         {
             let count = outcomes.len();
-            let message = if count == 1 {
-                "Track added to 1 playlist".into()
-            } else {
-                format!("Track added to {count} playlists")
+            let message = match (recordings.len(), count) {
+                (1, 1) => "Track added to 1 playlist".into(),
+                (1, _) => format!("Track added to {count} playlists"),
+                (tracks, 1) => format!("{tracks} tracks added to 1 playlist"),
+                (tracks, _) => {
+                    format!("{tracks} tracks added to {count} playlists")
+                }
             };
             toast.success(message, ToastOptions::new());
             ui.target.set(None);
@@ -141,6 +179,9 @@ fn PickPlaylists(recording: i64, mut busy: Signal<bool>) -> Element {
     let outcomes = results.read();
     rsx! {
         div { class: "playlist-picker-body",
+            if let Some(message) = load_error() {
+                p { class: "error", role: "alert", "{message}" }
+            }
             if !busy() && !outcomes.is_empty() {
                 section { class: "playlist-picker-results", aria_live: "polite",
                     h3 { "Results" }
