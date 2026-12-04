@@ -1012,16 +1012,35 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   flex: none;
   width: 2.25rem;
   height: 2.25rem;
-  border-radius: .5rem;
+  border-radius: 50%;
   background: var(--primary-color-5);
   color: var(--accent);
 }
 
-.player-track .cover {
-  box-sizing: border-box;
+.player-artwork {
   flex: none;
   width: 2.25rem;
   height: 2.25rem;
+  border-radius: 50%;
+  overflow: hidden;
+}
+
+.player-artwork .cover {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .player-artwork {
+    animation: player-artwork-rotation 18s linear infinite paused;
+  }
+  .player-artwork[data-playing="true"] { animation-play-state: running; }
+}
+
+@keyframes player-artwork-rotation {
+  to { transform: rotate(1turn); }
 }
 
 .player-center { display: grid; gap: .3rem; min-width: 0; }

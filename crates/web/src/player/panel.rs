@@ -321,6 +321,7 @@ pub(crate) fn PlayerBar() -> Element {
                     id: item.recording_id,
                     title: item.title.clone(),
                     release_id,
+                    playing,
                 }
             } else {
                 div { class: "player-track",
@@ -412,7 +413,12 @@ pub(crate) fn PlayerBar() -> Element {
 
 /// Display the selected recording and its known release context.
 #[component]
-fn NowPlaying(id: i64, title: String, release_id: Option<i64>) -> Element {
+fn NowPlaying(
+    id: i64,
+    title: String,
+    release_id: Option<i64>,
+    playing: bool,
+) -> Element {
     let app: AppState = use_context();
     let artwork_revision = (app.artwork_revision)();
     let recording = use_resource(move || {
@@ -489,14 +495,16 @@ fn NowPlaying(id: i64, title: String, release_id: Option<i64>) -> Element {
     let has_cover = own_cover || fallback.is_some();
     rsx! {
         div { class: "player-track",
-            if has_cover {
-                Cover {
-                    key: "{id}-{fallback:?}-{artwork_revision}",
-                    kind: EntityKind::Recording, id, available: true,
-                    release_artwork_id: fallback,
+            div { class: "player-artwork", "data-playing": playing, aria_hidden: "true",
+                if has_cover {
+                    Cover {
+                        key: "{id}-{fallback:?}-{artwork_revision}",
+                        kind: EntityKind::Recording, id, available: true,
+                        release_artwork_id: fallback,
+                    }
+                } else {
+                    span { class: "player-mark", AudioLines { size: "1.1rem" } }
                 }
-            } else {
-                span { class: "player-mark", aria_hidden: "true", AudioLines { size: "1.1rem" } }
             }
             div { class: "player-track-copy",
                 strong {
