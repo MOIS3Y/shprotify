@@ -44,6 +44,7 @@ mod downloads;
 mod error;
 mod favorites;
 mod history;
+mod lyrics;
 mod metadata;
 mod playback;
 mod playlists;
@@ -77,6 +78,7 @@ pub use favorites::{
     Favorite, FavoritePage, Reaction, ReactionBatch, ReactionState,
 };
 pub use history::{HistoryPage, PlaybackEvent, PlaybackKind};
+pub use lyrics::{LyricLine, Lyrics, LyricsSource};
 pub use metadata::{
     ARTWORK_LIMIT_BYTES, ApplyMetadata, CatalogMetadata, MetadataCandidate,
     MetadataCredit, MetadataJob, MetadataJobDetails, MetadataJobStatus,

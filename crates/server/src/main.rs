@@ -13,6 +13,7 @@ mod downloads;
 mod jobs;
 mod library;
 mod logging;
+mod lyrics;
 mod playlists;
 mod providers;
 mod web;

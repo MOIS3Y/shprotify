@@ -116,6 +116,7 @@ async fn setup(public: bool) -> Fixture {
         &DocsConfig { enabled: true },
         &pool,
         crate::api::Services {
+            lyrics: Default::default(),
             scans,
             audio_analysis:
                 crate::jobs::audio_analysis::AnalysisService::disabled(&pool),

@@ -15,6 +15,7 @@ pub(crate) mod downloads;
 pub(crate) mod duplicates;
 pub(crate) mod history;
 pub(crate) mod indexing;
+pub(crate) mod lyrics;
 mod matching;
 pub(crate) mod media;
 pub(crate) mod metadata;
@@ -400,7 +401,7 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
         for query in [
             "SELECT count(*) FROM client_artists",
             "SELECT count(*) FROM client_releases",

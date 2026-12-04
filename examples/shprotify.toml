@@ -219,3 +219,8 @@ enabled = false
 interval_seconds = 86400
 # Enabled metadata targets across the instance: 1..100.
 max_schedules = 50
+
+[lyrics]
+local = true
+# Enable external lookup with ["lrclib"].
+providers = []

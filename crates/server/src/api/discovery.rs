@@ -1060,6 +1060,7 @@ mod tests {
                 &crate::config::DocsConfig { enabled: true },
                 &pool,
                 crate::api::Services {
+                    lyrics: Default::default(),
                     scans,
                     audio_analysis:
                         crate::jobs::audio_analysis::AnalysisService::disabled(

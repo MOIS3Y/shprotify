@@ -16,3 +16,8 @@ format = "json"
 
 [docs]
 enabled = true
+
+[lyrics]
+local = true
+# Enable external lookup with ["lrclib"].
+providers = []

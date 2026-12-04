@@ -16,6 +16,7 @@ mod playlists;
 
 pub use player::{Listening, PlaybackOrder, Repeat};
 pub use playlists::PlaylistSnapshot;
+pub use shprotify_sdk::{LyricLine, Lyrics, LyricsSource};
 
 use shprotify_sdk::Client;
 pub use shprotify_sdk::{
@@ -597,6 +598,22 @@ impl Connection {
     /// See [`Client::recording`] for lookup and authorization errors.
     pub async fn recording(&self, id: i64) -> Result<Recording, Error> {
         self.client.recording(self.credential(), id).await
+    }
+
+    /// Look up lyrics for the selected playback file and release.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::lyrics`] for authorization and request failures.
+    pub async fn lyrics(
+        &self,
+        recording: i64,
+        file: i64,
+        release: Option<i64>,
+    ) -> Result<Lyrics, Error> {
+        self.client
+            .lyrics(self.credential(), recording, file, release)
+            .await
     }
 
     /// Read the absolute server path of a recording's audio file.

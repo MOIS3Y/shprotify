@@ -2,7 +2,10 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use dioxus::prelude::*;
+use dioxus::{
+    core::{Runtime, ScopeId, current_scope_id},
+    prelude::*,
+};
 use shprotify_core::{
     Connection, Error, Listening, MediaTicket, PlaybackOrder, PlaybackReport,
     Queue, Recording, Repeat,
@@ -13,6 +16,7 @@ use web_sys::HtmlAudioElement;
 
 use crate::session::AppState;
 
+mod expanded;
 mod media_session;
 mod panel;
 mod volume;
@@ -30,6 +34,7 @@ const AUDIO_ID: &str = "shprotify-audio";
 /// transient and pending listening reports are stored per account.
 #[derive(Clone, Copy)]
 pub(crate) struct Player {
+    owner: ScopeId,
     queue: Signal<Option<Queue>>,
     wave: Signal<Option<Wave>>,
     source: Signal<Option<QueueSource>>,
@@ -118,10 +123,22 @@ enum Action<'a> {
     SignOut,
 }
 
+/// Release the action lock if a view awaiting playback is unmounted.
+struct ActionLock(Signal<bool>);
+
+impl Drop for ActionLock {
+    fn drop(&mut self) {
+        if let Ok(mut busy) = self.0.try_write_unchecked() {
+            *busy = false;
+        }
+    }
+}
+
 impl Player {
     /// Initialize audio and queue state and load unsent history for the user.
     pub(crate) fn new(account: Option<i64>) -> Self {
         Self {
+            owner: current_scope_id(),
             queue: Signal::new(None),
             wave: Signal::new(None),
             source: Signal::new(None),
@@ -224,6 +241,13 @@ impl Player {
         self.run(app, Action::ToggleFavorites).await;
     }
 
+    /// Keep a transport action alive across changes to the view or track.
+    fn dispatch(self, app: AppState, action: Action<'static>) {
+        Runtime::current().spawn(self.owner, async move {
+            self.run(app, action).await;
+        });
+    }
+
     /// Serialize queue actions and apply credential checks to their results.
     async fn run(mut self, app: AppState, action: Action<'_>) {
         if *self.busy.peek() {
@@ -237,6 +261,7 @@ impl Player {
         }
 
         self.busy.set(true);
+        let lock = ActionLock(self.busy);
         if !matches!(action, Action::Checkpoint) {
             self.notice.set(None);
             self.media_error.set(false);
@@ -270,7 +295,7 @@ impl Player {
                     .into(),
             ));
         }
-        self.busy.set(false);
+        drop(lock);
         if result.as_ref().is_err_and(Error::is_unauthorized) {
             let _ = app.check(revision, result);
         } else {

@@ -4,9 +4,9 @@ use std::{cell::RefCell, rc::Rc};
 
 use dioxus::{core::use_drop, prelude::*};
 use dioxus_icons::lucide::{
-    AudioLines, BrushCleaning, EllipsisVertical, ListMusic, ListPlus, Pause,
-    Pencil, Play, Radio, Repeat as RepeatIcon, Repeat1, Shuffle, SkipBack,
-    SkipForward, Trash2, X,
+    AudioLines, BrushCleaning, EllipsisVertical, ListMusic, ListPlus,
+    Maximize, Pause, Pencil, Play, Radio, Repeat as RepeatIcon, Repeat1,
+    Shuffle, SkipBack, SkipForward, Trash2, X,
 };
 use dioxus_primitives::dropdown_menu::{
     DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
@@ -221,7 +221,8 @@ pub(crate) fn PlayerBar() -> Element {
             }
         }
     });
-    let mut scrub = use_signal(|| None::<i64>);
+    let scrub = use_signal(|| None::<i64>);
+    let mut expanded = use_signal(|| false);
     use_future(move || async move {
         player.run(app, Action::Load).await;
         loop {
@@ -230,10 +231,6 @@ pub(crate) fn PlayerBar() -> Element {
         }
     });
 
-    let order = player.order.read();
-    let shuffle = order.shuffle();
-    let repeat = order.repeat;
-    drop(order);
     let queue = player.queue.read();
     let size = queue.as_ref().map_or(0, |queue| queue.items.len());
     let current = queue.as_ref().and_then(|queue| {
@@ -246,19 +243,10 @@ pub(crate) fn PlayerBar() -> Element {
     let release_id = current.and_then(|item| {
         sources.get(item.position as usize - 1).copied().flatten()
     });
-    let position = scrub().unwrap_or_else(|| (player.position)());
-    let duration = (player.duration)();
     let playing = (player.playing)();
     let busy = player.busy();
     let wave = player.wave_active();
-    let reaction_pending = wave
-        && current.is_some_and(|item| favorites.is_pending(item.recording_id));
     let show_queue = (player.show_queue)();
-    let repeat_label = match repeat {
-        Repeat::Off => "Repeat off",
-        Repeat::All => "Repeat all",
-        Repeat::One => "Repeat one",
-    };
     rsx! {
         footer { class: "player-bar", aria_label: "Playback",
             audio {
@@ -299,7 +287,9 @@ pub(crate) fn PlayerBar() -> Element {
                     }
                 },
             }
-            if show_queue { QueuePanel {} }
+            if show_queue {
+                QueuePanel { on_close: move |_| player.show_queue.set(false) }
+            }
             if let Some(notice) = player.notice.read().as_ref() {
                 div { class: "player-notice", role: "status",
                     span { "{notice}" }
@@ -330,68 +320,8 @@ pub(crate) fn PlayerBar() -> Element {
                 }
             }
             div { class: "player-center",
-                div { class: "transport",
-                    if let Some(item) = current {
-                        DislikeButton { key: "dislike-{item.recording_id}", id: item.recording_id }
-                    }
-                    button {
-                        class: "icon-button", aria_label: "Shuffle", aria_pressed: shuffle, title: "Shuffle",
-                        disabled: wave,
-                        onclick: move |_| player.order.write().set_shuffle(!shuffle),
-                        Shuffle { size: "1rem" }
-                    }
-                    button {
-                        class: "icon-button", aria_label: "Previous track", title: "Previous track",
-                        disabled: busy || reaction_pending || current.is_none(),
-                        onclick: move |_| async move { player.run(app, Action::Move { previous: true, ended: false }).await },
-                        SkipBack { size: "1.05rem" }
-                    }
-                    button {
-                        class: "icon-button primary-transport",
-                        aria_label: if playing { "Pause" } else { "Play" },
-                        title: if playing { "Pause" } else { "Play" },
-                        disabled: busy || size == 0,
-                        onclick: move |_| async move { player.run(app, Action::Toggle).await },
-                        if playing { Pause { size: "1.125rem" } } else { Play { size: "1.125rem" } }
-                    }
-                    button {
-                        class: "icon-button", aria_label: "Next track", title: "Next track",
-                        disabled: busy || reaction_pending || current.is_none(),
-                        onclick: move |_| async move { player.run(app, Action::Move { previous: false, ended: false }).await },
-                        SkipForward { size: "1.05rem" }
-                    }
-                    button {
-                        class: "icon-button", aria_label: repeat_label, title: repeat_label,
-                        aria_pressed: repeat != Repeat::Off,
-                        disabled: wave,
-                        onclick: move |_| player.order.write().repeat = match repeat {
-                            Repeat::Off => Repeat::All,
-                            Repeat::All => Repeat::One,
-                            Repeat::One => Repeat::Off,
-                        },
-                        if repeat == Repeat::One { Repeat1 { size: "1rem" } }
-                        else { RepeatIcon { size: "1rem" } }
-                    }
-                    if let Some(item) = current {
-                        FavoriteButton { key: "{item.recording_id}", id: item.recording_id, show_dislike: false }
-                    }
-                }
-                div { class: "player-positions",
-                    span { "{stamp(position)}" }
-                    input {
-                        r#type: "range", aria_label: "Playback position", min: "0",
-                        max: "{duration.unwrap_or(1)}", value: "{position}", step: "100",
-                        disabled: busy || duration.is_none() || player.loaded.read().is_none(),
-                        oninput: move |event| scrub.set(event.value().parse().ok()),
-                        onchange: move |event| async move {
-                            if let Ok(value) = event.value().parse::<i64>() {
-                                player.run(app, Action::Seek(value)).await;
-                            }
-                            scrub.set(None);
-                        },
-                    }
-                    span { {duration.map(stamp).unwrap_or_else(|| "–:–".into())} }
-                }
+                Transport { id: current.map(|item| item.recording_id), reactions: true }
+                PlaybackPosition { scrub }
             }
             div { class: "player-extra",
                 if wave {
@@ -402,22 +332,142 @@ pub(crate) fn PlayerBar() -> Element {
                 }
                 VolumeControl { volume }
                 button {
+                    class: "icon-button", aria_label: "Expand player", title: "Expand player",
+                    disabled: current.is_none(),
+                    onclick: move |_| {
+                        player.show_queue.set(false);
+                        expanded.set(true);
+                    },
+                    Maximize { size: "1.05rem" }
+                }
+                button {
                     class: "icon-button", aria_label: "Queue", aria_expanded: show_queue, title: "Queue",
                     onclick: move |_| player.show_queue.set(!show_queue),
                     ListMusic { size: "1.1rem" }
                 }
             }
         }
+        if expanded() {
+            super::expanded::ExpandedPlayer {
+                id: current.map(|item| item.recording_id),
+                title: current.map(|item| item.title.clone()).unwrap_or_default(),
+                release_id, scrub, volume,
+                on_close: move |_| expanded.set(false),
+            }
+        }
+    }
+}
+
+#[component]
+pub(super) fn Transport(id: Option<i64>, reactions: bool) -> Element {
+    let mut player: Player = use_context();
+    let app: AppState = use_context();
+    let favorites: Favorites = use_context();
+    let order = player.order.read();
+    let shuffle = order.shuffle();
+    let repeat = order.repeat;
+    drop(order);
+    let playing = (player.playing)();
+    let busy = player.busy();
+    let wave = player.wave_active();
+    let has_items = player
+        .queue
+        .read()
+        .as_ref()
+        .is_some_and(|queue| !queue.items.is_empty());
+    let reaction_pending =
+        wave && id.is_some_and(|id| favorites.is_pending(id));
+    let repeat_label = match repeat {
+        Repeat::Off => "Repeat off",
+        Repeat::All => "Repeat all",
+        Repeat::One => "Repeat one",
+    };
+    rsx! {
+        div { class: "transport",
+            if reactions && let Some(id) = id {
+                DislikeButton { key: "dislike-{id}", id }
+            }
+            button {
+                class: "icon-button", aria_label: "Shuffle", aria_pressed: shuffle, title: "Shuffle",
+                disabled: wave,
+                onclick: move |_| player.order.write().set_shuffle(!shuffle),
+                Shuffle { size: "1rem" }
+            }
+            button {
+                class: "icon-button", aria_label: "Previous track", title: "Previous track",
+                disabled: busy || reaction_pending || id.is_none(),
+                onclick: move |_| player.dispatch(app, Action::Move { previous: true, ended: false }),
+                SkipBack { size: "1.05rem" }
+            }
+            button {
+                class: "icon-button primary-transport",
+                aria_label: if playing { "Pause" } else { "Play" },
+                title: if playing { "Pause" } else { "Play" },
+                disabled: busy || !has_items,
+                onclick: move |_| player.dispatch(app, Action::Toggle),
+                if playing { Pause { size: "1.125rem" } } else { Play { size: "1.125rem" } }
+            }
+            button {
+                class: "icon-button", aria_label: "Next track", title: "Next track",
+                disabled: busy || reaction_pending || id.is_none(),
+                onclick: move |_| player.dispatch(app, Action::Move { previous: false, ended: false }),
+                SkipForward { size: "1.05rem" }
+            }
+            button {
+                class: "icon-button", aria_label: repeat_label, title: repeat_label,
+                aria_pressed: repeat != Repeat::Off,
+                disabled: wave,
+                onclick: move |_| player.order.write().repeat = match repeat {
+                    Repeat::Off => Repeat::All,
+                    Repeat::All => Repeat::One,
+                    Repeat::One => Repeat::Off,
+                },
+                if repeat == Repeat::One { Repeat1 { size: "1rem" } }
+                else { RepeatIcon { size: "1rem" } }
+            }
+            if reactions && let Some(id) = id {
+                FavoriteButton { key: "{id}", id, show_dislike: false }
+            }
+        }
+    }
+}
+
+#[component]
+pub(super) fn PlaybackPosition(mut scrub: Signal<Option<i64>>) -> Element {
+    let player: Player = use_context();
+    let app: AppState = use_context();
+    let position = scrub().unwrap_or_else(|| (player.position)());
+    let duration = (player.duration)();
+    let busy = player.busy();
+    rsx! {
+        div { class: "player-positions",
+            span { "{stamp(position)}" }
+            input {
+                r#type: "range", aria_label: "Playback position", min: "0",
+                max: "{duration.unwrap_or(1)}", value: "{position}", step: "100",
+                disabled: busy || duration.is_none() || player.loaded.read().is_none(),
+                oninput: move |event| scrub.set(event.value().parse().ok()),
+                onchange: move |event| async move {
+                    if let Ok(value) = event.value().parse::<i64>() {
+                        player.run(app, Action::Seek(value)).await;
+                    }
+                    scrub.set(None);
+                },
+            }
+            span { {duration.map(stamp).unwrap_or_else(|| "–:–".into())} }
+        }
     }
 }
 
 /// Display the selected recording and its known release context.
 #[component]
-fn NowPlaying(
+pub(super) fn NowPlaying(
     id: i64,
     title: String,
     release_id: Option<i64>,
     playing: bool,
+    #[props(default)] expanded: bool,
+    #[props(default)] artwork_controls: Option<Element>,
 ) -> Element {
     let app: AppState = use_context();
     let artwork_revision = (app.artwork_revision)();
@@ -448,28 +498,6 @@ fn NowPlaying(
             }
         }
     });
-    use_effect(use_reactive((&title,), move |(title,)| {
-        let artists = recording
-            .read()
-            .as_ref()
-            .and_then(Option::as_ref)
-            .map(|recording| {
-                recording
-                    .artists
-                    .iter()
-                    .map(|artist| artist.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
-            .unwrap_or_default();
-        let release = release.read();
-        let album = release
-            .as_ref()
-            .and_then(Option::as_ref)
-            .map_or("", |release| release.title.as_str());
-        media_session::publish(&title, &artists, album);
-    }));
-    use_drop(media_session::clear);
     let recording = recording.read();
     let release = release.read();
     let artists = recording
@@ -493,9 +521,27 @@ fn NowPlaying(
             .or_else(|| artwork.and_then(artwork_release))
     };
     let has_cover = own_cover || fallback.is_some();
+    let artist_label = artists.map(|artists| {
+        artists
+            .iter()
+            .map(|artist| artist.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    });
+    let album_label = release.map(|release| release.title.clone());
+
     rsx! {
-        div { class: "player-track",
-            div { class: "player-artwork", "data-playing": playing, aria_hidden: "true",
+        if !expanded {
+            PublishMediaSession {
+                title: title.clone(),
+                artist: artist_label.clone().unwrap_or_default(),
+                album: album_label.clone().unwrap_or_default(),
+            }
+        }
+        div { class: if expanded { "expanded-track" } else { "player-track" },
+            div {
+                class: if expanded { "expanded-artwork" } else { "player-artwork" },
+                "data-playing": playing,
                 if has_cover {
                     Cover {
                         key: "{id}-{fallback:?}-{artwork_revision}",
@@ -503,21 +549,33 @@ fn NowPlaying(
                         release_artwork_id: fallback,
                     }
                 } else {
-                    span { class: "player-mark", AudioLines { size: "1.1rem" } }
+                    span { class: "player-mark", aria_hidden: "true",
+                        AudioLines { size: if expanded { "28%" } else { "1.1rem" } }
+                    }
                 }
+                {artwork_controls}
             }
-            div { class: "player-track-copy",
-                strong {
-                    Link { to: Route::RecordingDetail { id }, title: "{title}", "{title}" }
+            if expanded {
+                div { class: "expanded-track-copy",
+                    h2 { title: "{title}", "{title}" }
+                    if let Some(artists) = artist_label {
+                        p { title: "{artists}", "{artists}" }
+                    }
                 }
-                if artists.is_some() || release.is_some() {
-                    div { class: "player-track-meta",
-                        if let Some(artists) = artists {
-                            {credits(artists)}
-                        }
-                        if let Some(release) = release {
-                            if artists.is_some() { " · " }
-                            Link { to: Route::ReleaseDetail { id: release.id }, "{release.title}" }
+            } else {
+                div { class: "player-track-copy",
+                    strong {
+                        Link { to: Route::RecordingDetail { id }, title: "{title}", "{title}" }
+                    }
+                    if artists.is_some() || release.is_some() {
+                        div { class: "player-track-meta",
+                            if let Some(artists) = artists {
+                                {credits(artists)}
+                            }
+                            if let Some(release) = release {
+                                if artists.is_some() { " · " }
+                                Link { to: Route::ReleaseDetail { id: release.id }, "{release.title}" }
+                            }
                         }
                     }
                 }
@@ -527,26 +585,45 @@ fn NowPlaying(
 }
 
 #[component]
-fn QueuePanel() -> Element {
-    let mut player: Player = use_context();
+fn PublishMediaSession(
+    title: String,
+    artist: String,
+    album: String,
+) -> Element {
+    use_effect(use_reactive(
+        (&title, &artist, &album),
+        |(title, artist, album)| {
+            media_session::publish(&title, &artist, &album);
+        },
+    ));
+    use_drop(media_session::clear);
+    rsx! {}
+}
+
+#[component]
+pub(super) fn QueuePanel(
+    #[props(default)] expanded: bool,
+    on_close: EventHandler<()>,
+) -> Element {
+    let player: Player = use_context();
     let app: AppState = use_context();
     let queue = player.queue.read();
     let busy = player.busy();
     rsx! {
-        section { class: "queue-panel", aria_label: "Playback queue",
+        section { class: if expanded { "queue-panel queue-panel-expanded" } else { "queue-panel" }, aria_label: "Playback queue",
             header {
                 h2 { "Queue" }
                 if queue.as_ref().is_some_and(|queue| !queue.items.is_empty()) {
                     Button { variant: ButtonVariant::Ghost, disabled: busy,
                         title: "Clear queue",
-                        onclick: move |_| async move { player.run(app, Action::Clear).await },
+                        onclick: move |_| player.dispatch(app, Action::Clear),
                         BrushCleaning { size: "1rem" }
                         "Clear"
                     }
                 }
                 button {
                     class: "icon-button", aria_label: "Close queue",
-                    onclick: move |_| player.show_queue.set(false),
+                    onclick: move |_| on_close.call(()),
                     X { size: "1rem" }
                 }
             }
@@ -559,7 +636,7 @@ fn QueuePanel() -> Element {
                                 disabled: busy,
                                 onclick: {
                                     let position = item.position;
-                                    move |_| async move { player.run(app, Action::Select(position)).await }
+                                    move |_| player.dispatch(app, Action::Select(position))
                                 },
                                 span { class: "muted", "{item.position}" }
                                 strong { "{item.title}" }
@@ -568,7 +645,7 @@ fn QueuePanel() -> Element {
                                 title: "Remove from queue", disabled: busy,
                                 onclick: {
                                     let position = item.position;
-                                    move |_| async move { player.run(app, Action::Remove(position)).await }
+                                    move |_| player.dispatch(app, Action::Remove(position))
                                 },
                                 Trash2 { size: "1rem" }
                             }

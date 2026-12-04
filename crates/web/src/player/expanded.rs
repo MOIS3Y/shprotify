@@ -1,0 +1,347 @@
+//! An expanded view of the existing player and its playback position.
+
+use std::rc::Rc;
+
+use dioxus::{
+    html::events::{ScrollBehavior, ScrollLogicalPosition, ScrollToOptions},
+    prelude::*,
+};
+use dioxus_icons::lucide::{
+    AudioLines, ChevronDown, ListMusic, LoaderCircle, TextAlignStart, X,
+};
+use gloo_timers::future::TimeoutFuture;
+use shprotify_core::{LyricLine, Lyrics, LyricsSource};
+use wasm_bindgen::JsCast;
+use web_sys::HtmlDialogElement;
+
+use crate::{favorites::FavoriteButton, session::AppState};
+
+use super::{
+    Action, Player,
+    panel::{NowPlaying, PlaybackPosition, QueuePanel, Transport},
+    volume::{Volume, VolumeControl},
+};
+
+const DIALOG_ID: &str = "expanded-player";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    Lyrics,
+    Queue,
+}
+
+fn dialog_element() -> Option<HtmlDialogElement> {
+    web_sys::window()?
+        .document()?
+        .get_element_by_id(DIALOG_ID)?
+        .dyn_into()
+        .ok()
+}
+
+fn reduced_motion() -> bool {
+    web_sys::window()
+        .and_then(|window| {
+            window
+                .match_media("(prefers-reduced-motion: reduce)")
+                .ok()
+                .flatten()
+        })
+        .is_some_and(|query| query.matches())
+}
+
+#[component]
+pub(super) fn ExpandedPlayer(
+    id: Option<i64>,
+    title: String,
+    release_id: Option<i64>,
+    scrub: Signal<Option<i64>>,
+    volume: Signal<Volume>,
+    on_close: EventHandler<()>,
+) -> Element {
+    let player: Player = use_context();
+    let mut panel = use_signal(|| None::<Panel>);
+    let mut closing = use_signal(|| false);
+    let finish_close = move || {
+        if let Some(dialog) = dialog_element().filter(|dialog| dialog.open()) {
+            dialog.close();
+            on_close.call(());
+        }
+    };
+    let mut close = move || {
+        if *closing.peek() {
+            return;
+        }
+        if reduced_motion() {
+            finish_close();
+        } else {
+            closing.set(true);
+            // Ensure teardown if the transition is skipped or interrupted.
+            spawn(async move {
+                TimeoutFuture::new(260).await;
+                finish_close();
+            });
+        }
+    };
+    let active_panel = panel();
+    let lyrics_open = active_panel == Some(Panel::Lyrics);
+    let queue_open = active_panel == Some(Panel::Queue);
+    let mut toggle = move |selected| {
+        panel.set((active_panel != Some(selected)).then_some(selected));
+    };
+    let playing = (player.playing)();
+    let file = player
+        .loaded
+        .read()
+        .as_ref()
+        .filter(|file| Some(file.recording) == id)
+        .map(|file| (file.recording, file.file));
+    rsx! {
+        dialog {
+            id: DIALOG_ID, class: "expanded-player",
+            aria_label: "Now playing",
+            "data-closing": closing(),
+            ontransitionend: move |event| {
+                if *closing.peek()
+                    && event.data().downcast::<web_sys::TransitionEvent>().is_some_and(|event| {
+                        event.property_name() == "translate"
+                            && event.target().is_some_and(|target| target.is_instance_of::<HtmlDialogElement>())
+                    })
+                {
+                    finish_close();
+                }
+            },
+            onmounted: move |_| {
+                if dialog_element().is_none_or(|dialog| dialog.show_modal().is_err()) {
+                    on_close.call(());
+                }
+            },
+            onkeydown: move |event| {
+                if event.key() == Key::Escape {
+                    event.prevent_default();
+                    event.stop_propagation();
+                    close();
+                }
+            },
+            header { class: "expanded-header",
+                button { class: "icon-button expanded-close", autofocus: true,
+                    aria_label: "Collapse player", title: "Collapse player",
+                    onclick: move |_| close(),
+                    ChevronDown { size: "1.35rem" }
+                }
+            }
+            div { class: "expanded-layout", "data-panel": active_panel.is_some(),
+                div { class: "expanded-playback",
+                    if let Some(id) = id {
+                        NowPlaying {
+                            key: "{id}-{release_id:?}",
+                            id, title, release_id, playing, expanded: true,
+                            artwork_controls: rsx! {
+                                div { class: "expanded-artwork-controls",
+                                    Transport { id: Some(id), reactions: false }
+                                }
+                            },
+                        }
+                    } else {
+                        div { class: "expanded-track",
+                            div { class: "expanded-artwork",
+                                span { class: "player-mark", aria_hidden: "true",
+                                    AudioLines { size: "28%" }
+                                }
+                            }
+                            div { class: "expanded-track-copy",
+                                h2 { "Nothing playing" }
+                            }
+                        }
+                    }
+                    PlaybackPosition { scrub }
+                    div { class: "expanded-actions",
+                        if let Some(id) = id {
+                            FavoriteButton { key: "{id}", id, show_dislike: false }
+                        }
+                        button { class: "icon-button", aria_label: "Lyrics", title: "Lyrics",
+                            disabled: id.is_none() && !lyrics_open,
+                            aria_pressed: lyrics_open, aria_controls: "expanded-details",
+                            onclick: move |_| toggle(Panel::Lyrics),
+                            TextAlignStart { size: "1.2rem" }
+                        }
+                        button { class: "icon-button", aria_label: "Queue", title: "Queue",
+                            aria_pressed: queue_open, aria_controls: "expanded-details",
+                            onclick: move |_| toggle(Panel::Queue),
+                            ListMusic { size: "1.2rem" }
+                        }
+                        VolumeControl { volume }
+                    }
+                    if let Some(notice) = player.notice.read().as_ref() {
+                        p { class: "expanded-player-notice", role: "status", "{notice}" }
+                    }
+                }
+                if let Some(panel_kind) = active_panel {
+                    div { id: "expanded-details", class: "expanded-details",
+                        match panel_kind {
+                            Panel::Lyrics => rsx! {
+                                section { class: "expanded-lyrics", aria_label: "Lyrics",
+                                    header {
+                                        h2 { "Lyrics" }
+                                        button { class: "icon-button", aria_label: "Close lyrics",
+                                            onclick: move |_| panel.set(None),
+                                            X { size: "1rem" }
+                                        }
+                                    }
+                                    if let Some((id, file)) = file {
+                                        LyricsPanel {
+                                            key: "{id}-{file}-{release_id:?}",
+                                            id, file, release_id,
+                                        }
+                                    } else {
+                                        p { class: "lyrics-message", "Lyrics will appear when a track loads." }
+                                    }
+                                }
+                            },
+                            Panel::Queue => rsx! {
+                                QueuePanel { expanded: true, on_close: move |_| panel.set(None) }
+                            },
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn LyricsPanel(id: i64, file: i64, release_id: Option<i64>) -> Element {
+    let app: AppState = use_context();
+    let mut lyrics = use_resource(move || async move {
+        let Some((revision, connection)) = app.snapshot() else {
+            return Lyrics::Unavailable;
+        };
+        let response = connection.lyrics(id, file, release_id).await;
+        app.check(revision, response).unwrap_or(Lyrics::Unavailable)
+    });
+    let result = lyrics.read();
+    let loading = (lyrics.state())() == UseResourceState::Pending;
+    rsx! {
+        match result.as_ref().filter(|_| !loading) {
+            None => rsx! {
+                p { class: "lyrics-message lyrics-loading", role: "status",
+                    LoaderCircle { size: "1rem" } "Looking for lyrics…"
+                }
+            },
+            Some(Lyrics::Synced { source, lines }) => rsx! {
+                TimedLyrics { lines: lines.clone() }
+                LyricsCredit { source: *source }
+            },
+            Some(Lyrics::Plain { source, text }) => rsx! {
+                div { class: "plain-lyrics", tabindex: "0", "{text}" }
+                LyricsCredit { source: *source }
+            },
+            Some(Lyrics::Instrumental { .. }) => rsx! {
+                p { class: "lyrics-message", "Instrumental" }
+            },
+            Some(Lyrics::NotFound) => rsx! {
+                p { class: "lyrics-message", "No lyrics found for this track." }
+            },
+            Some(Lyrics::Unavailable) => rsx! {
+                div { class: "lyrics-message", role: "status",
+                    p { "Lyrics are temporarily unavailable." }
+                    button { class: "icon-button", onclick: move |_| lyrics.restart(), "Retry" }
+                }
+            },
+        }
+    }
+}
+
+#[component]
+fn LyricsCredit(source: LyricsSource) -> Element {
+    rsx! {
+        if source == LyricsSource::Lrclib {
+            div { class: "lyrics-credit",
+                a { href: "https://lrclib.net/", target: "_blank",
+                    rel: "noopener noreferrer", "Lyrics from LRCLIB"
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn TimedLyrics(lines: ReadSignal<Vec<LyricLine>>) -> Element {
+    let player: Player = use_context();
+    let active = use_memo(move || {
+        let position = (player.position)();
+        let lines = lines.read();
+        let end = lines.partition_point(|line| line.start_ms <= position);
+        let time = lines.get(end.checked_sub(1)?)?.start_ms;
+        let start = lines.partition_point(|line| line.start_ms < time);
+        let first = (start..end).find(|index| !lines[*index].text.is_empty());
+        Some((time, first))
+    });
+    let selected = active();
+    let lines = lines.read();
+    let first_cue = lines.iter().find(|line| !line.text.is_empty());
+    rsx! {
+        ol { class: "timed-lyrics", aria_label: "Synchronized lyrics",
+            if let Some(first) = first_cue.filter(|line| line.start_ms > 0) {
+                IntroProgress { end_ms: first.start_ms }
+            }
+            for (index, line) in lines.iter().enumerate() {
+                if !line.text.is_empty() {
+                    TimedLine {
+                        key: "{index}",
+                        line: line.clone(),
+                        active: selected.is_some_and(|(time, _)| time == line.start_ms),
+                        scroll: selected.and_then(|(_, first)| first) == Some(index),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn IntroProgress(end_ms: i64) -> Element {
+    let player: Player = use_context();
+    let position = (player.position)().max(0);
+    rsx! {
+        if position < end_ms {
+            li { class: "lyrics-intro",
+                span { "Intro" }
+                progress { aria_label: "Intro progress", max: "{end_ms}", value: "{position}" }
+            }
+        }
+    }
+}
+
+#[component]
+fn TimedLine(line: LyricLine, active: bool, scroll: bool) -> Element {
+    let player: Player = use_context();
+    let app: AppState = use_context();
+    let mut node = use_signal(|| None::<Rc<MountedData>>);
+    use_effect(use_reactive((&scroll,), move |(scroll,)| {
+        if scroll && let Some(node) = node() {
+            spawn(async move {
+                let _ = node
+                    .scroll_to_with_options(ScrollToOptions {
+                        behavior: if reduced_motion() {
+                            ScrollBehavior::Instant
+                        } else {
+                            ScrollBehavior::Smooth
+                        },
+                        vertical: ScrollLogicalPosition::Center,
+                        horizontal: ScrollLogicalPosition::Nearest,
+                    })
+                    .await;
+            });
+        }
+    }));
+    rsx! {
+        li {
+            button { class: "timed-line",
+                aria_current: active.then_some("true"),
+                onmounted: move |event| node.set(Some(event.data())),
+                onclick: move |_| player.dispatch(app, Action::Seek(line.start_ms)),
+                span { "{line.text}" }
+            }
+        }
+    }
+}

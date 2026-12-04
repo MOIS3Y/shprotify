@@ -36,6 +36,8 @@ pub(crate) struct Config {
     pub(crate) discovery: DiscoveryConfig,
     /// Optional external metadata services and acoustic identification.
     pub(crate) metadata: MetadataConfig,
+    /// Local and opt-in online playback lyrics.
+    pub(crate) lyrics: LyricsConfig,
     /// Password session settings, applied when issuing new credentials.
     pub(crate) auth: AuthConfig,
     /// External collection roots checked separately before HTTP startup.
@@ -50,6 +52,32 @@ pub(crate) struct Config {
     pub(crate) docs: DocsConfig,
     /// Client settings managed by this server.
     pub(crate) clients: ClientsConfig,
+}
+
+/// Ordered list of online lyrics sources, empty for local-only lookups.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct LyricsConfig {
+    /// Read a sibling LRC file when present.
+    pub(crate) local: bool,
+    /// External services allowed to receive track metadata.
+    pub(crate) providers: Vec<LyricsProvider>,
+}
+
+impl Default for LyricsConfig {
+    fn default() -> Self {
+        Self {
+            local: true,
+            providers: Vec::new(),
+        }
+    }
+}
+
+/// Supported external lyrics services.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LyricsProvider {
+    Lrclib,
 }
 
 /// Bounded opt-in acquisition; members never supply executable arguments.

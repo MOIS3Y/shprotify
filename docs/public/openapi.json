@@ -2599,6 +2599,129 @@
         ],
         "type": "object"
       },
+      "LyricLine": {
+        "properties": {
+          "start_ms": {
+            "description": "Start relative to the beginning of the audio file, in milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "text": {
+            "description": "An empty timed line marks a break in singing.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_ms",
+          "text"
+        ],
+        "type": "object"
+      },
+      "Lyrics": {
+        "oneOf": [
+          {
+            "description": "Sorted line timings. Lines with the same time are kept together.",
+            "properties": {
+              "lines": {
+                "items": {
+                  "$ref": "#/components/schemas/LyricLine"
+                },
+                "type": "array"
+              },
+              "source": {
+                "$ref": "#/components/schemas/LyricsSource"
+              },
+              "status": {
+                "enum": [
+                  "synced"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "lines",
+              "status"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "source": {
+                "$ref": "#/components/schemas/LyricsSource"
+              },
+              "status": {
+                "enum": [
+                  "plain"
+                ],
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "text",
+              "status"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "source": {
+                "$ref": "#/components/schemas/LyricsSource"
+              },
+              "status": {
+                "enum": [
+                  "instrumental"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "status"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "status": {
+                "enum": [
+                  "not_found"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "status": {
+                "enum": [
+                  "unavailable"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "LyricsSource": {
+        "enum": [
+          "local",
+          "lrclib"
+        ],
+        "type": "string"
+      },
       "ManagedUser": {
         "allOf": [
           {
@@ -12124,6 +12247,77 @@
         "summary": "Retrieve metadata for a file belonging to the specified recording.",
         "tags": [
           "Audio files"
+        ]
+      }
+    },
+    "/api/v1/recordings/{id}/files/{file_id}/lyrics": {
+      "get": {
+        "operationId": "get_lyrics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Selected release, if it contains this recording",
+            "in": "query",
+            "name": "release_id",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lyrics"
+                }
+              }
+            },
+            "description": "Lyrics lookup result"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Return line timings in milliseconds relative to this audio version.",
+        "tags": [
+          "Playback"
         ]
       }
     },

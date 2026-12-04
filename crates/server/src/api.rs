@@ -11,6 +11,7 @@ mod downloads;
 mod duplicates;
 pub(crate) mod error;
 mod history;
+mod lyrics;
 mod metadata;
 mod pagination;
 #[cfg(test)]
@@ -72,6 +73,7 @@ pub(crate) fn router(
         config,
         pool,
         Services {
+            lyrics: Default::default(),
             scans,
             audio_analysis:
                 crate::jobs::audio_analysis::AnalysisService::disabled(pool),
@@ -90,6 +92,8 @@ pub(crate) fn router(
 
 /// Application-owned services and immutable scheduling policy for HTTP routes.
 pub(crate) struct Services {
+    /// Playback lyrics source policy.
+    pub(crate) lyrics: crate::config::LyricsConfig,
     /// Supervised collection scanner and configured external roots.
     pub(crate) scans: ScanService,
     /// Local audio analysis executor and similarity profile.
@@ -117,6 +121,7 @@ pub(crate) fn router_with_services(
     services: Services,
 ) -> Router {
     let Services {
+        lyrics: lyrics_config,
         scans,
         audio_analysis,
         metadata: metadata_service,
@@ -159,6 +164,11 @@ pub(crate) fn router_with_services(
             audio_analysis.enabled(),
         ))
         .merge(catalog)
+        .merge(lyrics::router(
+            pool.clone(),
+            media_roots.clone(),
+            lyrics_config,
+        ))
         .merge(audio_analysis::admin(pool.clone(), audio_analysis))
         .merge(removals::router(pool.clone(), removal_service))
         .routes(routes!(health))

@@ -179,6 +179,7 @@ pub(crate) async fn run() -> Result<()> {
         &config,
         &database,
         api::Services {
+            lyrics: config.lyrics.clone(),
             scans: scans.clone(),
             audio_analysis: audio_analysis.clone(),
             metadata: metadata.clone(),
