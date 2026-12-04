@@ -18,20 +18,22 @@ pub(crate) async fn recordings(
     let mut tx = pool.begin().await?;
     let total = sqlx::query_scalar(
         "SELECT count(*) FROM client_recordings r \
+        JOIN recordings c ON c.id=r.id \
         WHERE (?1 IS NULL OR EXISTS(SELECT 1 FROM recording_artists a \
             WHERE a.recording_id=r.id AND a.artist_id=?1)) \
         AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t \
             WHERE t.recording_id=r.id AND t.release_id=?2)) \
-        AND (?3 IS NULL OR r.has_audio=?3)",
+        AND (?3 IS NULL OR r.has_audio=?3) AND (?4 IS NULL OR c.confirmed=?4)",
     )
     .bind(q.artist_id)
     .bind(q.release_id)
     .bind(q.has_audio)
+    .bind(q.confirmed)
     .fetch_one(&mut *tx)
     .await?;
     let items = sqlx::query_as(
         "WITH candidates AS (
-            SELECT r.*, album.id AS release_id,
+            SELECT r.*, c.confirmed, album.id AS release_id,
                 album.title AS release_title,
                 COALESCE(c.first_release_year, album.release_year) AS year,
                 CASE WHEN ?4='artist' THEN (
@@ -50,7 +52,7 @@ pub(crate) async fn recordings(
                 WHERE a.recording_id=r.id AND a.artist_id=?1))
             AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t
                 WHERE t.recording_id=r.id AND t.release_id=?2))
-            AND (?3 IS NULL OR r.has_audio=?3)
+            AND (?3 IS NULL OR r.has_audio=?3) AND (?8 IS NULL OR c.confirmed=?8)
         )
         SELECT *, CASE WHEN release_id IS NOT NULL THEN
             json_object('id', release_id, 'title', release_title)
@@ -80,6 +82,7 @@ pub(crate) async fn recordings(
     .bind(q.order.descending())
     .bind(q.limit)
     .bind(q.offset)
+    .bind(q.confirmed)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -108,7 +111,7 @@ pub(crate) async fn recording(
     id: i64,
 ) -> Result<Option<RecordingDetail>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT r.*, m.mbid, c.first_release_year, \
+        "SELECT r.*, m.mbid, c.first_release_year, c.confirmed, \
          COALESCE(c.genres, '[]') AS genres FROM client_recordings r \
          JOIN recordings c ON c.id=r.id \
          LEFT JOIN catalog_metadata m \

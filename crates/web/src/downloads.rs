@@ -32,6 +32,7 @@ use crate::{
     session::AppState,
 };
 
+mod review;
 pub(crate) mod uploads;
 
 const POLL_MS: u32 = 1_500;
@@ -134,6 +135,24 @@ pub(crate) fn WishlistDownloadDialog(
     mut open: Signal<bool>,
     on_queued: EventHandler<()>,
 ) -> Element {
+    rsx! {
+        DownloadForm {
+            target: Some(item),
+            on_close: move |_| open.set(false),
+            on_queued: move |_| {
+                on_queued.call(());
+                open.set(false);
+            },
+        }
+    }
+}
+
+#[component]
+fn DownloadForm(
+    target: Option<WishlistTarget>,
+    on_close: Option<EventHandler<()>>,
+    on_queued: EventHandler<()>,
+) -> Element {
     // Close the nested Select before Dioxus handles Escape on the dialog.
     let escape = use_hook(|| {
         document::eval(
@@ -156,44 +175,9 @@ pub(crate) fn WishlistDownloadDialog(
         let _ = escape.send(());
     });
 
-    rsx! {
-        DialogRoot {
-            class: "metadata-overlay",
-            open: open(),
-            on_open_change: move |visible| open.set(visible),
-            DialogContent { class: "metadata-dialog", tabindex: "-1",
-                header {
-                    DialogTitle { "Download from YouTube" }
-                    Button {
-                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        aria_label: "Close download form",
-                        onclick: move |_| open.set(false),
-                        X { size: "1rem" }
-                    }
-                }
-                if open() {
-                    div { class: "download-dialog-body",
-                        DownloadForm {
-                            target: Some(item),
-                            on_queued: move |_| {
-                                on_queued.call(());
-                                open.set(false);
-                            },
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn DownloadForm(
-    target: Option<WishlistTarget>,
-    on_queued: EventHandler<()>,
-) -> Element {
     let app: AppState = use_context();
-    let toast = use_toast();
+    let mut review_id = use_signal(|| None::<i64>);
+    let mut admitting = use_signal(|| false);
     let mut url = use_signal(String::new);
     let mut title = use_signal(|| {
         target.as_ref().map(|t| t.title.clone()).unwrap_or_default()
@@ -228,17 +212,26 @@ fn DownloadForm(
             return;
         };
         busy.set(true);
+        admitting.set(by_link);
         failure.set(None);
         sources.set(None);
         let lookup = async {
             if by_link {
-                app.check(
-                    revision,
-                    connection
-                        .download_link_with_format(url(), candidate, format())
-                        .await,
-                )
-                .map_err(|error| error_message(&error))?;
+                let job = app
+                    .check(
+                        revision,
+                        connection
+                            .download_link_with_format(
+                                url(),
+                                candidate,
+                                format(),
+                            )
+                            .await,
+                    )
+                    .map_err(|error| error_message(&error))?;
+                if revision == *app.revision.peek() {
+                    review_id.set(Some(job.id));
+                }
                 return Ok(None);
             }
             let request = if let Some(id) = candidate {
@@ -280,13 +273,12 @@ fn DownloadForm(
         if revision != *app.revision.peek() {
             return;
         }
+        admitting.set(false);
         busy.set(false);
         match lookup {
             Ok(Some(results)) => sources.set(Some(results)),
             Ok(None) => {
                 url.set(String::new());
-                toast.success("Download queued".into(), ToastOptions::new());
-                on_queued.call(());
             }
             Err(error) => failure.set(Some(error)),
         }
@@ -299,6 +291,7 @@ fn DownloadForm(
             return;
         };
         busy.set(true);
+        admitting.set(true);
         failure.set(None);
         let result = app.check(
             revision,
@@ -307,12 +300,12 @@ fn DownloadForm(
         if revision != *app.revision.peek() {
             return;
         }
+        admitting.set(false);
         busy.set(false);
         match result {
-            Ok(_) => {
+            Ok(job) => {
                 sources.set(None);
-                toast.success("Download queued".into(), ToastOptions::new());
-                on_queued.call(());
+                review_id.set(Some(job.id));
             }
             Err(error) => failure.set(Some(error_message(&error))),
         }
@@ -400,7 +393,15 @@ fn DownloadForm(
             }
         }
     };
-    rsx! {
+    let review = (admitting() || review_id().is_some()).then(|| {
+        rsx! {
+            review::ReviewFlow { job_id: review_id, on_changed: move |_| {
+                review_id.set(None);
+                on_queued.call(());
+            }}
+        }
+    });
+    let body = rsx! {
         div { class: "download-form",
             if candidate.is_none() {
                 DownloadCard { {form} }
@@ -430,6 +431,33 @@ fn DownloadForm(
                 }
             }
         }
+    };
+    if let Some(on_close) = on_close {
+        if let Some(review) = review {
+            return review;
+        }
+        rsx! {
+            DialogRoot {
+                class: "metadata-overlay", open: true,
+                on_open_change: move |visible: bool| {
+                    if !visible && !*busy.peek() { on_close.call(()); }
+                },
+                DialogContent { class: "metadata-dialog", tabindex: "-1",
+                    header {
+                        DialogTitle { "Download from YouTube" }
+                        Button {
+                            variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                            aria_label: "Close download form", disabled: busy(),
+                            onclick: move |_| on_close.call(()),
+                            X { size: "1rem" }
+                        }
+                    }
+                    div { class: "download-dialog-body", {body} }
+                }
+            }
+        }
+    } else {
+        rsx! { {body} {review} }
     }
 }
 
@@ -588,6 +616,7 @@ fn HistoryRow(
     youtube_enabled: bool,
     on_changed: EventHandler<()>,
 ) -> Element {
+    let mut review_id = use_signal(|| None::<i64>);
     let (local, utc) = displayed_date(job.created_at);
     let id = job.id;
     let format = format_label(job.format);
@@ -619,6 +648,8 @@ fn HistoryRow(
                     }
                 } else if job.source == ImportSource::Upload {
                     "File upload"
+                } else if job.source == ImportSource::Direct {
+                    "Direct link"
                 }
             }
             td {
@@ -629,8 +660,21 @@ fn HistoryRow(
                             LoaderCircle { size: "1rem" }
                         }
                     }
-                } else if youtube_enabled && job.source == ImportSource::Youtube {
+                } else if job.status == DownloadStatus::Ready {
+                    Button { variant: ButtonVariant::Outline,
+                        onclick: move |_| review_id.set(Some(id)),
+                        "Review"
+                    }
+                } else if (youtube_enabled && job.source == ImportSource::Youtube)
+                    || job.source == ImportSource::Direct
+                {
                     RetryDownload { id, completed: job.status == DownloadStatus::Completed, on_changed }
+                }
+                if review_id().is_some() {
+                    review::ReviewFlow { job_id: review_id, on_changed: move |_| {
+                        review_id.set(None);
+                        on_changed.call(());
+                    }}
                 }
             }
         }
@@ -648,8 +692,17 @@ pub(crate) fn RetryDownload(
 ) -> Element {
     let app: AppState = use_context();
     let toast = use_toast();
+    let mut review_id = use_signal(|| None::<i64>);
     let mut busy = use_signal(|| false);
     let label = if completed { "Download again" } else { "Retry" };
+    if busy() || review_id().is_some() {
+        return rsx! {
+            review::ReviewFlow { job_id: review_id, on_changed: move |_| {
+                review_id.set(None);
+                on_changed.call(());
+            }}
+        };
+    }
     rsx! {
         Button {
             variant: ButtonVariant::Ghost,
@@ -665,10 +718,7 @@ pub(crate) fn RetryDownload(
                 if revision != *app.revision.peek() { return; }
                 busy.set(false);
                 match result {
-                    Ok(_) => {
-                        toast.success("Download queued".into(), ToastOptions::new());
-                        on_changed.call(());
-                    }
+                    Ok(job) => review_id.set(Some(job.id)),
                     Err(error) => toast.error(
                         "Could not repeat download".into(),
                         ToastOptions::new().description(error_message(&error)),
@@ -690,6 +740,7 @@ fn DownloadState(status: DownloadStatus, source: ImportSource) -> Element {
         }
         DownloadStatus::Running => ("Downloading", "running"),
         DownloadStatus::Verifying => ("Verifying", "running"),
+        DownloadStatus::Ready => ("Ready to review", "completed"),
         DownloadStatus::Importing => ("Importing", "running"),
         DownloadStatus::Completed => ("Completed", "completed"),
         DownloadStatus::Failed => ("Failed", "failed"),

@@ -2382,3 +2382,131 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   gap: .35rem;
   margin-block-start: .55rem;
 }
+
+.import-review-dialog.metadata-dialog {
+  width: min(100%, 34rem);
+  text-align: start;
+  white-space: normal;
+}
+.import-review-content {
+  min-height: 0;
+  overflow: auto;
+  padding: .15rem .15rem .2rem;
+  padding-inline-end: .65rem;
+  scrollbar-gutter: stable;
+}
+.import-review-body, .import-review-form, .import-review-result {
+  display: grid;
+  gap: .85rem;
+  min-width: 0;
+}
+.import-audio-preview {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .65rem;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  background: var(--primary-color-2);
+}
+.import-preview-icon {
+  display: grid;
+  flex: 0 0 2.5rem;
+  height: 2.5rem;
+  place-items: center;
+  border-radius: .5rem;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+.import-preview-controls {
+  display: grid;
+  flex: 1;
+  gap: .3rem;
+  min-width: 0;
+}
+.import-preview-player, .import-preview-volume {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  min-width: 0;
+}
+.import-preview-player .player-positions {
+  flex: 1;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  gap: .35rem;
+  min-width: 0;
+}
+.import-preview-player button { flex: none; }
+.import-preview-player .import-preview-play { color: var(--accent); }
+.import-preview-volume input {
+  width: clamp(2.5rem, 11vw, 4rem);
+  margin: 0;
+  accent-color: var(--accent);
+}
+@media (max-width: 23rem) {
+  .import-preview-player { flex-wrap: wrap; }
+  .import-preview-player .player-positions { flex-basis: calc(100% - 3rem); }
+  .import-preview-volume { margin-inline-start: auto; }
+}
+.import-preview-controls > button { justify-self: start; }
+.import-field, .placement-numbers > label {
+  display: grid;
+  min-width: 0;
+  gap: .35rem;
+}
+.import-review-group {
+  display: grid;
+  min-width: 0;
+  gap: .6rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.import-review-group legend { margin-block-end: .35rem; padding: 0; }
+.import-review-group > button { justify-self: start; }
+.import-credit-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: .25rem;
+}
+.import-remove-credit { align-self: start; margin-block-start: .15rem; }
+.import-review-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding-block-start: .75rem;
+  border-block-start: 1px solid var(--line);
+}
+.import-loading, .import-placeholder { display: grid; gap: .65rem; }
+.import-placeholder-preview { height: 4.5rem; }
+.import-placeholder-label { width: 6rem; height: .75rem; }
+.import-placeholder-field { height: 2.25rem; }
+.placement-editor, .placement-entry {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+}
+.placement-entry { padding: .75rem; }
+.placement-numbers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 6.75rem));
+  gap: .65rem;
+}
+.placement-numbers input { box-sizing: border-box; width: 100%; }
+.library-tracks-table .track-status-cell {
+  width: 1%;
+  white-space: nowrap;
+  text-align: center;
+}
+.track-confirmed { display: inline-flex; vertical-align: middle; color: var(--accent); }
+.track-status-inline { display: none; }
+.recording-heading .track-confirmed { margin-inline-start: .35em; font-size: .75em; }
+@container tracks (max-width: 34rem) {
+  .library-tracks-table .track-status-cell { display: none; }
+  .track-status-inline { display: inline-flex; margin-inline-start: .35rem; }
+}
+@media (max-width: 28rem) {
+  .import-preview-icon { display: none; }
+}

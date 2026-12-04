@@ -48,6 +48,7 @@ pub(crate) async fn router(directory: &Path) -> Result<Router> {
         "/downloads/youtube",
         "/downloads/youtube/history",
         "/import/uploads",
+        "/import/links",
         "/import/history",
         "/playlists",
         "/playlists/new",

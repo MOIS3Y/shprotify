@@ -5,11 +5,11 @@ use super::{
     pagination::Pagination,
 };
 use crate::{
-    auth::CurrentUser,
+    auth::{CurrentCredential, CurrentUser},
     db,
     downloads::{
-        DownloadError, DownloadFormat, DownloadJob, ImportSource,
-        SearchRequest, Source,
+        DownloadError, DownloadFormat, DownloadJob, ImportReview,
+        ImportSource, SaveImport, SearchRequest, Source,
     },
     jobs::downloads::DownloadService,
 };
@@ -20,7 +20,7 @@ use axum::{
         DefaultBodyLimit, Path, Query, State,
         rejection::{JsonRejection, PathRejection, QueryRejection},
     },
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use futures_util::TryStreamExt;
@@ -59,6 +59,9 @@ pub(super) fn router(
         .routes(routes!(sources))
         .routes(routes!(cancel))
         .routes(routes!(retry))
+        .routes(routes!(direct))
+        .routes(routes!(review, confirm))
+        .routes(routes!(preview))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .with_state(DownloadState { pool, service })
 }
@@ -481,9 +484,7 @@ async fn cancel(
     path: Result<Path<i64>, PathRejection>,
 ) -> Result<Response, ApiError> {
     let id = identifier(path)?;
-    Ok(private(Json(
-        db::downloads::cancel(&state.pool, user.id, id).await?,
-    )))
+    Ok(private(Json(state.service.cancel(user.id, id).await?)))
 }
 
 /// Repeat a terminal download or retry an unsuccessful search.
@@ -507,6 +508,115 @@ async fn retry(
 ) -> Result<Response, ApiError> {
     let id = identifier(path)?;
     Ok(accepted(state.service.retry(user.id, id).await?))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct DirectRequest {
+    /// Public HTTP(S) URL returning the original audio.
+    url: String,
+}
+
+#[utoipa::path(post,path="/me/imports/links",tag="Imports",request_body=DirectRequest,
+    security(("personal_key"=[])),
+    responses((status=202,body=DownloadJob),(status=401,response=ErrorResponse),
+        (status=409,response=ErrorResponse),(status=422,response=ErrorResponse)))]
+async fn direct(
+    CurrentUser(user): CurrentUser,
+    State(state): State<DownloadState>,
+    input: Result<Json<DirectRequest>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(input) = input?;
+    Ok(accepted(
+        state.service.direct(user.id, input.url, None).await?,
+    ))
+}
+
+#[utoipa::path(get,path="/me/imports/{id}/review",tag="Imports",
+    params(("id"=i64,Path)), security(("personal_key"=[])),
+    responses((status=200,body=ImportReview),(status=401,response=ErrorResponse),
+        (status=404,response=ErrorResponse)))]
+async fn review(
+    credential: CurrentCredential,
+    State(state): State<DownloadState>,
+    path: Result<Path<i64>, PathRejection>,
+) -> Result<Response, ApiError> {
+    let id = identifier(path)?;
+    let token = crate::auth::media_token()?;
+    let draft = db::downloads::review(
+        &state.pool,
+        credential.user.id,
+        id,
+        &credential.digest,
+        &crate::auth::digest(&token),
+    )
+    .await?;
+    Ok(private(Json(ImportReview {
+        draft,
+        stream_url: format!("/api/v1/me/imports/{id}/preview?ticket={token}"),
+    })))
+}
+
+#[utoipa::path(post,path="/me/imports/{id}/review",tag="Imports",request_body=SaveImport,
+    params(("id"=i64,Path)), security(("personal_key"=[])),
+    responses((status=200,body=DownloadJob),(status=401,response=ErrorResponse),
+        (status=404,response=ErrorResponse),(status=409,response=ErrorResponse),
+        (status=422,response=ErrorResponse)))]
+async fn confirm(
+    CurrentUser(user): CurrentUser,
+    State(state): State<DownloadState>,
+    path: Result<Path<i64>, PathRejection>,
+    input: Result<Json<SaveImport>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let id = identifier(path)?;
+    let Json(input) = input?;
+    Ok(private(Json(
+        state.service.confirm(user.id, id, input).await?,
+    )))
+}
+
+#[derive(Deserialize)]
+struct PreviewQuery {
+    ticket: Option<String>,
+}
+
+#[utoipa::path(get,path="/me/imports/{id}/preview",tag="Imports",
+    params(("id"=i64,Path),("ticket"=Option<String>,Query)),
+    security(("personal_key"=[]),("media_ticket"=[])),
+    responses((status=200),(status=206),(status=401,response=ErrorResponse),
+        (status=404,response=ErrorResponse),(status=416,response=ErrorResponse)))]
+async fn preview(
+    State(state): State<DownloadState>,
+    method: Method,
+    headers: HeaderMap,
+    path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<PreviewQuery>, QueryRejection>,
+    request: axum::extract::Request,
+) -> Result<Response, ApiError> {
+    use axum::extract::FromRequestParts;
+    let id = identifier(path)?;
+    let (user, digest) = if headers.contains_key(header::AUTHORIZATION) {
+        let (mut parts, _) = request.into_parts();
+        let CurrentUser(user) =
+            CurrentUser::from_request_parts(&mut parts, &state).await?;
+        (Some(user.id), None)
+    } else {
+        let ticket = query
+            .ok()
+            .and_then(|query| query.ticket.clone())
+            .filter(|ticket| ticket.len() == 68 && ticket.starts_with("shm_"))
+            .ok_or(ApiError::Unauthorized)?;
+        (None, Some(crate::auth::digest(&ticket)))
+    };
+    let format = db::downloads::preview_format(
+        &state.pool,
+        id,
+        user,
+        digest.as_deref(),
+    )
+    .await?;
+    let opened = state.service.preview(id).await?;
+    super::streaming::serve_opened(opened, &format, method, headers).await
 }
 
 #[cfg(test)]
@@ -600,6 +710,98 @@ mod tests {
         let bytes = to_bytes(response.into_body(), 512 * 1024).await.unwrap();
         let value = serde_json::from_slice(&bytes).unwrap();
         (status, headers, value)
+    }
+
+    #[tokio::test]
+    async fn imports_stay_private_until_the_owner_saves_reviewed_metadata() {
+        let f = Fixture::new().await;
+        let (app, alice, bob) = app(&f).await;
+        let bytes = crate::library::metadata::tests::wave();
+        sqlx::raw_sql(
+            "INSERT INTO artists (id,name) VALUES (10,'The XX');
+            INSERT INTO releases (id,title,kind) VALUES (10,'XX','album');",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(
+                    "/api/v1/me/imports/uploads?filename=source.wav",
+                )
+                .header(header::AUTHORIZATION, format!("Bearer {alice}"))
+                .header(header::CONTENT_TYPE, "application/octet-stream")
+                .body(Body::from(bytes.clone()))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 202);
+        let location = response.headers()[header::LOCATION].to_str().unwrap();
+        let path = format!("{location}/review");
+        let draft =
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    let (status, _, value) =
+                        call(&app, "GET", &path, &alice, None).await;
+                    if status == StatusCode::OK {
+                        break value;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10))
+                        .await;
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            call(&app, "GET", location, &alice, None).await.2["status"],
+            "ready"
+        );
+        assert_eq!(call(&app, "GET", &path, &bob, None).await.0, 404);
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM recordings")
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+        let preview = draft["stream_url"].as_str().unwrap();
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(preview)
+                    .header(header::RANGE, "bytes=0-7")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 206);
+        assert_eq!(
+            &to_bytes(response.into_body(), 8).await.unwrap()[..],
+            &bytes[..8]
+        );
+        let input = json!({"title":"Intro","artists":[{"id":10}],
+            "release":{"release":{"id":10},"disc":1,"position":1}});
+        assert_eq!(
+            call(&app, "POST", &path, &bob, Some(input.clone())).await.0,
+            404
+        );
+        let (_, _, result) =
+            call(&app, "POST", &path, &alice, Some(input.clone())).await;
+        assert_eq!(result["status"], "completed", "{result}");
+        assert_eq!(
+            result,
+            call(&app, "POST", &path, &alice, Some(input)).await.2
+        );
+        let recording: (String, bool, i64, i64) = sqlx::query_as(
+            "SELECT r.title,r.confirmed,a.artist_id,t.release_id FROM recordings r
+             JOIN recording_artists a ON a.recording_id=r.id
+             JOIN release_tracks t ON t.recording_id=r.id",
+        ).fetch_one(&f.pool).await.unwrap();
+        assert_eq!(recording, ("Intro".into(), false, 10, 10));
+        assert_eq!(call(&app, "GET", preview, "", None).await.0, 404);
+        f.service.close().await;
+        f.pool.close().await;
     }
 
     #[tokio::test]
@@ -1022,7 +1224,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(operations, 9);
+        assert_eq!(operations, 13);
         let disabled = crate::api::router(
             &crate::config::AuthConfig::default(),
             &crate::config::DocsConfig::default(),

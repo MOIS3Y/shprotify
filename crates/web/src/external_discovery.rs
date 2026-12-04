@@ -905,7 +905,9 @@ fn WishlistAcquisition(
                 was_active.set(false);
                 if job.status == DownloadStatus::Completed {
                     on_imported.call(());
-                } else if job.source == ImportSource::Upload {
+                } else if job.source == ImportSource::Upload
+                    && job.status != DownloadStatus::Ready
+                {
                     toast.error(
                         "Could not import audio".into(),
                         ToastOptions::new().description(
@@ -939,6 +941,8 @@ fn WishlistAcquisition(
                 if upload_limit.is_some() {
                     span { class: "wishlist-action-space", aria_hidden: "true" }
                 }
+            } else if latest.is_some_and(|job| job.status == DownloadStatus::Ready) {
+                Link { to: Route::ImportHistory {}, class: "for-you-link", "Review import" }
             } else {
                 if youtube {
                     if let Some(job) = latest

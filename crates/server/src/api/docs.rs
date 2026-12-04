@@ -306,7 +306,7 @@ mod tests {
             content["properties"]["error"]["$ref"],
             "#/components/schemas/ErrorBody"
         );
-        assert_eq!(schema["paths"].as_object().unwrap().len(), 97);
+        assert_eq!(schema["paths"].as_object().unwrap().len(), 100);
         assert!(schema["paths"].get("/health").is_none());
     }
 
@@ -490,7 +490,7 @@ mod tests {
         }
         let list = &paths["/api/v1/recordings"]["get"];
         assert_eq!(list["operationId"], "list_recordings");
-        assert_eq!(list["parameters"].as_array().unwrap().len(), 7);
+        assert_eq!(list["parameters"].as_array().unwrap().len(), 8);
         let detail = &paths["/api/v1/recordings/{id}"]["get"];
         assert_eq!(detail["operationId"], "get_recording");
         assert!(detail["responses"]["404"].is_object());

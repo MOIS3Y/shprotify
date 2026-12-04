@@ -99,11 +99,15 @@ impl Resolve for PublicDns {
     }
 }
 
-/// Read and decode one bounded image without forwarding user credentials.
-pub(crate) async fn download(url: Url) -> anyhow::Result<Artwork> {
+/// Connect to public HTTP(S), checking DNS and every redirect.
+pub(crate) async fn public_response(
+    url: Url,
+    timeout: Duration,
+    accept: &'static str,
+) -> Result<reqwest::Response, reqwest::Error> {
     let client = Client::builder()
         .user_agent(concat!("Shprotify/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(20))
+        .timeout(timeout)
         .connect_timeout(Duration::from_secs(5))
         .no_proxy()
         .referer(false)
@@ -116,13 +120,20 @@ pub(crate) async fn download(url: Url) -> anyhow::Result<Artwork> {
             }
         }))
         .build()?;
-    let response = client
+    client
         .get(url)
-        .header(reqwest::header::ACCEPT, "image/jpeg, image/png")
+        .header(reqwest::header::ACCEPT, accept)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(reqwest::Error::without_url)?;
+        .map_err(reqwest::Error::without_url)
+}
+
+/// Read and decode one bounded image without forwarding user credentials.
+pub(crate) async fn download(url: Url) -> anyhow::Result<Artwork> {
+    let response =
+        public_response(url, Duration::from_secs(20), "image/jpeg, image/png")
+            .await?;
     let bytes = Transport::bytes(response, artwork::MAX_BYTES)
         .await
         .map_err(|error| {

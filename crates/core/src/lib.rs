@@ -37,7 +37,8 @@ pub use shprotify_sdk::{
 };
 pub use shprotify_sdk::{
     DownloadFormat, DownloadJob, DownloadPage, DownloadSearch, DownloadSource,
-    DownloadStatus, ImportSource, UploadAudio, UploadTarget,
+    DownloadStatus, ImportCredit, ImportPlacement, ImportReview, ImportSource,
+    SaveImport, UploadAudio, UploadTarget,
 };
 pub use shprotify_sdk::{
     HistoryPage, PlaybackEvent, PlaybackKind, Playlist, PlaylistPage,
@@ -47,8 +48,8 @@ pub use shprotify_sdk::{
 pub use shprotify_sdk::{
     ARTWORK_LIMIT_BYTES, ApplyMetadata, CatalogMetadata, MetadataCandidate,
     MetadataCredit, MetadataJob, MetadataJobDetails, MetadataJobStatus,
-    MetadataLookup, MetadataProposal, RecordingContext, RecordingRelease,
-    UploadArtwork,
+    MetadataLookup, MetadataProposal, RecordingContext, RecordingPlacement,
+    RecordingRelease, UploadArtwork,
 };
 
 /// A server connection and its current password session.
@@ -532,6 +533,31 @@ impl Connection {
             .await
     }
 
+    /// Read one sorted page restricted to an editorial review state.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::recordings_with_status`] for request errors.
+    pub async fn recordings_with_status(
+        &self,
+        limit: i64,
+        offset: i64,
+        sort: CatalogSort,
+        descending: bool,
+        confirmed: bool,
+    ) -> Result<Page<Recording>, Error> {
+        self.client
+            .recordings_with_status(
+                self.credential(),
+                limit,
+                offset,
+                sort,
+                descending,
+                confirmed,
+            )
+            .await
+    }
+
     /// Read one page of the artist's credited recordings.
     ///
     /// # Errors
@@ -841,6 +867,27 @@ impl Connection {
             .await
     }
 
+    /// Delete a versioned catalog entry with the current session.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::delete_catalog_entity`] for request errors.
+    pub async fn delete_catalog_entity(
+        &self,
+        kind: EntityKind,
+        id: i64,
+        version: i64,
+    ) -> Result<(), Error> {
+        self.client
+            .delete_catalog_entity(
+                self.require_credential()?,
+                kind,
+                id,
+                version,
+            )
+            .await
+    }
+
     /// Store artwork using the current administrator session.
     ///
     /// # Errors
@@ -1115,6 +1162,57 @@ impl Connection {
     pub async fn retry_download(&self, id: i64) -> Result<DownloadJob, Error> {
         self.client
             .retry_download(self.require_credential()?, id)
+            .await
+    }
+
+    /// Discard or cancel an owned import.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::cancel_download`] for request errors.
+    pub async fn cancel_download(
+        &self,
+        id: i64,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .cancel_download(self.require_credential()?, id)
+            .await
+    }
+
+    /// Queue an audio URL.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::import_link`] for admission errors.
+    pub async fn import_link(&self, url: &str) -> Result<DownloadJob, Error> {
+        self.client
+            .import_link(self.require_credential()?, url)
+            .await
+    }
+
+    /// Read the draft and scoped preview for an owned import.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::import_review`] for preview errors.
+    pub async fn import_review(&self, id: i64) -> Result<ImportReview, Error> {
+        self.client
+            .import_review(self.require_credential()?, id)
+            .await
+    }
+
+    /// Publish the reviewed recording.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::save_import`] for publication errors.
+    pub async fn save_import(
+        &self,
+        id: i64,
+        input: &SaveImport,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .save_import(self.require_credential()?, id, input)
             .await
     }
 

@@ -167,6 +167,9 @@ pub struct Recording {
     pub has_audio: bool,
     /// Registered files in the server's documented order.
     pub files: Vec<AudioFile>,
+    /// Editorial review status supplied by the catalog list and detail.
+    #[serde(default)]
+    pub confirmed: bool,
     /// Representative release, supplied by catalog lists.
     pub release: Option<BrowseRelease>,
     /// Recording year with an edition-year fallback, supplied by lists.
@@ -475,6 +478,33 @@ impl Client {
             limit,
             offset,
             sort.query(descending),
+        )
+        .await
+    }
+
+    /// Read one sorted page restricted to an editorial review state.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::sorted_recordings`] for supported keys and request errors.
+    pub async fn recordings_with_status(
+        &self,
+        session: Option<&Credential>,
+        limit: i64,
+        offset: i64,
+        sort: CatalogSort,
+        descending: bool,
+        confirmed: bool,
+    ) -> Result<Page<Recording>, Error> {
+        let status = if confirmed { "true" } else { "false" };
+        self.catalog_page(
+            "recordings",
+            session,
+            limit,
+            offset,
+            sort.query(descending)
+                .into_iter()
+                .chain([("confirmed", status)]),
         )
         .await
     }

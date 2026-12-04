@@ -1,6 +1,7 @@
 //! Administrative catalog edits and confirmation of MusicBrainz matches.
 
 mod artwork;
+mod placements;
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{ExternalLink, Pencil, Plus, Search, X};
@@ -17,11 +18,13 @@ use shprotify_core::{
 };
 
 use crate::{
+    Route,
     catalog::{duration, query_view, use_catalog},
     controls::{
         button::{Button, ButtonVariant},
         checkbox::Checkbox,
         input::Input,
+        switch::Switch,
     },
     session::AppState,
 };
@@ -191,6 +194,10 @@ fn ManualMetadata(
             })
             .collect::<Vec<_>>()
     });
+    let mut deleting = use_signal(|| false);
+    let mut confirmation = use_signal(String::new);
+    let navigator = use_navigator();
+    let toast = use_toast();
     let mut error = use_signal(|| None::<(String, bool)>);
     let mut change = draft();
     change.name = change.name.trim().to_owned();
@@ -219,11 +226,14 @@ fn ManualMetadata(
         form { class: "metadata-fields",
             onsubmit: move |event: FormEvent| {
                 event.prevent_default();
-                if !can_save || *saving.peek()
+                if !can_save || *saving.peek() || *deleting.peek()
                     || error.peek().as_ref().is_some_and(|(_, conflict)| *conflict)
                 { return; }
                 let Some((revision, connection)) = app.snapshot() else { return };
-                let input = change.clone();
+                let mut input = change.clone();
+                if input.placements == metadata.placements {
+                    input.placements = None;
+                }
                 saving.set(true);
                 error.set(None);
                 spawn(async move {
@@ -262,6 +272,18 @@ fn ManualMetadata(
                 }
             }
             if kind == EntityKind::Recording {
+                div { class: "user-role-switch",
+                    span { id: "metadata-confirmed-label", "Confirmed" }
+                    Switch {
+                        aria_labelledby: "metadata-confirmed-label",
+                        checked: Some(draft.read().confirmed.unwrap_or(false)),
+                        disabled: saving(),
+                        on_checked_change: move |checked| {
+                            draft.write().confirmed = Some(checked);
+                        },
+                    }
+                }
+                placements::PlacementEditor { draft, disabled: saving() }
                 label { r#for: "metadata-first-release-year", "First release year" }
                 Input { id: "metadata-first-release-year", r#type: "number", min: "1", max: "9999",
                     disabled: saving(),
@@ -285,9 +307,56 @@ fn ManualMetadata(
             if let Some((text, conflict)) = error() {
                 EditError { text, conflict, on_reload }
             }
+            if deleting() {
+                fieldset { class: "metadata-fields placement-editor",
+                    legend { "Delete from the library" }
+                    p { "Audio files stay on disk. Type {metadata.name} to confirm." }
+                    Input { aria_label: "Confirm catalog name", value: confirmation(), disabled: saving(),
+                        oninput: move |event: FormEvent| confirmation.set(event.value()),
+                    }
+                    div { class: "download-form-actions",
+                        Button { r#type: "button", variant: ButtonVariant::Ghost, disabled: saving(),
+                            onclick: move |_| { deleting.set(false); confirmation.set(String::new()); },
+                            "Cancel"
+                        }
+                        Button { r#type: "button", variant: ButtonVariant::Outline,
+                            disabled: saving() || confirmation() != metadata.name,
+                            onclick: move |_| async move {
+                                if *saving.peek() { return; }
+                                let Some((revision, connection)) = app.snapshot() else { return };
+                                saving.set(true);
+                                error.set(None);
+                                let result = app.check(revision,
+                                    connection.delete_catalog_entity(kind,id,metadata.version).await);
+                                if revision != *app.revision.peek() { return; }
+                                saving.set(false);
+                                match result {
+                                    Ok(()) => {
+                                        toast.success("Deleted from library".into(), ToastOptions::new());
+                                        let browse = Default::default();
+                                        navigator.push(match kind {
+                                            EntityKind::Artist => Route::Artists { browse },
+                                            EntityKind::Release => Route::Releases { browse },
+                                            EntityKind::Recording => Route::Tracks { browse },
+                                        });
+                                    }
+                                    Err(failure) => error.set(Some(edit_error(&failure))),
+                                }
+                            },
+                            "Delete"
+                        }
+                    }
+                }
+            }
             div { class: "metadata-footer",
+                if !deleting() {
+                    Button { r#type: "button", variant: ButtonVariant::Ghost,
+                        disabled: saving(), onclick: move |_| deleting.set(true),
+                        "Delete from library"
+                    }
+                }
                 Button { r#type: "submit",
-                    disabled: !can_save || saving() || error.read().as_ref().is_some_and(|(_, conflict)| *conflict),
+                    disabled: !can_save || saving() || deleting() || error.read().as_ref().is_some_and(|(_, conflict)| *conflict),
                     "Save changes"
                 }
             }

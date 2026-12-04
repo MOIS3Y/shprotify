@@ -72,7 +72,11 @@ pub(super) fn router(
     public_catalog: bool,
 ) -> OpenApiRouter {
     let json = OpenApiRouter::new()
-        .routes(routes!(get_metadata, correct_metadata))
+        .routes(routes!(
+            get_metadata,
+            correct_metadata,
+            delete_metadata_entity
+        ))
         .routes(routes!(get_revisions))
         .routes(routes!(start_job))
         .routes(routes!(get_job))
@@ -248,6 +252,30 @@ async fn correct_metadata(
     Ok(private(Json(
         metadata::correct(&state.pool, kind, id, input, user.id).await?,
     )))
+}
+
+/// Delete a catalog entry after the administrator has reviewed its version.
+#[utoipa::path(delete,path="/metadata/{kind}/{id}",tag="Admin: Metadata",
+    params(("kind"=EntityKind,Path),("id"=i64,Path),Version),
+    security(("personal_key"=[])),
+    responses((status=204),(status=400,response=ErrorResponse),
+        (status=401,response=ErrorResponse),(status=403,response=ErrorResponse),
+        (status=404,response=ErrorResponse),(status=409,response=ErrorResponse),
+        (status=422,response=ErrorResponse),(status=500,response=ErrorResponse)))]
+async fn delete_metadata_entity(
+    _admin: Admin,
+    State(state): State<MetadataState>,
+    path: Result<Path<(EntityKind, i64)>, PathRejection>,
+    query: Result<Query<Version>, QueryRejection>,
+) -> Result<Response, ApiError> {
+    let (kind, id) = entity(path)?;
+    let Query(input) = query
+        .map_err(|_| ApiError::BadRequest("A version query is required"))?;
+    if input.version <= 0 {
+        return Err(ApiError::BadRequest("version must be positive"));
+    }
+    metadata::delete_entity(&state.pool, kind, id, input.version).await?;
+    Ok(private(StatusCode::NO_CONTENT))
 }
 
 /// Read a bounded audit page, newest first.
@@ -902,6 +930,87 @@ mod tests {
     }
 
     /// Covers are validated on upload, conditional on GET, and removed by CAS.
+    #[tokio::test]
+    async fn recording_review_moves_release_and_can_delete_unused_artist() {
+        let f = Fixture::new().await;
+        sqlx::raw_sql(
+            "INSERT INTO recordings (id,title) VALUES (2,'Other');
+             INSERT INTO artists (id,name) VALUES (1,'Unused'),(2,'Linked');
+             INSERT INTO recording_artists VALUES(1,2,0);
+             INSERT INTO releases(id,title,kind) VALUES(1,'One','album'),(2,'Two','album');
+             INSERT INTO release_tracks(release_id,recording_id,disc_number,position)
+             VALUES(1,1,1,1),(2,2,1,1);",
+        ).execute(&f.pool).await.unwrap();
+        let recording = "/api/v1/metadata/recording/1";
+        let mut correction = json!({"version":1,"name":"Track","artist_ids":[2],
+            "confirmed":true,"placements":[{"release_id":2,"disc_number":1,"position":1}]});
+        assert_eq!(
+            request(
+                &f.app,
+                "PUT",
+                recording,
+                Some(&f.alice),
+                Some(correction.clone())
+            )
+            .await
+            .0,
+            422
+        );
+        let (_, _, original) =
+            request(&f.app, "GET", recording, Some(&f.alice), None).await;
+        assert_eq!(original["confirmed"], false);
+        assert_eq!(original["placements"][0]["release_id"], 1);
+        correction["placements"][0]["position"] = json!(2);
+        let (status, _, updated) = request(
+            &f.app,
+            "PUT",
+            recording,
+            Some(&f.alice),
+            Some(correction),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(updated["confirmed"], true);
+        assert_eq!(updated["placements"][0]["release_id"], 2);
+        assert_eq!(
+            request(
+                &f.app,
+                "DELETE",
+                "/api/v1/metadata/artist/2?version=1",
+                Some(&f.alice),
+                None
+            )
+            .await
+            .0,
+            422
+        );
+        assert_eq!(
+            request(
+                &f.app,
+                "DELETE",
+                "/api/v1/metadata/artist/1?version=1",
+                Some(&f.bob),
+                None
+            )
+            .await
+            .0,
+            403
+        );
+        assert_eq!(
+            request(
+                &f.app,
+                "DELETE",
+                "/api/v1/metadata/artist/1?version=1",
+                Some(&f.alice),
+                None
+            )
+            .await
+            .0,
+            204
+        );
+        f.pool.close().await;
+    }
+
     #[tokio::test]
     async fn uploads_serves_and_removes_validated_artwork() {
         let f = Fixture::new().await;

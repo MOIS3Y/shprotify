@@ -148,6 +148,16 @@ async fn stream_audio(
         audio::OpenError::Unavailable => ApiError::NotFound,
         audio::OpenError::Io(error) => ApiError::Internal(error.into()),
     })?;
+    serve_opened(opened, &metadata.format, method, headers).await
+}
+
+/// Respond to a head request or stream the requested byte range.
+pub(super) async fn serve_opened(
+    opened: audio::OpenedAudio,
+    format: &str,
+    method: Method,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let range = if method == Method::HEAD {
         Ok(None)
     } else {
@@ -163,7 +173,7 @@ async fn stream_audio(
         } else {
             StatusCode::OK
         })
-        .header(header::CONTENT_TYPE, audio::content_type(&metadata.format))
+        .header(header::CONTENT_TYPE, audio::content_type(format))
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CACHE_CONTROL, "private, no-store")
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");

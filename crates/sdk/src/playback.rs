@@ -247,7 +247,10 @@ impl Client {
     }
 }
 
-fn ticket_query<'a>(url: &'a str, media_path: &str) -> Option<&'a str> {
+pub(crate) fn ticket_query<'a>(
+    url: &'a str,
+    media_path: &str,
+) -> Option<&'a str> {
     let (path, query) = url.split_once('?')?;
     let token = query.strip_prefix("ticket=")?;
     (path == format!("/api/v1/{media_path}")

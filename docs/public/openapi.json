@@ -894,6 +894,13 @@
             },
             "type": "array"
           },
+          "confirmed": {
+            "description": "Editorial review state for recordings.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "first_release_year": {
             "description": "Omit to preserve the first release year, or send null to clear it.",
             "format": "int32",
@@ -923,6 +930,16 @@
           "name": {
             "description": "Display name/title, trimmed to 1–255 characters without controls.",
             "type": "string"
+          },
+          "placements": {
+            "description": "Recording placements. Omit in corrections to preserve them.",
+            "items": {
+              "$ref": "#/components/schemas/RecordingPlacement"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "release_kind": {
             "oneOf": [
@@ -1187,6 +1204,19 @@
         ],
         "type": "object"
       },
+      "DirectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "description": "Public HTTP(S) URL returning the original audio.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
       "DiscoveryAutomation": {
         "additionalProperties": false,
         "description": "Personal schedules are explicitly enabled per existing feed through HTTP.",
@@ -1393,7 +1423,7 @@
             "description": "Channel that supplied the audio."
           },
           "status": {
-            "description": "Queued, running, verifying, importing, or a terminal state.",
+            "description": "Queued, running, verifying, ready, importing, or a terminal state.",
             "type": "string"
           },
           "title": {
@@ -2197,6 +2227,82 @@
         "format": "binary",
         "type": "string"
       },
+      "ImportCredit": {
+        "description": "A credit selected by ID or entered by name for this import.",
+        "oneOf": [
+          {
+            "properties": {
+              "id": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "ImportDraft": {
+        "description": "Current values suggested from tags or the selected source.",
+        "properties": {
+          "metadata": {
+            "$ref": "#/components/schemas/SaveImport"
+          },
+          "recording_id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "metadata"
+        ],
+        "type": "object"
+      },
+      "ImportPlacement": {
+        "additionalProperties": false,
+        "description": "Optional placement on a selected or newly named release.",
+        "properties": {
+          "disc": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "position": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "release": {
+            "$ref": "#/components/schemas/ImportCredit"
+          }
+        },
+        "required": [
+          "release"
+        ],
+        "type": "object"
+      },
       "ImportPolicy": {
         "additionalProperties": false,
         "description": "Explicit import policy without expressions, commands or provider\nheuristics.",
@@ -2221,11 +2327,31 @@
         ],
         "type": "object"
       },
+      "ImportReview": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ImportDraft"
+          },
+          {
+            "properties": {
+              "stream_url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "stream_url"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Owned draft and short-lived link scoped to its staged audio."
+      },
       "ImportSource": {
         "description": "Acquisition channel recorded independently of the job operation.",
         "enum": [
           "youtube",
-          "upload"
+          "upload",
+          "direct"
         ],
         "type": "string"
       },
@@ -2556,6 +2682,13 @@
               "null"
             ]
           },
+          "confirmed": {
+            "description": "Editorial review state for recordings.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "entity_id": {
             "description": "Stable local identity; edits never merge/delete catalog entities.",
             "format": "int64",
@@ -2594,6 +2727,16 @@
           "name": {
             "description": "Artist display name or recording/release title.",
             "type": "string"
+          },
+          "placements": {
+            "description": "Recording placements. Omit in corrections to preserve them.",
+            "items": {
+              "$ref": "#/components/schemas/RecordingPlacement"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "release_kind": {
             "oneOf": [
@@ -3650,6 +3793,10 @@
           },
           {
             "properties": {
+              "confirmed": {
+                "description": "Whether an administrator reviewed this recording.",
+                "type": "boolean"
+              },
               "first_release_year": {
                 "description": "First documented release year of this recording, when known.",
                 "format": "int32",
@@ -3675,6 +3822,7 @@
               }
             },
             "required": [
+              "confirmed",
               "genres"
             ],
             "type": "object"
@@ -3690,6 +3838,10 @@
           },
           {
             "properties": {
+              "confirmed": {
+                "description": "Whether an administrator reviewed this recording.",
+                "type": "boolean"
+              },
               "release": {
                 "oneOf": [
                   {
@@ -3711,6 +3863,9 @@
                 ]
               }
             },
+            "required": [
+              "confirmed"
+            ],
             "type": "object"
           }
         ],
@@ -3752,6 +3907,32 @@
           "total",
           "has_more",
           "offset"
+        ],
+        "type": "object"
+      },
+      "RecordingPlacement": {
+        "additionalProperties": false,
+        "description": "A catalog placement of this recording in a release.",
+        "properties": {
+          "disc_number": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "position": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "release_id": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "release_id",
+          "disc_number",
+          "position"
         ],
         "type": "object"
       },
@@ -4325,6 +4506,35 @@
         ],
         "type": "string"
       },
+      "SaveImport": {
+        "additionalProperties": false,
+        "description": "Metadata published with one staged recording.",
+        "properties": {
+          "artists": {
+            "items": {
+              "$ref": "#/components/schemas/ImportCredit"
+            },
+            "type": "array"
+          },
+          "release": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImportPlacement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
       "ScanErrorPage": {
         "description": "Bounded per-entry error report in ascending issue ID order.",
         "properties": {
@@ -4751,6 +4961,26 @@
               },
               "url": {
                 "description": "Single-video watch or share URL.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "url",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Fetch audio bytes directly from a public HTTP(S) URL.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "direct"
+                ],
+                "type": "string"
+              },
+              "url": {
+                "description": "Public direct audio URL.",
                 "type": "string"
               }
             },
@@ -5642,6 +5872,15 @@
             "description": "Filter registered, non-removing audio; no filesystem availability\nclaim.",
             "in": "query",
             "name": "has_audio",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Limit results to reviewed or unreviewed recordings.",
+            "in": "query",
+            "name": "confirmed",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -8629,6 +8868,54 @@
         ]
       }
     },
+    "/api/v1/me/imports/{id}/preview": {
+      "get": {
+        "operationId": "preview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ticket",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {},
+          "206": {},
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "416": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          },
+          {
+            "media_ticket": []
+          }
+        ],
+        "tags": [
+          "Imports"
+        ]
+      }
+    },
     "/api/v1/me/imports/{id}/retry": {
       "post": {
         "operationId": "downloads_retry",
@@ -8686,6 +8973,102 @@
           }
         ],
         "summary": "Repeat a terminal download or retry an unsuccessful search.",
+        "tags": [
+          "Imports"
+        ]
+      }
+    },
+    "/api/v1/me/imports/{id}/review": {
+      "get": {
+        "operationId": "review",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Imports"
+        ]
+      },
+      "post": {
+        "operationId": "confirm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "tags": [
           "Imports"
         ]
@@ -8751,6 +9134,49 @@
           }
         ],
         "summary": "Read at most five stable source results of an owned search job.",
+        "tags": [
+          "Imports"
+        ]
+      }
+    },
+    "/api/v1/me/imports/links": {
+      "post": {
+        "operationId": "direct",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "tags": [
           "Imports"
         ]
@@ -9908,6 +10334,72 @@
       }
     },
     "/api/v1/metadata/{kind}/{id}": {
+      "delete": {
+        "operationId": "delete_metadata_entity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/EntityKind"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Last observed positive metadata version.",
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Delete a catalog entry after the administrator has reviewed its version.",
+        "tags": [
+          "Admin: Metadata"
+        ]
+      },
       "get": {
         "operationId": "get_metadata",
         "parameters": [
@@ -11137,6 +11629,15 @@
             "description": "Filter registered, non-removing audio; no filesystem availability\nclaim.",
             "in": "query",
             "name": "has_audio",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Limit results to reviewed or unreviewed recordings.",
+            "in": "query",
+            "name": "confirmed",
             "required": false,
             "schema": {
               "type": "boolean"

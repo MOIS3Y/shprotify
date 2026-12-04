@@ -281,6 +281,27 @@ deno_path = {provider}
                 .json(Method::GET, path, token, None, StatusCode::OK)
                 .await?;
             let status = string(&job, "status")?;
+            if status == "ready" && path.starts_with("/api/v1/me/imports/") {
+                let review_path = format!("{path}/review");
+                let draft = self
+                    .json(
+                        Method::GET,
+                        &review_path,
+                        token,
+                        None,
+                        StatusCode::OK,
+                    )
+                    .await?;
+                return self
+                    .json(
+                        Method::POST,
+                        &review_path,
+                        token,
+                        Some(draft["metadata"].clone()),
+                        StatusCode::OK,
+                    )
+                    .await;
+            }
             if matches!(
                 status,
                 "completed" | "failed" | "interrupted" | "cancelled"

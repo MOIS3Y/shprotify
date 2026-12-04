@@ -143,7 +143,7 @@ enabled = false
 # Provider failures affect only their jobs. See docs/guide/downloads.md.
 enabled = false
 # Exclusive server-owned storage, separate from library.directories.
-# Empty means no managed storage. Set to "dev/downloads" for local development.
+# Empty means no managed storage. Set to "dev/imports" for local development.
 # Created with mode 0700; existing directories must already be private.
 # Keep configured to stream existing imports even when downloads are disabled.
 directory = ""

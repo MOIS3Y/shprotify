@@ -2,6 +2,7 @@
 
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use crate::{Client, Credential, Error};
 
@@ -24,6 +25,8 @@ pub enum ImportSource {
     Youtube,
     /// File selected on a user's device.
     Upload,
+    /// Original audio fetched directly by URL.
+    Direct,
     /// Import from a source this client does not yet know.
     #[serde(other)]
     Other,
@@ -88,6 +91,8 @@ pub enum DownloadStatus {
     Running,
     /// The downloaded audio is being validated.
     Verifying,
+    /// Verified audio awaiting confirmation from the owner.
+    Ready,
     /// The validated file is being added to the catalog.
     Importing,
     /// The operation succeeded.
@@ -108,6 +113,55 @@ impl DownloadStatus {
             Self::Queued | Self::Running | Self::Verifying | Self::Importing
         )
     }
+}
+
+/// Artist or release selected by ID or named during import.
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ImportCredit {
+    /// Reuse a catalog entity.
+    Existing {
+        /// Stable entity ID.
+        id: i64,
+    },
+    /// Use the supplied display name.
+    Named {
+        /// Artist name or release title.
+        name: String,
+    },
+}
+
+/// Placement of the recording in one release during initial import.
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
+pub struct ImportPlacement {
+    /// Existing release or new release title.
+    pub release: ImportCredit,
+    /// Disc number, defaulting to one.
+    pub disc: Option<u32>,
+    /// Track position, defaulting to append.
+    pub position: Option<u32>,
+}
+
+/// Reviewed metadata for publication.
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
+pub struct SaveImport {
+    /// Recording title.
+    pub title: String,
+    /// Ordered artist selections.
+    pub artists: Vec<ImportCredit>,
+    /// Optional release association.
+    pub release: Option<ImportPlacement>,
+}
+
+/// Owned draft and scoped preview.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct ImportReview {
+    /// Metadata suggested by the source.
+    pub metadata: SaveImport,
+    /// Existing recording if the file is attached to one.
+    pub recording_id: Option<i64>,
+    /// Short-lived URL for the preview audio.
+    pub stream_url: String,
 }
 
 /// Persisted progress and result of an account's operation.
@@ -322,6 +376,94 @@ impl Client {
             .json()
     }
 
+    /// Discard a ready import or request cancellation.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for missing jobs or unavailable cancellation.
+    pub async fn cancel_download(
+        &self,
+        session: &Credential,
+        id: i64,
+    ) -> Result<DownloadJob, Error> {
+        self.transport
+            .send(
+                Method::POST,
+                self.address.endpoint(&format!("{IMPORTS}/{id}/cancel")),
+                Some(&session.access_token),
+                None,
+            )
+            .await?
+            .json()
+    }
+
+    /// Queue a public audio URL through the import service.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for denied access, invalid URLs or failed admission.
+    pub async fn import_link(
+        &self,
+        session: &Credential,
+        url: &str,
+    ) -> Result<DownloadJob, Error> {
+        self.download_action(
+            session,
+            &format!("{IMPORTS}/links"),
+            Some(json!({"url":url}).to_string()),
+        )
+        .await
+    }
+
+    /// Load staged metadata and a preview URL scoped to this server.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for missing drafts, denied access or bad responses.
+    pub async fn import_review(
+        &self,
+        session: &Credential,
+        id: i64,
+    ) -> Result<ImportReview, Error> {
+        let mut review: ImportReview = self
+            .get(&format!("{IMPORTS}/{id}/review"), Some(session))
+            .await?
+            .json()?;
+        let path = format!("{IMPORTS}/{id}/preview");
+        let query = crate::playback::ticket_query(&review.stream_url, &path)
+            .ok_or(Error::InvalidResponse {
+            status: StatusCode::OK,
+        })?;
+        let mut url = self.address.endpoint(&path);
+        url.set_query(Some(query));
+        review.stream_url = url.into();
+        Ok(review)
+    }
+
+    /// Publish an owned staged import with the reviewed metadata.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for invalid metadata, unavailable drafts or conflicts.
+    pub async fn save_import(
+        &self,
+        session: &Credential,
+        id: i64,
+        input: &SaveImport,
+    ) -> Result<DownloadJob, Error> {
+        let body =
+            serde_json::to_string(input).map_err(|_| Error::EncodeRequest)?;
+        self.transport
+            .send(
+                Method::POST,
+                self.address.endpoint(&format!("{IMPORTS}/{id}/review")),
+                Some(&session.access_token),
+                Some(body),
+            )
+            .await?
+            .json()
+    }
+
     /// Read the results of an owned lookup.
     ///
     /// # Errors
@@ -378,6 +520,7 @@ impl Client {
         if let Some(filter) = match source {
             Some(ImportSource::Youtube) => Some("youtube"),
             Some(ImportSource::Upload) => Some("upload"),
+            Some(ImportSource::Direct) => Some("direct"),
             Some(ImportSource::Other) | None => None,
         } {
             url.query_pairs_mut().append_pair("source", filter);

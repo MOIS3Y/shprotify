@@ -199,6 +199,8 @@ mod tests {
                 release_kind: None,
                 genres: None,
                 first_release_year: None,
+                confirmed: None,
+                placements: None,
                 release_year: None,
                 mbid: None,
             },
@@ -398,7 +400,7 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
         for query in [
             "SELECT count(*) FROM client_artists",
             "SELECT count(*) FROM client_releases",

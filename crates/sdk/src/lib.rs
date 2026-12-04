@@ -69,7 +69,8 @@ pub use discovery::{
 };
 pub use downloads::{
     DownloadFormat, DownloadJob, DownloadPage, DownloadSearch, DownloadSource,
-    DownloadStatus, ImportSource, UploadAudio, UploadTarget,
+    DownloadStatus, ImportCredit, ImportPlacement, ImportReview, ImportSource,
+    SaveImport, UploadAudio, UploadTarget,
 };
 pub use error::{ApiError, Error, RetryAfter};
 pub use favorites::{
@@ -79,8 +80,8 @@ pub use history::{HistoryPage, PlaybackEvent, PlaybackKind};
 pub use metadata::{
     ARTWORK_LIMIT_BYTES, ApplyMetadata, CatalogMetadata, MetadataCandidate,
     MetadataCredit, MetadataJob, MetadataJobDetails, MetadataJobStatus,
-    MetadataLookup, MetadataProposal, RecordingContext, RecordingRelease,
-    UploadArtwork,
+    MetadataLookup, MetadataProposal, RecordingContext, RecordingPlacement,
+    RecordingRelease, UploadArtwork,
 };
 pub use playback::{AudioFile, MediaTicket, PlaybackReport, Queue, QueueItem};
 pub use playlists::{

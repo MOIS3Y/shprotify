@@ -4,8 +4,8 @@ use std::future::Future;
 
 use dioxus::{hooks::UseResourceState, prelude::*, router::Navigator};
 use dioxus_icons::lucide::{
-    ArrowDown, ArrowUp, AudioLines, ChevronDown, ChevronRight, Disc3,
-    ExternalLink, LayoutGrid, Pencil, Table2, UserRound,
+    ArrowDown, ArrowUp, AudioLines, BadgeCheck, ChevronDown, ChevronRight,
+    Disc3, ExternalLink, LayoutGrid, Pencil, Table2, UserRound,
 };
 use dioxus_primitives::select::{
     Select, SelectItemIndicator, SelectList, SelectOption, SelectTrigger,
@@ -158,6 +158,7 @@ pub(crate) struct BrowseQuery {
     sort: Option<CatalogSort>,
     descending: bool,
     page: Option<i64>,
+    unconfirmed: bool,
 }
 
 impl From<&str> for BrowseQuery {
@@ -177,6 +178,7 @@ impl From<&str> for BrowseQuery {
                         .find(|sort| sort.as_str() == value)
                 }
                 "order" => browse.descending = value == "desc",
+                "confirmed" => browse.unconfirmed = value == "false",
                 "page" => browse.page = value.parse().ok().filter(|n| *n > 1),
                 _ => {}
             }
@@ -196,6 +198,12 @@ impl std::fmt::Display for BrowseQuery {
                 out.write_str("&")?;
             }
             write!(out, "page={page}")?;
+        }
+        if self.unconfirmed {
+            if self.sort.is_some() || self.page.is_some() {
+                out.write_str("&")?;
+            }
+            out.write_str("confirmed=false")?;
         }
         Ok(())
     }
@@ -220,6 +228,7 @@ impl BrowseQuery {
             sort: Some(sort),
             descending: self.sort == Some(sort) && !self.descending,
             page: None,
+            ..self
         }
     }
 
@@ -676,6 +685,9 @@ fn CompactTrackSort(browse: BrowseQuery) -> Element {
 /// Browse the library's recordings by title.
 #[component]
 pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
+    let app: AppState = use_context();
+    let admin = can_edit(app);
+    let navigator = use_navigator();
     let browse = browse.validated(
         CatalogSort::Title,
         TRACK_COLUMNS.iter().map(|(key, _, _)| *key),
@@ -684,14 +696,23 @@ pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
     let query = use_catalog(move |connection, limit| {
         let browse = read_browse();
         async move {
-            connection
-                .sorted_recordings(
-                    limit,
-                    browse.offset(limit),
-                    browse.sort.unwrap_or(CatalogSort::Title),
-                    browse.descending,
-                )
-                .await
+            let sort = browse.sort.unwrap_or(CatalogSort::Title);
+            let offset = browse.offset(limit);
+            if browse.unconfirmed && admin {
+                connection
+                    .recordings_with_status(
+                        limit,
+                        offset,
+                        sort,
+                        browse.descending,
+                        false,
+                    )
+                    .await
+            } else {
+                connection
+                    .sorted_recordings(limit, offset, sort, browse.descending)
+                    .await
+            }
         }
     });
     use_page_favorites(query, |recording| recording.id);
@@ -700,7 +721,21 @@ pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
         section { class: "tracks-page",
             header { class: "catalog-toolbar",
                 h1 { "Tracks" }
-                CompactTrackSort { browse }
+                div { class: "download-form-actions",
+                    if admin {
+                        Button {
+                            variant: if browse.unconfirmed { ButtonVariant::Primary } else { ButtonVariant::Outline },
+                            aria_pressed: browse.unconfirmed,
+                            onclick: move |_| {
+                                navigator.push(Route::Tracks { browse: BrowseQuery {
+                                    unconfirmed: !browse.unconfirmed, page: None, ..browse
+                                } });
+                            },
+                            "Unconfirmed"
+                        }
+                    }
+                    CompactTrackSort { browse }
+                }
             }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
@@ -744,6 +779,8 @@ fn render_recordings<'a>(
     playlist: Option<(i64, i64)>,
     browse: Option<BrowseQuery>,
 ) -> Element {
+    let app: AppState = consume_context();
+    let show_status = browse.is_some() && can_edit(app);
     let player: Player = consume_context();
     let current_id = player.current_recording();
     rsx! {
@@ -763,16 +800,28 @@ fn render_recordings<'a>(
                         th { scope: "col", class: "table-number", "Duration" }
                     }
                     th { scope: "col", class: "track-quality-cell", "Quality" }
+                    if show_status {
+                        th { scope: "col", class: "track-status-cell", "Status" }
+                    }
                     th { scope: "col", class: "track-controls-cell",
                         "Playback"
                     }
                 } }
                 tbody {
                     for (key, recording) in recordings {
-                        {recording_table_row(key, recording, current_id, playlist, browse.is_some())}
+                        {recording_table_row(key, recording, current_id, playlist, browse.is_some(), show_status)}
                     }
                 }
             }
+        }
+    }
+}
+
+fn confirmed_icon() -> Element {
+    rsx! {
+        span { class: "track-confirmed", role: "img",
+            aria_label: "Confirmed", title: "Confirmed",
+            BadgeCheck { size: "1.1em" }
         }
     }
 }
@@ -783,6 +832,7 @@ fn recording_table_row(
     current_id: Option<i64>,
     playlist: Option<(i64, i64)>,
     show_release: bool,
+    show_status: bool,
 ) -> Element {
     let id = recording.id;
     let current = playlist.is_none() && current_id == Some(id);
@@ -791,6 +841,9 @@ fn recording_table_row(
         tr { key: "{key}", aria_current: current.then_some("true"),
             td {
                 {recording_title(recording)}
+                if show_status && recording.confirmed {
+                    span { class: "track-status-inline", {confirmed_icon()} }
+                }
                 if show_release && (recording.release.is_some() || recording.year.is_some()) {
                     div { class: "track-release-inline muted",
                         if recording.release.is_some() {
@@ -813,6 +866,11 @@ fn recording_table_row(
                 {length.as_deref().unwrap_or("–")}
             }
             td { class: "track-quality-cell", {quality_badge(&recording.files)} }
+            if show_status {
+                td { class: "track-status-cell",
+                    if recording.confirmed { {confirmed_icon()} }
+                }
+            }
             td { class: "track-controls-cell",
                 {recording_actions(
                     id, None, recording.has_audio, current,
@@ -998,7 +1056,10 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                         release_artwork_id,
                     }
                     div { class: "recording-header-copy",
-                        h1 { "{recording.title}" }
+                        h1 { class: "recording-heading",
+                            "{recording.title}"
+                            if recording.confirmed { {confirmed_icon()} }
+                        }
                         p { class: "muted recording-meta",
                             span { {credits(&recording.artists)} }
                             if let Some(length) = duration(recording.duration_ms) {

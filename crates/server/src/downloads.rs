@@ -72,6 +72,11 @@ pub(crate) enum SearchRequest {
         /// Optional Discovery target visible to the current account.
         candidate_id: Option<i64>,
     },
+    /// Fetch audio bytes directly from a public HTTP(S) URL.
+    Direct {
+        /// Public direct audio URL.
+        url: String,
+    },
     /// Search explicitly without creating shared catalog rows yet.
     Query {
         /// Desired recording title, at most 255 characters.
@@ -102,6 +107,9 @@ pub(crate) struct Target {
     pub(crate) source_duration_seconds: Option<i64>,
     /// Snapshot detects candidate identity changes before import.
     pub(crate) candidate: Option<CandidateData>,
+    /// Confirmed import choices captured before file publication.
+    #[serde(default)]
+    pub(crate) review: Option<SaveImport>,
 }
 
 impl Target {
@@ -182,6 +190,88 @@ pub(crate) enum ImportSource {
     Youtube,
     /// Original audio supplied by a signed-in user.
     Upload,
+    /// Original audio fetched directly by URL.
+    Direct,
+}
+
+/// A credit selected by ID or entered by name for this import.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub(crate) enum ImportCredit {
+    Existing { id: i64 },
+    Named { name: String },
+}
+
+/// Optional placement on a selected or newly named release.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ImportPlacement {
+    pub(crate) release: ImportCredit,
+    pub(crate) disc: Option<u32>,
+    pub(crate) position: Option<u32>,
+}
+
+/// Metadata published with one staged recording.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SaveImport {
+    pub(crate) title: String,
+    #[serde(default)]
+    pub(crate) artists: Vec<ImportCredit>,
+    pub(crate) release: Option<ImportPlacement>,
+}
+
+/// Current values suggested from tags or the selected source.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+pub(crate) struct ImportDraft {
+    pub(crate) metadata: SaveImport,
+    pub(crate) recording_id: Option<i64>,
+}
+
+/// Owned draft and short-lived link scoped to its staged audio.
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct ImportReview {
+    #[serde(flatten)]
+    pub(crate) draft: ImportDraft,
+    pub(crate) stream_url: String,
+}
+
+impl SaveImport {
+    /// Validate optional placement and all user-supplied catalog fields.
+    pub(crate) fn validate(&mut self) -> Result<()> {
+        self.title = self.title.trim().into();
+        text(&self.title)?;
+        if self.artists.len() > 100 {
+            return Err(DownloadError::Invalid("Too many artist credits"));
+        }
+        for credit in &mut self.artists {
+            credit.validate()?;
+        }
+        if let Some(placement) = &mut self.release {
+            placement.release.validate()?;
+            if placement.disc == Some(0) || placement.position == Some(0) {
+                return Err(DownloadError::Invalid(
+                    "Disc and position must be positive",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ImportCredit {
+    fn validate(&mut self) -> Result<()> {
+        match self {
+            Self::Existing { id } if *id > 0 => Ok(()),
+            Self::Existing { .. } => {
+                Err(DownloadError::Invalid("Invalid catalog ID"))
+            }
+            Self::Named { name } => {
+                *name = name.trim().into();
+                text(name)
+            }
+        }
+    }
 }
 
 /// Persisted, owned search/download state; paths and subprocess logs stay
@@ -194,8 +284,11 @@ pub(crate) struct DownloadJob {
     pub(crate) operation: String,
     /// Channel that supplied the audio.
     pub(crate) source: ImportSource,
-    /// Queued, running, verifying, importing, or a terminal state.
+    /// Queued, running, verifying, ready, importing, or a terminal state.
     pub(crate) status: String,
+    #[serde(skip)]
+    #[sqlx(default)]
+    pub(crate) review_ready: bool,
     /// Encoding selected at download admission and retained for retries.
     pub(crate) format: DownloadFormat,
     /// YouTube ID selected for a download; null for searches.

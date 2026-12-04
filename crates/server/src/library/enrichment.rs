@@ -29,6 +29,18 @@ impl EntityKind {
     }
 }
 
+/// A catalog placement of this recording in a release.
+#[derive(Debug, Deserialize, Serialize, sqlx::FromRow, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecordingPlacement {
+    pub(crate) release_id: i64,
+    pub(crate) disc_number: u32,
+    pub(crate) position: u32,
+    /// Display title supplied only when reading placements.
+    #[serde(default, skip_deserializing)]
+    pub(crate) title: String,
+}
+
 /// Complete editable metadata plus revision and artwork provenance.
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct Metadata {
@@ -49,6 +61,12 @@ pub(crate) struct Metadata {
     pub(crate) genres: Option<Vec<String>>,
     /// First documented release year of this recording.
     pub(crate) first_release_year: Option<u16>,
+    /// Editorial review state for recordings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) confirmed: Option<bool>,
+    /// Recording placements. Omit in corrections to preserve them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) placements: Option<Vec<RecordingPlacement>>,
     /// Year of this release edition.
     pub(crate) release_year: Option<u16>,
     /// Confirmed MusicBrainz identity, if known.
@@ -78,6 +96,10 @@ pub(crate) struct Correction {
     /// Omit to preserve the first release year, or send null to clear it.
     #[serde(default, deserialize_with = "year_change")]
     pub(crate) first_release_year: Option<Option<u16>>,
+    /// Editorial review state for recordings.
+    pub(crate) confirmed: Option<bool>,
+    /// Recording placements. Omit in corrections to preserve them.
+    pub(crate) placements: Option<Vec<RecordingPlacement>>,
     /// Omit to preserve the edition year, or send null to clear it.
     #[serde(default, deserialize_with = "year_change")]
     pub(crate) release_year: Option<Option<u16>>,
@@ -91,6 +113,30 @@ impl Correction {
         &mut self,
         kind: EntityKind,
     ) -> Result<(), &'static str> {
+        if (self.confirmed.is_some() || self.placements.is_some())
+            && kind != EntityKind::Recording
+        {
+            return Err("Review status and placements require a recording");
+        }
+        if let Some(placements) = &self.placements {
+            let mut used = std::collections::HashSet::new();
+            if placements.len() > 1000
+                || placements.iter().any(|entry| {
+                    entry.release_id <= 0
+                        || entry.disc_number == 0
+                        || entry.position == 0
+                        || !used.insert((
+                            entry.release_id,
+                            entry.disc_number,
+                            entry.position,
+                        ))
+                })
+            {
+                return Err(
+                    "Use distinct positive release positions (at most 1000)",
+                );
+            }
+        }
         if self.version <= 0 {
             return Err("version must be positive");
         }
@@ -255,6 +301,8 @@ mod tests {
         let mut input = Correction {
             genres: None,
             first_release_year: None,
+            confirmed: None,
+            placements: None,
             release_year: None,
             version: 1,
             name: " Name ".into(),

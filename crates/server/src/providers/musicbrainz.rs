@@ -34,6 +34,8 @@ pub(crate) fn proposal(kind: EntityKind, value: &Value) -> Result<Proposal> {
         },
         genres: None,
         first_release_year: None,
+        confirmed: None,
+        placements: None,
         release_year: None,
         mbid: Some(id.clone()),
     };

@@ -92,6 +92,8 @@ enum Route {
     ImportHistory {},
     #[route("/import/uploads?:candidate")]
     UploadFiles { candidate: Option<i64> },
+    #[route("/import/links")]
+    DirectImports {},
     #[route("/for-you/rediscover")]
     Rediscover {},
     #[route("/for-you/unheard")]
@@ -187,8 +189,8 @@ fn Shell() -> Element {
 fn Library() -> Element {
     use controls::sidebar::*;
     use dioxus_icons::lucide::{
-        Bookmark, Disc3, Download, Heart, History as HistoryIcon, ListMusic,
-        LogIn, Music2, Radio, Upload, Users,
+        Bookmark, Disc3, Download, Heart, History as HistoryIcon, Link2,
+        ListMusic, LogIn, Music2, Radio, Upload, Users,
     };
     let state: AppState = use_context();
     let account = state
@@ -300,6 +302,10 @@ fn Library() -> Element {
                                         SidebarLink { to: Route::UploadFiles { candidate: None }, label: "Upload files",
                                             Upload { size: "1rem" }
                                             span { "Upload files" }
+                                        }
+                                        SidebarLink { to: Route::DirectImports {}, label: "Direct link",
+                                            Link2 { size: "1rem" }
+                                            span { "Direct link" }
                                         }
                                     }
                                 }
@@ -562,4 +568,10 @@ fn ImportHistory() -> Element {
 #[component]
 fn UploadFiles(candidate: Option<i64>) -> Element {
     rsx! { downloads::uploads::UploadPage { candidate } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn DirectImports() -> Element {
+    rsx! { downloads::uploads::UploadPage { candidate: None, direct: true } }
 }

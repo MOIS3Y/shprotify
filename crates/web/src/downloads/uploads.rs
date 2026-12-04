@@ -1,7 +1,7 @@
 //! Local file imports and their entry point from the Wishlist.
 
 use dioxus::{html::FileData, prelude::*};
-use dioxus_icons::lucide::{ArrowLeft, CloudUpload, LoaderCircle, Upload, X};
+use dioxus_icons::lucide::{ArrowLeft, CloudUpload, Upload, X};
 use dioxus_primitives::dialog::{DialogContent, DialogRoot, DialogTitle};
 use shprotify_core::{ImportSource, UploadTarget};
 
@@ -11,15 +11,19 @@ use crate::{
     controls::{
         button::{Button, ButtonVariant},
         card::Card,
+        input::Input,
     },
     session::AppState,
 };
 
-use super::{DownloadHistory, error_message};
+use super::{DownloadHistory, error_message, review::ReviewFlow};
 
 /// Let a signed-in user send original audio to the shared library.
 #[component]
-pub(crate) fn UploadPage(candidate: Option<i64>) -> Element {
+pub(crate) fn UploadPage(
+    candidate: Option<i64>,
+    #[props(default)] direct: bool,
+) -> Element {
     let app: AppState = use_context();
     let (signed_in, limit, youtube_enabled) = app
         .connection
@@ -35,7 +39,6 @@ pub(crate) fn UploadPage(candidate: Option<i64>) -> Element {
         })
         .unwrap_or_default();
     let mut refresh = use_signal(|| 0u64);
-    let busy = use_signal(|| false);
     rsx! {
         section { class: "downloads-page",
             if candidate.is_some() {
@@ -44,36 +47,52 @@ pub(crate) fn UploadPage(candidate: Option<i64>) -> Element {
                     "Wishlist"
                 }
             }
-            h1 { "Upload files" }
+            h1 { if direct { "Direct link" } else { "Upload files" } }
             if signed_in {
-                Card { class: "for-you-wave download-card upload-card",
-                    div { class: "for-you-wave-copy",
-                        h2 { "Import an audio file" }
-                        if candidate.is_some() {
-                            p { "Choose the audio file for your selected wishlist track." }
-                        } else {
-                            p { "Add music from your device to the shared library. Files keep their original audio format." }
-                        }
-                        if let Some(limit) = limit {
-                            UploadForm {
-                                limit, busy,
-                                target: candidate.map(UploadTarget::Candidate),
-                                on_queued: move |_| refresh += 1,
-                            }
-                        } else {
-                            p { "Ask your server administrator to enable file uploads." }
-                        }
+                if direct && limit.is_some() {
+                    DirectForm { on_changed: move |_| refresh += 1 }
+                } else if let Some(limit) = limit {
+                    UploadForm {
+                        limit, target: candidate.map(UploadTarget::Candidate),
+                        on_queued: move |_| refresh += 1,
                     }
-                    div { class: "for-you-wave-art", aria_hidden: "true",
-                        CloudUpload { size: "3.25rem" }
+                } else {
+                    UploadCard { direct, candidate: candidate.is_some(),
+                        p { "Ask your server administrator to enable file uploads." }
                     }
                 }
                 DownloadHistory {
                     history_only: false, refresh, youtube_enabled,
-                    source: Some(ImportSource::Upload),
+                    source: Some(if direct { ImportSource::Direct } else { ImportSource::Upload }),
                 }
             } else {
                 Link { to: Route::Account {}, "Sign in to upload music" }
+            }
+        }
+    }
+}
+
+#[component]
+fn UploadCard(
+    #[props(default)] direct: bool,
+    #[props(default)] candidate: bool,
+    children: Element,
+) -> Element {
+    rsx! {
+        Card { class: "for-you-wave download-card upload-card",
+            div { class: "for-you-wave-copy",
+                h2 { if direct { "Import audio from a link" } else { "Import an audio file" } }
+                if direct {
+                    p { "Paste a direct audio link and review the track before saving." }
+                } else if candidate {
+                    p { "Choose the audio file for your selected wishlist track." }
+                } else {
+                    p { "Add music from your device to the shared library. Files keep their original audio format." }
+                }
+                {children}
+            }
+            div { class: "for-you-wave-art", aria_hidden: "true",
+                CloudUpload { size: "3.25rem" }
             }
         }
     }
@@ -87,44 +106,15 @@ pub(crate) fn WishlistUploadDialog(
     mut open: Signal<bool>,
     on_queued: EventHandler<()>,
 ) -> Element {
-    let busy = use_signal(|| false);
-    let artists = item.artists.join(", ");
     rsx! {
-        DialogRoot {
-            class: "metadata-overlay",
-            open: open(),
-            on_open_change: move |visible| {
-                if !busy() { open.set(visible); }
+        UploadForm {
+            limit, target: Some(UploadTarget::Candidate(item.id)),
+            wishlist_item: Some(item),
+            on_close: move |_| open.set(false),
+            on_queued: move |_| {
+                on_queued.call(());
+                open.set(false);
             },
-            DialogContent { class: "metadata-dialog wishlist-upload-dialog", tabindex: "-1",
-                header {
-                    DialogTitle { "Upload audio file" }
-                    Button {
-                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        aria_label: "Close upload form",
-                        disabled: busy(),
-                        onclick: move |_| open.set(false),
-                        X { size: "1rem" }
-                    }
-                }
-                if open() {
-                    div { class: "download-dialog-body",
-                        p {
-                            strong { "{item.title}" }
-                            if !artists.is_empty() {
-                                span { class: "muted", " · {artists}" }
-                            }
-                        }
-                        UploadForm {
-                            limit, busy, target: Some(UploadTarget::Candidate(item.id)),
-                            on_queued: move |_| {
-                                on_queued.call(());
-                                open.set(false);
-                            },
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -132,18 +122,30 @@ pub(crate) fn WishlistUploadDialog(
 #[component]
 fn UploadForm(
     limit: u64,
-    mut busy: Signal<bool>,
     target: Option<UploadTarget>,
+    wishlist_item: Option<super::WishlistTarget>,
+    on_close: Option<EventHandler<()>>,
     on_queued: EventHandler<()>,
 ) -> Element {
     let app: AppState = use_context();
+    let mut review_id = use_signal(|| None::<i64>);
+    let mut busy = use_signal(|| false);
     let mut selected = use_signal(|| None::<FileData>);
 
     let mut input_version = use_signal(|| 0u64);
     let mut failure = use_signal(|| None::<String>);
     let limit_label = file_size(limit as i64);
 
-    rsx! {
+    let review = (busy() || review_id().is_some()).then(|| {
+        rsx! {
+            ReviewFlow { job_id: review_id, pending_label: "Uploading audio…", on_changed: move |_| {
+                review_id.set(None);
+                on_queued.call(());
+            }}
+        }
+    });
+
+    let body = rsx! {
         form { class: "upload-form",
             onsubmit: move |event| async move {
                 event.prevent_default();
@@ -163,10 +165,10 @@ fn UploadForm(
                 if revision != *app.revision.peek() { return; }
                 busy.set(false);
                 match result {
-                    Ok(_) => {
+                    Ok(job) => {
                         selected.set(None);
                         input_version += 1;
-                        on_queued.call(());
+                        review_id.set(Some(job.id));
                     }
                     Err(error) => failure.set(Some(error_message(&error))),
                 }
@@ -199,17 +201,94 @@ fn UploadForm(
                     r#type: "submit",
                     variant: ButtonVariant::Primary,
                     disabled: busy() || selected.read().is_none(),
-                    if busy() {
-                        LoaderCircle { class: "picks-spinner", size: "1rem" }
-                        "Uploading…"
-                    } else {
-                        Upload { size: "1rem" }
-                        "Upload file"
-                    }
+                    Upload { size: "1rem" }
+                    "Upload file"
                 }
             }
             if let Some(error) = failure() {
                 span { class: "error", role: "alert", "{error}" }
+            }
+        }
+    };
+    if let (Some(item), Some(on_close)) = (wishlist_item, on_close) {
+        if let Some(review) = review {
+            return review;
+        }
+        let artists = item.artists.join(", ");
+        rsx! {
+            DialogRoot {
+                class: "metadata-overlay", open: true,
+                on_open_change: move |visible: bool| {
+                    if !visible { on_close.call(()); }
+                },
+                DialogContent { class: "metadata-dialog wishlist-upload-dialog", tabindex: "-1",
+                    header {
+                        DialogTitle { "Upload audio file" }
+                        Button {
+                            variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                            aria_label: "Close upload form",
+                            onclick: move |_| on_close.call(()),
+                            X { size: "1rem" }
+                        }
+                    }
+                    div { class: "download-dialog-body",
+                        p {
+                            strong { "{item.title}" }
+                            if !artists.is_empty() {
+                                span { class: "muted", " · {artists}" }
+                            }
+                        }
+                        {body}
+                    }
+                }
+            }
+        }
+    } else {
+        rsx! {
+            UploadCard { candidate: target.is_some(), {body} }
+            {review}
+        }
+    }
+}
+
+#[component]
+fn DirectForm(on_changed: EventHandler<()>) -> Element {
+    let app: AppState = use_context();
+    let mut url = use_signal(String::new);
+    let mut busy = use_signal(|| false);
+    let mut review = use_signal(|| None::<i64>);
+    let mut error = use_signal(|| None::<String>);
+    rsx! {
+        if busy() || review().is_some() {
+            ReviewFlow { job_id: review, on_changed: move |_| {
+                review.set(None);
+                on_changed.call(());
+            }}
+        }
+        UploadCard { direct: true,
+            form { class: "metadata-fields",
+                onsubmit: move |event: FormEvent| async move {
+                    event.prevent_default();
+                    if *busy.peek() { return; }
+                    let Some((revision, connection)) = app.snapshot() else { return };
+                    let input = url();
+                    busy.set(true);
+                    error.set(None);
+                    let result = app.check(revision, connection.import_link(input.trim()).await);
+                    if revision != *app.revision.peek() { return; }
+                    busy.set(false);
+                    match result {
+                        Ok(job) => { review.set(Some(job.id)); url.set(String::new()); }
+                        Err(failure) => error.set(Some(error_message(&failure))),
+                    }
+                },
+                label { r#for: "import-direct-url", "Audio URL" }
+                Input { id: "import-direct-url", r#type: "url", placeholder: "https://…",
+                    value: url(), maxlength: "4096", required: true,
+                    oninput: move |event: FormEvent| url.set(event.value()),
+                }
+                div { Button { r#type: "submit", disabled: busy(), "Download" } }
+                if let Some(message) = error() { p { class: "error", role: "alert", "{message}" } }
             }
         }
     }

@@ -48,7 +48,7 @@ pkgs.dockerTools.buildLayeredImage {
       "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"
       "SHPROTIFY_HTTP__BIND=0.0.0.0:3000"
       "SHPROTIFY_DATABASE__PATH=/data/shprotify.db"
-      "SHPROTIFY_DOWNLOADS__DIRECTORY=/data/downloads"
+      "SHPROTIFY_DOWNLOADS__DIRECTORY=/data/imports"
       "SHPROTIFY_LOGGING__FORMAT=json"
     ];
     Labels = {

@@ -104,6 +104,8 @@ pub(crate) struct RecordingQuery {
     /// Filter registered, non-removing audio; no filesystem availability
     /// claim.
     pub(crate) has_audio: Option<bool>,
+    /// Limit results to reviewed or unreviewed recordings.
+    pub(crate) confirmed: Option<bool>,
     /// id, title, artist, release, year or duration; default id.
     pub(crate) sort: Sort,
     /// asc or desc, default asc.
@@ -117,6 +119,7 @@ impl Default for RecordingQuery {
             offset: 0,
             artist_id: None,
             release_id: None,
+            confirmed: None,
             has_audio: None,
             sort: Sort::Id,
             order: Order::Asc,
@@ -302,6 +305,8 @@ pub(crate) struct BrowseRelease {
 /// A recording list row with the metadata used for library sorting.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct RecordingListItem {
+    /// Whether an administrator reviewed this recording.
+    pub(crate) confirmed: bool,
     /// Ordered recording credits and registered files.
     #[serde(flatten)]
     #[sqlx(flatten)]
@@ -316,6 +321,8 @@ pub(crate) struct RecordingListItem {
 /// A recording detail with its catalog-confirmed external identity.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct RecordingDetail {
+    /// Whether an administrator reviewed this recording.
+    pub(crate) confirmed: bool,
     /// The same recording fields used in catalog lists.
     #[serde(flatten)]
     #[sqlx(flatten)]

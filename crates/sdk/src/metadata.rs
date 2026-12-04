@@ -17,6 +17,20 @@ pub type UploadArtwork = web_sys::Blob;
 /// Maximum encoded cover size accepted by the artwork API.
 pub const ARTWORK_LIMIT_BYTES: u64 = 5 * 1024 * 1024;
 
+/// Placement of a recording on a release.
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct RecordingPlacement {
+    /// Stable release ID.
+    pub release_id: i64,
+    /// Disc number.
+    pub disc_number: u32,
+    /// One-based track position.
+    pub position: u32,
+    /// Display title from the catalog.
+    #[serde(default, skip_serializing)]
+    pub title: String,
+}
+
 /// Editable catalog fields and their concurrency precondition.
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CatalogMetadata {
@@ -35,6 +49,12 @@ pub struct CatalogMetadata {
     pub first_release_year: Option<u16>,
     /// Year of the release edition.
     pub release_year: Option<u16>,
+    /// Editorial review state for a recording.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirmed: Option<bool>,
+    /// Recording placements, omitted for other entity kinds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placements: Option<Vec<RecordingPlacement>>,
     /// Confirmed MusicBrainz identity, if known.
     pub mbid: Option<String>,
     /// Current stored cover identity, when the entity owns a cover.
@@ -287,6 +307,28 @@ impl Client {
         )
         .await?
         .json()
+    }
+
+    /// Delete a versioned catalog entry as administrator.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for stale versions, references or denied access.
+    pub async fn delete_catalog_entity(
+        &self,
+        session: &Credential,
+        kind: EntityKind,
+        id: i64,
+        version: i64,
+    ) -> Result<(), Error> {
+        let mut url = self.address.endpoint(&entity_path(kind, id));
+        url.query_pairs_mut()
+            .append_pair("version", &version.to_string());
+        self.transport
+            .send(Method::DELETE, url, Some(&session.access_token), None)
+            .await?
+            .expect_status(StatusCode::NO_CONTENT)
+            .map(|_| ())
     }
 
     /// Store a JPEG or PNG using the entity's observed metadata version.

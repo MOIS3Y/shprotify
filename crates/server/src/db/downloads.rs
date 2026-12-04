@@ -5,8 +5,8 @@ use crate::{
     config::DownloadsConfig,
     discovery::CandidateKind,
     downloads::{
-        DownloadError, DownloadFormat, DownloadJob, ImportSource, Result,
-        SearchRequest, Source, Target,
+        DownloadError, DownloadFormat, DownloadJob, ImportDraft, ImportSource,
+        Result, SearchRequest, Source, Target,
     },
 };
 use sqlx::{SqlitePool, types::Json};
@@ -51,6 +51,7 @@ pub(crate) async fn target(
         candidate: None,
         source_duration_seconds: None,
         lookup_source: false,
+        review: None,
     };
     match request {
         SearchRequest::Recording { id } => {
@@ -101,6 +102,16 @@ pub(crate) async fn target(
         } => {
             value.title = crate::downloads::youtube_link(url)?;
         }
+        SearchRequest::Direct { url } => {
+            let url = crate::providers::artwork_url::parse(&url)
+                .map_err(DownloadError::Invalid)?;
+            value.title = url
+                .path_segments()
+                .and_then(Iterator::last)
+                .filter(|name| crate::downloads::text(name).is_ok())
+                .unwrap_or("Audio import")
+                .into();
+        }
         SearchRequest::Query { title, artists } => {
             if artists.len() > 20 {
                 return Err(DownloadError::Invalid(
@@ -121,8 +132,8 @@ pub(crate) async fn job(
     user: i64,
     id: i64,
 ) -> Result<DownloadJob> {
-    sqlx::query_as(
-        "SELECT *, COALESCE(CASE WHEN json_extract(target,'$.lookup_source') AND \
+    let job = sqlx::query_as(
+        "SELECT *, EXISTS(SELECT 1 FROM import_drafts d WHERE d.job_id=download_jobs.id) AS review_ready, COALESCE(CASE WHEN json_extract(target,'$.lookup_source') AND \
               json_extract(target,'$.candidate_id') IS NULL THEN \
               (SELECT title FROM recordings WHERE id=recording_id) END, \
               json_extract(target,'$.title')) AS title, \
@@ -133,7 +144,8 @@ pub(crate) async fn job(
     .bind(id)
     .fetch_optional(pool)
     .await?
-    .ok_or(DownloadError::NotFound)
+    .ok_or(DownloadError::NotFound)?;
+    Ok(display_job(job))
 }
 
 /// Page an account's job history newest first, including terminal failures.
@@ -146,8 +158,8 @@ pub(crate) async fn jobs(
     candidate_id: Option<i64>,
     source: Option<ImportSource>,
 ) -> Result<Vec<DownloadJob>> {
-    Ok(sqlx::query_as(
-        "SELECT *, COALESCE(CASE WHEN json_extract(target,'$.lookup_source') AND \
+    let jobs = sqlx::query_as(
+        "SELECT *, EXISTS(SELECT 1 FROM import_drafts d WHERE d.job_id=download_jobs.id) AS review_ready, COALESCE(CASE WHEN json_extract(target,'$.lookup_source') AND \
               json_extract(target,'$.candidate_id') IS NULL THEN \
               (SELECT title FROM recordings WHERE id=recording_id) END, \
               json_extract(target,'$.title')) AS title, \
@@ -167,7 +179,81 @@ pub(crate) async fn jobs(
     .bind(limit)
     .bind(offset)
     .fetch_all(pool)
-    .await?)
+    .await?;
+    Ok(jobs.into_iter().map(display_job).collect())
+}
+
+fn display_job(mut job: DownloadJob) -> DownloadJob {
+    if job.status == "verifying" && job.review_ready {
+        job.status = "ready".into();
+    }
+    job
+}
+
+/// Keep the verified temporary artifact available until its owner confirms.
+pub(crate) async fn save_draft(
+    pool: &SqlitePool,
+    job: i64,
+    hash: &str,
+    format: &str,
+    draft: ImportDraft,
+) -> Result<()> {
+    let count = sqlx::query(
+        "INSERT INTO import_drafts(job_id,sha256,format,draft)
+         SELECT id,?,?,? FROM download_jobs
+         WHERE id=? AND status='verifying' AND cancel_requested=0",
+    )
+    .bind(hash)
+    .bind(format)
+    .bind(Json(draft))
+    .bind(job)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if count == 0 {
+        return Err(DownloadError::Conflict("Import was cancelled"));
+    }
+    Ok(())
+}
+
+/// Read ready audio and issue an expiring preview tied to the credential.
+pub(crate) async fn review(
+    pool: &SqlitePool,
+    user: i64,
+    id: i64,
+    parent: &str,
+    digest: &str,
+) -> Result<ImportDraft> {
+    let Json(draft) = sqlx::query_scalar(
+        "UPDATE import_drafts SET ticket_digest=?,parent_digest=?,
+           expires_at=unixepoch()+900
+         WHERE job_id=? AND EXISTS(SELECT 1 FROM download_jobs
+          WHERE id=job_id AND user_id=? AND status='verifying' AND cancel_requested=0)
+         RETURNING draft",
+    )
+    .bind(digest).bind(parent).bind(id).bind(user)
+    .fetch_optional(pool).await?.ok_or(DownloadError::NotFound)?;
+    Ok(draft)
+}
+
+/// A preview grant can read only one ready job and dies with its credential.
+pub(crate) async fn preview_format(
+    pool: &SqlitePool,
+    id: i64,
+    user: Option<i64>,
+    digest: Option<&str>,
+) -> Result<String> {
+    sqlx::query_scalar(
+        "SELECT d.format FROM import_drafts d
+         JOIN download_jobs j ON j.id=d.job_id
+         WHERE j.id=?1 AND j.status='verifying' AND j.cancel_requested=0
+         AND (j.user_id=?2 OR (d.ticket_digest=?3 AND d.expires_at>unixepoch()
+             AND (EXISTS(SELECT 1 FROM user_keys WHERE digest=d.parent_digest AND user_id=j.user_id)
+               OR EXISTS(SELECT 1 FROM user_sessions WHERE digest=d.parent_digest
+                         AND user_id=j.user_id AND expires_at>unixepoch()))))",
+    )
+    .bind(id).bind(user).bind(digest).fetch_optional(pool).await?
+    .ok_or(DownloadError::NotFound)
 }
 
 /// Load worker-only intent; the caller already owns this service lifecycle.
@@ -234,9 +320,29 @@ pub(crate) async fn enqueue_upload(
     .await
 }
 
+pub(crate) async fn enqueue_direct(
+    pool: &SqlitePool,
+    config: &DownloadsConfig,
+    user: i64,
+    target: &Target,
+    retry: Option<i64>,
+) -> Result<DownloadJob> {
+    enqueue_job(
+        pool,
+        config,
+        user,
+        target,
+        Acquisition::Direct,
+        retry,
+        DownloadFormat::Original,
+    )
+    .await
+}
+
 enum Acquisition<'a> {
     Youtube(Option<&'a str>),
     Upload,
+    Direct,
 }
 
 async fn enqueue_job(
@@ -259,6 +365,7 @@ async fn enqueue_job(
             video,
         ),
         Acquisition::Upload => (ImportSource::Upload, "download", None),
+        Acquisition::Direct => (ImportSource::Direct, "download", None),
     };
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let (total, personal, recent): (i64, i64, bool) = sqlx::query_as(
@@ -460,7 +567,24 @@ pub(crate) async fn cancel(
             "Import has started; wait for completion",
         ));
     }
-    if matches!(current.status.as_str(), "queued" | "running" | "verifying") {
+    let discarded = sqlx::query("DELETE FROM import_drafts WHERE job_id=?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+        != 0;
+    if discarded {
+        sqlx::query(
+            "UPDATE download_jobs SET status='cancelled',cancel_requested=1,
+            finished_at=unixepoch() WHERE id=?",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    } else if matches!(
+        current.status.as_str(),
+        "queued" | "running" | "verifying"
+    ) {
         sqlx::query(
             "UPDATE download_jobs SET cancel_requested=1, \
             status=CASE WHEN status='queued' THEN 'cancelled' \
@@ -537,7 +661,8 @@ pub(crate) async fn recover(pool: &SqlitePool) -> Result<Vec<i64>> {
         finished_at=unixepoch() WHERE (status IN \
             ('running','verifying','importing') \
             OR (status='queued' AND source='upload')) \
-        AND id NOT IN (SELECT job_id FROM download_imports)",
+        AND id NOT IN (SELECT job_id FROM download_imports)
+        AND id NOT IN (SELECT job_id FROM import_drafts)",
     )
     .execute(pool)
     .await?;
@@ -749,7 +874,8 @@ mod tests {
                 &f.pool,
                 job.id,
                 &hash,
-                "/unused/path.wav"
+                "/unused/path.wav",
+                None,
             )
         );
         assert_ne!(cancelled.is_ok(), journaled.is_ok());

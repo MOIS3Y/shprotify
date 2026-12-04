@@ -6,7 +6,8 @@
 use super::downloads::Work;
 use crate::{
     downloads::{
-        DownloadError, DownloadFormat, Result, Target,
+        DownloadError, DownloadFormat, ImportCredit, ImportPlacement, Result,
+        Target,
         policy::{DuplicatePolicy, ImportPolicy},
     },
     library::metadata::ScannedFile,
@@ -19,6 +20,7 @@ pub(crate) async fn journal(
     id: i64,
     hash: &str,
     path: &str,
+    reviewed: Option<&Target>,
 ) -> Result<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let pending: bool = sqlx::query_scalar(
@@ -30,6 +32,66 @@ pub(crate) async fn journal(
     .await?;
     if pending {
         return Err(DownloadError::Conflict("File removal is pending"));
+    }
+    if let Some(target) = reviewed {
+        let draft_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM import_drafts WHERE job_id=? AND sha256=?)",
+        ).bind(id).bind(hash).fetch_one(&mut *tx).await?;
+        if !draft_exists {
+            return Err(DownloadError::Conflict(
+                "Import is not ready for review",
+            ));
+        }
+        if let Some(review) = &target.review {
+            for credit in &review.artists {
+                if let ImportCredit::Existing { id } = credit {
+                    let exists: bool = sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT 1 FROM artists WHERE id=?)",
+                    )
+                    .bind(id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    if !exists {
+                        return Err(DownloadError::Conflict(
+                            "Selected artist no longer exists",
+                        ));
+                    }
+                }
+            }
+            if let Some(ImportPlacement {
+                release: ImportCredit::Existing { id },
+                disc,
+                position,
+            }) = &review.release
+            {
+                let exists: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM releases WHERE id=?)",
+                )
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+                if !exists {
+                    return Err(DownloadError::Conflict(
+                        "Selected release no longer exists",
+                    ));
+                }
+                if let Some(position) = position {
+                    let occupied: bool = sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT 1 FROM release_tracks WHERE release_id=? AND disc_number=? AND position=?)",
+                    ).bind(id).bind(disc.unwrap_or(1)).bind(position).fetch_one(&mut *tx).await?;
+                    if occupied {
+                        return Err(DownloadError::Conflict(
+                            "That release position is already occupied",
+                        ));
+                    }
+                }
+            }
+        }
+        sqlx::query("UPDATE download_jobs SET target=? WHERE id=?")
+            .bind(sqlx::types::Json(target))
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
     }
     let changed = sqlx::query(
         "UPDATE download_jobs SET status='importing' \
@@ -295,6 +357,10 @@ pub(crate) async fn commit(
         None
     };
     provenance(&mut tx, work, recording, file, message).await?;
+    sqlx::query("DELETE FROM import_drafts WHERE job_id=?")
+        .bind(work.job.id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM download_imports WHERE job_id=?")
         .bind(work.job.id)
         .execute(&mut *tx)
@@ -347,21 +413,37 @@ async fn resolve(
     .await?;
     let mut seen = std::collections::HashSet::new();
     let mut position = 0_i64;
-    for name in &target.artists {
-        let matches: Vec<i64> =
-            sqlx::query_scalar("SELECT id FROM artists WHERE name=? LIMIT 2")
-                .bind(name)
+    let credits: Vec<_> = target.review.as_ref().map_or_else(
+        || {
+            target
+                .artists
+                .iter()
+                .map(|name| ImportCredit::Named { name: name.clone() })
+                .collect()
+        },
+        |review| review.artists.clone(),
+    );
+    for credit in credits {
+        let artist = match credit {
+            ImportCredit::Existing { id } => id,
+            ImportCredit::Named { name } => {
+                let matches: Vec<i64> = sqlx::query_scalar(
+                    "SELECT id FROM artists WHERE name=? LIMIT 2",
+                )
+                .bind(&name)
                 .fetch_all(&mut *c)
                 .await?;
-        let artist = if matches.len() == 1 {
-            matches[0]
-        } else {
-            sqlx::query_scalar(
-                "INSERT INTO artists (name) VALUES (?) RETURNING id",
-            )
-            .bind(name)
-            .fetch_one(&mut *c)
-            .await?
+                if matches.len() == 1 {
+                    matches[0]
+                } else {
+                    sqlx::query_scalar(
+                        "INSERT INTO artists (name) VALUES (?) RETURNING id",
+                    )
+                    .bind(name)
+                    .fetch_one(&mut *c)
+                    .await?
+                }
+            }
         };
         if seen.insert(artist) {
             sqlx::query(
@@ -376,7 +458,49 @@ async fn resolve(
             position += 1;
         }
     }
+    if let Some(placement) = target
+        .review
+        .as_ref()
+        .and_then(|review| review.release.as_ref())
+    {
+        attach_release(c, id, placement).await?;
+    }
     Ok(id)
+}
+
+/// Place the new recording without overwriting an occupied slot.
+async fn attach_release(
+    c: &mut SqliteConnection,
+    recording: i64,
+    placement: &ImportPlacement,
+) -> Result<()> {
+    let release = match &placement.release {
+        ImportCredit::Existing { id } => *id,
+        ImportCredit::Named { name } => {
+            let id: i64 = sqlx::query_scalar(
+                "INSERT INTO releases(title,kind) VALUES(?,'other') RETURNING id",
+            ).bind(name).fetch_one(&mut *c).await?;
+            sqlx::query(
+                "INSERT INTO release_artists(release_id,artist_id,position)
+                 SELECT ?,artist_id,position FROM recording_artists WHERE recording_id=?",
+            ).bind(id).bind(recording).execute(&mut *c).await?;
+            id
+        }
+    };
+    let disc = placement.disc.unwrap_or(1);
+    let rows = sqlx::query(
+        "INSERT INTO release_tracks(release_id,recording_id,disc_number,position)
+         VALUES(?1,?2,?3,COALESCE(?4,(SELECT coalesce(max(position),0)+1
+             FROM release_tracks WHERE release_id=?1 AND disc_number=?3)))
+         ON CONFLICT(release_id,disc_number,position) DO NOTHING",
+    ).bind(release).bind(recording).bind(disc).bind(placement.position)
+        .execute(c).await?.rows_affected();
+    if rows == 0 {
+        return Err(DownloadError::Conflict(
+            "That release position is already occupied",
+        ));
+    }
+    Ok(())
 }
 
 /// Link a selected candidate and migrate retained reactions conservatively.
@@ -605,6 +729,28 @@ mod tests {
         .await
         .unwrap();
         let job = f.service.download(1, source, None).await.unwrap();
+        let draft =
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    let draft: Option<
+                        sqlx::types::Json<crate::downloads::ImportDraft>,
+                    > = sqlx::query_scalar(
+                        "SELECT draft FROM import_drafts WHERE job_id=?",
+                    )
+                    .bind(job.id)
+                    .fetch_optional(&f.pool)
+                    .await
+                    .unwrap();
+                    if let Some(sqlx::types::Json(draft)) = draft {
+                        break draft;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10))
+                        .await;
+                }
+            })
+            .await
+            .unwrap();
+        assert!(f.service.confirm(1, job.id, draft.metadata).await.is_err());
         assert_eq!(f.wait(1, job.id).await.status, "failed");
         f.service.close().await;
         let (recordings, intents): (i64, i64) = sqlx::query_as(
@@ -662,7 +808,7 @@ mod policy_tests {
             Some(f.storage.clone()),
         );
         let job = service.download(1, source, None).await.unwrap();
-        let failed = f.wait(1, job.id).await;
+        let failed = f.wait_with(&service, 1, job.id).await;
         assert_eq!(failed.status, "failed");
         assert!(failed.message.unwrap().contains("existing recording"));
         let (recordings, journals): (i64, i64) = sqlx::query_as(
@@ -686,11 +832,14 @@ mod policy_tests {
             .search(1, SearchRequest::Recording { id: recording.id })
             .await
             .unwrap();
-        f.wait(1, search.id).await;
+        f.wait_with(&service, 1, search.id).await;
         let source =
             db::downloads::sources(&f.pool, 1, search.id).await.unwrap()[0].id;
         let job = service.download(1, source, None).await.unwrap();
-        assert_eq!(f.wait(1, job.id).await.recording_id, Some(recording.id));
+        assert_eq!(
+            f.wait_with(&service, 1, job.id).await.recording_id,
+            Some(recording.id)
+        );
         service.close().await;
         f.pool.close().await;
     }

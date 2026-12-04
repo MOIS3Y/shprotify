@@ -98,6 +98,21 @@ async fn read(
             .await?
         }
     };
+    let (confirmed, placements) = if kind == EntityKind::Recording {
+        let confirmed =
+            sqlx::query_scalar("SELECT confirmed FROM recordings WHERE id=?")
+                .bind(id)
+                .fetch_one(&mut *c)
+                .await?;
+        let placements = sqlx::query_as(
+            "SELECT t.release_id,t.disc_number,t.position,r.title FROM release_tracks t
+             JOIN releases r ON r.id=t.release_id WHERE t.recording_id=?
+             ORDER BY t.release_id,t.disc_number,t.position",
+        ).bind(id).fetch_all(&mut *c).await?;
+        (Some(confirmed), Some(placements))
+    } else {
+        (None, None)
+    };
     let art: Option<(String, String)> = sqlx::query_as(
         "SELECT digest,source FROM catalog_artwork \
         WHERE entity_type=? AND entity_id=?",
@@ -128,6 +143,8 @@ async fn read(
         source,
         artwork_digest,
         artwork_source,
+        confirmed,
+        placements,
     })
 }
 
@@ -253,6 +270,51 @@ async fn write(
             }
         }
         EntityKind::Recording => {
+            if let Some(confirmed) = input.confirmed {
+                sqlx::query("UPDATE recordings SET confirmed=? WHERE id=?")
+                    .bind(confirmed)
+                    .bind(id)
+                    .execute(&mut *c)
+                    .await?;
+            }
+            if let Some(placements) = &input.placements {
+                sqlx::query(
+                    "DELETE FROM release_tracks WHERE recording_id=?1
+                     AND NOT EXISTS(SELECT 1 FROM json_each(?2) j WHERE
+                       json_extract(j.value,'$.release_id')=release_tracks.release_id
+                       AND json_extract(j.value,'$.disc_number')=release_tracks.disc_number
+                       AND json_extract(j.value,'$.position')=release_tracks.position)",
+                )
+                    .bind(id)
+                    .bind(Json(placements))
+                    .execute(&mut *c)
+                    .await?;
+                for placement in placements {
+                    let release_exists: bool = sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT 1 FROM releases WHERE id=?)",
+                    )
+                    .bind(placement.release_id)
+                    .fetch_one(&mut *c)
+                    .await?;
+                    if !release_exists {
+                        return Err(MetadataError::Invalid(
+                            "Unknown release ID",
+                        ));
+                    }
+                    let owner: i64 = sqlx::query_scalar(
+                        "INSERT INTO release_tracks(release_id,recording_id,disc_number,position)
+                         VALUES(?1,?2,?3,?4)
+                         ON CONFLICT(release_id,disc_number,position)
+                         DO UPDATE SET recording_id=release_tracks.recording_id RETURNING recording_id",
+                    ).bind(placement.release_id).bind(id).bind(placement.disc_number)
+                    .bind(placement.position).fetch_one(&mut *c).await?;
+                    if owner != id {
+                        return Err(MetadataError::Invalid(
+                            "That release position is already occupied",
+                        ));
+                    }
+                }
+            }
             if let Some(genres) = &input.genres {
                 sqlx::query(
                     "UPDATE recordings SET genres=? WHERE id=? \
@@ -443,6 +505,152 @@ pub(crate) async fn set_artwork(
     Ok(saved)
 }
 
+/// Remove catalog metadata and relationships while retaining audio on disk.
+pub(crate) async fn delete_entity(
+    pool: &SqlitePool,
+    kind: EntityKind,
+    id: i64,
+    version: i64,
+) -> Result<(), MetadataError> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    editable(&mut tx, kind, id, version).await?;
+    if kind == EntityKind::Artist {
+        let linked: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM recording_artists WHERE artist_id=?1
+             UNION ALL SELECT 1 FROM release_artists WHERE artist_id=?1)",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if linked {
+            return Err(MetadataError::Invalid(
+                "Remove this artist from its tracks and releases first",
+            ));
+        }
+    }
+    if kind == EntityKind::Recording {
+        let busy: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM download_jobs
+               WHERE json_extract(target,'$.recording_id')=?1
+                 AND status IN ('queued','running','verifying','importing')
+             UNION ALL SELECT 1 FROM file_removals
+               WHERE recording_id=?1 AND status='pending')",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if busy {
+            return Err(MetadataError::Invalid(
+                "Wait for active jobs for this track",
+            ));
+        }
+        remove_recording_references(&mut tx, id).await?;
+        sqlx::query("DELETE FROM audio_files WHERE recording_id=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM release_tracks WHERE recording_id=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query(match kind {
+        EntityKind::Artist => "DELETE FROM artists WHERE id=?",
+        EntityKind::Release => "DELETE FROM releases WHERE id=?",
+        EntityKind::Recording => "DELETE FROM recordings WHERE id=?",
+    })
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Compact ordered playlists and queues while preserving surviving selections.
+async fn remove_recording_references(
+    c: &mut SqliteConnection,
+    id: i64,
+) -> Result<(), sqlx::Error> {
+    let playlists: Vec<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT playlist_id FROM playlist_tracks WHERE recording_id=?",
+    ).bind(id).fetch_all(&mut *c).await?;
+    for playlist in playlists {
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT recording_id FROM playlist_tracks
+             WHERE playlist_id=? AND recording_id<>? ORDER BY position",
+        )
+        .bind(playlist)
+        .bind(id)
+        .fetch_all(&mut *c)
+        .await?;
+        sqlx::query("DELETE FROM playlist_tracks WHERE playlist_id=?")
+            .bind(playlist)
+            .execute(&mut *c)
+            .await?;
+        sqlx::query(
+            "INSERT INTO playlist_tracks(playlist_id,position,recording_id)
+                    SELECT ?,CAST(key AS INTEGER)+1,value FROM json_each(?)",
+        )
+        .bind(playlist)
+        .bind(Json(ids))
+        .execute(&mut *c)
+        .await?;
+        sqlx::query(
+            "UPDATE playlists SET version=version+1,
+            updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+        )
+        .bind(playlist)
+        .execute(&mut *c)
+        .await?;
+    }
+    let users: Vec<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT user_id FROM playback_queue_tracks WHERE recording_id=?",
+    ).bind(id).fetch_all(&mut *c).await?;
+    for user in users {
+        let remaining: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT position,recording_id FROM playback_queue_tracks
+             WHERE user_id=? AND recording_id<>? ORDER BY position",
+        )
+        .bind(user)
+        .bind(id)
+        .fetch_all(&mut *c)
+        .await?;
+        let current: Option<i64> = sqlx::query_scalar(
+            "SELECT current_position FROM playback_queues WHERE user_id=?",
+        )
+        .bind(user)
+        .fetch_one(&mut *c)
+        .await?;
+        let position = current
+            .and_then(|selected| {
+                remaining
+                    .iter()
+                    .position(|(position, _)| *position == selected)
+            })
+            .map(|i| i as i64 + 1);
+        let ids: Vec<_> = remaining
+            .into_iter()
+            .map(|(_, recording)| recording)
+            .collect();
+        sqlx::query("DELETE FROM playback_queue_tracks WHERE user_id=?")
+            .bind(user)
+            .execute(&mut *c)
+            .await?;
+        sqlx::query(
+            "INSERT INTO playback_queue_tracks(user_id,position,recording_id)
+                    SELECT ?,CAST(key AS INTEGER)+1,value FROM json_each(?)",
+        )
+        .bind(user)
+        .bind(Json(ids))
+        .execute(&mut *c)
+        .await?;
+        sqlx::query("UPDATE playback_queues SET version=version+1,
+            current_position=?1,position_ms=CASE WHEN ?1 IS NULL THEN 0 ELSE position_ms END
+            WHERE user_id=?2").bind(position).bind(user).execute(&mut *c).await?;
+    }
+    Ok(())
+}
+
 /// Persisted administrative job snapshot, independent of scan admission.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct MetadataJob {
@@ -628,6 +836,8 @@ pub(crate) async fn apply(
             release_kind: old.release_kind,
             genres: None,
             first_release_year: None,
+            confirmed: None,
+            placements: None,
             release_year: None,
             mbid: proposal.mbid.clone(),
         };
@@ -875,6 +1085,8 @@ mod tests {
             release_kind: None,
             genres: None,
             first_release_year: None,
+            confirmed: None,
+            placements: None,
             release_year: None,
             mbid: id.map(str::to_owned),
         };
