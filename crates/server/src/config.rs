@@ -228,8 +228,6 @@ pub(crate) struct DiscoveryConfig {
     pub(crate) enabled: bool,
     /// Meaningful application identity and operator contact.
     pub(crate) user_agent: String,
-    /// Last.fm application credentials.
-    pub(crate) lastfm: LastFmDiscoveryConfig,
     /// ListenBrainz artist radio and public playlists.
     pub(crate) listenbrainz: DiscoveryProviderConfig,
     /// Recent releases for exact MusicBrainz artist IDs.
@@ -246,21 +244,12 @@ impl Default for DiscoveryConfig {
         Self {
             enabled: false,
             user_agent: String::new(),
-            lastfm: LastFmDiscoveryConfig::default(),
             listenbrainz: DiscoveryProviderConfig::default(),
             musicbrainz: DiscoveryProviderConfig::default(),
             cache_ttl_seconds: 3600,
             refresh_interval_seconds: 60,
         }
     }
-}
-
-/// Last.fm credentials for external discovery.
-#[derive(Debug, Default, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct LastFmDiscoveryConfig {
-    /// Application key. An empty key disables the adapter.
-    pub(crate) api_key: String,
 }
 
 /// Opt-in discovery provider with no application credentials.
@@ -583,16 +572,6 @@ impl Config {
                         .chars()
                         .any(char::is_control)),
             "discovery.user_agent must identify the app and operator contact"
-        );
-        ensure!(
-            config.discovery.lastfm.api_key.len() <= 255
-                && !config
-                    .discovery
-                    .lastfm
-                    .api_key
-                    .chars()
-                    .any(char::is_control),
-            "Invalid discovery.lastfm.api_key"
         );
         ensure!(
             (60..=86400).contains(&config.discovery.cache_ttl_seconds)
@@ -944,7 +923,6 @@ mod tests {
             assert!(config.docs.enabled);
             assert_eq!(config.auth.session_ttl_seconds, 3600);
             assert!(!config.clients.web.enabled);
-            assert_eq!(config.discovery.lastfm.api_key, "fixture-key");
             assert!(config.discovery.listenbrainz.enabled);
             assert!(config.discovery.musicbrainz.enabled);
             assert_eq!(
@@ -972,7 +950,6 @@ mod tests {
             .env("SHPROTIFY_HTTP__BIND", "127.0.0.1:9000")
             .env("SHPROTIFY_BUNDLED_WEB_DIRECTORY", "/bundled")
             .env("SHPROTIFY_CLIENTS__WEB__ENABLED", "false")
-            .env("SHPROTIFY_DISCOVERY__LASTFM__API_KEY", "fixture-key")
             .env("SHPROTIFY_DISCOVERY__LISTENBRAINZ__ENABLED", "true")
             .env("SHPROTIFY_DISCOVERY__MUSICBRAINZ__ENABLED", "true")
             .env("SHPROTIFY_DATABASE__PATH", "music files/test.db")
@@ -989,23 +966,14 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
     }
 
-    /// Provider tables override their own defaults and validate credentials.
+    /// Provider tables override their own defaults.
     #[test]
     fn loads_discovery_provider_settings() {
-        let config = from_toml(
-            "[discovery.lastfm]\napi_key = 'fixture-key'\n\
-             [discovery.musicbrainz]\nenabled = true",
-        )
-        .unwrap();
+        let config =
+            from_toml("[discovery.musicbrainz]\nenabled = true").unwrap();
         assert!(!config.discovery.enabled);
-        assert_eq!(config.discovery.lastfm.api_key, "fixture-key");
         assert!(!config.discovery.listenbrainz.enabled);
         assert!(config.discovery.musicbrainz.enabled);
-        let oversized = "x".repeat(256);
-        assert!(
-            from_toml(&format!("[discovery.lastfm]\napi_key = '{oversized}'"))
-                .is_err()
-        );
     }
 
     /// TOML can enable a separately built browser client.

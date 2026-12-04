@@ -626,7 +626,7 @@ mod tests {
         let done = f.wait(1, job.id).await;
         let recording = done.recording_id.unwrap();
         let suggestion = crate::db::discovery::tests::suggestion(
-            "lastfm",
+            "listenbrainz",
             "outside",
             "Unverified title",
             Some(crate::db::discovery::tests::MBID),

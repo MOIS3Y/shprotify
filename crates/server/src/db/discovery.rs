@@ -1358,33 +1358,30 @@ pub(crate) mod tests {
     async fn keeps_provider_feed_documents_and_shares_candidate_identity() {
         let (_dir, pool) = setup().await;
         let mut results = Vec::new();
-        for (provider, source, url) in [
+        for (request, url) in [
             (
-                PicksProvider::ListenBrainz,
-                "listenbrainz",
+                FeedRequest::PersonalPicks {
+                    provider: Some(PicksProvider::ListenBrainz),
+                },
                 "https://listenbrainz.org/track/example/",
             ),
             (
-                PicksProvider::LastFm,
-                "lastfm",
-                "https://www.last.fm/music/Artist/_/Track",
+                FeedRequest::WeeklyTop {},
+                "https://listenbrainz.org/track/alternative/",
             ),
         ] {
-            let request = FeedRequest::PersonalPicks {
-                provider: Some(provider),
-            };
             let job = admit(&pool, 1, &request, 0).await.unwrap();
             let mut item =
-                suggestion(source, "shared", "A new track", Some(MBID));
+                suggestion("listenbrainz", url, "A new track", Some(MBID));
             item.candidate.url = Some(url.into());
             complete(&pool, &job, generated(vec![item])).await.unwrap();
-            results.push((job.feed_id, source, url));
+            results.push((job.feed_id, url));
         }
         let mut ids = Vec::new();
-        for (feed, provider, url) in results {
+        for (feed, url) in results {
             let (_, items) = contents(&pool, 1, feed).await.unwrap();
             assert_eq!(items.len(), 1);
-            assert_eq!(items[0].candidate.provider, provider);
+            assert_eq!(items[0].candidate.provider, "listenbrainz");
             assert_eq!(items[0].candidate.url.as_deref(), Some(url));
             ids.push(items[0].id);
         }
@@ -1446,14 +1443,23 @@ pub(crate) mod tests {
     async fn preserves_candidates_and_private_wishlist_across_refresh_restart()
     {
         let (dir, pool) = setup().await;
-        let job = admit(&pool, 1, &FeedRequest::Chart {}, 0).await.unwrap();
+        let job = admit(
+            &pool,
+            1,
+            &FeedRequest::PlaylistSearch {
+                query: "Test music".into(),
+            },
+            0,
+        )
+        .await
+        .unwrap();
         complete(
             &pool,
             &job,
             generated(vec![
-                suggestion("lastfm", "one", "Звезда", Some(MBID)),
+                suggestion("listenbrainz", "other", "Звезда", Some(MBID)),
                 suggestion("listenbrainz", "one", "Звезда", Some(MBID)),
-                suggestion("lastfm", "unknown", "Новая музыка", None),
+                suggestion("listenbrainz", "unknown", "Новая музыка", None),
             ]),
         )
         .await
@@ -1498,8 +1504,16 @@ pub(crate) mod tests {
         )
         .await
         .unwrap();
-        let refresh =
-            admit(&pool, 1, &FeedRequest::Chart {}, 0).await.unwrap();
+        let refresh = admit(
+            &pool,
+            1,
+            &FeedRequest::PlaylistSearch {
+                query: "Test music".into(),
+            },
+            0,
+        )
+        .await
+        .unwrap();
         assert_eq!(refresh.feed_id, first.id);
         complete(&pool, &refresh, generated(vec![])).await.unwrap();
         for offset in [0, 1, 2] {
@@ -1530,12 +1544,21 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn resolves_exact_credits_and_rolls_back_invalid_generations() {
         let (_dir, pool) = setup().await;
-        let job = admit(&pool, 1, &FeedRequest::Chart {}, 0).await.unwrap();
+        let job = admit(
+            &pool,
+            1,
+            &FeedRequest::PlaylistSearch {
+                query: "Test music".into(),
+            },
+            0,
+        )
+        .await
+        .unwrap();
         complete(
             &pool,
             &job,
             generated(vec![suggestion(
-                "lastfm",
+                "listenbrainz",
                 "known",
                 "Группа крови",
                 None,
@@ -1563,9 +1586,17 @@ pub(crate) mod tests {
             contents(&pool, 1, job.feed_id).await.unwrap().1[0].local_id,
             None
         );
-        let refresh =
-            admit(&pool, 1, &FeedRequest::Chart {}, 0).await.unwrap();
-        let invalid = suggestion("lastfm", "bad", "", None);
+        let refresh = admit(
+            &pool,
+            1,
+            &FeedRequest::PlaylistSearch {
+                query: "Test music".into(),
+            },
+            0,
+        )
+        .await
+        .unwrap();
+        let invalid = suggestion("listenbrainz", "bad", "", None);
         assert!(
             complete(&pool, &refresh, generated(vec![invalid]))
                 .await
@@ -1584,12 +1615,21 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn versions_feedback_and_syncs_existing_favorites() {
         let (_dir, pool) = setup().await;
-        let job = admit(&pool, 1, &FeedRequest::Chart {}, 0).await.unwrap();
+        let job = admit(
+            &pool,
+            1,
+            &FeedRequest::PlaylistSearch {
+                query: "Test music".into(),
+            },
+            0,
+        )
+        .await
+        .unwrap();
         complete(
             &pool,
             &job,
             generated(vec![suggestion(
-                "lastfm",
+                "listenbrainz",
                 "known",
                 "Звезда",
                 Some(MBID),
@@ -1693,9 +1733,12 @@ pub(crate) mod tests {
     async fn serializes_admission_recovers_and_exports_only_local_recordings()
     {
         let (_dir, pool) = setup().await;
+        let request = FeedRequest::PlaylistSearch {
+            query: "Test music".into(),
+        };
         let (a, b) = tokio::join!(
-            admit(&pool, 1, &FeedRequest::Chart {}, 60),
-            admit(&pool, 2, &FeedRequest::Chart {}, 60)
+            admit(&pool, 1, &request, 60),
+            admit(&pool, 2, &request, 60),
         );
         assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()), 1);
         recover(&pool).await.unwrap();
@@ -1704,13 +1747,13 @@ pub(crate) mod tests {
             admit(&pool, user, &FeedRequest::Personal {}, 60).await,
             Err(DiscoveryError::Conflict)
         ));
-        let job = admit(&pool, user, &FeedRequest::Chart {}, 0).await.unwrap();
+        let job = admit(&pool, user, &request, 0).await.unwrap();
         complete(
             &pool,
             &job,
             generated(vec![
-                suggestion("lastfm", "known", "Звезда", Some(MBID)),
-                suggestion("lastfm", "new", "Unknown", None),
+                suggestion("listenbrainz", "known", "Звезда", Some(MBID)),
+                suggestion("listenbrainz", "new", "Unknown", None),
             ]),
         )
         .await

@@ -121,12 +121,6 @@ cache_ttl_seconds = 3600
 # Per-account accepted-refresh interval: 1..3600 seconds; global worker limit 1.
 refresh_interval_seconds = 60
 
-[discovery.lastfm]
-# Last.fm application API key. An empty key disables the adapter.
-# User passwords, session keys and scrobbling keys are separate credentials.
-# Environment: SHPROTIFY_DISCOVERY__LASTFM__API_KEY=...
-api_key = ""
-
 [discovery.listenbrainz]
 # Public playlist search/import. No user token is required.
 enabled = false

@@ -801,7 +801,7 @@ mod tests {
     async fn rejects_changed_identity_after_source_search() {
         let f = crate::jobs::downloads::tests::Fixture::new().await;
         let mut item = crate::db::discovery::tests::suggestion(
-            "lastfm",
+            "listenbrainz",
             "identity-change",
             "Candidate",
             None,

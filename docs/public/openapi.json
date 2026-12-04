@@ -759,7 +759,7 @@
             ]
           },
           "provider": {
-            "description": "Origin: local, lastfm, listenbrainz or musicbrainz.",
+            "description": "Origin, such as local, manual, ListenBrainz or MusicBrainz.",
             "type": "string"
           },
           "release_date": {
@@ -1915,7 +1915,7 @@
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/PicksProvider",
-                    "description": "Omit to use all available sources for the combined feed."
+                    "description": "Omit to use the default Personal Picks feed."
                   },
                   {
                     "type": "null"
@@ -1944,21 +1944,6 @@
             "type": "object"
           },
           {
-            "description": "Global Last.fm track chart.",
-            "properties": {
-              "kind": {
-                "enum": [
-                  "chart"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
             "description": "Weekly ListenBrainz chart ordered by the source's recording ranks.",
             "properties": {
               "kind": {
@@ -1969,111 +1954,6 @@
               }
             },
             "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Last.fm chart for an ISO country name, independent of track language.",
-            "properties": {
-              "country": {
-                "type": "string"
-              },
-              "kind": {
-                "enum": [
-                  "country"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "country",
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Last.fm thematic selection for a tag.",
-            "properties": {
-              "kind": {
-                "enum": [
-                  "tag"
-                ],
-                "type": "string"
-              },
-              "tag": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "tag",
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Similar tracks using artist and recording names.",
-            "properties": {
-              "artist": {
-                "type": "string"
-              },
-              "kind": {
-                "enum": [
-                  "similar_track"
-                ],
-                "type": "string"
-              },
-              "track": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "artist",
-              "track",
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Tracks from related artists, using Last.fm's similarity graph.",
-            "properties": {
-              "artist": {
-                "type": "string"
-              },
-              "kind": {
-                "enum": [
-                  "similar_artist"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "artist",
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "description": "Literal Last.fm track search, optionally narrowed to an artist.",
-            "properties": {
-              "artist": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "kind": {
-                "enum": [
-                  "search"
-                ],
-                "type": "string"
-              },
-              "query": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "query",
               "kind"
             ],
             "type": "object"
@@ -3165,8 +3045,7 @@
       "PicksProvider": {
         "description": "External sources supported by the Personal Picks collection.",
         "enum": [
-          "listenbrainz",
-          "lastfm"
+          "listenbrainz"
         ],
         "type": "string"
       },
@@ -3441,7 +3320,7 @@
             "type": "array"
           },
           "tags": {
-            "description": "Up to 20 distinct Last.fm tags, preserving readable user spelling.",
+            "description": "Up to 20 distinct music tags, preserving readable user spelling.",
             "items": {
               "type": "string"
             },

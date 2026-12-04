@@ -55,7 +55,7 @@ pub(crate) struct CandidateData {
     pub(crate) artists: Vec<Credit>,
     /// Optional external identity; not required to retain a candidate.
     pub(crate) mbid: Option<String>,
-    /// Origin: local, lastfm, listenbrainz or musicbrainz.
+    /// Origin, such as local, manual, ListenBrainz or MusicBrainz.
     pub(crate) provider: String,
     /// Stable provider identity, retained for future source resolution.
     pub(crate) external_id: String,
@@ -137,8 +137,6 @@ pub(crate) fn digest(value: &str) -> String {
 pub(crate) enum PicksProvider {
     /// ListenBrainz artist radio.
     ListenBrainz,
-    /// Last.fm similar tracks.
-    LastFm,
 }
 
 /// Explicit collection request; unrelated options are rejected by serde.
@@ -149,29 +147,14 @@ pub(crate) enum FeedRequest {
     Personal {},
     /// External recording recommendations based on the account's taste.
     PersonalPicks {
-        /// Omit to use all available sources for the combined feed.
+        /// Omit to use the default Personal Picks feed.
         #[serde(skip_serializing_if = "Option::is_none")]
         provider: Option<PicksProvider>,
     },
     /// Return favorite recordings not played fully in the last 30 days.
     Rediscover {},
-    /// Global Last.fm track chart.
-    Chart {},
     /// Weekly ListenBrainz chart ordered by the source's recording ranks.
     WeeklyTop {},
-    /// Last.fm chart for an ISO country name, independent of track language.
-    Country { country: String },
-    /// Last.fm thematic selection for a tag.
-    Tag { tag: String },
-    /// Similar tracks using artist and recording names.
-    SimilarTrack { artist: String, track: String },
-    /// Tracks from related artists, using Last.fm's similarity graph.
-    SimilarArtist { artist: String },
-    /// Literal Last.fm track search, optionally narrowed to an artist.
-    Search {
-        query: String,
-        artist: Option<String>,
-    },
     /// Recent editions from MusicBrainz for personal artist MBID seeds.
     NewReleases {},
     /// Search public ListenBrainz playlists by title or description.
@@ -191,18 +174,6 @@ impl FeedRequest {
                         "Playlist search requires at least 3 characters",
                     );
                 }
-            }
-            Self::Country { country } => *country = text(country, 100)?,
-            Self::Tag { tag } => *tag = text(tag, 100)?,
-            Self::SimilarTrack { artist, track } => {
-                *artist = text(artist, 255)?;
-                *track = text(track, 255)?;
-            }
-            Self::SimilarArtist { artist } => *artist = text(artist, 255)?,
-            Self::Search { query, artist } => {
-                *query = text(query, 255)?;
-                *artist =
-                    artist.as_deref().map(|s| text(s, 255)).transpose()?;
             }
             Self::Playlist { playlist_id } => {
                 *playlist_id = mbid(playlist_id)?
@@ -285,7 +256,7 @@ pub(crate) struct Preferences {
     pub(crate) version: i64,
     /// Up to 20 distinct existing local artist IDs followed by this account.
     pub(crate) artist_ids: Vec<i64>,
-    /// Up to 20 distinct Last.fm tags, preserving readable user spelling.
+    /// Up to 20 distinct music tags, preserving readable user spelling.
     pub(crate) tags: Vec<String>,
 }
 
@@ -353,7 +324,7 @@ mod tests {
     #[test]
     fn keeps_external_candidates_without_musicbrainz_and_validates_requests() {
         let mut item = crate::db::discovery::tests::suggestion(
-            "lastfm",
+            "listenbrainz",
             "opaque",
             "  Неизвестный трек  ",
             None,
@@ -361,12 +332,12 @@ mod tests {
         .candidate;
         item.validate().unwrap();
         assert_eq!(item.title, "Неизвестный трек");
-        assert_eq!(item.identity(), "lastfm:opaque");
+        assert_eq!(item.identity(), "listenbrainz:opaque");
         item.mbid = Some(crate::db::discovery::tests::MBID.into());
         assert!(item.identity().starts_with("recording:"));
         assert!(
             serde_json::from_str::<FeedRequest>(
-                r#"{"kind":"chart","extra":true}"#
+                r#"{"kind":"weekly_top","extra":true}"#
             )
             .is_err()
         );
@@ -374,12 +345,5 @@ mod tests {
             playlist_id: "../bad".into(),
         };
         assert!(invalid.validate().is_err());
-        let mut valid = FeedRequest::SimilarTrack {
-            artist: " Кино ".into(),
-            track: " Группа крови ".into(),
-        };
-        valid.validate().unwrap();
-        assert!(matches!(valid,FeedRequest::SimilarTrack {artist,..}
-            if artist=="Кино"));
     }
 }

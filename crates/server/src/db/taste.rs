@@ -503,12 +503,15 @@ mod tests {
         let job = crate::db::discovery::admit(
             &pool,
             1,
-            &crate::discovery::FeedRequest::Chart {},
+            &crate::discovery::FeedRequest::PlaylistSearch {
+                query: "Test music".into(),
+            },
             0,
         )
         .await
         .unwrap();
-        let mut item = suggestion("lastfm", "external", "New track", None);
+        let mut item =
+            suggestion("listenbrainz", "external", "New track", None);
         item.candidate.artists[0].name = "New artist".into();
         crate::db::discovery::complete(&pool, &job, generated(vec![item]))
             .await

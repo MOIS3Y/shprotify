@@ -379,6 +379,105 @@ mod tests {
         pool.close().await;
     }
 
+    /// Retire obsolete feeds and schedules without deleting saved tracks.
+    #[tokio::test]
+    async fn removes_legacy_provider_feeds_but_retains_wishlist_items() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("library.db");
+        let before = Migrator::with_migrations(
+            MIGRATOR
+                .iter()
+                .filter(|migration| migration.version < 12)
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        let pool = connect_with_migrations(&path, &before).await.unwrap();
+        users::create(&pool, "listener", &crate::auth::digest("listener"))
+            .await
+            .unwrap();
+        let request = crate::discovery::FeedRequest::Personal {};
+        let job = discovery::admit(&pool, 1, &request, 0).await.unwrap();
+        let mut item = discovery::tests::suggestion(
+            "lastfm",
+            "saved-track",
+            "Saved track",
+            None,
+        );
+        let source_url = "https://example.test/recording";
+        item.candidate.url = Some(source_url.into());
+        discovery::complete(
+            &pool,
+            &job,
+            discovery::tests::generated(vec![item]),
+        )
+        .await
+        .unwrap();
+        let id =
+            discovery::contents(&pool, 1, job.feed_id).await.unwrap().1[0].id;
+        discovery::set_wanted(&pool, 1, id, 0, true).await.unwrap();
+        sqlx::query("UPDATE discovery_feeds SET request = ? WHERE id = ?")
+            .bind(r#"{"kind":"personal_picks","provider":"lastfm"}"#)
+            .bind(job.feed_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO automation_schedules
+             (kind,owner_id,feed_id,enabled,interval_seconds)
+             VALUES ('discovery',1,?,1,3600)",
+        )
+        .bind(job.feed_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let current = discovery::admit(
+            &pool,
+            1,
+            &crate::discovery::FeedRequest::WeeklyTop {},
+            0,
+        )
+        .await
+        .unwrap();
+        for provider in ["lastfm", "lastfm-artists", "listenbrainz-chart"] {
+            discovery::cache(
+                &pool,
+                provider,
+                "fixture",
+                &serde_json::json!({}),
+                60,
+            )
+            .await
+            .unwrap();
+        }
+        pool.close().await;
+
+        let pool = connect(&path).await.unwrap();
+        assert!(discovery::feed(&pool, 1, job.feed_id).await.is_err());
+        assert!(discovery::feed(&pool, 1, current.feed_id).await.is_ok());
+        let remaining_jobs: Vec<i64> =
+            sqlx::query_scalar("SELECT id FROM discovery_jobs")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(remaining_jobs, [current.id]);
+        let schedules: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM automation_schedules")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(schedules, 0);
+        let cached: Vec<String> = sqlx::query_scalar(
+            "SELECT provider FROM discovery_provider_cache",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(cached, ["listenbrainz-chart"]);
+        let saved = discovery::wishlist(&pool, 1, 50, 0).await.unwrap();
+        assert_eq!(saved.items[0].id, id);
+        assert_eq!(saved.items[0].candidate.url.as_deref(), Some(source_url));
+    }
+
     /// An empty SQLite database receives the full production schema.
     #[tokio::test]
     async fn initializes_empty_database_with_production_migrations() {
@@ -401,7 +500,7 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
         for query in [
             "SELECT count(*) FROM client_artists",
             "SELECT count(*) FROM client_releases",

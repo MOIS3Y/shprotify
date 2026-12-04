@@ -195,7 +195,6 @@ pub(crate) fn SidebarLink(
                     | Route::Unheard {}
                     | Route::BeyondLibrary {}
                     | Route::ListenBrainzPicks {}
-                    | Route::LastFmPicks {}
                     | Route::WeeklyTop {}
             )
         );

@@ -78,8 +78,6 @@ enum Route {
     BeyondLibrary {},
     #[route("/for-you/beyond/listenbrainz")]
     ListenBrainzPicks {},
-    #[route("/for-you/beyond/lastfm")]
-    LastFmPicks {},
     #[route("/for-you/beyond/weekly-top")]
     WeeklyTop {},
     #[redirect("/for-you/wishlist", || Route::Wishlist {})]
@@ -519,13 +517,7 @@ fn BeyondLibrary() -> Element {
 #[cfg(target_arch = "wasm32")]
 #[component]
 fn ListenBrainzPicks() -> Element {
-    rsx! { external_discovery::ProviderPicks { provider: shprotify_core::PicksProvider::ListenBrainz } }
-}
-
-#[cfg(target_arch = "wasm32")]
-#[component]
-fn LastFmPicks() -> Element {
-    rsx! { external_discovery::ProviderPicks { provider: shprotify_core::PicksProvider::LastFm } }
+    rsx! { external_discovery::ListenBrainzPicksPage {} }
 }
 
 #[cfg(target_arch = "wasm32")]

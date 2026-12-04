@@ -169,20 +169,18 @@ async fn get_personal_picks(
     };
     let (feed, job) =
         db::discovery::feed_status(&state.pool, user.id, &request).await?;
+    let provider_enabled = state.service.external_picks_enabled();
     Ok(private(Json(PersonalPicks {
-        provider_enabled: state.service.external_picks_enabled(query.provider),
-        providers: [PicksProvider::ListenBrainz, PicksProvider::LastFm]
-            .into_iter()
-            .filter(|&provider| {
-                state.service.external_picks_enabled(Some(provider))
-            })
-            .collect(),
+        provider_enabled,
+        providers: if provider_enabled {
+            vec![PicksProvider::ListenBrainz]
+        } else {
+            Vec::new()
+        },
         has_taste: !profile.artists.is_empty()
             || !profile.tracks.is_empty()
             || !profile.preferences.tags.is_empty(),
-        needs_artist_link: state
-            .service
-            .picks_need_artist_link(&profile, query.provider),
+        needs_artist_link: state.service.picks_need_artist_link(&profile),
         feed,
         job,
     })))
@@ -1276,17 +1274,6 @@ mod tests {
         assert_eq!(saved["needs_artist_link"], false);
         assert_eq!(saved["job"]["status"], "completed");
         assert_eq!(saved["feed"]["id"], job["feed_id"]);
-        let lastfm = request(
-            &f.app,
-            "GET",
-            &format!("{root}/personal-picks?provider=lastfm"),
-            Some(&f.alice),
-            None,
-        )
-        .await
-        .2;
-        assert_eq!(lastfm["provider_enabled"], false);
-        assert!(lastfm["feed"].is_null());
         let page = request(
             &f.app,
             "GET",
@@ -1702,8 +1689,7 @@ mod tests {
         for body in [
             json!({"kind":"chart"}),
             json!({"kind":"weekly_top"}),
-            json!({"kind":"chart","extra":true}),
-            json!({"kind":"similar_track","artist":"","track":"x"}),
+            json!({"kind":"weekly_top","extra":true}),
             json!({"kind":"playlist","playlist_id":"../secret"}),
         ] {
             assert_eq!(

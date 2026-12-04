@@ -6,7 +6,7 @@ use crate::{
         self,
         discovery::{DiscoveryError, DiscoveryJob},
     },
-    discovery::{FeedRequest, GeneratedFeed, PicksProvider, Profile},
+    discovery::{FeedRequest, GeneratedFeed, Profile},
     providers::discovery::DiscoveryProviders,
 };
 use anyhow::Result;
@@ -44,23 +44,14 @@ impl DiscoveryService {
         self.providers.listenbrainz_enabled()
     }
 
-    /// External sources used by personal recommendations.
-    pub(crate) fn external_picks_enabled(
-        &self,
-        provider: Option<PicksProvider>,
-    ) -> bool {
-        self.providers.picks_enabled(provider)
+    /// ListenBrainz is available for personal recommendations.
+    pub(crate) fn external_picks_enabled(&self) -> bool {
+        self.providers.listenbrainz_enabled()
     }
 
-    /// ListenBrainz can seed picks only from a linked artist when used alone.
-    pub(crate) fn picks_need_artist_link(
-        &self,
-        profile: &Profile,
-        provider: Option<PicksProvider>,
-    ) -> bool {
-        (provider == Some(PicksProvider::ListenBrainz)
-            || (provider.is_none() && !self.providers.lastfm_enabled()))
-            && self.providers.listenbrainz_enabled()
+    /// ListenBrainz requires a linked artist to seed Personal Picks.
+    pub(crate) fn picks_need_artist_link(&self, profile: &Profile) -> bool {
+        self.providers.listenbrainz_enabled()
             && !profile.artists.iter().any(|a| a.mbid.is_some())
     }
     /// Initialize idle adapters; no network activity or periodic tasks start.
@@ -230,79 +221,13 @@ impl DiscoveryService {
         }
         let rediscover = matches!(request, FeedRequest::Rediscover {});
         let picks = matches!(request, FeedRequest::PersonalPicks { .. });
-        let provider = match request {
-            FeedRequest::PersonalPicks { provider } => *provider,
-            _ => None,
-        };
         let mut items = if picks {
             Vec::new()
         } else {
             db::taste::local(&self.pool, user, &profile, rediscover).await?
         };
         items.truncate(150);
-        let mut warnings = Vec::new();
-        let mut external_succeeded = false;
-        let mut external_error = None;
-        if !rediscover
-            && provider != Some(PicksProvider::ListenBrainz)
-            && self.providers.lastfm_enabled()
-        {
-            let mut requests: Vec<_> = profile
-                .tracks
-                .iter()
-                .take(3)
-                .map(|s| FeedRequest::SimilarTrack {
-                    artist: s.artist.clone(),
-                    track: s.title.clone(),
-                })
-                .collect();
-            if (!picks || requests.is_empty())
-                && let Some(artist) = profile.artists.first()
-            {
-                requests.push(FeedRequest::SimilarArtist {
-                    artist: artist.name.clone(),
-                });
-            }
-            if (!picks || requests.is_empty())
-                && let Some(tag) = profile.preferences.tags.first()
-            {
-                requests.push(FeedRequest::Tag { tag: tag.clone() });
-            }
-            if requests.is_empty() && !picks {
-                requests.push(FeedRequest::Chart {});
-            }
-            for request in requests {
-                let result = if picks {
-                    tokio::time::timeout(
-                        Duration::from_secs(17),
-                        self.providers.fetch(&request),
-                    )
-                    .await
-                    .unwrap_or_else(|_| {
-                        Err(anyhow::anyhow!("Last.fm timed out"))
-                    })
-                } else {
-                    self.providers.fetch(&request).await
-                };
-                match result {
-                    Ok(feed) => {
-                        items.extend(feed.items);
-                        external_succeeded = true;
-                    }
-                    Err(error) => {
-                        external_error = Some(error);
-                        warnings.push(
-                            "Some Last.fm sources failed; available results kept"
-                                .into(),
-                        );
-                    }
-                }
-            }
-        }
-        if !rediscover
-            && provider != Some(PicksProvider::LastFm)
-            && self.providers.listenbrainz_enabled()
-        {
+        if !rediscover && self.providers.listenbrainz_enabled() {
             let result = if picks {
                 if let Some((name, id)) =
                     profile.artists.iter().find_map(|a| {
@@ -329,28 +254,11 @@ impl DiscoveryService {
                 }
             };
             if let Some(result) = result {
-                match result {
-                    Ok(feed) => {
-                        items.extend(feed.items);
-                        external_succeeded = true;
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "ListenBrainz discovery failed");
-                        external_error = Some(error);
-                        warnings.push(
-                            "Some ListenBrainz results could not be loaded"
-                                .into(),
-                        )
-                    }
-                }
+                let feed = result.inspect_err(|error| {
+                    tracing::warn!(%error, "ListenBrainz discovery failed");
+                })?;
+                items.extend(feed.items);
             }
-        }
-        warnings.sort();
-        warnings.dedup();
-        if (!external_succeeded || picks && items.is_empty())
-            && let Some(error) = external_error
-        {
-            return Err(error);
         }
         // Rank before capping, so a large local pool cannot crowd out external
         // results. Read-time ranking also honors newer likes/hides
@@ -389,7 +297,7 @@ impl DiscoveryService {
             .into(),
             source_url: None,
             items,
-            warnings,
+            warnings: Vec::new(),
         })
     }
 

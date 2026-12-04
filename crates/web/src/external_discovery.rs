@@ -40,17 +40,14 @@ const WEEKLY_TOP_DESCRIPTION: &str =
 
 #[derive(Clone, Copy, PartialEq)]
 enum ExternalCollection {
-    Personal(PicksProvider),
+    Personal,
     WeeklyTop,
 }
 
 impl ExternalCollection {
     fn title(self) -> &'static str {
         match self {
-            Self::Personal(PicksProvider::ListenBrainz) => {
-                "ListenBrainz picks"
-            }
-            Self::Personal(PicksProvider::LastFm) => "Last.fm picks",
+            Self::Personal => "ListenBrainz picks",
             Self::WeeklyTop => "Weekly Top",
         }
     }
@@ -60,26 +57,6 @@ struct CollectionStatus {
     notice: Option<String>,
     feed: Option<DiscoveryFeed>,
     job: Option<DiscoveryJob>,
-}
-
-struct PicksProviderPage {
-    label: &'static str,
-    route: Route,
-}
-
-impl PicksProviderPage {
-    fn new(provider: PicksProvider) -> Self {
-        match provider {
-            PicksProvider::ListenBrainz => Self {
-                label: "ListenBrainz",
-                route: Route::ListenBrainzPicks {},
-            },
-            PicksProvider::LastFm => Self {
-                label: "Last.fm",
-                route: Route::LastFmPicks {},
-            },
-        }
-    }
 }
 
 #[component]
@@ -98,16 +75,9 @@ pub(crate) fn BeyondLibrary() -> Element {
                             p { "Ask your server administrator to enable a recommendation source." }
                         } else {
                             div { class: "picks-source-actions",
-                                for &provider in &picks.providers {
-                                    {
-                                        let page = PicksProviderPage::new(provider);
-                                        rsx! {
-                                            Link { key: "{page.label}", to: page.route, class: "picks-source-link",
-                                                "{page.label}"
-                                                span { aria_hidden: "true", ArrowRight { size: "1rem" } }
-                                            }
-                                        }
-                                    }
+                                Link { to: Route::ListenBrainzPicks {}, class: "picks-source-link",
+                                    "ListenBrainz"
+                                    span { aria_hidden: "true", ArrowRight { size: "1rem" } }
                                 }
                             }
                         }
@@ -145,8 +115,8 @@ pub(crate) fn BeyondLibrary() -> Element {
 }
 
 #[component]
-pub(crate) fn ProviderPicks(provider: PicksProvider) -> Element {
-    rsx! { CollectionPage { collection: ExternalCollection::Personal(provider) } }
+pub(crate) fn ListenBrainzPicksPage() -> Element {
+    rsx! { CollectionPage { collection: ExternalCollection::Personal } }
 }
 
 #[component]
@@ -186,7 +156,7 @@ fn CollectionContents(collection: ExternalCollection) -> Element {
     let player: crate::player::Player = use_context();
     let favorites: crate::favorites::Favorites = use_context();
     let mut query = use_catalog(move |connection, _| {
-        if matches!(collection, ExternalCollection::Personal(_)) {
+        if matches!(collection, ExternalCollection::Personal) {
             player.history_revision();
             favorites.revision();
         }
@@ -202,13 +172,12 @@ fn CollectionContents(collection: ExternalCollection) -> Element {
                         job: chart.job,
                     }
                 }
-                ExternalCollection::Personal(provider) => {
-                    let picks = connection.provider_picks(provider).await?;
+                ExternalCollection::Personal => {
+                    let picks = connection
+                        .provider_picks(PicksProvider::ListenBrainz)
+                        .await?;
                     let notice = if !picks.provider_enabled {
-                        let label = PicksProviderPage::new(provider).label;
-                        Some(format!(
-                            "Ask your server administrator to enable {label}."
-                        ))
+                        Some("Ask your server administrator to enable ListenBrainz.".into())
                     } else if !picks.has_taste {
                         Some("Like or listen to tracks from your library to get your first picks.".into())
                     } else if picks.needs_artist_link {
@@ -280,10 +249,10 @@ fn CollectionHeading(
         (ExternalCollection::WeeklyTop, false) => {
             ("Load chart", "Loading chart…")
         }
-        (ExternalCollection::Personal(_), true) => {
+        (ExternalCollection::Personal, true) => {
             ("Refresh picks", "Finding new picks…")
         }
-        (ExternalCollection::Personal(_), false) => {
+        (ExternalCollection::Personal, false) => {
             ("Load picks", "Finding new picks…")
         }
     };
@@ -318,7 +287,7 @@ fn CollectionHeading(
                         error.set(None);
                         let refreshed = match collection {
                             ExternalCollection::WeeklyTop => connection.refresh_weekly_top(feed_id).await,
-                            ExternalCollection::Personal(provider) => connection.refresh_provider_picks(provider, feed_id).await,
+                            ExternalCollection::Personal => connection.refresh_provider_picks(PicksProvider::ListenBrainz, feed_id).await,
                         };
                         let result = app.check(revision, refreshed);
                         if revision != *app.revision.peek() {
@@ -420,7 +389,7 @@ fn Recommendations(feed_id: i64, collection: ExternalCollection) -> Element {
                 ExternalCollection::WeeklyTop => {
                     connection.feed_items(feed_id, limit, start).await
                 }
-                ExternalCollection::Personal(_) => {
+                ExternalCollection::Personal => {
                     connection.discovery_items(feed_id, limit, start).await
                 }
             }
@@ -710,11 +679,10 @@ fn CandidateRow(
         .collect::<Vec<_>>()
         .join(", ");
     let provider = match candidate.provider.as_str() {
-        "lastfm" => "Last.fm",
         "listenbrainz" => "ListenBrainz",
         "musicbrainz" => "MusicBrainz",
         "manual" => "Open source",
-        provider => provider,
+        _ => "External source",
     };
     let track_name = if artists.is_empty() {
         candidate.title.clone()

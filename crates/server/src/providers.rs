@@ -98,7 +98,6 @@ fn allowed(url: &Url) -> bool {
                 "coverartarchive.org",
                 "api.acoustid.org",
                 "archive.org",
-                "ws.audioscrobbler.com",
                 "api.listenbrainz.org",
             ]
             .contains(&host)

@@ -16,15 +16,12 @@ struct LocalMix {
 pub enum PicksProvider {
     /// Recommendations built by ListenBrainz artist radio.
     ListenBrainz,
-    /// Recommendations built from similar tracks on Last.fm.
-    LastFm,
 }
 
 impl PicksProvider {
     fn query_value(self) -> &'static str {
         match self {
             Self::ListenBrainz => "listenbrainz",
-            Self::LastFm => "lastfm",
         }
     }
 }

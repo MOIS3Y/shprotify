@@ -109,7 +109,7 @@ mod tests {
                     mbid: None,
                 }],
                 mbid: None,
-                provider: "lastfm".into(),
+                provider: "listenbrainz".into(),
                 external_id: id.to_string(),
                 url: None,
                 release_date: None,
