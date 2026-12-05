@@ -410,6 +410,13 @@
               "null"
             ]
           },
+          "genres": {
+            "description": "Effective catalog genres for this entity.",
+            "items": {
+              "$ref": "#/components/schemas/Genre"
+            },
+            "type": "array"
+          },
           "id": {
             "description": "Stable artist ID.",
             "format": "int64",
@@ -434,7 +441,8 @@
           "id",
           "name",
           "recording_count",
-          "release_count"
+          "release_count",
+          "genres"
         ],
         "type": "object"
       },
@@ -920,14 +928,15 @@
               "null"
             ]
           },
-          "genres": {
-            "description": "Replace the recording genres. Omit to keep the catalog values.",
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
+          "genre_edit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GenreEdit",
+                "description": "Replace genre associations. Omit to preserve the current selection."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "mbid": {
@@ -2093,6 +2102,132 @@
         ],
         "description": "Path-free registered media information suitable for rendering a whole page."
       },
+      "Genre": {
+        "description": "One stable entry in the shared genre dictionary.",
+        "properties": {
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "GenreEdit": {
+        "description": "How a correction should replace the existing genre associations.",
+        "oneOf": [
+          {
+            "properties": {
+              "genres": {
+                "items": {
+                  "$ref": "#/components/schemas/GenreSelection"
+                },
+                "type": "array"
+              },
+              "mode": {
+                "enum": [
+                  "manual"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "genres",
+              "mode"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "mode": {
+                "enum": [
+                  "file_tags"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "mode"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "GenreMode": {
+        "description": "How the effective genres are determined.",
+        "enum": [
+          "manual",
+          "file_tags"
+        ],
+        "type": "string"
+      },
+      "GenrePage": {
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Genre"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "offset": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total",
+          "has_more"
+        ],
+        "type": "object"
+      },
+      "GenreSelection": {
+        "description": "One selected genre, by ID or by a name to register at save time.",
+        "oneOf": [
+          {
+            "properties": {
+              "id": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Health": {
         "description": "Process liveness response; storage readiness is not checked here.",
         "properties": {
@@ -2757,15 +2892,16 @@
               "null"
             ]
           },
+          "genre_mode": {
+            "$ref": "#/components/schemas/GenreMode",
+            "description": "Source of the effective genre selection."
+          },
           "genres": {
-            "description": "Catalog genre labels, present only for recordings.",
+            "description": "Effective catalog genres.",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/Genre"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "mbid": {
             "description": "Confirmed MusicBrainz identity, if known.",
@@ -2824,6 +2960,8 @@
           "version",
           "name",
           "artist_ids",
+          "genres",
+          "genre_mode",
           "source"
         ],
         "type": "object"
@@ -3855,13 +3993,6 @@
                   "null"
                 ]
               },
-              "genres": {
-                "description": "Normalized genre labels imported from source tags.",
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
               "mbid": {
                 "description": "Confirmed MusicBrainz recording ID, when linked in the catalog.",
                 "type": [
@@ -3871,8 +4002,7 @@
               }
             },
             "required": [
-              "confirmed",
-              "genres"
+              "confirmed"
             ],
             "type": "object"
           }
@@ -4059,6 +4189,13 @@
             },
             "type": "array"
           },
+          "genres": {
+            "description": "Effective catalog genres for this entity.",
+            "items": {
+              "$ref": "#/components/schemas/Genre"
+            },
+            "type": "array"
+          },
           "has_audio": {
             "description": "True when audio_file_count is positive.",
             "type": "boolean"
@@ -4080,7 +4217,8 @@
           "artists",
           "files",
           "audio_file_count",
-          "has_audio"
+          "has_audio",
+          "genres"
         ],
         "type": "object"
       },
@@ -4247,6 +4385,13 @@
               "null"
             ]
           },
+          "genres": {
+            "description": "Effective catalog genres for this entity.",
+            "items": {
+              "$ref": "#/components/schemas/Genre"
+            },
+            "type": "array"
+          },
           "has_audio": {
             "description": "At least one known track has audio.",
             "type": "boolean"
@@ -4292,7 +4437,8 @@
           "track_count",
           "available_track_count",
           "has_audio",
-          "is_complete"
+          "is_complete",
+          "genres"
         ],
         "type": "object"
       },
@@ -6366,6 +6512,70 @@
         "summary": "Discover safe server policy without exposing paths or provider secrets.",
         "tags": [
           "System"
+        ]
+      }
+    },
+    "/api/v1/genres": {
+      "get": {
+        "operationId": "list_genres",
+        "parameters": [
+          {
+            "description": "Optional case-insensitive substring.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum results from 1 to 100.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of matches to skip.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenrePage"
+                }
+              }
+            },
+            "description": "Matching genres"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "tags": [
+          "Genres"
         ]
       }
     },
@@ -13893,6 +14103,10 @@
     {
       "description": "Browse recordings, independent of releases and files.",
       "name": "Recordings"
+    },
+    {
+      "description": "Browse and search shared catalog genres.",
+      "name": "Genres"
     },
     {
       "description": "Registered formats, measured properties and source tags.",

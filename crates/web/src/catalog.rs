@@ -27,7 +27,9 @@ use crate::{
         skeleton::Skeleton,
     },
     favorites::{FavoriteButton, use_favorite_ids, use_page_favorites},
-    metadata::{EditMetadata, MetadataDialog, can_edit, musicbrainz_url},
+    metadata::{
+        EditMetadata, MetadataDialog, can_edit, genre_badges, musicbrainz_url,
+    },
     player::{
         CatalogActions, PlayActions, PlayRelease, Player, PlaylistPosition,
         TrackMoreActions,
@@ -560,6 +562,7 @@ fn ReleaseCard(release: Release) -> Element {
                 if names.is_empty() { "Unknown artist" } else { "{names}" }
             }
             span { class: "release-format", "{release_type(&release.kind)} · {release.track_count} tracks" }
+            {genre_badges(&release.genres)}
         }
     }
 }
@@ -658,6 +661,7 @@ fn ArtistCard(artist: ArtistSummary) -> Element {
                 span { "Releases: {artist.release_count}" }
                 span { "Recordings: {artist.recording_count}" }
             }
+            {genre_badges(&artist.genres)}
         }
     }
 }
@@ -735,6 +739,7 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
                         p { class: "muted",
                             "Releases: {artist.release_count} · Recordings: {artist.recording_count}"
                         }
+                        {genre_badges(&artist.genres)}
                         EditMetadata { kind: EntityKind::Artist, id, on_changed: move |_| query.restart() }
                     }
                 }
@@ -886,6 +891,7 @@ fn TrackCard(track: Recording, current: bool, show_status: bool) -> Element {
                     Link { to: Route::ReleaseDetail { id: release.id }, title: "{release.title}", "{release.title}" }
                 }
             }
+            {genre_badges(&track.genres)}
             div { class: "track-card-details",
                 div { class: "track-card-specs",
                     if let Some(length) = duration(track.duration_ms) {
@@ -1129,6 +1135,7 @@ pub(crate) fn Detail(id: i64) -> Element {
                             " · Tracks: {release.track_count}"
                             if let Some(length) = duration(release.duration_ms) { " · {length}" }
                         }
+                        {genre_badges(&release.genres)}
                         div { class: "recording-actions",
                             PlayRelease { id, available: release.track_count > 0 }
                             EditMetadata { kind: EntityKind::Release, id,
@@ -1252,9 +1259,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                             if let Some(year) = recording.first_release_year {
                                 p { class: "release-format", "First released in {year}" }
                             }
-                            if !recording.genres.is_empty() {
-                                p { class: "release-format", {recording.genres.join(" · ")} }
-                            }
+                            {genre_badges(&recording.genres)}
                             if let Some(url) = recording.mbid.as_deref().and_then(|mbid| musicbrainz_url(EntityKind::Recording, mbid)) {
                                 a { class: "recording-musicbrainz-link",
                                     href: url,

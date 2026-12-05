@@ -384,6 +384,7 @@ async fn private_catalog_requires_bearer_and_capabilities_stay_public() {
         "/api/v1/recordings/1/files",
         "/api/v1/recordings/1/files/1/tags",
         "/api/v1/search?q=Alpha",
+        "/api/v1/genres?limit=-1",
         "/api/v1/artwork/release/1",
         "/api/v1/library/stats",
         "/api/v1/recordings?limit=-1",
@@ -396,6 +397,10 @@ async fn private_catalog_requires_bearer_and_capabilities_stay_public() {
         request(&f, "GET", "/api/v1/recordings", Some(&f.member), None).await;
     assert_eq!(status, 200);
     assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+    let (status, _, genres) =
+        request(&f, "GET", "/api/v1/genres", Some(&f.member), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(genres["items"], json!([]));
     let (_, _, cap) =
         request(&f, "GET", "/api/v1/capabilities", None, None).await;
     assert_eq!(cap["public_catalog"], false);
@@ -742,6 +747,7 @@ async fn private_catalog_openapi_matches_runtime_policy() {
         "/artwork/{kind}/{id}",
         "/library/stats",
         "/search",
+        "/genres",
     ] {
         let operation = &schema["paths"][format!("/api/v1{path}")]["get"];
         assert!(

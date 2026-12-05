@@ -10,6 +10,7 @@ mod docs;
 mod downloads;
 mod duplicates;
 pub(crate) mod error;
+mod genres;
 mod history;
 mod lyrics;
 mod metadata;
@@ -147,6 +148,7 @@ pub(crate) fn router_with_services(
         .merge(release_tracks::router(pool.clone()))
         .merge(audio_files::router(pool.clone()))
         .merge(search::router(pool.clone()))
+        .merge(genres::router(pool.clone()))
         .merge(clients::catalog(pool.clone()));
     let media_roots = std::sync::Arc::new(media_roots);
     let catalog = clients::protect(

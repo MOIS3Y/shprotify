@@ -7,6 +7,7 @@ pub(crate) mod browse;
 pub(crate) mod directories;
 pub(crate) mod enrichment;
 pub(crate) mod file_state;
+pub(crate) mod genres;
 pub(crate) mod matching;
 pub(crate) mod metadata;
 pub(crate) mod reactions;

@@ -13,6 +13,7 @@ pub(crate) mod discovery;
 pub(crate) mod download_import;
 pub(crate) mod downloads;
 pub(crate) mod duplicates;
+pub(crate) mod genres;
 pub(crate) mod history;
 pub(crate) mod indexing;
 pub(crate) mod lyrics;
@@ -52,7 +53,11 @@ static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 /// acquisition times out after ten seconds. Migration failures close the pool
 /// and prevent HTTP startup; applied migration checksums are validated.
 pub(crate) async fn connect(path: &Path) -> Result<SqlitePool> {
-    connect_with_migrations(path, &MIGRATOR).await
+    let pool = connect_with_migrations(path, &MIGRATOR).await?;
+    genres::index_saved_tags(&pool)
+        .await
+        .context("Failed to index saved file genres")?;
+    Ok(pool)
 }
 
 /// Initialize a pool using a migration set supplied by startup or a test.
@@ -200,7 +205,7 @@ mod tests {
                 artist_credits: None,
                 release_edits: None,
                 release_kind: None,
-                genres: None,
+                genre_edit: None,
                 first_release_year: None,
                 confirmed: None,
                 placements: None,
@@ -502,11 +507,17 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        let embedded: Vec<_> = MIGRATOR
+            .iter()
+            .filter(|migration| !migration.migration_type.is_down_migration())
+            .map(|migration| migration.version)
+            .collect();
+        assert_eq!(versions, embedded);
         for query in [
             "SELECT count(*) FROM client_artists",
             "SELECT count(*) FROM client_releases",
             "SELECT count(*) FROM client_recordings",
+            "SELECT count(*) FROM genres",
         ] {
             let count: i64 =
                 sqlx::query_scalar(query).fetch_one(&pool).await.unwrap();

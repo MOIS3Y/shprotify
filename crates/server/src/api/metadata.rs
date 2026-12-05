@@ -821,6 +821,87 @@ mod tests {
         f.pool.close().await;
     }
 
+    #[tokio::test]
+    async fn genres_are_shared_but_entity_assignments_are_independent() {
+        let f = Fixture::new().await;
+        sqlx::raw_sql(
+            "INSERT INTO artists (id,name) VALUES (1,'Artist');
+             INSERT INTO releases (id,title,kind) VALUES (1,'Album','album');
+             INSERT INTO recording_artists VALUES (1,1,0);
+             INSERT INTO release_artists VALUES (1,1,0);
+             INSERT INTO release_tracks(release_id,recording_id,disc_number,position) VALUES (1,1,1,1);",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let recording = "/api/v1/metadata/recording/1";
+        let artist = "/api/v1/metadata/artist/1";
+        let release = "/api/v1/metadata/release/1";
+        let picks = |name| json!({"mode":"manual","genres":[{"name":name}]});
+        let track = json!({"version":1,"name":"Track","artist_ids":[1],
+            "genre_edit":picks("  Dre\u{301}am   Pop ")});
+        assert_eq!(
+            request(
+                &f.app,
+                "PUT",
+                recording,
+                Some(&f.bob),
+                Some(track.clone())
+            )
+            .await
+            .0,
+            403
+        );
+        let updated =
+            request(&f.app, "PUT", recording, Some(&f.alice), Some(track))
+                .await;
+        assert_eq!(updated.0, 200, "{:?}", updated.2);
+        let id = updated.2["genres"][0]["id"].as_i64().unwrap();
+        assert_eq!(updated.2["genres"][0]["name"], "Dréam Pop");
+
+        let genre_update = json!({"version":1,"name":"Artist","artist_ids":[],
+            "genre_edit":picks("DRÉAM POP")});
+        let updated =
+            request(&f.app, "PUT", artist, Some(&f.alice), Some(genre_update))
+                .await;
+        assert_eq!(updated.0, 200, "{:?}", updated.2);
+        assert_eq!(updated.2["genres"][0]["id"], id);
+
+        let invalid = json!({"version":1,"name":"Album","artist_ids":[1],"release_kind":"album",
+            "genre_edit":{"mode":"manual","genres":[{"name":"Rollback"},{"id":999}]}});
+        assert_eq!(
+            request(&f.app, "PUT", release, Some(&f.alice), Some(invalid))
+                .await
+                .0,
+            422
+        );
+        let selection = json!({"version":1,"name":"Album","artist_ids":[1],"release_kind":"album",
+            "genre_edit":picks("Synth-pop")});
+        assert_eq!(
+            request(&f.app, "PUT", release, Some(&f.alice), Some(selection))
+                .await
+                .0,
+            200
+        );
+        let actual =
+            request(&f.app, "GET", "/api/v1/releases/1", Some(&f.alice), None)
+                .await;
+        assert_eq!(actual.2["genres"][0]["name"], "Synth-pop");
+
+        let list = request(
+            &f.app,
+            "GET",
+            "/api/v1/genres?q=POP&limit=1",
+            Some(&f.alice),
+            None,
+        )
+        .await;
+        assert_eq!(list.0, 200, "{:?}", list.2);
+        assert_eq!(list.2["total"], 2);
+        assert_eq!(list.2["has_more"], true);
+        assert_eq!(list.2["items"][0]["id"], id);
+    }
+
     /// Create missing credits and editions in the same versioned edit.
     #[tokio::test]
     async fn recording_edits_create_and_link_missing_catalog_entries() {

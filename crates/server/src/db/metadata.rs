@@ -8,6 +8,7 @@ use crate::{
             ApplyCandidate, Correction, EntityKind, Metadata, Proposal,
             RecordingPlacement,
         },
+        genres::{Genre, GenreMode},
         releases::ReleaseKind,
     },
 };
@@ -39,7 +40,8 @@ type MetadataRow = (
     String,
     String,
     Option<String>,
-    Option<Json<Vec<String>>>,
+    Json<Vec<Genre>>,
+    bool,
     Option<u16>,
     Option<u16>,
 );
@@ -56,22 +58,23 @@ async fn read(
 ) -> Result<Metadata, MetadataError> {
     let row: Option<MetadataRow> = sqlx::query_as(match kind {
         EntityKind::Artist => {
-            "SELECT m.version,m.mbid,m.source,a.name,NULL,NULL,NULL,NULL \
-                FROM catalog_metadata m JOIN artists a ON a.id=m.entity_id \
-                WHERE m.entity_type='artist' AND m.entity_id=?"
+            "SELECT m.version,m.mbid,m.source,a.name,NULL,a.genres,1,NULL,NULL
+             FROM catalog_metadata m JOIN client_artists a ON a.id=m.entity_id
+             WHERE m.entity_type='artist' AND m.entity_id=?"
         }
         EntityKind::Release => {
-            "SELECT m.version,m.mbid,m.source,r.title,r.kind, \
-                NULL,NULL,r.release_year \
-                FROM catalog_metadata m JOIN releases r ON r.id=m.entity_id \
-                WHERE m.entity_type='release' AND m.entity_id=?"
+            "SELECT m.version,m.mbid,m.source,r.title,r.kind,r.genres,1,
+                NULL,c.release_year
+             FROM catalog_metadata m JOIN client_releases r ON r.id=m.entity_id
+             JOIN releases c ON c.id=r.id
+             WHERE m.entity_type='release' AND m.entity_id=?"
         }
         EntityKind::Recording => {
-            "SELECT m.version,m.mbid,m.source,r.title,NULL, \
-                COALESCE(r.genres, '[]'),r.first_release_year,NULL \
-                FROM catalog_metadata m JOIN recordings r \
-                ON r.id=m.entity_id WHERE m.entity_type='recording' \
-                AND m.entity_id=?"
+            "SELECT m.version,m.mbid,m.source,r.title,NULL,r.genres,
+                c.genres_manual,c.first_release_year,NULL
+             FROM catalog_metadata m JOIN client_recordings r ON r.id=m.entity_id
+             JOIN recordings c ON c.id=r.id
+             WHERE m.entity_type='recording' AND m.entity_id=?"
         }
     })
     .bind(id)
@@ -83,7 +86,8 @@ async fn read(
         source,
         name,
         release_kind,
-        genres,
+        Json(genres),
+        genres_manual,
         first_release_year,
         release_year,
     ) = row.ok_or(MetadataError::NotFound)?;
@@ -143,7 +147,12 @@ async fn read(
         name,
         artist_ids,
         release_kind,
-        genres: genres.map(|value| value.0),
+        genres,
+        genre_mode: if genres_manual {
+            GenreMode::Manual
+        } else {
+            GenreMode::FileTags
+        },
         first_release_year,
         release_year,
         mbid,
@@ -246,6 +255,9 @@ async fn write(
         return Err(MetadataError::Invalid("Unknown artist ID"));
     }
     audit(c, old, None, &old.source).await?;
+    if let Some(edit) = &input.genre_edit {
+        super::genres::edit(c, kind, id, edit).await?;
+    }
     sqlx::query(match kind {
         EntityKind::Artist => "UPDATE artists SET name=? WHERE id=?",
         EntityKind::Release => "UPDATE releases SET title=? WHERE id=?",
@@ -329,17 +341,6 @@ async fn write(
                         ));
                     }
                 }
-            }
-            if let Some(genres) = &input.genres {
-                sqlx::query(
-                    "UPDATE recordings SET genres=? WHERE id=? \
-                     AND COALESCE(genres, '[]') <> ?",
-                )
-                .bind(Json(genres))
-                .bind(id)
-                .bind(Json(genres))
-                .execute(&mut *c)
-                .await?;
             }
             if let Some(year) = input.first_release_year {
                 sqlx::query(
@@ -909,7 +910,7 @@ pub(crate) async fn apply(
             artist_credits: None,
             release_edits: None,
             release_kind: old.release_kind,
-            genres: None,
+            genre_edit: None,
             first_release_year: None,
             confirmed: None,
             placements: None,
@@ -1160,7 +1161,7 @@ mod tests {
             artist_credits: None,
             release_edits: None,
             release_kind: None,
-            genres: None,
+            genre_edit: None,
             first_release_year: None,
             confirmed: None,
             placements: None,

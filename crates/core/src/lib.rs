@@ -22,7 +22,7 @@ use shprotify_sdk::Client;
 pub use shprotify_sdk::{
     Account, AccountPage, AccountProfile, AccountRole, Artist, ArtistSummary,
     Artwork, AudioFile, AudioTags, BrowseRelease, Capabilities, CatalogSort,
-    Credential, EntityKind, Error, FavoritePage, MediaTicket, Page,
+    Credential, EntityKind, Error, FavoritePage, Genre, MediaTicket, Page,
     PlaybackReport, Queue, Reaction, ReactionBatch, ReactionState, Recording,
     RecordingBatch, Release, ReleasePage, ScanIssue, ScanJob, ScanPage,
     ScanStatus, SearchPage, ServerAddress, Track,
@@ -47,10 +47,10 @@ pub use shprotify_sdk::{
 };
 
 pub use shprotify_sdk::{
-    ARTWORK_LIMIT_BYTES, ApplyMetadata, CatalogMetadata, MetadataCandidate,
-    MetadataCredit, MetadataJob, MetadataJobDetails, MetadataJobStatus,
-    MetadataLookup, MetadataProposal, RecordingContext, RecordingPlacement,
-    RecordingRelease, UploadArtwork,
+    ARTWORK_LIMIT_BYTES, ApplyMetadata, CatalogMetadata, GenreEdit, GenreMode,
+    GenreSelection, MetadataCandidate, MetadataCredit, MetadataJob,
+    MetadataJobDetails, MetadataJobStatus, MetadataLookup, MetadataProposal,
+    RecordingContext, RecordingPlacement, RecordingRelease, UploadArtwork,
 };
 
 /// A server connection and its current password session.
@@ -732,6 +732,22 @@ impl Connection {
     ) -> Result<SearchPage, Error> {
         self.client
             .search_kind(self.credential(), kind, phrase, limit, offset)
+            .await
+    }
+
+    /// Search genres using the current catalog access policy.
+    ///
+    /// # Errors
+    ///
+    /// See [Client::genres] for request errors.
+    pub async fn genres(
+        &self,
+        phrase: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Page<Genre>, Error> {
+        self.client
+            .genres(self.credential(), phrase, limit, offset)
             .await
     }
 

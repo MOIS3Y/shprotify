@@ -28,6 +28,15 @@ pub struct Artist {
     pub name: String,
 }
 
+/// A stable entry in the shared genre dictionary.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Genre {
+    /// Stable genre ID.
+    pub id: i64,
+    /// Catalog display name.
+    pub name: String,
+}
+
 /// A release and its display metadata.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Release {
@@ -47,6 +56,9 @@ pub struct Release {
     pub release_year: Option<u16>,
     /// Total representative duration when every track has a duration.
     pub duration_ms: Option<i64>,
+    /// Effective catalog genres.
+    #[serde(default)]
+    pub genres: Vec<Genre>,
 }
 
 /// A window into a paginated catalog resource.
@@ -88,6 +100,9 @@ pub struct ArtistSummary {
     pub recording_count: i64,
     /// Artwork reference, when available.
     pub artwork_url: Option<String>,
+    /// Effective catalog genres.
+    #[serde(default)]
+    pub genres: Vec<Genre>,
 }
 
 /// Server-side catalog sort keys. Each collection supports its own fields.
@@ -177,9 +192,9 @@ pub struct Recording {
     pub release: Option<BrowseRelease>,
     /// Recording year with an edition-year fallback, supplied by lists.
     pub year: Option<u16>,
-    /// Catalog genre labels, supplied by the detail endpoint.
+    /// Effective catalog genres.
     #[serde(default)]
-    pub genres: Vec<String>,
+    pub genres: Vec<Genre>,
     /// First documented release year, supplied by the detail endpoint.
     pub first_release_year: Option<u16>,
     /// Confirmed MusicBrainz recording ID, supplied by the detail endpoint.
@@ -692,6 +707,24 @@ impl Client {
             [("q", phrase), ("kind", kind.path_segment())],
         )
         .await
+    }
+
+    /// Search the genre dictionary by case-insensitive name substring.
+    ///
+    /// An empty phrase lists genres in name order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid pagination or a rejected request.
+    pub async fn genres(
+        &self,
+        session: Option<&Credential>,
+        phrase: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Page<Genre>, Error> {
+        self.catalog_page("genres", session, limit, offset, [("q", phrase)])
+            .await
     }
 
     async fn catalog_page<'a, T: DeserializeOwned>(

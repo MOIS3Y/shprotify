@@ -162,23 +162,6 @@ fn tag_year(tag: &lofty::tag::Tag, key: ItemKey) -> Option<u16> {
         .find(|&year| year > 0)
 }
 
-/// Normalize embedded genre labels for catalog display and future filtering.
-pub(crate) fn catalog_genres(values: &[String]) -> Vec<String> {
-    let mut genres = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for genre in values.iter().flat_map(|value| value.split(';')) {
-        if let Ok(genre) = super::validate_title(genre)
-            && seen.insert(genre.to_lowercase())
-        {
-            genres.push(genre.to_owned());
-            if genres.len() == 32 {
-                break;
-            }
-        }
-    }
-    genres
-}
-
 /// Keep multiple ID values as an invalid list instead of silently picking one.
 fn recording_identity(tag: &lofty::tag::Tag) -> Option<String> {
     let values: Vec<_> =

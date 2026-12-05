@@ -111,8 +111,8 @@ pub(crate) async fn recording(
     id: i64,
 ) -> Result<Option<RecordingDetail>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT r.*, m.mbid, c.first_release_year, c.confirmed, \
-         COALESCE(c.genres, '[]') AS genres FROM client_recordings r \
+        "SELECT r.*, m.mbid, c.first_release_year, c.confirmed \
+         FROM client_recordings r \
          JOIN recordings c ON c.id=r.id \
          LEFT JOIN catalog_metadata m \
             ON m.entity_type='recording' AND m.entity_id=r.id \

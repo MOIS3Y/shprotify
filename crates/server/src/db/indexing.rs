@@ -10,7 +10,7 @@ use sqlx::SqlitePool;
 use crate::library::{
     audio_files::NewAudioFile,
     file_state::FileState,
-    metadata::{AudioTags, ScannedFile, catalog_genres},
+    metadata::{AudioTags, ScannedFile},
 };
 
 /// Invalid source metadata can be isolated; storage failures stop the job.
@@ -166,7 +166,7 @@ pub(crate) async fn store(
     Ok(())
 }
 
-/// Store file observations and seed missing recording genres atomically.
+/// Store the source tags and their genre associations atomically.
 pub(super) async fn store_source_tags(
     connection: &mut sqlx::SqliteConnection,
     file_id: i64,
@@ -180,18 +180,7 @@ pub(super) async fn store_source_tags(
     .bind(sqlx::types::Json(source))
     .execute(&mut *connection)
     .await?;
-    let genres = catalog_genres(&source.genres);
-    if !genres.is_empty() {
-        sqlx::query(
-            "UPDATE recordings SET genres = ? WHERE genres IS NULL \
-             AND id = (SELECT recording_id FROM audio_files WHERE id = ?)",
-        )
-        .bind(sqlx::types::Json(genres))
-        .bind(file_id)
-        .execute(&mut *connection)
-        .await?;
-    }
-    Ok(())
+    super::genres::observe(connection, file_id, &source.genres).await
 }
 
 /// Compare a current filesystem observation to the last committed audio probe.
@@ -518,7 +507,7 @@ mod tests {
                 EntityKind::Recording,
                 serde_json::json!({
                     "version": 1, "name": "Source title", "artist_ids": [1],
-                    "genres": [], "first_release_year": 1989
+                    "genre_edit": {"mode": "manual", "genres": []}, "first_release_year": 1989
                 }),
             ),
         ] {
@@ -533,7 +522,7 @@ mod tests {
         let recording =
             db::browse::recording(&pool, 1).await.unwrap().unwrap();
         assert_eq!(release.release_year, None);
-        assert!(recording.genres.is_empty());
+        assert!(recording.recording.genres.is_empty());
         assert_eq!(recording.first_release_year, Some(1989));
     }
 

@@ -380,7 +380,9 @@ mod tests {
         let (_, _, details) =
             request(&app, "GET", &format!("/api/v1/recordings/{recording}"))
                 .await;
-        assert_eq!(details["genres"], json!(["Dream Pop", "Synthpop"]));
+        assert_eq!(details["genres"][0]["name"], "Dream Pop");
+        assert_eq!(details["genres"][1]["name"], "Synthpop");
+        assert_eq!(details["genres"].as_array().unwrap().len(), 2);
         assert!(details["first_release_year"].is_null());
         assert_eq!(tags["track_number"], 7);
         let (_, _, releases) = request(&app, "GET", "/api/v1/releases").await;

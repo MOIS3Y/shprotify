@@ -3045,3 +3045,33 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
     font-size: .75rem;
   }
 }
+
+
+.genre-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3rem;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.genre-badges li {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  border-radius: .45rem;
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  color: var(--accent);
+}
+.genre-badge {
+  padding: .18rem .45rem;
+  font-size: .75rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.artist-card .genre-badges { justify-content: center; }
+.release-detail .genre-badges { margin-block-end: .6rem; }
+.recording-header .genre-badges { margin: 0; }
+.genre-mode-action { justify-self: start; }

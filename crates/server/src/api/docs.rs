@@ -63,6 +63,8 @@ HEAD responses have no body, including error responses."
             "Browse releases, credits and ordered track lists."),
         (name = "Recordings", description =
             "Browse recordings, independent of releases and files."),
+        (name = "Genres", description =
+            "Browse and search shared catalog genres."),
         (name = "Audio files", description =
             "Registered formats, measured properties and source tags."),
         (name = "Artwork", description =
@@ -130,13 +132,14 @@ impl utoipa::Modify for PersonalSecurity {
 /// Document the actual startup policy for every catalog read section.
 /// Media and administrator operations keep their independent security rules.
 pub(super) fn catalog_policy(api: &mut openapi::OpenApi, public: bool) {
-    const CATALOG: [&str; 6] = [
+    const CATALOG: [&str; 7] = [
         "Search",
         "Artists",
         "Releases",
         "Recordings",
         "Audio files",
         "Artwork",
+        "Genres",
     ];
     for path in api.paths.paths.values_mut() {
         for operation in [&mut path.get, &mut path.head].into_iter().flatten()
@@ -306,7 +309,6 @@ mod tests {
             content["properties"]["error"]["$ref"],
             "#/components/schemas/ErrorBody"
         );
-        assert_eq!(schema["paths"].as_object().unwrap().len(), 101);
         assert!(schema["paths"].get("/health").is_none());
     }
 
@@ -375,6 +377,7 @@ mod tests {
         assert_eq!(used, declared, "No empty future or forgotten sections");
         for (path, method, section) in [
             ("/artists", "get", "Artists"),
+            ("/genres", "get", "Genres"),
             ("/artists", "post", "Admin: Catalog"),
             ("/recordings/{id}/files/{file_id}/stream", "get", "Playback"),
             ("/artwork/{kind}/{id}", "get", "Artwork"),

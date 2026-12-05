@@ -34,7 +34,7 @@ pub(crate) fn proposal(kind: EntityKind, value: &Value) -> Result<Proposal> {
         } else {
             None
         },
-        genres: None,
+        genre_edit: None,
         first_release_year: None,
         confirmed: None,
         placements: None,

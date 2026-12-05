@@ -59,7 +59,7 @@ pub use audio_analysis::{
 };
 pub use catalog::{
     Artist, ArtistSummary, Artwork, AudioTags, BrowseRelease, CatalogSort,
-    EntityKind, Page, Recording, RecordingBatch, Release, ReleasePage,
+    EntityKind, Genre, Page, Recording, RecordingBatch, Release, ReleasePage,
     SearchHit, SearchPage, Track,
 };
 pub use discovery::{
@@ -80,10 +80,10 @@ pub use favorites::{
 pub use history::{HistoryPage, PlaybackEvent, PlaybackKind};
 pub use lyrics::{LyricLine, Lyrics, LyricsSource};
 pub use metadata::{
-    ARTWORK_LIMIT_BYTES, ApplyMetadata, CatalogMetadata, MetadataCandidate,
-    MetadataCredit, MetadataJob, MetadataJobDetails, MetadataJobStatus,
-    MetadataLookup, MetadataProposal, RecordingContext, RecordingPlacement,
-    RecordingRelease, UploadArtwork,
+    ARTWORK_LIMIT_BYTES, ApplyMetadata, CatalogMetadata, GenreEdit, GenreMode,
+    GenreSelection, MetadataCandidate, MetadataCredit, MetadataJob,
+    MetadataJobDetails, MetadataJobStatus, MetadataLookup, MetadataProposal,
+    RecordingContext, RecordingPlacement, RecordingRelease, UploadArtwork,
 };
 pub use playback::{AudioFile, MediaTicket, PlaybackReport, Queue, QueueItem};
 pub use playlists::{

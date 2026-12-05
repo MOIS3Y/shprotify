@@ -1,5 +1,6 @@
 //! Compact client read models; registered availability is not a disk probe.
 
+use super::genres::Genre;
 use super::{Artist, audio_files::AudioProperties, releases::ReleaseKind};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -295,6 +296,9 @@ pub(crate) struct RecordingSummary {
     pub(crate) artwork_url: Option<String>,
     /// True when audio_file_count is positive.
     pub(crate) has_audio: bool,
+    /// Effective catalog genres for this entity.
+    #[sqlx(json)]
+    pub(crate) genres: Vec<Genre>,
 }
 
 /// A recording's representative release in catalog lists.
@@ -331,9 +335,6 @@ pub(crate) struct RecordingDetail {
     #[serde(flatten)]
     #[sqlx(flatten)]
     pub(crate) recording: RecordingSummary,
-    /// Normalized genre labels imported from source tags.
-    #[sqlx(json)]
-    pub(crate) genres: Vec<String>,
     /// First documented release year of this recording, when known.
     pub(crate) first_release_year: Option<u16>,
     /// Confirmed MusicBrainz recording ID, when linked in the catalog.
@@ -370,6 +371,9 @@ pub(crate) struct ReleaseSummary {
     pub(crate) has_audio: bool,
     /// All known tracks have audio; no claim about an external full tracklist.
     pub(crate) is_complete: bool,
+    /// Effective catalog genres for this entity.
+    #[sqlx(json)]
+    pub(crate) genres: Vec<Genre>,
 }
 
 /// Artist cards expose counts without requiring a full catalog download.
@@ -385,6 +389,9 @@ pub(crate) struct ArtistSummary {
     pub(crate) release_count: i64,
     /// Direct artist artwork URL, if present.
     pub(crate) artwork_url: Option<String>,
+    /// Effective catalog genres for this entity.
+    #[sqlx(json)]
+    pub(crate) genres: Vec<Genre>,
 }
 
 /// Counts of the common catalog, without personal data or filesystem paths.

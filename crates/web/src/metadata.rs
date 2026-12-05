@@ -1,6 +1,7 @@
 //! Administrative catalog edits and confirmation of MusicBrainz matches.
 
 mod artwork;
+mod genres;
 mod placements;
 
 use dioxus::prelude::*;
@@ -14,8 +15,8 @@ use dioxus_primitives::{
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
     ApplyMetadata, Artist, AudioFile, CatalogMetadata, EntityKind, Error,
-    ImportCredit, MetadataCandidate, MetadataJobStatus, MetadataLookup,
-    RecordingContext,
+    Genre, GenreEdit, GenreMode, ImportCredit, MetadataCandidate,
+    MetadataJobStatus, MetadataLookup, RecordingContext,
 };
 
 use crate::{
@@ -29,6 +30,24 @@ use crate::{
     },
     session::AppState,
 };
+
+/// Render consistent catalog genre badges without empty space.
+pub(crate) fn genre_badges(genres: &[Genre]) -> Element {
+    rsx! {
+        if !genres.is_empty() {
+            ul { class: "genre-badges", aria_label: "Genres",
+                for genre in genres {
+                    li { key: "{genre.id}", GenreBadge { name: genre.name.clone() } }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn GenreBadge(name: String) -> Element {
+    rsx! { span { class: "genre-badge", "{name}" } }
+}
 
 /// Open metadata management from a catalog entity's detail screen.
 #[component]
@@ -176,9 +195,14 @@ fn ManualMetadata(
 ) -> Element {
     let app: AppState = use_context();
     let mut draft = use_signal(|| metadata.clone());
-    let mut genres = use_signal(|| {
-        metadata.genres.as_deref().unwrap_or_default().join("; ")
-    });
+    let original_genres: Vec<_> = metadata
+        .genres
+        .iter()
+        .cloned()
+        .map(genres::Choice::Existing)
+        .collect();
+    let selected_genres = use_signal(|| original_genres.clone());
+    let restore_genres = use_signal(|| false);
     let credits = use_signal(|| {
         metadata
             .artist_ids
@@ -236,17 +260,21 @@ fn ManualMetadata(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
-    if metadata.genres.is_some() || !genres.read().is_empty() {
-        change.genres = Some(
-            genres
+    let genres_changed = *selected_genres.read() != original_genres;
+    change.genre_edit = if restore_genres() {
+        (metadata.genre_mode == GenreMode::Manual)
+            .then_some(GenreEdit::FileTags)
+    } else if genres_changed {
+        Some(GenreEdit::Manual {
+            genres: selected_genres
                 .read()
-                .split(';')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
+                .iter()
+                .map(genres::Choice::selection)
                 .collect(),
-        );
-    }
+        })
+    } else {
+        None
+    };
     let mut baseline = metadata.clone();
     baseline.placements = None;
     let can_save = change != baseline && !change.name.is_empty();
@@ -321,10 +349,13 @@ fn ManualMetadata(
                     value: draft.read().first_release_year.map(|year| year.to_string()).unwrap_or_default(),
                     oninput: move |event: FormEvent| draft.write().first_release_year = event.value().parse().ok(),
                 }
-                label { r#for: "metadata-genres", "Genres (separate with semicolons)" }
-                Input { id: "metadata-genres", value: genres(), disabled: saving(),
-                    oninput: move |event: FormEvent| genres.set(event.value()),
-                }
+            }
+            genres::GenreEditor {
+                selected: selected_genres, restore: restore_genres,
+                automatic: metadata.genre_mode == GenreMode::FileTags && !genres_changed,
+                can_restore: kind == EntityKind::Recording
+                    && (metadata.genre_mode == GenreMode::Manual || genres_changed),
+                disabled: saving(),
             }
             label { r#for: "metadata-mbid", "MusicBrainz ID" }
             Input { id: "metadata-mbid", autocomplete: "off", "spellcheck": "false",

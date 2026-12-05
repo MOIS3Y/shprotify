@@ -1,6 +1,9 @@
 //! Versioned catalog corrections and proposals independent of transport.
 
-use super::releases::ReleaseKind;
+use super::{
+    genres::{Genre, GenreEdit, GenreMode},
+    releases::ReleaseKind,
+};
 use crate::downloads::{ImportCredit, ImportPlacement};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -57,9 +60,10 @@ pub(crate) struct Metadata {
     pub(crate) artist_ids: Vec<i64>,
     /// Present only for releases.
     pub(crate) release_kind: Option<ReleaseKind>,
-    /// Catalog genre labels, present only for recordings.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) genres: Option<Vec<String>>,
+    /// Effective catalog genres.
+    pub(crate) genres: Vec<Genre>,
+    /// Source of the effective genre selection.
+    pub(crate) genre_mode: GenreMode,
     /// First documented release year of this recording.
     pub(crate) first_release_year: Option<u16>,
     /// Editorial review state for recordings.
@@ -98,8 +102,8 @@ pub(crate) struct Correction {
     pub(crate) release_edits: Option<Vec<ImportPlacement>>,
     /// Required for a release; omitted/null for artists and recordings.
     pub(crate) release_kind: Option<ReleaseKind>,
-    /// Replace the recording genres. Omit to keep the catalog values.
-    pub(crate) genres: Option<Vec<String>>,
+    /// Replace genre associations. Omit to preserve the current selection.
+    pub(crate) genre_edit: Option<GenreEdit>,
     /// Omit to preserve the first release year, or send null to clear it.
     #[serde(default, deserialize_with = "year_change")]
     pub(crate) first_release_year: Option<Option<u16>>,
@@ -183,11 +187,10 @@ impl Correction {
         if (kind == EntityKind::Release) != self.release_kind.is_some() {
             return Err("release_kind is required only for releases");
         }
-        if (self.genres.is_some()
-            || self.first_release_year.flatten().is_some())
+        if self.first_release_year.flatten().is_some()
             && kind != EntityKind::Recording
         {
-            return Err("Genres and first release year require a recording");
+            return Err("First release year requires a recording");
         }
         if self.release_year.flatten().is_some() && kind != EntityKind::Release
         {
@@ -202,14 +205,8 @@ impl Correction {
                 return Err("Year must be between 1 and 9999");
             }
         }
-        if let Some(genres) = &mut self.genres {
-            if genres.len() > 32 {
-                return Err("At most 32 genres are supported");
-            }
-            for genre in &*genres {
-                super::validate_title(genre)?;
-            }
-            *genres = super::metadata::catalog_genres(genres);
+        if let Some(edit) = &mut self.genre_edit {
+            edit.validate(kind == EntityKind::Recording)?;
         }
         self.mbid = self.mbid.as_deref().map(mbid).transpose()?;
         Ok(())
@@ -334,7 +331,7 @@ mod tests {
             assert!(mbid(id).is_err());
         }
         let mut input = Correction {
-            genres: None,
+            genre_edit: None,
             first_release_year: None,
             confirmed: None,
             placements: None,

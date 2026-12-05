@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
-    Artwork, Client, Credential, EntityKind, Error, ImportCredit,
+    Artwork, Client, Credential, EntityKind, Error, Genre, ImportCredit,
     ImportPlacement,
 };
 
@@ -34,6 +34,45 @@ pub struct RecordingPlacement {
     pub title: String,
 }
 
+/// Existing genre or a name to register when a correction is saved.
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum GenreSelection {
+    /// Use a known stable ID.
+    Existing {
+        /// Genre ID.
+        id: i64,
+    },
+    /// Use or register a name in the shared dictionary.
+    Named {
+        /// Display name.
+        name: String,
+    },
+}
+
+/// Origin of the effective genre selection.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GenreMode {
+    /// Genres selected by an administrator.
+    Manual,
+    /// Genres derived from the recording's registered audio files.
+    FileTags,
+}
+
+/// Optional change to an entity's genre selection.
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum GenreEdit {
+    /// Replace the selection with the given genres.
+    Manual {
+        /// Complete selection. An empty list clears all genres.
+        genres: Vec<GenreSelection>,
+    },
+    /// Clear the manual override and use file tags for a recording.
+    FileTags,
+}
+
 /// Editable catalog fields and their concurrency precondition.
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CatalogMetadata {
@@ -53,9 +92,15 @@ pub struct CatalogMetadata {
     pub release_edits: Option<Vec<ImportPlacement>>,
     /// Catalog classification, present for releases.
     pub release_kind: Option<String>,
-    /// Catalog genre labels, supplied for recordings.
+    /// Effective catalog genres.
+    #[serde(skip_serializing)]
+    pub genres: Vec<Genre>,
+    /// Current origin of the genre selection.
+    #[serde(skip_serializing)]
+    pub genre_mode: GenreMode,
+    /// Optional replacement to send with a correction.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub genres: Option<Vec<String>>,
+    pub genre_edit: Option<GenreEdit>,
     /// First documented release year of a recording.
     pub first_release_year: Option<u16>,
     /// Year of the release edition.
