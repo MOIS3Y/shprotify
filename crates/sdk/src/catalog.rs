@@ -188,7 +188,7 @@ pub struct Recording {
     /// Editorial review status supplied by the catalog list and detail.
     #[serde(default)]
     pub confirmed: bool,
-    /// Representative release from catalog lists, batch lookups and mixes.
+    /// Representative release from lists, batch lookups and recommendations.
     pub release: Option<BrowseRelease>,
     /// Recording year with an edition-year fallback, supplied by lists.
     pub year: Option<u16>,

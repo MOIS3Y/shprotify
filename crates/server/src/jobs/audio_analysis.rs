@@ -18,7 +18,7 @@ use utoipa::ToSchema;
 use crate::{
     config::AudioAnalysisConfig,
     db,
-    library::{audio_analysis, browse::RecordingSummary},
+    library::{audio_analysis, browse::RecordingWithRelease},
 };
 
 use super::ScanStatus;
@@ -76,7 +76,7 @@ pub(crate) struct SimilarTracks {
     /// Availability of similarity for the requested recording.
     pub(crate) status: SimilarStatus,
     /// Closest matches in Bliss distance order, with per-artist limits.
-    pub(crate) items: Vec<RecordingSummary>,
+    pub(crate) items: Vec<RecordingWithRelease>,
 }
 
 /// Expected admission errors keep private storage diagnostics out of the API.

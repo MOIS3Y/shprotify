@@ -19,7 +19,7 @@ use dioxus_primitives::{
 };
 use shprotify_core::{
     ArtistSummary, CatalogSort, Connection, EntityKind, Error, Recording,
-    Release,
+    Release, SimilarStatus, SimilarTracks,
 };
 
 use crate::{
@@ -66,6 +66,7 @@ pub(crate) struct CatalogLayouts {
     favorites: Signal<CatalogLayout>,
     playlists: Signal<CatalogLayout>,
     mixes: Signal<CatalogLayout>,
+    similar_tracks: Signal<CatalogLayout>,
 }
 
 impl CatalogLayouts {
@@ -79,6 +80,7 @@ impl CatalogLayouts {
             favorites: Signal::new(LayoutSection::Favorites.load()),
             playlists: Signal::new(LayoutSection::Playlists.load()),
             mixes: Signal::new(LayoutSection::Mixes.load()),
+            similar_tracks: Signal::new(LayoutSection::SimilarTracks.load()),
         }
     }
 }
@@ -93,6 +95,7 @@ pub(crate) enum LayoutSection {
     Favorites,
     Playlists,
     Mixes,
+    SimilarTracks,
 }
 
 impl LayoutSection {
@@ -105,6 +108,7 @@ impl LayoutSection {
             Self::Favorites => layouts.favorites,
             Self::Playlists => layouts.playlists,
             Self::Mixes => layouts.mixes,
+            Self::SimilarTracks => layouts.similar_tracks,
         }
     }
 
@@ -122,6 +126,7 @@ impl LayoutSection {
             Self::Favorites => "shprotify.layout.favorites",
             Self::Playlists => "shprotify.layout.playlists",
             Self::Mixes => "shprotify.layout.mixes",
+            Self::SimilarTracks => "shprotify.layout.similar-tracks",
         }
     }
 
@@ -190,6 +195,22 @@ pub(crate) fn LayoutPicker(section: LayoutSection) -> Element {
             ToggleItem { index: TABLE,
                 Table2 { size: "1rem" }
                 "Table"
+            }
+        }
+    }
+}
+
+/// Keep the breadcrumb and track layout picker in the same row.
+#[component]
+pub(crate) fn DetailNavigation(
+    layout: Option<LayoutSection>,
+    children: Element,
+) -> Element {
+    rsx! {
+        div { class: "detail-navigation",
+            nav { aria_label: "Breadcrumb", {children} }
+            if let Some(section) = layout {
+                LayoutPicker { section }
             }
         }
     }
@@ -777,9 +798,19 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
     let mut query = use_catalog(move |connection, _| async move {
         connection.artist(id).await
     });
+    let has_catalog = query
+        .read()
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|result| result.as_ref().ok())
+        .is_some_and(|artist| {
+            artist.release_count > 0 || artist.recording_count > 0
+        });
     rsx! {
         section {
-            Link { to: Route::Artists { browse: Default::default() }, "Back to artists" }
+            DetailNavigation { layout: has_catalog.then_some(LayoutSection::ArtistDetail),
+                Link { to: Route::Artists { browse: Default::default() }, "Back to artists" }
+            }
             {query_view(query, |artist| rsx! {
                 div { class: "release-detail",
                     Cover {
@@ -793,11 +824,6 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
                         }
                         {genre_badges(&artist.genres)}
                         EditMetadata { kind: EntityKind::Artist, id, on_changed: move |_| query.restart() }
-                    }
-                }
-                if artist.release_count > 0 || artist.recording_count > 0 {
-                    div { class: "catalog-toolbar artist-layout-toolbar",
-                        LayoutPicker { section: LayoutSection::ArtistDetail }
                     }
                 }
                 if artist.release_count > 0 {
@@ -1318,10 +1344,35 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
         let id = id();
         async move { connection.recording(id).await }
     });
+    let similar = use_catalog(move |connection, _| {
+        let id = id();
+        async move {
+            if connection.capabilities().audio_analysis_enabled {
+                connection.similar_tracks(id).await
+            } else {
+                Ok(SimilarTracks {
+                    status: SimilarStatus::Disabled,
+                    items: vec![],
+                })
+            }
+        }
+    });
+    let has_similar = similar.state()() == UseResourceState::Ready
+        && similar
+            .read()
+            .as_ref()
+            .and_then(Option::as_ref)
+            .and_then(|result| result.as_ref().ok())
+            .is_some_and(|tracks| {
+                tracks.status == SimilarStatus::Ready
+                    && !tracks.items.is_empty()
+            });
     let id = id();
     rsx! {
         section { class: "recording-detail",
-            Link { to: Route::Tracks { browse: Default::default() }, "Back to tracks" }
+            DetailNavigation { layout: has_similar.then_some(LayoutSection::SimilarTracks),
+                Link { to: Route::Tracks { browse: Default::default() }, "Back to tracks" }
+            }
             {query_view(query, |recording| {
                 let artwork = recording.artwork_url.as_deref();
                 let release_artwork_id = artwork.and_then(artwork_release);
@@ -1392,7 +1443,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                     }
                     RecordingReleases { id }
                     if analysis_enabled {
-                        SimilarRecordings { key: "{id}", id }
+                        SimilarRecordings { key: "{id}", query: similar }
                     }
                     {audio_details(id, &recording.files, editable)}
                 }
@@ -1402,14 +1453,12 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
 }
 
 #[component]
-fn SimilarRecordings(id: i64) -> Element {
-    use shprotify_core::SimilarStatus;
-
+fn SimilarRecordings(
+    query: Resource<Option<Result<SimilarTracks, Error>>>,
+) -> Element {
     const INITIAL_TRACKS: usize = 12;
     let mut expanded = use_signal(|| false);
-    let query = use_catalog(move |connection, _| async move {
-        connection.similar_tracks(id).await
-    });
+    let grid = LayoutSection::SimilarTracks.is_grid();
     use_favorite_ids(move || {
         query
             .read()
@@ -1447,7 +1496,11 @@ fn SimilarRecordings(id: i64) -> Element {
                     };
                     rsx! {
                         div { id: "similar-track-results",
-                            {recording_table(&tracks.items[..shown], "Similar tracks", false)}
+                            if grid {
+                                {recording_grid(&tracks.items[..shown], false)}
+                            } else {
+                                {recording_table(&tracks.items[..shown], "Similar tracks", true)}
+                            }
                         }
                         if tracks.items.len() > INITIAL_TRACKS {
                             Button {

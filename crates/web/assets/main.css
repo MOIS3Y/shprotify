@@ -378,14 +378,15 @@ a:focus-visible {
 }
 
 .catalog-toolbar h1, .catalog-toolbar h2 { margin: 0; }
-.artist-layout-toolbar {
-  justify-content: flex-end;
-  margin-block: 1.15rem .5rem;
-}
-.collection-layout-toolbar {
+.detail-navigation {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem .75rem;
+  min-block-size: 2.5rem;
 }
+.detail-navigation > .catalog-layout { margin-inline-start: auto; }
 .catalog-layout {
   display: inline-flex;
   gap: .15rem;
@@ -2608,18 +2609,11 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .playlist-card-actions > button:first-child { margin-inline-end: auto; }
 
-.playlist-detail-heading[data-slot="card"] {
-  grid-template-rows: auto;
-  align-items: center;
+.playlist-detail-heading h1,
+.playlist-detail-heading .playlist-description {
+  overflow-wrap: anywhere;
 }
-.playlist-detail-heading .playlist-artwork {
-  inline-size: clamp(5rem, 12vw, 9.5rem);
-}
-.playlist-detail-heading .playlist-artwork svg {
-  width: clamp(1.75rem, 4vw, 3rem);
-  height: auto;
-}
-.playlist-detail-heading .recording-actions { margin-block-start: .4rem; }
+.playlist-detail-heading .playlist-stats { margin-block: .6rem; }
 
 .playlist-form-card[data-slot="card"] {
   width: min(100%, 33rem);
@@ -2655,9 +2649,6 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   .playlist-card-actions > button {
     min-width: 44px;
     min-height: 44px;
-  }
-  .playlist-detail-heading[data-slot="card"] {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 

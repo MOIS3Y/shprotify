@@ -11,7 +11,7 @@ use shprotify_core::{Error, Recording};
 use crate::{
     Route,
     catalog::{
-        LayoutPicker, LayoutSection, query_view, recording_grid,
+        DetailNavigation, LayoutSection, query_view, recording_grid,
         recording_table, use_catalog,
     },
     controls::{
@@ -189,16 +189,23 @@ pub(crate) fn MixPage(mix: Mix) -> Element {
         .is_some_and(|connection| connection.account().is_some());
     rsx! {
         section { class: "for-you-page tracks-page",
-            Link { to: Route::ForYou {}, class: "for-you-link",
-                ArrowLeft { size: "1rem" }
-                "For You"
-            }
             if signed_in {
                 MixTracks { mix }
             } else {
+                DetailNavigation { BackToForYou {} }
                 h1 { "{title}" }
                 Link { to: Route::Account {}, "Sign in to see this mix" }
             }
+        }
+    }
+}
+
+#[component]
+fn BackToForYou() -> Element {
+    rsx! {
+        Link { to: Route::ForYou {}, class: "for-you-link",
+            ArrowLeft { size: "1rem" }
+            "For You"
         }
     }
 }
@@ -219,7 +226,16 @@ fn MixTracks(mix: Mix) -> Element {
             .unwrap_or_default()
     });
 
+    let has_tracks = query
+        .read()
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|result| result.as_ref().ok())
+        .is_some_and(|tracks| !tracks.is_empty());
     rsx! {
+        DetailNavigation { layout: has_tracks.then_some(LayoutSection::Mixes),
+            BackToForYou {}
+        }
         Card { class: "for-you-wave mix-hero",
             div { class: "for-you-wave-copy",
                 h1 { "{title}" }
@@ -234,9 +250,6 @@ fn MixTracks(mix: Mix) -> Element {
             if tracks.is_empty() {
                 p { class: "muted", "No tracks in this mix yet." }
             } else {
-                div { class: "collection-layout-toolbar",
-                    LayoutPicker { section: LayoutSection::Mixes }
-                }
                 if grid {
                     {recording_grid(tracks, false)}
                 } else {

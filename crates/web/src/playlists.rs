@@ -20,7 +20,7 @@ use shprotify_core::{Error, Playlist, PlaylistPage as PlaylistMetadataPage};
 use crate::{
     Route,
     catalog::{
-        LayoutPicker, LayoutSection, Pagination, duration,
+        DetailNavigation, LayoutSection, Pagination, duration,
         playlist_recordings, query_view, use_catalog,
     },
     controls::{
@@ -599,10 +599,10 @@ pub(crate) fn PlaylistPage(id: i64) -> Element {
     let app: AppState = use_context();
     rsx! {
         section { class: "playlist-page tracks-page",
-            BackToPlaylists {}
             if signed_in(app) {
                 PlaylistView { id }
             } else {
+                DetailNavigation { BackToPlaylists {} }
                 Link { to: Route::Account {}, "Sign in to view this playlist" }
             }
         }
@@ -669,16 +669,24 @@ fn PlaylistView(id: i64) -> Element {
             .unwrap_or_default()
     });
 
+    let has_recordings = query
+        .read()
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|result| result.as_ref().ok())
+        .is_some_and(|(_, _, recordings, _)| !recordings.is_empty());
     rsx! {
+        DetailNavigation { layout: has_recordings.then_some(LayoutSection::Playlists),
+            BackToPlaylists {}
+        }
         {query_view(query, |(playlist, page, recordings, has_more)| {
             let has_tracks = playlist.track_count.map_or_else(
                 || !page.items.is_empty() || page.offset > 0,
                 |count| count > 0,
             );
             rsx! {
-                Card { class: "playlist-card playlist-detail-heading",
-                    PlaylistArtwork {}
-                    div { class: "playlist-card-copy",
+                Card { class: "for-you-wave playlist-hero playlist-detail-heading",
+                    div { class: "for-you-wave-copy",
                         h1 { "{playlist.name}" }
                         if !playlist.description.is_empty() {
                             p { class: "playlist-description muted", "{playlist.description}" }
@@ -705,6 +713,9 @@ fn PlaylistView(id: i64) -> Element {
                             }
                         }
                     }
+                    div { class: "for-you-wave-art", aria_hidden: "true",
+                        ListMusic { size: "3.25rem" }
+                    }
                 }
                 if page.items.is_empty() {
                     if page.offset > 0 {
@@ -713,9 +724,6 @@ fn PlaylistView(id: i64) -> Element {
                         p { class: "muted", "No tracks in this playlist yet." }
                     }
                 } else {
-                    div { class: "collection-layout-toolbar",
-                        LayoutPicker { section: LayoutSection::Playlists }
-                    }
                     {playlist_recordings(page.items.iter().filter_map(|track| {
                         let recording = recordings.get(&track.recording_id)?;
                         Some((track.position, recording))

@@ -3,8 +3,9 @@
 use sqlx::{SqlitePool, types::Json};
 
 use crate::{
+    db::browse::representative_release_sql,
     jobs::{ScanIssue, ScanStatus, audio_analysis::AnalysisJob},
-    library::{audio_analysis::VERSION, browse::RecordingSummary},
+    library::{audio_analysis::VERSION, browse::RecordingWithRelease},
 };
 
 /// Verified file observation and the hash it had when scanned.
@@ -242,9 +243,11 @@ pub(crate) async fn vectors(
 pub(crate) async fn recordings(
     pool: &SqlitePool,
     ranked: &[(i64, String)],
-) -> Result<Vec<RecordingSummary>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT r.* FROM json_each(?) j \
+) -> Result<Vec<RecordingWithRelease>, sqlx::Error> {
+    sqlx::query_as(concat!(
+        "SELECT r.*, ",
+        representative_release_sql!(),
+        " FROM json_each(?) j \
          JOIN client_recordings r ON r.id=json_extract(j.value,'$[0]') \
          WHERE EXISTS (SELECT 1 FROM audio_files f \
            JOIN audio_file_hashes h ON h.file_id=f.id \
@@ -252,7 +255,7 @@ pub(crate) async fn recordings(
            AND NOT EXISTS (SELECT 1 FROM file_removals d \
              WHERE d.file_id=f.id AND d.status='pending')) \
          ORDER BY CAST(j.key AS INTEGER)",
-    )
+    ))
     .bind(Json(ranked))
     .fetch_all(pool)
     .await
@@ -328,6 +331,14 @@ mod tests {
                 .await
                 .unwrap();
         }
+        sqlx::raw_sql(
+            "INSERT INTO releases(id,title,kind) VALUES (1,'Album','album');
+             INSERT INTO release_tracks
+                 (release_id,recording_id,disc_number,position) VALUES (1,2,1,1);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         let job = create(&pool, 0, 11).await.unwrap();
         assert!(create(&pool, 0, 11).await.is_err());
         for (position, hash) in "abcdef01234".chars().enumerate() {
@@ -358,15 +369,17 @@ mod tests {
                 },
                 vec![],
             );
-            let ids = service
-                .similar(1)
-                .await
-                .unwrap()
+            let result = service.similar(1).await.unwrap();
+            let ids = result
                 .items
-                .into_iter()
-                .map(|item| item.id)
+                .iter()
+                .map(|item| item.recording.id)
                 .collect::<Vec<_>>();
             assert_eq!(ids, expected[..limit.min(expected.len())]);
+            assert_eq!(
+                serde_json::json!(result.items[0])["release"],
+                serde_json::json!({"id": 1, "title": "Album"})
+            );
         }
         recover(&pool).await.unwrap();
         let last = latest(&pool).await.unwrap().unwrap();
