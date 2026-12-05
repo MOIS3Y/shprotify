@@ -821,6 +821,63 @@ mod tests {
         f.pool.close().await;
     }
 
+    /// Create missing credits and editions in the same versioned edit.
+    #[tokio::test]
+    async fn recording_edits_create_and_link_missing_catalog_entries() {
+        let f = Fixture::new().await;
+        let url = "/api/v1/metadata/recording/1";
+        let input = json!({
+            "version": 1,
+            "name": "Track",
+            "artist_ids": [],
+            "artist_credits": [{"name": "New artist"}],
+            "release_edits": [
+                {"release": {"name": "New release"}, "disc": 2, "position": 3}
+            ]
+        });
+
+        let mut invalid = input.clone();
+        invalid["release_edits"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"release": {"id": 999}, "position": 1}));
+        let rejected =
+            request(&f.app, "PUT", url, Some(&f.alice), Some(invalid)).await;
+        assert_eq!(rejected.0, 422, "{:?}", rejected.2);
+        let counts: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM artists), \
+                    (SELECT count(*) FROM releases)",
+        )
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        assert_eq!(counts, (0, 0));
+
+        let saved =
+            request(&f.app, "PUT", url, Some(&f.alice), Some(input.clone()))
+                .await;
+        assert_eq!(saved.0, 200, "{:?}", saved.2);
+        assert_eq!(saved.2["version"], 2);
+        assert_eq!(saved.2["placements"][0]["title"], "New release");
+        assert_eq!(saved.2["placements"][0]["disc_number"], 2);
+        assert_eq!(saved.2["placements"][0]["position"], 3);
+        let credits: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT a.id, a.name FROM release_artists ra \
+             JOIN artists a ON a.id=ra.artist_id",
+        )
+        .fetch_all(&f.pool)
+        .await
+        .unwrap();
+        assert_eq!(credits.len(), 1);
+        assert_eq!(credits[0].1, "New artist");
+        assert_eq!(saved.2["artist_ids"], json!([credits[0].0]));
+
+        let stale =
+            request(&f.app, "PUT", url, Some(&f.alice), Some(input)).await;
+        assert_eq!(stale.0, 409);
+        f.pool.close().await;
+    }
+
     /// An admin can correct metadata; every other role is rejected first.
     #[tokio::test]
     async fn exposes_versioned_edits_without_leaking_administrative_data() {

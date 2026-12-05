@@ -427,22 +427,7 @@ async fn resolve(
         let artist = match credit {
             ImportCredit::Existing { id } => id,
             ImportCredit::Named { name } => {
-                let matches: Vec<i64> = sqlx::query_scalar(
-                    "SELECT id FROM artists WHERE name=? LIMIT 2",
-                )
-                .bind(&name)
-                .fetch_all(&mut *c)
-                .await?;
-                if matches.len() == 1 {
-                    matches[0]
-                } else {
-                    sqlx::query_scalar(
-                        "INSERT INTO artists (name) VALUES (?) RETURNING id",
-                    )
-                    .bind(name)
-                    .fetch_one(&mut *c)
-                    .await?
-                }
+                super::artists::resolve_name(c, &name).await?
             }
         };
         if seen.insert(artist) {
@@ -477,9 +462,12 @@ async fn attach_release(
     let release = match &placement.release {
         ImportCredit::Existing { id } => *id,
         ImportCredit::Named { name } => {
-            let id: i64 = sqlx::query_scalar(
-                "INSERT INTO releases(title,kind) VALUES(?,'other') RETURNING id",
-            ).bind(name).fetch_one(&mut *c).await?;
+            let id = super::releases::insert(
+                c,
+                name,
+                crate::library::releases::ReleaseKind::Other,
+            )
+            .await?;
             sqlx::query(
                 "INSERT INTO release_artists(release_id,artist_id,position)
                  SELECT ?,artist_id,position FROM recording_artists WHERE recording_id=?",

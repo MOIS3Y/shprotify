@@ -1,8 +1,15 @@
 //! Transactional catalog corrections, revision audit and proposal decisions.
 
-use crate::library::{
-    artwork::Artwork,
-    enrichment::{ApplyCandidate, Correction, EntityKind, Metadata, Proposal},
+use crate::{
+    downloads::{ImportCredit, ImportPlacement},
+    library::{
+        artwork::Artwork,
+        enrichment::{
+            ApplyCandidate, Correction, EntityKind, Metadata, Proposal,
+            RecordingPlacement,
+        },
+        releases::ReleaseKind,
+    },
 };
 use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool, types::Json};
@@ -277,7 +284,15 @@ async fn write(
                     .execute(&mut *c)
                     .await?;
             }
-            if let Some(placements) = &input.placements {
+            let resolved;
+            let placements = if let Some(edits) = &input.release_edits {
+                resolved =
+                    resolve_placements(c, edits, &input.artist_ids).await?;
+                Some(&resolved)
+            } else {
+                input.placements.as_ref()
+            };
+            if let Some(placements) = placements {
                 sqlx::query(
                     "DELETE FROM release_tracks WHERE recording_id=?1
                      AND NOT EXISTS(SELECT 1 FROM json_each(?2) j WHERE
@@ -397,16 +412,74 @@ async fn write(
     Ok(saved)
 }
 
+/// Resolve named releases with the recording's final artist credits.
+async fn resolve_placements(
+    c: &mut SqliteConnection,
+    edits: &[ImportPlacement],
+    artist_ids: &[i64],
+) -> Result<Vec<RecordingPlacement>, MetadataError> {
+    let mut placements = Vec::with_capacity(edits.len());
+    let mut used = std::collections::HashSet::new();
+    for edit in edits {
+        let disc_number = edit.disc.unwrap_or(1);
+        let position = edit
+            .position
+            .ok_or(MetadataError::Invalid("Track number is required"))?;
+        let release_id = match &edit.release {
+            ImportCredit::Existing { id } => *id,
+            ImportCredit::Named { name } => {
+                let id = super::releases::insert(c, name, ReleaseKind::Other)
+                    .await?;
+                sqlx::query(
+                    "INSERT INTO release_artists(release_id,artist_id,position)
+                     SELECT ?,value,CAST(key AS INTEGER) FROM json_each(?)",
+                )
+                .bind(id)
+                .bind(Json(artist_ids))
+                .execute(&mut *c)
+                .await?;
+                id
+            }
+        };
+        if !used.insert((release_id, disc_number, position)) {
+            return Err(MetadataError::Invalid(
+                "Use distinct release positions",
+            ));
+        }
+        placements.push(RecordingPlacement {
+            release_id,
+            disc_number,
+            position,
+            title: String::new(),
+        });
+    }
+    Ok(placements)
+}
+
 /// Manual correction never touches files or replaces entity identities.
 pub(crate) async fn correct(
     pool: &SqlitePool,
     kind: EntityKind,
     id: i64,
-    input: Correction,
+    mut input: Correction,
     user: i64,
 ) -> Result<Metadata, MetadataError> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let old = editable(&mut tx, kind, id, input.version).await?;
+    if let Some(credits) = input.artist_credits.take() {
+        let mut seen = std::collections::HashSet::new();
+        for credit in credits {
+            let artist = match credit {
+                ImportCredit::Existing { id } => id,
+                ImportCredit::Named { name } => {
+                    super::artists::resolve_name(&mut tx, &name).await?
+                }
+            };
+            if seen.insert(artist) {
+                input.artist_ids.push(artist);
+            }
+        }
+    }
     let saved = write(&mut tx, &old, &input, user, "manual").await?;
     tx.commit().await?;
     Ok(saved)
@@ -833,6 +906,8 @@ pub(crate) async fn apply(
             version: policy.version,
             name: old.name.clone(),
             artist_ids: old.artist_ids.clone(),
+            artist_credits: None,
+            release_edits: None,
             release_kind: old.release_kind,
             genres: None,
             first_release_year: None,
@@ -1082,6 +1157,8 @@ mod tests {
             version,
             name: name.into(),
             artist_ids: vec![1],
+            artist_credits: None,
+            release_edits: None,
             release_kind: None,
             genres: None,
             first_release_year: None,

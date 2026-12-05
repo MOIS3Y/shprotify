@@ -671,6 +671,29 @@ impl Client {
         .await
     }
 
+    /// Search only the requested category of catalog entities.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same query and request errors as [Self::search].
+    pub async fn search_kind(
+        &self,
+        session: Option<&Credential>,
+        kind: EntityKind,
+        phrase: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<SearchPage, Error> {
+        self.catalog_page(
+            "search",
+            session,
+            limit,
+            offset,
+            [("q", phrase), ("kind", kind.path_segment())],
+        )
+        .await
+    }
+
     async fn catalog_page<'a, T: DeserializeOwned>(
         &self,
         path: &str,

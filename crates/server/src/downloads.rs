@@ -266,7 +266,7 @@ impl SaveImport {
 }
 
 impl ImportCredit {
-    fn validate(&mut self) -> Result<()> {
+    pub(crate) fn validate(&mut self) -> Result<()> {
         match self {
             Self::Existing { id } if *id > 0 => Ok(()),
             Self::Existing { .. } => {

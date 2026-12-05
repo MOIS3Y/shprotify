@@ -1,6 +1,6 @@
 //! Atomic release creation and ordered catalog reads in SQLite.
 
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::library::releases::{NewRelease, Release, ReleaseKind};
 
@@ -24,13 +24,7 @@ pub(crate) async fn create(
     input: NewRelease,
 ) -> Result<Release, CreateReleaseError> {
     let mut transaction = pool.begin().await?;
-    let id = sqlx::query_scalar(
-        "INSERT INTO releases (title, kind) VALUES (?, ?) RETURNING id",
-    )
-    .bind(&input.title)
-    .bind(input.kind)
-    .fetch_one(&mut *transaction)
-    .await?;
+    let id = insert(&mut transaction, &input.title, input.kind).await?;
     for (artist_id, position) in input.artist_ids.iter().zip(0_i64..) {
         let result = sqlx::query(
             "INSERT INTO release_artists (release_id, artist_id, position) \
@@ -58,6 +52,21 @@ pub(crate) async fn create(
         kind: input.kind,
         artist_ids: input.artist_ids,
     })
+}
+
+/// Insert an edition within the caller's catalog transaction.
+pub(super) async fn insert(
+    c: &mut SqliteConnection,
+    title: &str,
+    kind: ReleaseKind,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "INSERT INTO releases (title, kind) VALUES (?, ?) RETURNING id",
+    )
+    .bind(title)
+    .bind(kind)
+    .fetch_one(c)
+    .await
 }
 
 /// One row per joined credit; uncredited releases have a null artist ID.

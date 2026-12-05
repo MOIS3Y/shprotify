@@ -197,6 +197,8 @@ mod tests {
                 version: 1,
                 name: "Curated".into(),
                 artist_ids: vec![],
+                artist_credits: None,
+                release_edits: None,
                 release_kind: None,
                 genres: None,
                 first_release_year: None,

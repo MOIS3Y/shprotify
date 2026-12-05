@@ -14,7 +14,8 @@ use dioxus_primitives::{
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
     ApplyMetadata, Artist, AudioFile, CatalogMetadata, EntityKind, Error,
-    MetadataCandidate, MetadataJobStatus, MetadataLookup, RecordingContext,
+    ImportCredit, MetadataCandidate, MetadataJobStatus, MetadataLookup,
+    RecordingContext,
 };
 
 use crate::{
@@ -82,7 +83,7 @@ pub(crate) fn MetadataDialog(
             on_open_change: move |visible: bool| {
                 if !*saving.peek() { open.set(visible); }
             },
-            DialogContent { class: "metadata-dialog", tabindex: "-1",
+            DialogContent { class: "metadata-dialog catalog-metadata-dialog", tabindex: "-1",
                 header {
                     DialogTitle { "Edit metadata" }
                     Button {
@@ -182,18 +183,25 @@ fn ManualMetadata(
         metadata
             .artist_ids
             .iter()
-            .map(|&id| {
-                artists
+            .map(|&id| CatalogChoice {
+                id: Some(id),
+                name: artists
                     .iter()
                     .find(|artist| artist.id == id)
-                    .cloned()
-                    .unwrap_or_else(|| Artist {
-                        id,
-                        name: format!("Artist #{id}"),
-                    })
+                    .map_or_else(
+                        || format!("Artist #{id}"),
+                        |artist| artist.name.clone(),
+                    ),
             })
             .collect::<Vec<_>>()
     });
+    let original_placements: Vec<_> = metadata
+        .placements
+        .iter()
+        .flatten()
+        .map(placements::PlacementDraft::from)
+        .collect();
+    let release_draft = use_signal(|| original_placements.clone());
     let mut deleting = use_signal(|| false);
     let mut confirmation = use_signal(String::new);
     let navigator = use_navigator();
@@ -201,8 +209,27 @@ fn ManualMetadata(
     let mut error = use_signal(|| None::<(String, bool)>);
     let mut change = draft();
     change.name = change.name.trim().to_owned();
-    change.artist_ids =
-        credits.read().iter().map(|artist| artist.id).collect();
+    if credits.read().iter().any(|artist| artist.id.is_none()) {
+        change.artist_ids.clear();
+        change.artist_credits =
+            Some(credits.read().iter().map(CatalogChoice::credit).collect());
+    } else {
+        change.artist_ids = credits
+            .read()
+            .iter()
+            .filter_map(|artist| artist.id)
+            .collect();
+    }
+    change.placements = None;
+    if *release_draft.read() != original_placements {
+        change.release_edits = Some(
+            release_draft
+                .read()
+                .iter()
+                .map(placements::PlacementDraft::edit)
+                .collect(),
+        );
+    }
     change.mbid = change
         .mbid
         .as_deref()
@@ -220,7 +247,9 @@ fn ManualMetadata(
                 .collect(),
         );
     }
-    let can_save = change != metadata && !change.name.is_empty();
+    let mut baseline = metadata.clone();
+    baseline.placements = None;
+    let can_save = change != baseline && !change.name.is_empty();
 
     rsx! {
         form { class: "metadata-fields",
@@ -230,10 +259,7 @@ fn ManualMetadata(
                     || error.peek().as_ref().is_some_and(|(_, conflict)| *conflict)
                 { return; }
                 let Some((revision, connection)) = app.snapshot() else { return };
-                let mut input = change.clone();
-                if input.placements == metadata.placements {
-                    input.placements = None;
-                }
+                let input = change.clone();
                 saving.set(true);
                 error.set(None);
                 spawn(async move {
@@ -283,7 +309,12 @@ fn ManualMetadata(
                         },
                     }
                 }
-                placements::PlacementEditor { draft, disabled: saving() }
+            }
+            if kind != EntityKind::Artist {
+                ArtistCredits { credits, disabled: saving(), can_create: kind == EntityKind::Recording }
+            }
+            if kind == EntityKind::Recording {
+                placements::PlacementEditor { placements: release_draft, disabled: saving() }
                 label { r#for: "metadata-first-release-year", "First release year" }
                 Input { id: "metadata-first-release-year", r#type: "number", min: "1", max: "9999",
                     disabled: saving(),
@@ -294,9 +325,6 @@ fn ManualMetadata(
                 Input { id: "metadata-genres", value: genres(), disabled: saving(),
                     oninput: move |event: FormEvent| genres.set(event.value()),
                 }
-            }
-            if kind != EntityKind::Artist {
-                ArtistCredits { credits, disabled: saving() }
             }
             label { r#for: "metadata-mbid", "MusicBrainz ID" }
             Input { id: "metadata-mbid", autocomplete: "off", "spellcheck": "false",
@@ -364,98 +392,151 @@ fn ManualMetadata(
     }
 }
 
-#[component]
-fn ArtistCredits(mut credits: Signal<Vec<Artist>>, disabled: bool) -> Element {
-    let mut input = use_signal(String::new);
-    let mut phrase = use_signal(String::new);
-    let query = use_catalog(move |connection, _| {
-        let phrase = phrase();
-        async move {
-            if phrase.is_empty() {
-                return Ok(Vec::new());
-            }
-            let maximum = connection.capabilities().pagination.maximum;
-            let hits = connection.search(&phrase, maximum.min(100), 0).await?;
-            Ok(hits
-                .items
-                .into_iter()
-                .filter(|hit| hit.kind == EntityKind::Artist)
-                .map(|hit| Artist {
-                    id: hit.id,
-                    name: hit.title,
-                })
-                .take(12)
-                .collect::<Vec<_>>())
+#[derive(Clone, PartialEq, Eq)]
+struct CatalogChoice {
+    id: Option<i64>,
+    name: String,
+}
+
+impl CatalogChoice {
+    fn credit(&self) -> ImportCredit {
+        match self.id {
+            Some(id) => ImportCredit::Existing { id },
+            None => ImportCredit::Named {
+                name: self.name.clone(),
+            },
         }
-    });
+    }
+}
+
+#[component]
+fn ArtistCredits(
+    mut credits: Signal<Vec<CatalogChoice>>,
+    disabled: bool,
+    can_create: bool,
+) -> Element {
     rsx! {
         div { class: "metadata-credits",
             label { r#for: "metadata-artist-query", "Artists" }
             if !credits.read().is_empty() {
                 ul { class: "metadata-credit-list",
-                    for artist in credits.read().iter() {
-                        li { key: "{artist.id}",
+                    for (index, artist) in credits.read().iter().enumerate() {
+                        li {
                             span { "{artist.name}" }
+                            if artist.id.is_none() { small { class: "muted", "New" } }
                             Button { r#type: "button", variant: ButtonVariant::Ghost,
                                 "data-size": "icon-xs", disabled,
                                 aria_label: "Remove {artist.name}",
-                                onclick: {
-                                    let id = artist.id;
-                                    move |_| credits.write().retain(|artist| artist.id != id)
-                                },
+                                onclick: move |_| { credits.write().remove(index); },
                                 X { size: ".85rem" }
                             }
                         }
                     }
                 }
             }
+            CatalogChoicePicker {
+                input_id: "metadata-artist-query",
+                kind: EntityKind::Artist, disabled, can_create,
+                on_pick: move |artist: CatalogChoice| {
+                    if !credits.peek().contains(&artist) {
+                        credits.write().push(artist);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn CatalogChoicePicker(
+    input_id: &'static str,
+    kind: EntityKind,
+    disabled: bool,
+    can_create: bool,
+    on_pick: EventHandler<CatalogChoice>,
+) -> Element {
+    let mut input = use_signal(String::new);
+    let mut phrase = use_signal(String::new);
+    let query = use_catalog(move |connection, _| {
+        let phrase = phrase();
+        async move {
+            if phrase.is_empty() {
+                return Ok((phrase, Vec::new()));
+            }
+            let page = connection.search_kind(kind, &phrase, 12, 0).await?;
+            Ok((phrase, page.items))
+        }
+    });
+    let entity = if kind == EntityKind::Artist {
+        "artist"
+    } else {
+        "release"
+    };
+    let pick = move |choice| {
+        input.set(String::new());
+        phrase.set(String::new());
+        on_pick.call(choice);
+    };
+    rsx! {
+        div { class: "metadata-fields",
             div { class: "metadata-input-action",
-                Input { id: "metadata-artist-query", r#type: "search",
-                    placeholder: "Find an artist in the library", maxlength: "255", disabled,
-                    value: input(),
-                    oninput: move |event: FormEvent| input.set(event.value()),
+                Input { id: input_id, r#type: "search",
+                    placeholder: if can_create { "Search or enter a name" } else { "Search the library" },
+                    maxlength: "255", disabled, value: input(),
+                    oninput: move |event: FormEvent| {
+                        input.set(event.value());
+                        phrase.set(String::new());
+                    },
                     onkeydown: move |event: KeyboardEvent| {
                         if event.key() == Key::Enter {
                             event.prevent_default();
-                            phrase.set(input().trim().to_owned());
+                            phrase.set(input.read().trim().to_owned());
                         }
                     },
                 }
                 Button { r#type: "button", variant: ButtonVariant::Outline,
                     disabled: disabled || input.read().trim().is_empty(),
-                    onclick: move |_| phrase.set(input().trim().to_owned()),
+                    onclick: move |_| phrase.set(input.read().trim().to_owned()),
+                    Search { size: "1rem" }
                     "Find"
                 }
             }
             if !phrase.read().is_empty() {
-                {query_view(query, |artists| rsx! {
-                    if artists.is_empty() {
-                        p { class: "muted", "No matching artists." }
-                    } else {
+                {query_view(query, |(searched, matches)| rsx! {
+                    if *searched == phrase() {
+                        if matches.is_empty() {
+                            p { class: "muted", "No matches in the library." }
+                        }
                         ul { class: "metadata-artist-results",
-                            for artist in artists {
-                                li { key: "{artist.id}",
+                            for hit in matches {
+                                li { key: "{hit.id}",
                                     Button {
-                                        r#type: "button", variant: ButtonVariant::Ghost,
-                                        disabled: disabled || credits.read().iter().any(|entry| entry.id == artist.id),
+                                        r#type: "button", variant: ButtonVariant::Ghost, disabled,
                                         onclick: {
-                                            let artist = artist.clone();
-                                            move |_| {
-                                                if !credits.peek().iter().any(|entry| entry.id == artist.id) {
-                                                    credits.write().push(artist.clone());
-                                                }
-                                                input.set(String::new());
-                                                phrase.set(String::new());
-                                            }
+                                            let choice = CatalogChoice { id: Some(hit.id), name: hit.title.clone() };
+                                            let mut pick = pick;
+                                            move |_| pick(choice.clone())
                                         },
-                                        Plus { size: "1rem" }
-                                        "{artist.name}"
+                                        "{hit.title}"
                                     }
                                 }
                             }
                         }
                     }
                 })}
+            }
+            if can_create && !input.read().trim().is_empty() {
+                Button {
+                    class: "metadata-create-choice",
+                    r#type: "button", variant: ButtonVariant::Outline, disabled,
+                    onclick: move |_| {
+                        let name = input.read().trim().to_owned();
+                        let mut pick = pick;
+                        pick(CatalogChoice { id: None, name });
+                    },
+                    Plus { size: "1rem" }
+                    "Create {entity}"
+                }
             }
         }
     }

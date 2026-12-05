@@ -1,6 +1,7 @@
 //! Versioned catalog corrections and proposals independent of transport.
 
 use super::releases::ReleaseKind;
+use crate::downloads::{ImportCredit, ImportPlacement};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -89,6 +90,12 @@ pub(crate) struct Correction {
     pub(crate) name: String,
     /// Complete ordered local artist credits, at most 100 distinct IDs.
     pub(crate) artist_ids: Vec<i64>,
+    /// Optional ordered existing or named credits for a recording.
+    /// Use an empty artist_ids list when supplying these credits.
+    pub(crate) artist_credits: Option<Vec<ImportCredit>>,
+    /// Optional replacement placements by existing ID or new release title.
+    /// Supply this field instead of placements.
+    pub(crate) release_edits: Option<Vec<ImportPlacement>>,
     /// Required for a release; omitted/null for artists and recordings.
     pub(crate) release_kind: Option<ReleaseKind>,
     /// Replace the recording genres. Omit to keep the catalog values.
@@ -135,6 +142,34 @@ impl Correction {
                 return Err(
                     "Use distinct positive release positions (at most 1000)",
                 );
+            }
+        }
+        if (self.artist_credits.is_some() || self.release_edits.is_some())
+            && kind != EntityKind::Recording
+        {
+            return Err("Named catalog edits require a recording");
+        }
+        if let Some(credits) = &mut self.artist_credits {
+            if !self.artist_ids.is_empty() || credits.len() > 100 {
+                return Err(
+                    "Supply at most 100 artist credits without artist_ids",
+                );
+            }
+            for credit in credits {
+                credit.validate().map_err(|_| "Invalid artist credit")?;
+            }
+        }
+        if let Some(placements) = &mut self.release_edits {
+            if self.placements.is_some() || placements.len() > 1000 {
+                return Err(
+                    "Supply at most 1000 release edits without placements",
+                );
+            }
+            for entry in placements {
+                entry.release.validate().map_err(|_| "Invalid release")?;
+                if entry.disc == Some(0) || entry.position.unwrap_or(0) == 0 {
+                    return Err("Use positive disc and track numbers");
+                }
             }
         }
         if self.version <= 0 {
@@ -307,6 +342,8 @@ mod tests {
             version: 1,
             name: " Name ".into(),
             artist_ids: vec![],
+            artist_credits: None,
+            release_edits: None,
             release_kind: None,
             mbid: None,
         };

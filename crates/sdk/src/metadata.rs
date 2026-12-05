@@ -4,7 +4,10 @@ use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{Artwork, Client, Credential, EntityKind, Error};
+use crate::{
+    Artwork, Client, Credential, EntityKind, Error, ImportCredit,
+    ImportPlacement,
+};
 
 /// Encoded JPEG or PNG passed to the native upload transport.
 #[cfg(not(target_arch = "wasm32"))]
@@ -40,6 +43,14 @@ pub struct CatalogMetadata {
     pub name: String,
     /// Ordered local artist credits.
     pub artist_ids: Vec<i64>,
+    /// Ordered existing or named recording credits for a correction.
+    /// Supply an empty artist_ids list when using this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artist_credits: Option<Vec<ImportCredit>>,
+    /// Replacement recording placements by ID or new release title.
+    /// Supply this field instead of placements.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_edits: Option<Vec<ImportPlacement>>,
     /// Catalog classification, present for releases.
     pub release_kind: Option<String>,
     /// Catalog genre labels, supplied for recordings.

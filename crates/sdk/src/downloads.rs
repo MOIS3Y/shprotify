@@ -116,7 +116,7 @@ impl DownloadStatus {
 }
 
 /// Artist or release selected by ID or named during import.
-#[derive(Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ImportCredit {
     /// Reuse a catalog entity.
@@ -132,7 +132,7 @@ pub enum ImportCredit {
 }
 
 /// Placement of the recording in one release during initial import.
-#[derive(Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ImportPlacement {
     /// Existing release or new release title.
     pub release: ImportCredit,

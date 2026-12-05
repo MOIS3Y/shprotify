@@ -886,6 +886,16 @@
         "additionalProperties": false,
         "description": "Validated full correction; explicit null mbid removes the identity link.",
         "properties": {
+          "artist_credits": {
+            "description": "Optional ordered existing or named credits for a recording.\nUse an empty artist_ids list when supplying these credits.",
+            "items": {
+              "$ref": "#/components/schemas/ImportCredit"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "artist_ids": {
             "description": "Complete ordered local artist credits, at most 100 distinct IDs.",
             "items": {
@@ -935,6 +945,16 @@
             "description": "Recording placements. Omit in corrections to preserve them.",
             "items": {
               "$ref": "#/components/schemas/RecordingPlacement"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "release_edits": {
+            "description": "Optional replacement placements by existing ID or new release title.\nSupply this field instead of placements.",
+            "items": {
+              "$ref": "#/components/schemas/ImportPlacement"
             },
             "type": [
               "array",

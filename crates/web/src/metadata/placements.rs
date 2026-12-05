@@ -1,53 +1,67 @@
-//! Versioned editing of a recording's release positions.
+//! Draft release positions for the recording metadata editor.
 
 use dioxus::prelude::*;
-use shprotify_core::{CatalogMetadata, EntityKind, RecordingPlacement};
+use shprotify_core::{EntityKind, ImportPlacement, RecordingPlacement};
 
-use crate::{
-    catalog::{query_view, use_catalog},
-    controls::{
-        button::{Button, ButtonVariant},
-        input::Input,
-    },
+use super::{CatalogChoice, CatalogChoicePicker};
+use crate::controls::{
+    button::{Button, ButtonVariant},
+    input::Input,
 };
+
+/// An existing release or a title to register when saving the recording.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct PlacementDraft {
+    release: CatalogChoice,
+    disc: u32,
+    position: u32,
+}
+
+impl From<&RecordingPlacement> for PlacementDraft {
+    fn from(value: &RecordingPlacement) -> Self {
+        Self {
+            release: CatalogChoice {
+                id: Some(value.release_id),
+                name: value.title.clone(),
+            },
+            disc: value.disc_number,
+            position: value.position,
+        }
+    }
+}
+
+impl PlacementDraft {
+    /// Build the versioned correction's placement selection.
+    pub(super) fn edit(&self) -> ImportPlacement {
+        ImportPlacement {
+            release: self.release.credit(),
+            disc: Some(self.disc),
+            position: Some(self.position),
+        }
+    }
+}
 
 #[component]
 pub(super) fn PlacementEditor(
-    mut draft: Signal<CatalogMetadata>,
+    mut placements: Signal<Vec<PlacementDraft>>,
     disabled: bool,
 ) -> Element {
-    let placements = draft.read().placements.clone().unwrap_or_default();
     let mut replacing = use_signal(|| None::<usize>);
-    let mut input = use_signal(String::new);
-    let mut search = use_signal(String::new);
-    let results = use_catalog(move |connection, _| {
-        let query = search();
-        async move {
-            if query.is_empty() {
-                return Ok(Vec::new());
-            }
-            let page = connection.search(&query, 30, 0).await?;
-            Ok(page
-                .items
-                .into_iter()
-                .filter(|item| item.kind == EntityKind::Release)
-                .collect())
-        }
-    });
     rsx! {
         fieldset { class: "metadata-fields placement-editor", disabled,
             legend { "Releases" }
-            for (index, placement) in placements.into_iter().enumerate() {
+            for (index, placement) in placements().into_iter().enumerate() {
                 div { class: "metadata-fields placement-entry",
-                    strong { "{placement.title}" }
+                    strong { "{placement.release.name}" }
+                    if placement.release.id.is_none() {
+                        small { class: "muted", "New release" }
+                    }
                     div { class: "placement-numbers",
                         label { "Disc"
                             Input { r#type: "number", min: "1", required: true,
-                                value: placement.disc_number.to_string(),
+                                value: placement.disc.to_string(),
                                 oninput: move |event: FormEvent| {
-                                    if let Some(item) = draft.write().placements.as_mut().and_then(|list| list.get_mut(index)) {
-                                        item.disc_number = event.value().parse().unwrap_or(0);
-                                    }
+                                    placements.write()[index].disc = event.value().parse().unwrap_or(0);
                                 },
                             }
                         }
@@ -55,9 +69,7 @@ pub(super) fn PlacementEditor(
                             Input { r#type: "number", min: "1", required: true,
                                 value: placement.position.to_string(),
                                 oninput: move |event: FormEvent| {
-                                    if let Some(item) = draft.write().placements.as_mut().and_then(|list| list.get_mut(index)) {
-                                        item.position = event.value().parse().unwrap_or(0);
-                                    }
+                                    placements.write()[index].position = event.value().parse().unwrap_or(0);
                                 },
                             }
                         }
@@ -68,11 +80,7 @@ pub(super) fn PlacementEditor(
                         }
                         Button { r#type: "button", variant: ButtonVariant::Ghost,
                             onclick: move |_| {
-                                if let Some(list) = draft.write().placements.as_mut()
-                                    && index < list.len()
-                                {
-                                    list.remove(index);
-                                }
+                                placements.write().remove(index);
                                 replacing.set(None);
                             },
                             "Remove"
@@ -81,54 +89,26 @@ pub(super) fn PlacementEditor(
                 }
             }
             label { r#for: "metadata-release-search",
-                if replacing().is_some() { "Find a replacement release" } else { "Add a release" }
+                if replacing().is_some() { "Choose a replacement release" } else { "Add a release" }
             }
-            div { class: "metadata-input-action",
-                Input { id: "metadata-release-search", value: input(),
-                    maxlength: "255", oninput: move |event: FormEvent| input.set(event.value()),
-                }
-                Button { r#type: "button", variant: ButtonVariant::Outline,
-                    disabled: input.read().trim().is_empty(),
-                    onclick: move |_| search.set(input.read().trim().to_owned()), "Find"
+            CatalogChoicePicker {
+                key: "{replacing():?}",
+                input_id: "metadata-release-search",
+                kind: EntityKind::Release, disabled, can_create: true,
+                on_pick: move |release: CatalogChoice| {
+                    let mut list = placements.write();
+                    if let Some(position) = replacing().and_then(|index| list.get_mut(index)) {
+                        position.release = release;
+                    } else {
+                        list.push(PlacementDraft { release, disc: 1, position: 1 });
+                    }
+                    replacing.set(None);
                 }
             }
             if replacing().is_some() {
                 Button { r#type: "button", variant: ButtonVariant::Ghost,
-                    onclick: move |_| replacing.set(None), "Add instead"
+                    onclick: move |_| replacing.set(None), "Cancel replacement"
                 }
-            }
-            if !search.read().is_empty() {
-                {query_view(results, |matches| rsx! {
-                    if matches.is_empty() { p { class: "muted", "No releases found." } }
-                    ul { class: "metadata-artist-results",
-                        for item in matches {
-                            li { key: "{item.id}",
-                                Button { r#type: "button", variant: ButtonVariant::Ghost,
-                                    onclick: {
-                                        let release_id = item.id;
-                                        let title = item.title.clone();
-                                        move |_| {
-                                            let mut draft = draft.write();
-                                            let list = draft.placements.get_or_insert_with(Vec::new);
-                                            if let Some(position) = replacing().and_then(|index| list.get_mut(index)) {
-                                                position.release_id = release_id;
-                                                position.title.clone_from(&title);
-                                            } else {
-                                                list.push(RecordingPlacement {
-                                                    release_id, title: title.clone(), disc_number: 1, position: 1,
-                                                });
-                                            }
-                                            input.set(String::new());
-                                            search.set(String::new());
-                                            replacing.set(None);
-                                        }
-                                    },
-                                    "{item.title}"
-                                }
-                            }
-                        }
-                    }
-                })}
             }
         }
     }

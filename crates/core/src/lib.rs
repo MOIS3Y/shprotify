@@ -718,6 +718,23 @@ impl Connection {
             .await
     }
 
+    /// Search one category in the shared catalog.
+    ///
+    /// # Errors
+    ///
+    /// See [Client::search_kind] for query and request errors.
+    pub async fn search_kind(
+        &self,
+        kind: EntityKind,
+        phrase: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<SearchPage, Error> {
+        self.client
+            .search_kind(self.credential(), kind, phrase, limit, offset)
+            .await
+    }
+
     /// Read artwork for a catalog entity.
     ///
     /// # Errors

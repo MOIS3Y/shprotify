@@ -27,6 +27,8 @@ pub(crate) fn proposal(kind: EntityKind, value: &Value) -> Result<Proposal> {
         version: 1,
         name: name.into(),
         artist_ids: vec![],
+        artist_credits: None,
+        release_edits: None,
         release_kind: if kind == EntityKind::Release {
             Some(crate::library::releases::ReleaseKind::Other)
         } else {

@@ -1,6 +1,6 @@
 //! SQLite persistence for the shared artist catalog.
 
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::library::{Artist, ArtistName};
 
@@ -12,6 +12,25 @@ pub(crate) async fn create(
     sqlx::query_as("INSERT INTO artists (name) VALUES (?) RETURNING id, name")
         .bind(name.as_str())
         .fetch_one(pool)
+        .await
+}
+
+/// Reuse an unambiguous exact name, or register a new artist.
+pub(super) async fn resolve_name(
+    c: &mut SqliteConnection,
+    name: &str,
+) -> Result<i64, sqlx::Error> {
+    let matches: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM artists WHERE name=? LIMIT 2")
+            .bind(name)
+            .fetch_all(&mut *c)
+            .await?;
+    if let [id] = matches.as_slice() {
+        return Ok(*id);
+    }
+    sqlx::query_scalar("INSERT INTO artists (name) VALUES (?) RETURNING id")
+        .bind(name)
+        .fetch_one(c)
         .await
 }
 
