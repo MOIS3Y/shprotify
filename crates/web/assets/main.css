@@ -382,6 +382,10 @@ a:focus-visible {
   justify-content: flex-end;
   margin-block: 1.15rem .5rem;
 }
+.collection-layout-toolbar {
+  display: flex;
+  justify-content: flex-end;
+}
 .catalog-layout {
   display: inline-flex;
   gap: .15rem;
@@ -2845,7 +2849,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   color: var(--color-text);
 }
 .for-you-wave-copy { z-index: 1; }
-.for-you-wave h2 {
+.for-you-wave :is(h1, h2) {
   margin: 0;
   font-size: clamp(2.2rem, 5vw, 3.65rem);
   font-weight: 700;
@@ -2887,6 +2891,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 @media (max-width: 515px) {
   .favorites-card .for-you-wave-copy > p,
   .history-card .for-you-wave-copy > p,
+  .mix-hero .for-you-wave-copy > p,
   .users-hero .for-you-wave-copy > p { padding-inline-end: 3rem; }
 }
 
@@ -2905,7 +2910,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
     width: 2rem;
     height: 2rem;
   }
-  .for-you-wave h2 { padding-inline-end: 3rem; }
+  .for-you-wave :is(h1, h2) { padding-inline-end: 3rem; }
 }
 
 /* Mix cards and navigation. */

@@ -310,6 +310,18 @@ pub(crate) struct BrowseRelease {
     title: String,
 }
 
+/// Recording details for personal collections, including the displayed release.
+#[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
+pub(crate) struct RecordingWithRelease {
+    /// Ordered credits and registered files for the recording.
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub(crate) recording: RecordingSummary,
+    /// Associated release with the lowest catalog ID, when present.
+    #[sqlx(json(nullable))]
+    release: Option<BrowseRelease>,
+}
+
 /// A recording list row with the metadata used for library sorting.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct RecordingListItem {

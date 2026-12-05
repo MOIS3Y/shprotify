@@ -10,7 +10,10 @@ use shprotify_core::{Error, Recording};
 
 use crate::{
     Route,
-    catalog::{query_view, recording_table, use_catalog},
+    catalog::{
+        LayoutPicker, LayoutSection, query_view, recording_grid,
+        recording_table, use_catalog,
+    },
     controls::{
         button::{Button, ButtonVariant},
         card::Card,
@@ -43,6 +46,13 @@ impl Mix {
         match self {
             Self::Rediscover => Route::Rediscover {},
             Self::Unheard => Route::Unheard {},
+        }
+    }
+
+    fn icon(self, size: &'static str) -> Element {
+        match self {
+            Self::Rediscover => rsx! { History { size } },
+            Self::Unheard => rsx! { CircleQuestionMark { size } },
         }
     }
 }
@@ -147,12 +157,7 @@ fn MixPreview(mix: Mix) -> Element {
             {query_view(query, |tracks| {
                 rsx! {
                     div { class: "mix-preview-art", aria_hidden: "true",
-                        match mix {
-                            Mix::Rediscover => rsx! { History { size: "2.25rem" } },
-                            Mix::Unheard => rsx! {
-                                CircleQuestionMark { size: "2.25rem" }
-                            },
-                        }
+                        {mix.icon("2.25rem")}
                     }
                     div { class: "mix-preview-copy",
                         h3 { "{title}" }
@@ -200,6 +205,7 @@ pub(crate) fn MixPage(mix: Mix) -> Element {
 
 #[component]
 fn MixTracks(mix: Mix) -> Element {
+    let grid = LayoutSection::Mixes.is_grid();
     let query = use_mix(mix);
     let title = mix.title();
     let description = mix.description();
@@ -214,18 +220,28 @@ fn MixTracks(mix: Mix) -> Element {
     });
 
     rsx! {
-        header { class: "mix-heading",
-            div {
+        Card { class: "for-you-wave mix-hero",
+            div { class: "for-you-wave-copy",
                 h1 { "{title}" }
                 p { "{description}" }
+                PlayMixButton { mix, query }
             }
-            PlayMixButton { mix, query }
+            div { class: "for-you-wave-art", aria_hidden: "true",
+                {mix.icon("3.25rem")}
+            }
         }
         {query_view(query, |tracks| rsx! {
             if tracks.is_empty() {
                 p { class: "muted", "No tracks in this mix yet." }
             } else {
-                {recording_table(tracks, title)}
+                div { class: "collection-layout-toolbar",
+                    LayoutPicker { section: LayoutSection::Mixes }
+                }
+                if grid {
+                    {recording_grid(tracks, false)}
+                } else {
+                    {recording_table(tracks, title, true)}
+                }
             }
         })}
     }

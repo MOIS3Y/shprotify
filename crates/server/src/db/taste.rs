@@ -1,9 +1,12 @@
 //! Personal taste aggregation and bounded local recommendation generation.
 
-use crate::db::discovery::DiscoveryError;
-use crate::discovery::{
-    ArtistAffinity, CandidateData, CandidateKind, Credit, Preferences,
-    Profile, Suggestion, TrackSeed,
+use crate::{
+    db::{browse::representative_release_sql, discovery::DiscoveryError},
+    discovery::{
+        ArtistAffinity, CandidateData, CandidateKind, Credit, Preferences,
+        Profile, Suggestion, TrackSeed,
+    },
+    library::browse::RecordingWithRelease,
 };
 use sqlx::{SqlitePool, types::Json};
 use std::collections::HashMap;
@@ -263,9 +266,11 @@ macro_rules! rediscover_filter {
 pub(crate) async fn rediscover(
     pool: &SqlitePool,
     user: i64,
-) -> Result<Vec<crate::library::browse::RecordingSummary>, sqlx::Error> {
+) -> Result<Vec<RecordingWithRelease>, sqlx::Error> {
     let query = concat!(
-        "SELECT r.* FROM recording_reactions v
+        "SELECT r.*, ",
+        representative_release_sql!(),
+        " FROM recording_reactions v
         JOIN client_recordings r ON r.id=v.recording_id
         WHERE v.user_id=? AND ",
         rediscover_filter!(),
@@ -282,8 +287,8 @@ pub(crate) async fn rediscover(
 pub(crate) async fn unheard(
     pool: &SqlitePool,
     user: i64,
-) -> Result<Vec<crate::library::browse::RecordingSummary>, sqlx::Error> {
-    sqlx::query_as(
+) -> Result<Vec<RecordingWithRelease>, sqlx::Error> {
+    sqlx::query_as(concat!(
         "WITH played AS (
             SELECT DISTINCT recording_id FROM playback_events
             WHERE user_id = ?1 AND kind = 'full'
@@ -332,9 +337,11 @@ pub(crate) async fn unheard(
             ORDER BY round, artist_position, weight DESC, id
             LIMIT 40
         )
-        SELECT r.* FROM picked p JOIN client_recordings r ON r.id = p.id
+        SELECT r.*, ",
+        representative_release_sql!(),
+        " FROM picked p JOIN client_recordings r ON r.id = p.id
         ORDER BY p.round, p.artist_position, p.weight DESC, p.id",
-    )
+    ))
     .bind(user)
     .fetch_all(pool)
     .await

@@ -20,7 +20,7 @@ use crate::{
 };
 
 use crate::library::browse::{
-    RecordingDetail, RecordingListItem, RecordingQuery, RecordingSummary,
+    RecordingDetail, RecordingListItem, RecordingQuery, RecordingWithRelease,
 };
 
 use super::error::{ApiError, ErrorResponse};
@@ -224,7 +224,7 @@ struct BatchQuery {
 #[derive(Serialize, ToSchema)]
 struct RecordingBatch {
     /// Full display/audio summaries; no request per track is needed.
-    items: Vec<RecordingSummary>,
+    items: Vec<RecordingWithRelease>,
     /// Requested IDs absent from the current catalog.
     missing_ids: Vec<i64>,
 }
@@ -271,7 +271,7 @@ async fn batch_recordings(
     }
     let items = db::browse::recording_batch(&pool, &ids).await?;
     let found: std::collections::HashSet<_> =
-        items.iter().map(|r| r.id).collect();
+        items.iter().map(|r| r.recording.id).collect();
     let missing_ids =
         ids.into_iter().filter(|id| !found.contains(id)).collect();
     Ok(Json(RecordingBatch { items, missing_ids }))

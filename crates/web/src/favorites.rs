@@ -9,7 +9,10 @@ use shprotify_core::{Error, Page, Reaction};
 
 use crate::{
     Route,
-    catalog::{Pagination, query_view, recording_table, use_catalog},
+    catalog::{
+        LayoutPicker, LayoutSection, Pagination, query_view, recording_grid,
+        recording_table, use_catalog,
+    },
     controls::{
         button::{Button, ButtonVariant},
         card::Card,
@@ -267,11 +270,16 @@ fn signed_in(app: AppState) -> bool {
 /// Show favorites in the order they were added by the current account.
 #[component]
 pub(crate) fn FavoritesPage() -> Element {
-    let app: AppState = use_context();
+    let signed_in = signed_in(use_context());
     rsx! {
         section { class: "tracks-page",
-            header { class: "catalog-toolbar", h1 { "Favorites" } }
-            if signed_in(app) {
+            header { class: "catalog-toolbar",
+                h1 { "Favorites" }
+                if signed_in {
+                    LayoutPicker { section: LayoutSection::Favorites }
+                }
+            }
+            if signed_in {
                 FavoriteTracks {}
             } else {
                 Link { to: Route::Account {}, "Sign in to view favorites" }
@@ -282,6 +290,7 @@ pub(crate) fn FavoritesPage() -> Element {
 
 #[component]
 fn FavoriteTracks() -> Element {
+    let grid = LayoutSection::Favorites.is_grid();
     let mut favorites: Favorites = use_context();
     let mut offset = use_signal(|| 0);
     let query = use_catalog(move |connection, limit| {
@@ -334,7 +343,11 @@ fn FavoriteTracks() -> Element {
         FavoritesCard { has_favorites }
         {query_view(query, |(page, recordings)| rsx! {
             if !recordings.is_empty() {
-                {recording_table(recordings, "Favorites")}
+                if grid {
+                    {recording_grid(recordings, false)}
+                } else {
+                    {recording_table(recordings, "Favorites", true)}
+                }
             }
             Pagination {
                 offset,

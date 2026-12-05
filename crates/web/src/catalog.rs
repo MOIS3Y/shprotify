@@ -63,6 +63,9 @@ pub(crate) struct CatalogLayouts {
     artists: Signal<CatalogLayout>,
     artist_detail: Signal<CatalogLayout>,
     tracks: Signal<CatalogLayout>,
+    favorites: Signal<CatalogLayout>,
+    playlists: Signal<CatalogLayout>,
+    mixes: Signal<CatalogLayout>,
 }
 
 impl CatalogLayouts {
@@ -73,25 +76,52 @@ impl CatalogLayouts {
             artists: Signal::new(LayoutSection::Artists.load()),
             artist_detail: Signal::new(LayoutSection::ArtistDetail.load()),
             tracks: Signal::new(LayoutSection::Tracks.load()),
+            favorites: Signal::new(LayoutSection::Favorites.load()),
+            playlists: Signal::new(LayoutSection::Playlists.load()),
+            mixes: Signal::new(LayoutSection::Mixes.load()),
         }
     }
 }
 
+/// Sections with independently saved layout preferences.
 #[derive(Clone, Copy, PartialEq)]
-enum LayoutSection {
+pub(crate) enum LayoutSection {
     Releases,
     Artists,
     ArtistDetail,
     Tracks,
+    Favorites,
+    Playlists,
+    Mixes,
 }
 
 impl LayoutSection {
+    fn layout(self, layouts: CatalogLayouts) -> Signal<CatalogLayout> {
+        match self {
+            Self::Releases => layouts.releases,
+            Self::Artists => layouts.artists,
+            Self::ArtistDetail => layouts.artist_detail,
+            Self::Tracks => layouts.tracks,
+            Self::Favorites => layouts.favorites,
+            Self::Playlists => layouts.playlists,
+            Self::Mixes => layouts.mixes,
+        }
+    }
+
+    /// Read the current layout of a section from the shared browser state.
+    pub(crate) fn is_grid(self) -> bool {
+        (self.layout(consume_context()))() == CatalogLayout::Grid
+    }
+
     fn storage_key(self) -> &'static str {
         match self {
             Self::Releases => "shprotify.layout.releases",
             Self::Artists => "shprotify.layout.artists",
             Self::ArtistDetail => "shprotify.layout.artist-detail",
             Self::Tracks => "shprotify.layout.tracks",
+            Self::Favorites => "shprotify.layout.favorites",
+            Self::Playlists => "shprotify.layout.playlists",
+            Self::Mixes => "shprotify.layout.mixes",
         }
     }
 
@@ -102,8 +132,12 @@ impl LayoutSection {
         match saved.as_deref() {
             Some("table") => CatalogLayout::Table,
             Some("grid") => CatalogLayout::Grid,
-            _ if self == Self::Tracks => CatalogLayout::Table,
-            _ => CatalogLayout::default(),
+            _ => match self {
+                Self::Releases | Self::Artists | Self::ArtistDetail => {
+                    CatalogLayout::Grid
+                }
+                _ => CatalogLayout::Table,
+            },
         }
     }
 
@@ -122,15 +156,10 @@ fn layout_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 
+/// Switch between cards and a table using the section's saved preference.
 #[component]
-fn LayoutPicker(section: LayoutSection) -> Element {
-    let layouts: CatalogLayouts = use_context();
-    let mut layout = match section {
-        LayoutSection::Releases => layouts.releases,
-        LayoutSection::Artists => layouts.artists,
-        LayoutSection::ArtistDetail => layouts.artist_detail,
-        LayoutSection::Tracks => layouts.tracks,
-    };
+pub(crate) fn LayoutPicker(section: LayoutSection) -> Element {
+    let mut layout = section.layout(use_context());
     const GRID: usize = 0;
     const TABLE: usize = 1;
     let pressed = use_memo(move || {
@@ -802,10 +831,7 @@ fn ArtistRecordings(id: i64) -> Element {
                 } else if layout() == CatalogLayout::Grid {
                     {recording_grid(&page.items, false)}
                 } else {
-                    {render_recordings(
-                        page.items.iter().map(|recording| (recording.id, recording)),
-                        "Artist tracks", None, None, true,
-                    )}
+                    {recording_table(&page.items, "Artist tracks", true)}
                 }
                 Pagination { offset, limit: page.limit, total: page.total }
             })}
@@ -818,8 +844,7 @@ fn ArtistRecordings(id: i64) -> Element {
 pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
     let app: AppState = use_context();
     let show_status = can_edit(app);
-    let grid =
-        (use_context::<CatalogLayouts>().tracks)() == CatalogLayout::Grid;
+    let grid = LayoutSection::Tracks.is_grid();
     let browse = browse.validated(
         CatalogSort::Title,
         track_sort_columns(show_status).map(|(key, _, _)| key),
@@ -863,14 +888,34 @@ pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
     }
 }
 
-fn recording_grid(tracks: &[Recording], show_status: bool) -> Element {
+/// Render track cards with shared playback and favorites actions.
+pub(crate) fn recording_grid(
+    tracks: &[Recording],
+    show_status: bool,
+) -> Element {
+    recording_cards(
+        tracks.iter().map(|track| (track.id, track)),
+        show_status,
+        None,
+    )
+}
+
+fn recording_cards<'a>(
+    tracks: impl Iterator<Item = (i64, &'a Recording)>,
+    show_status: bool,
+    playlist: Option<(i64, i64)>,
+) -> Element {
     let current_id = consume_context::<Player>().current_recording();
     rsx! {
         div { class: "release-grid track-grid",
-            for track in tracks {
+            for (position, track) in tracks {
                 TrackCard {
-                    key: "{track.id}", track: track.clone(),
-                    current: current_id == Some(track.id), show_status,
+                    key: "{position}", track: track.clone(),
+                    current: playlist.is_none() && current_id == Some(track.id),
+                    show_status,
+                    playlist: playlist.map(|(id, version)| PlaylistPosition {
+                        id, version, position,
+                    }),
                 }
             }
         }
@@ -878,7 +923,12 @@ fn recording_grid(tracks: &[Recording], show_status: bool) -> Element {
 }
 
 #[component]
-fn TrackCard(track: Recording, current: bool, show_status: bool) -> Element {
+fn TrackCard(
+    track: Recording,
+    current: bool,
+    show_status: bool,
+    playlist: Option<PlaylistPosition>,
+) -> Element {
     let app: AppState = use_context();
     let signed_in = app
         .connection
@@ -886,7 +936,11 @@ fn TrackCard(track: Recording, current: bool, show_status: bool) -> Element {
         .as_ref()
         .is_some_and(|connection| connection.account().is_some());
     let id = track.id;
-    let release_id = track.release.as_ref().map(|release| release.id);
+    let release_id = track
+        .release
+        .as_ref()
+        .filter(|_| playlist.is_none())
+        .map(|release| release.id);
     let release_artwork_id =
         track.artwork_url.as_deref().and_then(artwork_release);
     rsx! {
@@ -902,7 +956,7 @@ fn TrackCard(track: Recording, current: bool, show_status: bool) -> Element {
                 if signed_in {
                     div { class: "catalog-card-actions",
                         if track.has_audio {
-                            PlayActions { recording_id: id, release_id, available: true, current, card: true }
+                            PlayActions { recording_id: id, release_id, available: true, current, card: true, playlist }
                         }
                         AddToPlaylist { id }
                     }
@@ -932,21 +986,34 @@ fn TrackCard(track: Recording, current: bool, show_status: bool) -> Element {
 pub(crate) fn recording_table(
     recordings: &[Recording],
     label: &str,
+    show_release: bool,
 ) -> Element {
-    recording_rows(
+    render_recordings(
         recordings.iter().map(|recording| (recording.id, recording)),
         label,
         None,
+        None,
+        show_release,
     )
 }
 
-/// Render playlist occurrences by position so repeated recordings stay distinct.
-pub(crate) fn recording_rows<'a>(
+/// Preserve playlist occurrence positions in either layout.
+pub(crate) fn playlist_recordings<'a>(
     recordings: impl Iterator<Item = (i64, &'a Recording)>,
-    label: &str,
-    playlist: Option<(i64, i64)>,
+    playlist: (i64, i64),
+    grid: bool,
 ) -> Element {
-    render_recordings(recordings, label, playlist, None, false)
+    if grid {
+        recording_cards(recordings, false, Some(playlist))
+    } else {
+        render_recordings(
+            recordings,
+            "Playlist tracks",
+            Some(playlist),
+            None,
+            true,
+        )
+    }
 }
 
 fn render_recordings<'a>(
@@ -1380,7 +1447,7 @@ fn SimilarRecordings(id: i64) -> Element {
                     };
                     rsx! {
                         div { id: "similar-track-results",
-                            {recording_table(&tracks.items[..shown], "Similar tracks")}
+                            {recording_table(&tracks.items[..shown], "Similar tracks", false)}
                         }
                         if tracks.items.len() > INITIAL_TRACKS {
                             Button {

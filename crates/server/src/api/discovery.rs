@@ -15,7 +15,7 @@ use crate::{
         Recommendation,
     },
     jobs::discovery::DiscoveryService,
-    library::browse::RecordingSummary,
+    library::browse::RecordingWithRelease,
 };
 use axum::{
     Json,
@@ -78,7 +78,7 @@ pub(super) fn router(
 #[derive(Serialize, ToSchema)]
 struct RediscoverMix {
     /// Up to 40 favorites with audio and no full play in the last 30 days.
-    items: Vec<RecordingSummary>,
+    items: Vec<RecordingWithRelease>,
 }
 
 /// Read the local Rediscover mix without creating a feed or a fetch job.
@@ -101,7 +101,7 @@ async fn get_rediscover(
 #[derive(Serialize, ToSchema)]
 struct UnheardMix {
     /// Up to 40 recordings with audio, no full play, and no dislike.
-    items: Vec<RecordingSummary>,
+    items: Vec<RecordingWithRelease>,
 }
 
 /// Read a rotating selection of unheard recordings across main artists.
@@ -1095,6 +1095,9 @@ mod tests {
         let f = Fixture::new().await;
         sqlx::raw_sql(
             "INSERT INTO recordings (id,title) VALUES (4,'Disliked');
+             INSERT INTO releases(id,title,kind) VALUES (1,'Album','album');
+             INSERT INTO release_tracks
+                 (release_id,recording_id,disc_number,position) VALUES (1,1,1,1);
              INSERT INTO audio_files (recording_id,path,format) VALUES
                  (1,'/music/one.flac','flac'), (2,'/music/two.flac','flac'),
                  (4,'/music/four.flac','flac');
@@ -1122,6 +1125,7 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["id"], 1);
         assert_eq!(items[0]["files"][0]["format"], "flac");
+        assert_eq!(items[0]["release"], json!({"id": 1, "title": "Album"}));
 
         let (_, _, other) =
             request(&f.app, "GET", path, Some(&f.bob), None).await;
@@ -1136,6 +1140,9 @@ mod tests {
             "INSERT INTO recordings (id,title) VALUES
                  (4,'Disliked'),(5,'Missing audio'),(6,'Familiar'),
                  (7,'Also familiar'),(8,'Unfamiliar'),(9,'Pending removal');
+             INSERT INTO releases(id,title,kind) VALUES (1,'Album','album');
+             INSERT INTO release_tracks
+                 (release_id,recording_id,disc_number,position) VALUES (1,1,1,1);
              INSERT INTO recording_artists VALUES
                  (4,1,0),(6,1,0),(7,1,0),(8,2,0),(9,2,0);
              INSERT INTO audio_files (recording_id,path,format) VALUES
@@ -1171,6 +1178,11 @@ mod tests {
             request(&f.app, "GET", path, Some(&f.alice), None).await;
         assert_eq!(status, 200);
         assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+        assert_eq!(
+            body["items"][0]["release"],
+            json!({"id": 1, "title": "Album"})
+        );
+        assert!(body["items"][1]["release"].is_null());
         assert_eq!(ids(body), [1, 3, 6, 8, 7]);
 
         let (_, _, other) =

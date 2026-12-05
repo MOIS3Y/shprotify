@@ -3,12 +3,24 @@
 use crate::library::{
     browse::{
         ArtistQuery, ArtistSummary, LibraryStats, RecordingDetail,
-        RecordingListItem, RecordingQuery, RecordingSummary, ReleaseQuery,
-        ReleaseSummary,
+        RecordingListItem, RecordingQuery, RecordingSummary,
+        RecordingWithRelease, ReleaseQuery, ReleaseSummary,
     },
     release_tracks::ReleaseTrack,
 };
 use sqlx::{SqlitePool, types::Json};
+
+// Personal collections use the same lowest-ID release as catalog sorting.
+macro_rules! representative_release_sql {
+    () => {
+        "(SELECT json_object('id', album.id, 'title', album.title)
+          FROM release_tracks slot
+          JOIN releases album ON album.id=slot.release_id
+          WHERE slot.recording_id=r.id
+          ORDER BY album.id LIMIT 1) AS release"
+    };
+}
+pub(super) use representative_release_sql;
 
 /// Recordings are filtered before paging; credits/files stay complete.
 pub(crate) async fn recordings(
@@ -94,12 +106,14 @@ pub(crate) async fn recordings(
 pub(crate) async fn recording_batch(
     pool: &SqlitePool,
     ids: &[i64],
-) -> Result<Vec<RecordingSummary>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT r.* FROM json_each(?) wanted \
+) -> Result<Vec<RecordingWithRelease>, sqlx::Error> {
+    sqlx::query_as(concat!(
+        "SELECT r.*, ",
+        representative_release_sql!(),
+        " FROM json_each(?) wanted \
         JOIN client_recordings r ON r.id=wanted.value \
         ORDER BY CAST(wanted.key AS INTEGER)",
-    )
+    ))
     .bind(Json(ids))
     .fetch_all(pool)
     .await

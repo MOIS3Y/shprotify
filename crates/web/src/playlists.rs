@@ -19,7 +19,10 @@ use shprotify_core::{Error, Playlist, PlaylistPage as PlaylistMetadataPage};
 
 use crate::{
     Route,
-    catalog::{Pagination, duration, query_view, recording_rows, use_catalog},
+    catalog::{
+        LayoutPicker, LayoutSection, Pagination, duration,
+        playlist_recordings, query_view, use_catalog,
+    },
     controls::{
         alert_dialog::ConfirmDialog,
         button::{Button, ButtonVariant},
@@ -608,6 +611,7 @@ pub(crate) fn PlaylistPage(id: i64) -> Element {
 
 #[component]
 fn PlaylistView(id: i64) -> Element {
+    let grid = LayoutSection::Playlists.is_grid();
     let ui: PlaylistUi = use_context();
     let mut editing = use_signal(|| None::<PlaylistEdit>);
     let mut offset = use_signal(|| 0);
@@ -709,10 +713,13 @@ fn PlaylistView(id: i64) -> Element {
                         p { class: "muted", "No tracks in this playlist yet." }
                     }
                 } else {
-                    {recording_rows(page.items.iter().filter_map(|track| {
+                    div { class: "collection-layout-toolbar",
+                        LayoutPicker { section: LayoutSection::Playlists }
+                    }
+                    {playlist_recordings(page.items.iter().filter_map(|track| {
                         let recording = recordings.get(&track.recording_id)?;
                         Some((track.position, recording))
-                    }), "Playlist tracks", Some((id, page.version)))}
+                    }), (id, page.version), grid)}
                     Pagination { offset, limit: page.limit, has_more: *has_more }
                 }
             }

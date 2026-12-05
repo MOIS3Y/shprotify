@@ -851,6 +851,14 @@ async fn recording_batch_reports_missing_and_rejects_ambiguous_input() {
     .await;
     assert_eq!(status, 200);
     assert_eq!(batch["items"][0]["id"], 3);
+    assert_eq!(
+        batch["items"][0]["release"],
+        json!({"id": 2, "title": "Single"})
+    );
+    assert_eq!(
+        batch["items"][1]["release"],
+        json!({"id": 1, "title": "Album"})
+    );
     assert_eq!(batch["items"][1]["files"][0]["id"], 1);
     assert_eq!(batch["missing_ids"], json!([999]));
     for query in ["ids=1,1", "ids=0", "ids=1,no", "ids=1&user_id=2"] {
