@@ -562,7 +562,6 @@ fn ReleaseCard(release: Release) -> Element {
                 if names.is_empty() { "Unknown artist" } else { "{names}" }
             }
             span { class: "release-format", "{release_type(&release.kind)} · {release.track_count} tracks" }
-            {genre_badges(&release.genres)}
         }
     }
 }
@@ -661,7 +660,6 @@ fn ArtistCard(artist: ArtistSummary) -> Element {
                 span { "Releases: {artist.release_count}" }
                 span { "Recordings: {artist.recording_count}" }
             }
-            {genre_badges(&artist.genres)}
         }
     }
 }
@@ -891,7 +889,6 @@ fn TrackCard(track: Recording, current: bool, show_status: bool) -> Element {
                     Link { to: Route::ReleaseDetail { id: release.id }, title: "{release.title}", "{release.title}" }
                 }
             }
-            {genre_badges(&track.genres)}
             div { class: "track-card-details",
                 div { class: "track-card-specs",
                     if let Some(length) = duration(track.duration_ms) {

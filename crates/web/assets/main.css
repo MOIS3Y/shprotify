@@ -3071,7 +3071,6 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   line-height: 1.3;
   overflow-wrap: anywhere;
 }
-.artist-card .genre-badges { justify-content: center; }
 .release-detail .genre-badges { margin-block-end: .6rem; }
 .recording-header .genre-badges { margin: 0; }
 .genre-mode-action { justify-self: start; }
