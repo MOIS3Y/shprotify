@@ -2250,10 +2250,18 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   min-width: 0;
   min-height: 0;
 }
+.metadata-tabs[hidden] { display: none; }
 .metadata-dialog .for-you-tabs { margin: 0 3px; }
-.metadata-panel {
+.metadata-panel:not([hidden]) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
   min-width: 0;
   min-height: 0;
+}
+.metadata-panel-body {
+  min-width: 0;
+  min-height: 0;
+  align-content: start;
   overflow: auto;
   padding: .8rem 3px 3px;
   padding-inline-end: .65rem;
@@ -2405,8 +2413,38 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .metadata-footer {
   display: flex;
-  justify-content: flex-end;
-  margin-block-start: .3rem;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .65rem 1rem;
+  padding-block-start: .75rem;
+  margin-block-start: .55rem;
+  border-block-start: 1px solid var(--color-border);
+}
+.metadata-footer > :last-child { margin-inline-start: auto; }
+.metadata-delete-footer { justify-content: flex-end; }
+.metadata-delete-footer > :last-child { margin-inline-start: 0; }
+.metadata-footer .metadata-delete-trigger {
+  border-color: color-mix(in srgb, var(--color-danger) 40%, var(--color-border));
+  color: var(--color-danger);
+}
+.metadata-footer .metadata-delete-trigger:not(:disabled):hover,
+.metadata-danger-zone {
+  background: color-mix(in srgb, var(--color-danger) 10%, var(--color-surface));
+}
+.metadata-danger-zone {
+  display: grid;
+  gap: .65rem;
+  padding: .85rem;
+  border: 1px solid color-mix(
+    in srgb, var(--color-danger) 45%, var(--color-border)
+  );
+  border-radius: .65rem;
+  overflow-wrap: anywhere;
+}
+.metadata-danger-zone h3 {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: 1rem;
 }
 
 /* Artwork sources and previews. */

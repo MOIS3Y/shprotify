@@ -18,7 +18,7 @@ use crate::{
     session::AppState,
 };
 
-use super::message;
+use super::{MetadataFooter, message};
 
 enum Change {
     Upload(web_sys::Blob),
@@ -47,6 +47,7 @@ pub(super) fn ArtworkEditor(
     mut saving: Signal<bool>,
     on_saved: EventHandler<String>,
     on_reload: EventHandler<()>,
+    on_delete: EventHandler<()>,
 ) -> Element {
     let mut app: AppState = use_context();
     let mut file_id = use_signal(|| files.first().map(|file| file.id));
@@ -60,6 +61,7 @@ pub(super) fn ArtworkEditor(
     let busy = saving() || fetching();
     let stale = failure.read().as_ref().is_some_and(|error| error.stale);
     let blocked = busy || stale;
+    let has_draft = draft.read().is_some();
     let removing = draft
         .read()
         .as_ref()
@@ -116,7 +118,7 @@ pub(super) fn ArtworkEditor(
     let mut choose_url = prepare;
 
     rsx! {
-        div { class: "artwork-editor",
+        div { class: "metadata-panel-body artwork-editor",
             div { class: "artwork-current",
                 Cover { kind, id, available: has_cover }
                 div {
@@ -293,43 +295,6 @@ pub(super) fn ArtworkEditor(
                                 },
                                 "Cancel"
                             }
-                            Button {
-                                r#type: "button",
-                                disabled: blocked || (!removing && !preview_ready()),
-                                onclick: move |_| async move {
-                                    if *saving.peek() { return; }
-                                    let Some((revision, connection)) = app.snapshot() else { return };
-                                    let change = match draft.peek().as_ref().map(|draft| &draft.change) {
-                                        Some(Change::Upload(blob)) => Change::Upload(blob.clone()),
-                                        Some(Change::Candidate(id)) => Change::Candidate(*id),
-                                        Some(Change::Remove) => Change::Remove,
-                                        None => return,
-                                    };
-                                    saving.set(true);
-                                    failure.set(None);
-                                    let result = app.check(
-                                        revision,
-                                        save(&connection, kind, id, version, change).await,
-                                    );
-                                    if revision != *app.revision.peek() { return; }
-                                    saving.set(false);
-                                    match result {
-                                        Ok(notice) => {
-                                            app.artwork_revision += 1;
-                                            on_saved.call(notice.to_owned());
-                                        }
-                                        Err(error) => failure.set(Some(Failure {
-                                            message: message(&error),
-                                            stale: matches!(&error, shprotify_core::Error::Http(response)
-                                                if response.status().as_u16() == 409),
-                                        })),
-                                    }
-                                },
-                                if saving() { "Saving…" }
-                                else if removing { "Remove cover" }
-                                else if has_cover { "Replace cover" }
-                                else { "Save cover" }
-                            }
                         }
                     }
                 }
@@ -343,6 +308,45 @@ pub(super) fn ArtworkEditor(
                         }
                     }
                 }
+            }
+        }
+        MetadataFooter { saving: saving(), on_delete,
+            Button {
+                r#type: "button",
+                variant: if removing { ButtonVariant::Destructive } else { ButtonVariant::Primary },
+                disabled: blocked || !has_draft || (!removing && !preview_ready()),
+                onclick: move |_| async move {
+                    if *saving.peek() { return; }
+                    let Some((revision, connection)) = app.snapshot() else { return };
+                    let change = match draft.peek().as_ref().map(|draft| &draft.change) {
+                        Some(Change::Upload(blob)) => Change::Upload(blob.clone()),
+                        Some(Change::Candidate(id)) => Change::Candidate(*id),
+                        Some(Change::Remove) => Change::Remove,
+                        None => return,
+                    };
+                    saving.set(true);
+                    failure.set(None);
+                    let result = app.check(
+                        revision,
+                        save(&connection, kind, id, version, change).await,
+                    );
+                    if revision != *app.revision.peek() { return; }
+                    saving.set(false);
+                    match result {
+                        Ok(notice) => {
+                            app.artwork_revision += 1;
+                            on_saved.call(notice.to_owned());
+                        }
+                        Err(error) => failure.set(Some(Failure {
+                            message: message(&error),
+                            stale: matches!(&error, shprotify_core::Error::Http(response)
+                                if response.status().as_u16() == 409),
+                        })),
+                    }
+                },
+                if saving() { "Saving…" }
+                else if removing { "Remove cover" }
+                else { "Save changes" }
             }
         }
     }

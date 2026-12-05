@@ -5,7 +5,7 @@ mod genres;
 mod placements;
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{ExternalLink, Pencil, Plus, Search, X};
+use dioxus_icons::lucide::{ExternalLink, Pencil, Plus, Search, Trash2, X};
 use dioxus_primitives::{
     checkbox::CheckboxState,
     dialog::{DialogContent, DialogRoot, DialogTitle},
@@ -140,7 +140,12 @@ fn MetadataBody(
     let mut query = use_catalog(move |connection, _| async move {
         connection.catalog_metadata(kind, id).await
     });
-    let reload = move |_| query.restart();
+    let mut deleting = use_signal(|| false);
+    let reload = move |_| {
+        deleting.set(false);
+        query.restart();
+    };
+    let on_delete = move |_| deleting.set(true);
     let artist_name = artists
         .first()
         .map(|artist| artist.name.clone())
@@ -150,6 +155,7 @@ fn MetadataBody(
         div { class: "metadata-dialog-body",
             {query_view(query, |metadata| rsx! {
                 Tabs { class: "metadata-tabs", default_value: "manual", disabled: saving,
+                    hidden: deleting(),
                     TabList { class: "for-you-tabs", aria_label: "Metadata editor",
                         TabTrigger { value: "manual", index: 0usize, "Details" }
                         TabTrigger { value: "lookup", index: 1usize, "MusicBrainz" }
@@ -160,7 +166,7 @@ fn MetadataBody(
                             key: "{metadata.version}", kind, id,
                             metadata: metadata.clone(), artists, saving,
                             on_saved: move |_| on_saved.call("Metadata saved".into()),
-                            on_reload: reload,
+                            on_reload: reload, on_delete,
                         }
                     }
                     TabContent { class: "metadata-panel", value: "lookup", index: 1usize,
@@ -168,17 +174,116 @@ fn MetadataBody(
                             key: "{metadata.version}", kind, id,
                             metadata: metadata.clone(), saving, artist_name,
                             on_saved: move |_| on_saved.call("Metadata saved".into()),
-                            on_reload: reload,
+                            on_reload: reload, on_delete,
                         }
                     }
                     TabContent { class: "metadata-panel", value: "artwork", index: 2usize,
                         artwork::ArtworkEditor {
                             key: "{metadata.version}", kind, id, files, saving,
-                            metadata: metadata.clone(), on_saved, on_reload: reload,
+                            metadata: metadata.clone(), on_saved, on_reload: reload, on_delete,
                         }
                     }
                 }
+                if deleting() {
+                    DeleteCatalogEntity {
+                        kind, id, metadata: metadata.clone(), saving,
+                        on_cancel: move |_| deleting.set(false),
+                        on_reload: reload,
+                    }
+                }
             })}
+        }
+    }
+}
+
+#[component]
+fn MetadataFooter(
+    saving: bool,
+    on_delete: EventHandler<()>,
+    children: Element,
+) -> Element {
+    rsx! {
+        footer { class: "metadata-footer",
+            Button {
+                class: "metadata-delete-trigger",
+                r#type: "button", variant: ButtonVariant::Outline,
+                disabled: saving, onclick: move |_| on_delete.call(()),
+                Trash2 { size: "1rem" }
+                "Delete from library"
+            }
+            {children}
+        }
+    }
+}
+
+#[component]
+fn DeleteCatalogEntity(
+    kind: EntityKind,
+    id: i64,
+    metadata: CatalogMetadata,
+    mut saving: Signal<bool>,
+    on_cancel: EventHandler<()>,
+    on_reload: EventHandler<()>,
+) -> Element {
+    let app: AppState = use_context();
+    let navigator = use_navigator();
+    let toast = use_toast();
+    let mut confirmation = use_signal(String::new);
+    let mut error = use_signal(|| None::<(String, bool)>);
+    let conflict =
+        error.read().as_ref().is_some_and(|(_, conflict)| *conflict);
+    let can_delete = confirmation() == metadata.name && !conflict;
+    rsx! {
+        div { class: "metadata-panel",
+            div { class: "metadata-panel-body",
+                section { class: "metadata-danger-zone", aria_labelledby: "metadata-delete-title",
+                    h3 { id: "metadata-delete-title", tabindex: "-1",
+                        onmounted: move |event: MountedEvent| async move {
+                            let _ = event.set_focus(true).await;
+                        },
+                        "Delete from the library"
+                    }
+                    p { "Audio files stay on disk. Type “{metadata.name}” to confirm." }
+                    Input { aria_label: "Confirm catalog name", value: confirmation(), disabled: saving(),
+                        oninput: move |event: FormEvent| confirmation.set(event.value()),
+                    }
+                    if let Some((text, conflict)) = error() {
+                        EditError { text, conflict, on_reload }
+                    }
+                }
+            }
+            footer { class: "metadata-footer metadata-delete-footer",
+                Button { r#type: "button", variant: ButtonVariant::Ghost, disabled: saving(),
+                    onclick: move |_| on_cancel.call(()),
+                    "Cancel"
+                }
+                Button { r#type: "button", variant: ButtonVariant::Destructive,
+                    disabled: saving() || !can_delete,
+                    onclick: move |_| async move {
+                        if *saving.peek() || !can_delete { return; }
+                        let Some((revision, connection)) = app.snapshot() else { return; };
+                        saving.set(true);
+                        error.set(None);
+                        let result = app.check(revision,
+                            connection.delete_catalog_entity(kind, id, metadata.version).await);
+                        if revision != *app.revision.peek() { return; }
+                        saving.set(false);
+                        match result {
+                            Ok(()) => {
+                                toast.success("Deleted from library".into(), ToastOptions::new());
+                                let browse = Default::default();
+                                navigator.push(match kind {
+                                    EntityKind::Artist => Route::Artists { browse },
+                                    EntityKind::Release => Route::Releases { browse },
+                                    EntityKind::Recording => Route::Tracks { browse },
+                                });
+                            }
+                            Err(failure) => error.set(Some(edit_error(&failure))),
+                        }
+                    },
+                    "Delete"
+                }
+            }
         }
     }
 }
@@ -192,6 +297,7 @@ fn ManualMetadata(
     mut saving: Signal<bool>,
     on_saved: EventHandler<()>,
     on_reload: EventHandler<()>,
+    on_delete: EventHandler<()>,
 ) -> Element {
     let app: AppState = use_context();
     let mut draft = use_signal(|| metadata.clone());
@@ -226,10 +332,6 @@ fn ManualMetadata(
         .map(placements::PlacementDraft::from)
         .collect();
     let release_draft = use_signal(|| original_placements.clone());
-    let mut deleting = use_signal(|| false);
-    let mut confirmation = use_signal(String::new);
-    let navigator = use_navigator();
-    let toast = use_toast();
     let mut error = use_signal(|| None::<(String, bool)>);
     let mut change = draft();
     change.name = change.name.trim().to_owned();
@@ -277,147 +379,102 @@ fn ManualMetadata(
     };
     let mut baseline = metadata.clone();
     baseline.placements = None;
-    let can_save = change != baseline && !change.name.is_empty();
+    let conflict =
+        error.read().as_ref().is_some_and(|(_, conflict)| *conflict);
+    let can_save = change != baseline && !change.name.is_empty() && !conflict;
 
     rsx! {
-        form { class: "metadata-fields",
-            onsubmit: move |event: FormEvent| {
-                event.prevent_default();
-                if !can_save || *saving.peek() || *deleting.peek()
-                    || error.peek().as_ref().is_some_and(|(_, conflict)| *conflict)
-                { return; }
-                let Some((revision, connection)) = app.snapshot() else { return };
-                let input = change.clone();
-                saving.set(true);
-                error.set(None);
-                spawn(async move {
-                    let result = app.check(revision, connection.correct_metadata(kind, id, &input).await);
-                    if revision != *app.revision.peek() { return; }
-                    saving.set(false);
-                    match result {
-                        Ok(_) => on_saved.call(()),
-                        Err(error_value) => error.set(Some(edit_error(&error_value))),
+        div { class: "metadata-panel-body",
+            form { id: "metadata-details-form", class: "metadata-fields",
+                onsubmit: move |event: FormEvent| {
+                    event.prevent_default();
+                    if !can_save || *saving.peek() { return; }
+                    let Some((revision, connection)) = app.snapshot() else { return };
+                    let input = change.clone();
+                    saving.set(true);
+                    error.set(None);
+                    spawn(async move {
+                        let result = app.check(revision, connection.correct_metadata(kind, id, &input).await);
+                        if revision != *app.revision.peek() { return; }
+                        saving.set(false);
+                        match result {
+                            Ok(_) => on_saved.call(()),
+                            Err(error_value) => error.set(Some(edit_error(&error_value))),
+                        }
+                    });
+                },
+                label { r#for: "metadata-name", if kind == EntityKind::Artist { "Name" } else { "Title" } }
+                Input { id: "metadata-name", value: draft.read().name.clone(),
+                    disabled: saving(), required: true, maxlength: "255",
+                    oninput: move |event: FormEvent| draft.write().name = event.value(),
+                }
+                if kind == EntityKind::Release {
+                    label { r#for: "metadata-release-kind", "Release type" }
+                    select { id: "metadata-release-kind", class: "metadata-select",
+                        disabled: saving(), value: draft.read().release_kind.clone().unwrap_or_default(),
+                        onchange: move |event: FormEvent| draft.write().release_kind = Some(event.value()),
+                        option { value: "album", "Album" }
+                        option { value: "single", "Single" }
+                        option { value: "ep", "EP" }
+                        option { value: "compilation", "Compilation" }
+                        option { value: "other", "Other" }
                     }
-                });
-            },
-            label { r#for: "metadata-name", if kind == EntityKind::Artist { "Name" } else { "Title" } }
-            Input { id: "metadata-name", value: draft.read().name.clone(),
-                disabled: saving(), required: true, maxlength: "255",
-                oninput: move |event: FormEvent| draft.write().name = event.value(),
-            }
-            if kind == EntityKind::Release {
-                label { r#for: "metadata-release-kind", "Release type" }
-                select { id: "metadata-release-kind", class: "metadata-select",
-                    disabled: saving(), value: draft.read().release_kind.clone().unwrap_or_default(),
-                    onchange: move |event: FormEvent| draft.write().release_kind = Some(event.value()),
-                    option { value: "album", "Album" }
-                    option { value: "single", "Single" }
-                    option { value: "ep", "EP" }
-                    option { value: "compilation", "Compilation" }
-                    option { value: "other", "Other" }
                 }
-            }
-            if kind == EntityKind::Release {
-                label { r#for: "metadata-release-year", "Release year" }
-                Input { id: "metadata-release-year", r#type: "number", min: "1", max: "9999",
-                    disabled: saving(),
-                    value: draft.read().release_year.map(|year| year.to_string()).unwrap_or_default(),
-                    oninput: move |event: FormEvent| draft.write().release_year = event.value().parse().ok(),
-                }
-            }
-            if kind == EntityKind::Recording {
-                div { class: "user-role-switch",
-                    span { id: "metadata-confirmed-label", "Confirmed" }
-                    Switch {
-                        aria_labelledby: "metadata-confirmed-label",
-                        checked: Some(draft.read().confirmed.unwrap_or(false)),
+                if kind == EntityKind::Release {
+                    label { r#for: "metadata-release-year", "Release year" }
+                    Input { id: "metadata-release-year", r#type: "number", min: "1", max: "9999",
                         disabled: saving(),
-                        on_checked_change: move |checked| {
-                            draft.write().confirmed = Some(checked);
-                        },
+                        value: draft.read().release_year.map(|year| year.to_string()).unwrap_or_default(),
+                        oninput: move |event: FormEvent| draft.write().release_year = event.value().parse().ok(),
                     }
                 }
-            }
-            if kind != EntityKind::Artist {
-                ArtistCredits { credits, disabled: saving(), can_create: kind == EntityKind::Recording }
-            }
-            if kind == EntityKind::Recording {
-                placements::PlacementEditor { placements: release_draft, disabled: saving() }
-                label { r#for: "metadata-first-release-year", "First release year" }
-                Input { id: "metadata-first-release-year", r#type: "number", min: "1", max: "9999",
-                    disabled: saving(),
-                    value: draft.read().first_release_year.map(|year| year.to_string()).unwrap_or_default(),
-                    oninput: move |event: FormEvent| draft.write().first_release_year = event.value().parse().ok(),
-                }
-            }
-            genres::GenreEditor {
-                selected: selected_genres, restore: restore_genres,
-                automatic: metadata.genre_mode == GenreMode::FileTags && !genres_changed,
-                can_restore: kind == EntityKind::Recording
-                    && (metadata.genre_mode == GenreMode::Manual || genres_changed),
-                disabled: saving(),
-            }
-            label { r#for: "metadata-mbid", "MusicBrainz ID" }
-            Input { id: "metadata-mbid", autocomplete: "off", "spellcheck": "false",
-                value: draft.read().mbid.clone().unwrap_or_default(), disabled: saving(),
-                maxlength: "36",
-                oninput: move |event: FormEvent| draft.write().mbid = Some(event.value()),
-            }
-            if let Some((text, conflict)) = error() {
-                EditError { text, conflict, on_reload }
-            }
-            if deleting() {
-                fieldset { class: "metadata-fields placement-editor",
-                    legend { "Delete from the library" }
-                    p { "Audio files stay on disk. Type {metadata.name} to confirm." }
-                    Input { aria_label: "Confirm catalog name", value: confirmation(), disabled: saving(),
-                        oninput: move |event: FormEvent| confirmation.set(event.value()),
-                    }
-                    div { class: "download-form-actions",
-                        Button { r#type: "button", variant: ButtonVariant::Ghost, disabled: saving(),
-                            onclick: move |_| { deleting.set(false); confirmation.set(String::new()); },
-                            "Cancel"
-                        }
-                        Button { r#type: "button", variant: ButtonVariant::Outline,
-                            disabled: saving() || confirmation() != metadata.name,
-                            onclick: move |_| async move {
-                                if *saving.peek() { return; }
-                                let Some((revision, connection)) = app.snapshot() else { return };
-                                saving.set(true);
-                                error.set(None);
-                                let result = app.check(revision,
-                                    connection.delete_catalog_entity(kind,id,metadata.version).await);
-                                if revision != *app.revision.peek() { return; }
-                                saving.set(false);
-                                match result {
-                                    Ok(()) => {
-                                        toast.success("Deleted from library".into(), ToastOptions::new());
-                                        let browse = Default::default();
-                                        navigator.push(match kind {
-                                            EntityKind::Artist => Route::Artists { browse },
-                                            EntityKind::Release => Route::Releases { browse },
-                                            EntityKind::Recording => Route::Tracks { browse },
-                                        });
-                                    }
-                                    Err(failure) => error.set(Some(edit_error(&failure))),
-                                }
+                if kind == EntityKind::Recording {
+                    div { class: "user-role-switch",
+                        span { id: "metadata-confirmed-label", "Confirmed" }
+                        Switch {
+                            aria_labelledby: "metadata-confirmed-label",
+                            checked: Some(draft.read().confirmed.unwrap_or(false)),
+                            disabled: saving(),
+                            on_checked_change: move |checked| {
+                                draft.write().confirmed = Some(checked);
                             },
-                            "Delete"
                         }
                     }
                 }
-            }
-            div { class: "metadata-footer",
-                if !deleting() {
-                    Button { r#type: "button", variant: ButtonVariant::Ghost,
-                        disabled: saving(), onclick: move |_| deleting.set(true),
-                        "Delete from library"
+                if kind != EntityKind::Artist {
+                    ArtistCredits { credits, disabled: saving(), can_create: kind == EntityKind::Recording }
+                }
+                if kind == EntityKind::Recording {
+                    placements::PlacementEditor { placements: release_draft, disabled: saving() }
+                    label { r#for: "metadata-first-release-year", "First release year" }
+                    Input { id: "metadata-first-release-year", r#type: "number", min: "1", max: "9999",
+                        disabled: saving(),
+                        value: draft.read().first_release_year.map(|year| year.to_string()).unwrap_or_default(),
+                        oninput: move |event: FormEvent| draft.write().first_release_year = event.value().parse().ok(),
                     }
                 }
-                Button { r#type: "submit",
-                    disabled: !can_save || saving() || deleting() || error.read().as_ref().is_some_and(|(_, conflict)| *conflict),
-                    "Save changes"
+                genres::GenreEditor {
+                    selected: selected_genres, restore: restore_genres,
+                    automatic: metadata.genre_mode == GenreMode::FileTags && !genres_changed,
+                    can_restore: kind == EntityKind::Recording
+                        && (metadata.genre_mode == GenreMode::Manual || genres_changed),
+                    disabled: saving(),
                 }
+                label { r#for: "metadata-mbid", "MusicBrainz ID" }
+                Input { id: "metadata-mbid", autocomplete: "off", "spellcheck": "false",
+                    value: draft.read().mbid.clone().unwrap_or_default(), disabled: saving(),
+                    maxlength: "36",
+                    oninput: move |event: FormEvent| draft.write().mbid = Some(event.value()),
+                }
+                if let Some((text, conflict)) = error() {
+                    EditError { text, conflict, on_reload }
+                }
+            }
+        }
+        MetadataFooter { saving: saving(), on_delete,
+            Button { r#type: "submit", form: "metadata-details-form",
+                disabled: !can_save || saving(),
+                "Save changes"
             }
         }
     }
@@ -582,6 +639,7 @@ fn LookupMetadata(
     mut saving: Signal<bool>,
     on_saved: EventHandler<()>,
     on_reload: EventHandler<()>,
+    on_delete: EventHandler<()>,
 ) -> Element {
     let app: AppState = use_context();
     let mut input = use_signal(|| metadata.name.clone());
@@ -606,7 +664,7 @@ fn LookupMetadata(
         item.proposal.recording_context.as_ref()?.first_release_year
     });
     rsx! {
-        div { class: "metadata-fields",
+        div { class: "metadata-panel-body metadata-fields",
             form { class: "metadata-fields",
                 onsubmit: move |event: FormEvent| {
                     event.prevent_default();
@@ -713,7 +771,7 @@ fn LookupMetadata(
                     }
                 }
             }
-            if let Some(candidate) = selection {
+            if selection.is_some() {
                 div { class: "metadata-apply",
                     label {
                         Checkbox { checked: if import_name() { CheckboxState::Checked } else { CheckboxState::Unchecked },
@@ -740,35 +798,37 @@ fn LookupMetadata(
                             "Use first release year ({year})"
                         }
                     }
-                    div { class: "metadata-footer",
-                        Button {
-                            disabled: saving() || error.read().as_ref().is_some_and(|(_, conflict)| *conflict),
-                            onclick: move |_| async move {
-                                if *saving.peek() { return; }
-                                let Some((revision, connection)) = app.snapshot() else { return };
-                                saving.set(true);
-                                error.set(None);
-                                let options = ApplyMetadata {
-                                    version: metadata.version,
-                                    first_release_year: candidate_year.is_some() && import_year(),
-                                    name: import_name(),
-                                    credits: can_import_credits && import_credits(),
-                                };
-                                let result = app.check(revision, connection.apply_metadata(candidate, &options).await);
-                                if revision != *app.revision.peek() { return; }
-                                saving.set(false);
-                                match result {
-                                    Ok(_) => on_saved.call(()),
-                                    Err(error_value) => error.set(Some(edit_error(&error_value))),
-                                }
-                            },
-                            "Confirm match"
-                        }
-                    }
                 }
             }
             if let Some((text, conflict)) = error() {
                 EditError { text, conflict, on_reload }
+            }
+        }
+        MetadataFooter { saving: saving(), on_delete,
+            Button { r#type: "button",
+                disabled: selection.is_none() || searching() || saving()
+                    || error.read().as_ref().is_some_and(|(_, conflict)| *conflict),
+                onclick: move |_| async move {
+                    if *saving.peek() { return; }
+                    let Some(candidate) = selection else { return; };
+                    let Some((revision, connection)) = app.snapshot() else { return; };
+                    saving.set(true);
+                    error.set(None);
+                    let options = ApplyMetadata {
+                        version: metadata.version,
+                        first_release_year: candidate_year.is_some() && import_year(),
+                        name: import_name(),
+                        credits: can_import_credits && import_credits(),
+                    };
+                    let result = app.check(revision, connection.apply_metadata(candidate, &options).await);
+                    if revision != *app.revision.peek() { return; }
+                    saving.set(false);
+                    match result {
+                        Ok(_) => on_saved.call(()),
+                        Err(error_value) => error.set(Some(edit_error(&error_value))),
+                    }
+                },
+                "Save changes"
             }
         }
     }
