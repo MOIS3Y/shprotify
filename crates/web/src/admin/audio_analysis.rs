@@ -229,8 +229,8 @@ fn analysis_table(
     rsx! {
         div { class: "table-frame", tabindex: "0", role: "region",
             aria_label: "Analysis history",
-            table { class: "catalog-table scan-history-table",
-                thead { tr {
+            table { class: "catalog-table scan-history-table", role: "table",
+                thead { role: "rowgroup", tr { role: "row",
                     th { scope: "col", "Run" }
                     th { scope: "col", "Started (UTC)" }
                     th { scope: "col", "Status" }
@@ -239,12 +239,15 @@ fn analysis_table(
                         th { scope: "col", class: "table-number", "{label}" }
                     }
                 } }
-                tbody {
+                tbody { role: "rowgroup",
                     for job in jobs {
-                        tr { key: "{job.id}",
-                            th { scope: "row", "#{job.id}" }
-                            td { "{job.created_at}" }
-                            td {
+                        tr { key: "{job.id}", role: "row",
+                            th { scope: "row", role: "rowheader", class: "scan-run-cell", "#{job.id}" }
+                            td { role: "cell", class: "scan-start-cell",
+                                "{job.created_at}"
+                                span { class: "compact-cell-label", "UTC" }
+                            }
+                            td { role: "cell", class: "scan-status-cell",
                                 ScanState { status: job.status }
                                 if job.status == ScanStatus::Failed {
                                     span { class: "scan-message muted",
@@ -252,10 +255,15 @@ fn analysis_table(
                                     }
                                 }
                             }
-                            td { {analysis_mode(job.max_audio_seconds)} }
-                            td { class: "table-number", "{job.total}" }
-                            td { class: "table-number", "{job.analyzed}" }
-                            td { class: "table-number",
+                            td { role: "cell", class: "scan-profile-cell muted", {analysis_mode(job.max_audio_seconds)} }
+                            for (label, count) in [("Queued", job.total), ("Analyzed", job.analyzed)] {
+                                td { role: "cell", class: "table-number scan-count-cell",
+                                    span { class: "compact-cell-label", "{label}" }
+                                    "{count}"
+                                }
+                            }
+                            td { role: "cell", class: "table-number scan-count-cell",
+                                span { class: "compact-cell-label", "Failed" }
                                 if job.failed > 0 {
                                     Button { variant: ButtonVariant::Link, "data-size": "inline",
                                         aria_label: "View {job.failed} errors for analysis #{job.id}",

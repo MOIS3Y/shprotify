@@ -3,13 +3,14 @@
 mod collection;
 pub(crate) use collection::CatalogGroup;
 
-use std::future::Future;
+use std::{collections::HashSet, future::Future};
 
 use dioxus::{hooks::UseResourceState, prelude::*, router::Navigator};
 use dioxus_icons::lucide::{
     ArrowDown, ArrowUp, AudioLines, BadgeCheck, ChevronRight, Disc3,
     ExternalLink, LayoutGrid, Pencil, Table2, UserRound,
 };
+use dioxus_primitives::toggle_group::{ToggleGroup, ToggleItem};
 use shprotify_core::{
     ArtistSummary, CatalogSort, Connection, EntityKind, Error, Recording,
     Release,
@@ -49,15 +50,17 @@ enum CatalogLayout {
 pub(crate) struct CatalogLayouts {
     releases: Signal<CatalogLayout>,
     artists: Signal<CatalogLayout>,
+    artist_detail: Signal<CatalogLayout>,
     tracks: Signal<CatalogLayout>,
 }
 
 impl CatalogLayouts {
-    /// Restore saved layouts, defaulting to grids for a fresh browser.
+    /// Restore the layout preferences saved by the current browser.
     pub(crate) fn new() -> Self {
         Self {
             releases: Signal::new(LayoutSection::Releases.load()),
             artists: Signal::new(LayoutSection::Artists.load()),
+            artist_detail: Signal::new(LayoutSection::ArtistDetail.load()),
             tracks: Signal::new(LayoutSection::Tracks.load()),
         }
     }
@@ -67,6 +70,7 @@ impl CatalogLayouts {
 enum LayoutSection {
     Releases,
     Artists,
+    ArtistDetail,
     Tracks,
 }
 
@@ -75,6 +79,7 @@ impl LayoutSection {
         match self {
             Self::Releases => "shprotify.layout.releases",
             Self::Artists => "shprotify.layout.artists",
+            Self::ArtistDetail => "shprotify.layout.artist-detail",
             Self::Tracks => "shprotify.layout.tracks",
         }
     }
@@ -112,26 +117,37 @@ fn LayoutPicker(section: LayoutSection) -> Element {
     let mut layout = match section {
         LayoutSection::Releases => layouts.releases,
         LayoutSection::Artists => layouts.artists,
+        LayoutSection::ArtistDetail => layouts.artist_detail,
         LayoutSection::Tracks => layouts.tracks,
     };
-    let grid = layout() == CatalogLayout::Grid;
-    let mut select = move |value| {
-        layout.set(value);
-        section.save(value);
-    };
+    const GRID: usize = 0;
+    const TABLE: usize = 1;
+    let pressed = use_memo(move || {
+        let index = match layout() {
+            CatalogLayout::Grid => GRID,
+            CatalogLayout::Table => TABLE,
+        };
+        Some(HashSet::from([index]))
+    });
     rsx! {
-        div { class: "catalog-layout", role: "group", aria_label: "Catalog layout",
-            Button {
-                variant: if grid { ButtonVariant::Primary } else { ButtonVariant::Outline },
-                aria_pressed: grid,
-                onclick: move |_| select(CatalogLayout::Grid),
+        ToggleGroup {
+            class: "catalog-layout", role: "group", aria_label: "Catalog layout",
+            horizontal: true,
+            pressed,
+            on_pressed_change: move |items: HashSet<usize>| {
+                let value = match items.iter().next() {
+                    Some(&GRID) => CatalogLayout::Grid,
+                    Some(&TABLE) => CatalogLayout::Table,
+                    _ => return,
+                };
+                layout.set(value);
+                section.save(value);
+            },
+            ToggleItem { index: GRID,
                 LayoutGrid { size: "1rem" }
                 "Grid"
             }
-            Button {
-                variant: if grid { ButtonVariant::Outline } else { ButtonVariant::Primary },
-                aria_pressed: !grid,
-                onclick: move |_| select(CatalogLayout::Table),
+            ToggleItem { index: TABLE,
                 Table2 { size: "1rem" }
                 "Table"
             }
@@ -156,7 +172,11 @@ const TRACK_COLUMNS: &[(CatalogSort, &str, &str)] = &[
     (CatalogSort::Artist, "Artist", "track-artist-cell"),
     (CatalogSort::Release, "Release", "track-release-cell"),
     (CatalogSort::Year, "Year", "track-year-cell table-number"),
-    (CatalogSort::Duration, "Duration", "table-number"),
+    (
+        CatalogSort::Duration,
+        "Duration",
+        "table-number track-duration-cell",
+    ),
 ];
 const TRACK_STATUS: (CatalogSort, &str, &str) =
     (CatalogSort::Confirmed, "Status", "track-status-cell");
@@ -276,7 +296,7 @@ fn SortHeader(
         }
     });
     rsx! {
-        th { scope: "col", class, aria_sort: order,
+        th { scope: "col", class, aria_sort: order, aria_label: label,
             if let Some(browse) = browse {
                 button { r#type: "button", class: "catalog-sort",
                     onclick: move |_| navigate_browse(
@@ -293,6 +313,57 @@ fn SortHeader(
                 }
             } else {
                 "{label}"
+            }
+        }
+    }
+}
+
+#[component]
+fn CompactSort(
+    browse: BrowseQuery,
+    options: Vec<(CatalogSort, &'static str)>,
+) -> Element {
+    let navigator = use_navigator();
+    let route = use_route::<Route>();
+    let direction = if browse.descending {
+        "Sort ascending"
+    } else {
+        "Sort descending"
+    };
+    let route_for_field = route.clone();
+    let fields = options.clone();
+    rsx! {
+        div { class: "compact-table-sort",
+            label {
+                "Sort by"
+                select { aria_label: "Sort by", value: browse.sort.map(CatalogSort::as_str).unwrap_or_default(),
+                    onchange: move |event: FormEvent| {
+                        let value = event.value();
+                        if let Some((field, _)) = fields.iter().find(|(field, _)| field.as_str() == value) {
+                            navigate_browse(navigator, &route_for_field, browse.sorted_by(*field));
+                        }
+                    },
+                    if browse.sort == Some(CatalogSort::Id) {
+                        option { value: CatalogSort::Id.as_str(), disabled: true, "Library order" }
+                    }
+                    for (field, label) in options.iter() {
+                        option { value: field.as_str(), "{label}" }
+                    }
+                }
+            }
+            Button { variant: ButtonVariant::Outline, "data-size": "icon-sm",
+                aria_label: direction, title: direction,
+                disabled: browse.sort == Some(CatalogSort::Id),
+                onclick: move |_| {
+                    if let Some(field) = browse.sort {
+                        navigate_browse(navigator, &route, browse.sorted_by(field));
+                    }
+                },
+                if browse.descending {
+                    ArrowDown { size: "1rem" }
+                } else {
+                    ArrowUp { size: "1rem" }
+                }
             }
         }
     }
@@ -328,7 +399,12 @@ pub(crate) fn ReleaseList(browse: BrowseQuery) -> Element {
 #[component]
 fn Releases(artist_id: Option<i64>, browse: Option<BrowseQuery>) -> Element {
     let offset = use_signal(|| 0);
-    let layout = use_context::<CatalogLayouts>().releases;
+    let layouts: CatalogLayouts = use_context();
+    let layout = if artist_id.is_some() {
+        layouts.artist_detail
+    } else {
+        layouts.releases
+    };
     let browse = browse.map(|query| {
         query.validated(CatalogSort::Id, RELEASE_SORTS.iter().copied())
     });
@@ -366,8 +442,8 @@ fn Releases(artist_id: Option<i64>, browse: Option<BrowseQuery>) -> Element {
                     h2 { "Releases" }
                 } else {
                     h1 { "Releases" }
+                    LayoutPicker { section: LayoutSection::Releases }
                 }
-                LayoutPicker { section: LayoutSection::Releases }
             }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
@@ -398,6 +474,15 @@ fn ReleaseTable(
 ) -> Element {
     rsx! {
         div { class: "table-frame", tabindex: "0", role: "region", aria_label: "Releases table",
+            if let Some(browse) = browse {
+                CompactSort { browse, options: vec![
+                    (CatalogSort::Title, "Title"),
+                    (CatalogSort::Artist, "Artist"),
+                    (CatalogSort::Kind, "Type"),
+                    (CatalogSort::TrackCount, "Tracks"),
+                    (CatalogSort::Duration, "Duration"),
+                ] }
+            }
             table { class: "catalog-table collection-table", aria_label: "Releases",
                 thead {
                     tr {
@@ -581,6 +666,11 @@ fn ArtistCard(artist: ArtistSummary) -> Element {
 fn ArtistTable(artists: Vec<ArtistSummary>, browse: BrowseQuery) -> Element {
     rsx! {
         div { class: "table-frame", tabindex: "0", role: "region", aria_label: "Artists table",
+            CompactSort { browse, options: vec![
+                (CatalogSort::Name, "Name"),
+                (CatalogSort::ReleaseCount, "Releases"),
+                (CatalogSort::RecordingCount, "Recordings"),
+            ] }
             table { class: "catalog-table artist-table collection-table", aria_label: "Artists",
                 thead {
                     tr {
@@ -648,11 +738,15 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
                         EditMetadata { kind: EntityKind::Artist, id, on_changed: move |_| query.restart() }
                     }
                 }
+                if artist.release_count > 0 || artist.recording_count > 0 {
+                    div { class: "catalog-toolbar artist-layout-toolbar",
+                        LayoutPicker { section: LayoutSection::ArtistDetail }
+                    }
+                }
                 if artist.release_count > 0 {
                     Releases { artist_id: Some(id) }
                 }
                 if artist.recording_count > 0 {
-                    h2 { "Recordings" }
                     ArtistRecordings { id }
                 }
             })}
@@ -662,26 +756,33 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
 
 #[component]
 fn ArtistRecordings(id: i64) -> Element {
+    let layout = use_context::<CatalogLayouts>().artist_detail;
     let offset = use_signal(|| 0);
     let query = use_catalog(move |connection, limit| {
         let offset = offset();
         async move { connection.artist_recordings(id, limit, offset).await }
     });
     use_page_favorites(query, |recording| recording.id);
-    query_view(query, |page| {
-        rsx! {
-            if page.items.is_empty() {
-                p { "No recordings on this page." }
-            } else {
-                ul { class: "catalog-list artist-recordings", aria_label: "Recordings",
-                    for recording in &page.items {
-                        TrackRow { key: "{recording.id}", recording: recording.clone() }
-                    }
-                }
+    rsx! {
+        section { aria_labelledby: "artist-tracks",
+            header { class: "catalog-toolbar",
+                h2 { id: "artist-tracks", "Tracks" }
             }
-            Pagination { offset, limit: page.limit, total: page.total }
+            {query_view(query, |page| rsx! {
+                if page.items.is_empty() {
+                    p { "No recordings on this page." }
+                } else if layout() == CatalogLayout::Grid {
+                    {recording_grid(&page.items, false)}
+                } else {
+                    {render_recordings(
+                        page.items.iter().map(|recording| (recording.id, recording)),
+                        "Artist tracks", None, None, true,
+                    )}
+                }
+                Pagination { offset, limit: page.limit, total: page.total }
+            })}
         }
-    })
+    }
 }
 
 /// Browse the library's recordings with server-side sorting and paging.
@@ -691,7 +792,6 @@ pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
     let show_status = can_edit(app);
     let grid =
         (use_context::<CatalogLayouts>().tracks)() == CatalogLayout::Grid;
-    let current_id = use_context::<Player>().current_recording();
     let browse = browse.validated(
         CatalogSort::Title,
         track_sort_columns(show_status).map(|(key, _, _)| key),
@@ -722,22 +822,29 @@ pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
                 if page.items.is_empty() {
                     p { "No tracks found." }
                 } else if grid {
-                    div { class: "release-grid track-grid",
-                        for track in &page.items {
-                            TrackCard {
-                                key: "{track.id}", track: track.clone(),
-                                current: current_id == Some(track.id), show_status,
-                            }
-                        }
-                    }
+                    {recording_grid(&page.items, show_status)}
                 } else {
                     {render_recordings(
                         page.items.iter().map(|r| (r.id, r)),
-                        "Tracks", None, Some(browse)
+                        "Tracks", None, Some(browse), true,
                     )}
                 }
                 BrowsePagination { browse, limit: page.limit, total: page.total }
             })}
+        }
+    }
+}
+
+fn recording_grid(tracks: &[Recording], show_status: bool) -> Element {
+    let current_id = consume_context::<Player>().current_recording();
+    rsx! {
+        div { class: "release-grid track-grid",
+            for track in tracks {
+                TrackCard {
+                    key: "{track.id}", track: track.clone(),
+                    current: current_id == Some(track.id), show_status,
+                }
+            }
         }
     }
 }
@@ -811,7 +918,7 @@ pub(crate) fn recording_rows<'a>(
     label: &str,
     playlist: Option<(i64, i64)>,
 ) -> Element {
-    render_recordings(recordings, label, playlist, None)
+    render_recordings(recordings, label, playlist, None, false)
 }
 
 fn render_recordings<'a>(
@@ -819,6 +926,7 @@ fn render_recordings<'a>(
     label: &str,
     playlist: Option<(i64, i64)>,
     browse: Option<BrowseQuery>,
+    show_release: bool,
 ) -> Element {
     let app: AppState = consume_context();
     let show_status = browse.is_some() && can_edit(app);
@@ -826,6 +934,13 @@ fn render_recordings<'a>(
     let current_id = player.current_recording();
     rsx! {
         div { class: "table-frame",
+            if let Some(browse) = browse {
+                CompactSort {
+                    browse,
+                    options: track_sort_columns(show_status)
+                        .map(|(field, label, _)| (field, label)).collect::<Vec<_>>(),
+                }
+            }
             table {
                 class: if browse.is_some() { "catalog-table tracks-table library-tracks-table" }
                     else { "catalog-table tracks-table" },
@@ -838,7 +953,10 @@ fn render_recordings<'a>(
                     } else {
                         th { scope: "col", "Title" }
                         th { scope: "col", class: "track-artist-cell", "Artist" }
-                        th { scope: "col", class: "table-number", "Duration" }
+                        if show_release {
+                            th { scope: "col", class: "track-release-cell", "Release" }
+                        }
+                        th { scope: "col", class: "table-number track-duration-cell", "Duration" }
                     }
                     th { scope: "col", class: "track-quality-cell", "Quality" }
                     if show_status {
@@ -853,7 +971,7 @@ fn render_recordings<'a>(
                 } }
                 tbody {
                     for (key, recording) in recordings {
-                        {recording_table_row(key, recording, current_id, playlist, browse.is_some(), show_status)}
+                        {recording_table_row(key, recording, current_id, playlist, show_release, browse.is_some(), show_status)}
                     }
                 }
             }
@@ -876,6 +994,7 @@ fn recording_table_row(
     current_id: Option<i64>,
     playlist: Option<(i64, i64)>,
     show_release: bool,
+    show_year: bool,
     show_status: bool,
 ) -> Element {
     let id = recording.id;
@@ -884,16 +1003,13 @@ fn recording_table_row(
     rsx! {
         tr { key: "{key}", aria_current: current.then_some("true"),
             td {
-                {recording_title(recording)}
-                if show_status && recording.confirmed {
-                    span { class: "track-status-inline", {confirmed_icon()} }
-                }
-                if show_release && (recording.release.is_some() || recording.year.is_some()) {
+                {recording_title_with_metadata(recording, show_status && recording.confirmed, length.as_deref())}
+                if (show_release && recording.release.is_some()) || (show_year && recording.year.is_some()) {
                     div { class: "track-release-inline muted",
-                        if recording.release.is_some() {
+                        if show_release && recording.release.is_some() {
                             {recording_release(recording)}
                         }
-                        if let Some(year) = recording.year {
+                        if show_year && let Some(year) = recording.year {
                             span { "{year}" }
                         }
                     }
@@ -902,11 +1018,13 @@ fn recording_table_row(
             td { class: "track-artist-cell", {credits(&recording.artists)} }
             if show_release {
                 td { class: "track-release-cell muted", {recording_release(recording)} }
+            }
+            if show_year {
                 td { class: "track-year-cell table-number muted",
                     {recording.year.map_or_else(|| "–".to_owned(), |year| year.to_string())}
                 }
             }
-            td { class: "table-number muted",
+            td { class: "table-number muted track-duration-cell",
                 {length.as_deref().unwrap_or("–")}
             }
             td { class: "track-quality-cell", {quality_badge(&recording.files)} }
@@ -941,13 +1059,31 @@ fn recording_release(recording: &Recording) -> Element {
 
 /// Render the track link and the narrow layout's artist and quality labels.
 pub(crate) fn recording_title(recording: &Recording) -> Element {
+    recording_title_with_metadata(recording, false, None)
+}
+
+fn recording_title_with_metadata(
+    recording: &Recording,
+    confirmed: bool,
+    length: Option<&str>,
+) -> Element {
     rsx! {
-        Link { to: Route::RecordingDetail { id: recording.id },
-            class: "table-title", "{recording.title}"
+        div { class: "track-title-line",
+            Link { to: Route::RecordingDetail { id: recording.id },
+                class: "table-title", "{recording.title}"
+            }
+            if confirmed {
+                span { class: "track-status-inline", {confirmed_icon()} }
+            }
         }
         div { class: "track-artist-inline muted",
-            span { {credits(&recording.artists)} }
+            if !recording.artists.is_empty() {
+                span { {credits(&recording.artists)} }
+            }
             {quality_badge(&recording.files)}
+            if let Some(length) = length {
+                span { class: "track-duration-inline", "{length}" }
+            }
         }
     }
 }

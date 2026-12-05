@@ -229,8 +229,8 @@ fn scan_table<'a>(
             tabindex: "0",
             role: "region",
             aria_label: "Scan history",
-            table { class: "catalog-table scan-history-table",
-                thead { tr {
+            table { class: "catalog-table scan-history-table", role: "table",
+                thead { role: "rowgroup", tr { role: "row",
                     th { scope: "col", "Scan" }
                     th { scope: "col", "Started (UTC)" }
                     th { scope: "col", "Status" }
@@ -238,12 +238,15 @@ fn scan_table<'a>(
                         th { scope: "col", class: "table-number", "{label}" }
                     }
                 } }
-                tbody {
+                tbody { role: "rowgroup",
                     for scan in reports {
-                        tr { key: "{scan.id}",
-                            th { scope: "row", "#{scan.id}" }
-                            td { "{scan.created_at}" }
-                            td {
+                        tr { key: "{scan.id}", role: "row",
+                            th { scope: "row", role: "rowheader", class: "scan-run-cell", "#{scan.id}" }
+                            td { role: "cell", class: "scan-start-cell",
+                                "{scan.created_at}"
+                                span { class: "compact-cell-label", "UTC" }
+                            }
+                            td { role: "cell", class: "scan-status-cell",
                                 ScanState { status: scan.status }
                                 if let Some(message) = &scan.message {
                                     span {
@@ -252,10 +255,17 @@ fn scan_table<'a>(
                                     }
                                 }
                             }
-                            for count in [scan.imported, scan.refreshed, scan.unchanged, scan.skipped] {
-                                td { class: "table-number", "{count}" }
+                            for (label, count) in [
+                                ("Imported", scan.imported), ("Refreshed", scan.refreshed),
+                                ("Unchanged", scan.unchanged), ("Skipped", scan.skipped),
+                            ] {
+                                td { role: "cell", class: "table-number scan-count-cell",
+                                    span { class: "compact-cell-label", "{label}" }
+                                    "{count}"
+                                }
                             }
-                            td { class: "table-number",
+                            td { role: "cell", class: "table-number scan-count-cell",
+                                span { class: "compact-cell-label", "Issues" }
                                 if scan.errors > 0 {
                                     Button {
                                         variant: ButtonVariant::Link,

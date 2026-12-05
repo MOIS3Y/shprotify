@@ -146,8 +146,8 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
         }
             {query_view(listing, |(page, has_more)| rsx! {
                 div { class: "table-frame",
-                    table { class: "catalog-table user-table", aria_label: "User accounts",
-                        thead { tr {
+                    table { class: "catalog-table user-table", role: "table", aria_label: "User accounts",
+                        thead { role: "rowgroup", tr { role: "row",
                             th { scope: "col", "Username" }
                             th { scope: "col", class: "user-role-col", "Role" }
                             th { scope: "col", class: "user-date-col", "Created" }
@@ -155,7 +155,7 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                             th { scope: "col", class: "user-date-col", "Last sign-in" }
                             th { scope: "col", class: "user-actions-col", "Actions" }
                         } }
-                        tbody {
+                        tbody { role: "rowgroup",
                             for account in &page.items {
                                 {
                                     let id = account.id;
@@ -167,8 +167,8 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                                     let name = [account.first_name.as_deref(), account.last_name.as_deref()]
                                         .into_iter().flatten().collect::<Vec<_>>().join(" ");
                                     rsx! {
-                                        tr { key: "{id}",
-                                            th { scope: "row",
+                                        tr { key: "{id}", role: "row",
+                                            th { scope: "row", role: "rowheader", class: "user-name-cell",
                                                 "{account.name}"
                                                 if !name.is_empty() {
                                                     span { class: "user-contact", "{name}" }
@@ -177,11 +177,18 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                                                     span { class: "user-contact", "{email}" }
                                                 }
                                             }
-                                            td { class: "user-role", "{role}" }
-                                            td { class: "user-date-col", AccountDate { timestamp: account.created_at } }
-                                            td { class: "user-date-col", AccountDate { timestamp: account.updated_at } }
-                                            td { class: "user-date-col", AccountDate { timestamp: account.last_login_at } }
-                                            td { class: "user-actions-col",
+                                            td { role: "cell", class: "user-role", "{role}" }
+                                            for (label, timestamp) in [
+                                                ("Created", account.created_at),
+                                                ("Updated", account.updated_at),
+                                                ("Last sign-in", account.last_login_at),
+                                            ] {
+                                                td { role: "cell", class: "user-date-col",
+                                                    span { class: "compact-cell-label", "{label}" }
+                                                    AccountDate { timestamp }
+                                                }
+                                            }
+                                            td { role: "cell", class: "user-actions-col",
                                                 div { class: "user-row-actions",
                                                     Button {
                                                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",

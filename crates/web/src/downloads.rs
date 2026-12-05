@@ -607,13 +607,13 @@ fn DownloadHistory(
                 } else {
                     div { class: "table-frame", tabindex: "0", role: "region",
                         aria_label: "Import history",
-                        table { class: "catalog-table download-history-table",
-                            thead { tr {
+                        table { class: "catalog-table download-history-table", role: "table",
+                            thead { role: "rowgroup", tr { role: "row",
                                 for label in ["Track", "Started", "Status", "Source", "Actions"] {
                                     th { scope: "col", "{label}" }
                                 }
                             } }
-                            tbody {
+                            tbody { role: "rowgroup",
                                 for job in &page.items {
                                     HistoryRow {
                                         key: "{job.id}", job: job.clone(), youtube_enabled,
@@ -662,21 +662,21 @@ fn HistoryRow(
             Some((url.clone(), "Direct link"))
         });
     rsx! {
-        tr {
-            th { scope: "row",
+        tr { role: "row",
+            th { scope: "row", role: "rowheader", class: "download-title-cell",
                 if let Some(id) = job.recording_id {
                     Link { class: "for-you-link", to: Route::RecordingDetail { id }, "{title}" }
                 } else { "{title}" }
                 span { class: "scan-message muted", "{format}" }
             }
-            td { time { datetime: "{utc}", "{local}" } }
-            td {
+            td { role: "cell", class: "download-date-cell muted", time { datetime: "{utc}", "{local}" } }
+            td { role: "cell", class: "download-status-cell",
                 DownloadState { status: job.status, source: job.source }
                 if let Some(message) = &job.message {
                     span { class: "scan-message muted", "{message}" }
                 }
             }
-            td {
+            td { role: "cell", class: "download-source-cell",
                 if let Some((url, label)) = source {
                     a { class: "for-you-link", href: url, target: "_blank",
                         rel: "noopener noreferrer", "{label}"
@@ -688,7 +688,7 @@ fn HistoryRow(
                     "Direct link"
                 }
             }
-            td {
+            td { role: "cell", class: "download-actions-cell",
                 if job.status.is_active() {
                     span { class: "download-row-progress", role: "status",
                         aria_label: "Import in progress",
