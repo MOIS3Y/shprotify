@@ -145,7 +145,7 @@
 [data-variant="floating"] .dx-sidebar-inner {
   border: 1px solid var(--dx-sidebar-border);
   border-radius: 0.5rem;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--color-shadow) 10%, transparent);
 }
 
 .dx-sidebar-static {
@@ -274,7 +274,7 @@
   border-radius: 0.75rem;
   margin: 0.5rem;
   margin-left: 0;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--color-shadow) 10%, transparent);
 }
 
 [data-variant="inset"][data-state="collapsed"]~.dx-sidebar-inset {

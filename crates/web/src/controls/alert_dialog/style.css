@@ -2,7 +2,7 @@
 .dx-alert-dialog-backdrop {
   position: fixed;
   z-index: 1000;
-  background: rgb(0 0 0 / 30%);
+  background: color-mix(in srgb, var(--color-scrim) 30%, transparent);
   inset: 0;
   opacity: 0;
   will-change: opacity;
@@ -54,7 +54,7 @@
   margin: 0;
   animation: none;
   background: var(--primary-color-2);
-  box-shadow: 0 2px 10px rgb(0 0 0 / 18%);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--color-shadow) 18%, transparent);
   color: var(--secondary-color-4);
   font-family: inherit;
   gap: 16px;

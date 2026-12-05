@@ -21,7 +21,7 @@
 .dx-checkbox[data-state="checked"] {
     background-color: var(--secondary-color-2);
     box-shadow: none;
-    color: var(--primary-color);
+    color: var(--color-action-text);
 }
 
 .dx-checkbox:focus-visible {

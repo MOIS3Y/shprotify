@@ -65,7 +65,7 @@ pub(crate) async fn run() -> Result<()> {
             .as_deref()
             .filter(|path| !path.as_os_str().is_empty())
             .context("clients.web.directory is required when clients.web.enabled is true")?;
-        crate::web::router(directory).await?
+        crate::web::router(directory, &config.clients.web.palette).await?
     } else {
         Router::new()
     };

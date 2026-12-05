@@ -6,8 +6,10 @@
 
 pub(crate) mod automation;
 pub(crate) mod clients;
+mod palette;
 pub(crate) use automation::AutomationConfig;
 pub(crate) use clients::{ClientSettings, PlaybackConfig};
+pub(crate) use palette::WebPalette;
 
 use std::{
     fs,
@@ -373,6 +375,9 @@ pub(crate) struct WebConfig {
     pub(crate) enabled: bool,
     /// Directory containing the bundle, required when Web is enabled.
     pub(crate) directory: Option<PathBuf>,
+    /// Color overrides applied to the built-in browser client.
+    #[serde(default)]
+    pub(crate) palette: WebPalette,
 }
 
 /// Address on which the HTTP server will listen.
@@ -618,6 +623,35 @@ mod tests {
     /// Load inline TOML over defaults without reading the process environment.
     fn from_toml(contents: &str) -> Result<Config> {
         Config::extract(Config::sources(None)?.merge(Toml::string(contents)))
+    }
+
+    #[test]
+    fn web_palette_validates_roles_and_uses_partial_schemes() {
+        let defaults = from_toml("").unwrap();
+        assert!(defaults.clients.web.palette.stylesheet().is_none());
+
+        let config = from_toml(
+            "[clients.web.palette.light]\naccent = '#ffae00'\n\
+             [clients.web.palette.dark]\naccent = '#301e60'\n\
+             accent_text = '#faffff'\npurple = '#813cb6'",
+        )
+        .unwrap();
+        let stylesheet = config.clients.web.palette.stylesheet().unwrap();
+        assert!(stylesheet.contains("--palette-light-accent-text: #000000;"));
+        assert!(stylesheet.contains("--palette-dark-accent-text: #faffff;"));
+        assert!(stylesheet.contains("--palette-dark-purple: #813cb6;"));
+        assert!(!stylesheet.contains("--palette-dark-surface:"));
+
+        for input in [
+            "acccent = '#112233'",
+            "accent = '#123'",
+            "accent = '#ffffff\"; } </style>'",
+            "accent = 'red'",
+            "accent = 123",
+        ] {
+            let config = format!("[clients.web.palette.dark]\n{input}");
+            assert!(from_toml(&config).is_err(), "accepted {input}");
+        }
     }
 
     /// Browser origins are exact canonical origins; media lifetimes are

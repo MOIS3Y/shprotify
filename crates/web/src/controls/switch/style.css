@@ -37,7 +37,7 @@
 }
 
 .dx-switch[data-state="checked"] .dx-switch-thumb {
-  background-color: var(--light, var(--primary-color)) var(--dark, var(--primary-color-3));
+  background-color: var(--color-switch-thumb-checked);
   transform: translateX(calc(2rem - 1px - (1.15rem - 2px)));
 }
 

@@ -1,0 +1,345 @@
+/* Public color roles. The server supplies optional --palette-light-* and
+ * --palette-dark-* overrides. Components use the resolved --color-* roles.
+ */
+
+:root {
+  color-scheme: light dark;
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+:root {
+  /* Application roles. */
+  --color-background: light-dark(
+    var(--palette-light-background, #f6f7f7),
+    var(--palette-dark-background, #0c0c0d)
+  );
+  --color-surface: light-dark(
+    var(--palette-light-surface, #fff),
+    var(--palette-dark-surface, #151516)
+  );
+  --color-text: light-dark(
+    var(--palette-light-text, #202222),
+    var(--palette-dark-text, #efefef)
+  );
+  --color-muted-text: light-dark(
+    var(--palette-light-muted-text, #575d5c),
+    var(--palette-dark-muted-text, #b3b8b6)
+  );
+  --color-border: light-dark(
+    var(--palette-light-border, #dce1df),
+    var(--palette-dark-border, #2a2d2c)
+  );
+  --color-link: light-dark(
+    var(--palette-light-link, var(--palette-light-accent, #205f49)),
+    var(--palette-dark-link, var(--palette-dark-accent, #a2ddc1))
+  );
+  --color-accent: light-dark(
+    var(--palette-light-accent, #25654f),
+    var(--palette-dark-accent, #92d5ad)
+  );
+  --color-accent-text: light-dark(
+    var(--palette-light-accent-text, #fff),
+    var(--palette-dark-accent-text, #102019)
+  );
+  --color-focus: light-dark(
+    var(--palette-light-focus, #2b7fff),
+    var(--palette-dark-focus, #2b7fff)
+  );
+  --color-sidebar-focus: light-dark(
+    var(--palette-light-sidebar-focus, var(--palette-light-focus,
+      var(--palette-light-accent, #276949))),
+    var(--palette-dark-sidebar-focus, var(--palette-dark-focus,
+      var(--palette-dark-accent, #7ec6a1)))
+  );
+
+  /* Component surfaces, text, and controls. */
+  --color-control-base: light-dark(
+    var(--palette-light-control-base, var(--palette-light-surface, #fff)),
+    var(--palette-dark-control-base, var(--palette-dark-surface, #000))
+  );
+  --color-canvas: light-dark(
+    var(--palette-light-canvas, var(--palette-light-background, #fbfbfb)),
+    var(--palette-dark-canvas, var(--palette-dark-background, #0e0e0e))
+  );
+  --color-recessed-surface: light-dark(
+    var(--palette-light-recessed-surface, var(--palette-light-surface, #fff)),
+    var(--palette-dark-recessed-surface, var(--palette-dark-surface, #0a0a0a))
+  );
+  --color-control-surface: light-dark(
+    var(--palette-light-control-surface, var(--surface-light-97, #f8f8f8)),
+    var(--palette-dark-control-surface, var(--surface-dark-97, #141313))
+  );
+  --color-hover-surface: light-dark(
+    var(--palette-light-hover-surface, var(--surface-light-94, #f8f8f8)),
+    var(--palette-dark-hover-surface, var(--surface-dark-94, #1a1a1a))
+  );
+  --color-active-surface: light-dark(
+    var(--palette-light-active-surface, var(--surface-light-88, #f5f5f5)),
+    var(--palette-dark-active-surface, var(--surface-dark-88, #262626))
+  );
+  --color-control-border: light-dark(
+    var(--palette-light-control-border, var(--palette-light-border, #e5e5e5)),
+    var(--palette-dark-control-border, var(--palette-dark-border, #232323))
+  );
+  --color-strong-border: light-dark(
+    var(--palette-light-strong-border, var(--palette-light-border, #b0b0b0)),
+    var(--palette-dark-strong-border, var(--palette-dark-border, #3e3e3e))
+  );
+  --color-component-text: light-dark(
+    var(--palette-light-component-text, var(--palette-light-text, #000)),
+    var(--palette-dark-component-text, var(--palette-dark-text, #fff))
+  );
+  --color-strong-text: light-dark(
+    var(--palette-light-strong-text, var(--palette-light-text, #000)),
+    var(--palette-dark-strong-text, var(--palette-dark-text, #fafafa))
+  );
+  --color-action: light-dark(
+    var(--palette-light-action, var(--palette-light-accent, #0d0d0d)),
+    var(--palette-dark-action, var(--palette-dark-accent, #e6e6e6))
+  );
+  --color-action-text: light-dark(
+    var(--palette-light-action-text, var(--palette-light-accent-text,
+      var(--color-control-base))),
+    var(--palette-dark-action-text, var(--palette-dark-accent-text,
+      var(--color-control-base)))
+  );
+  --color-subtle-text: light-dark(
+    var(--palette-light-subtle-text, var(--palette-light-text, #2b2b2b)),
+    var(--palette-dark-subtle-text, var(--palette-dark-text, #dcdcdc))
+  );
+  --color-control-text: light-dark(
+    var(--palette-light-control-text, var(--palette-light-text, #111)),
+    var(--palette-dark-control-text, var(--palette-dark-text, #d4d4d4))
+  );
+  --color-placeholder-text: light-dark(
+    var(--palette-light-placeholder-text, var(--palette-light-muted-text,
+      #848484)),
+    var(--palette-dark-placeholder-text, var(--palette-dark-muted-text,
+      #a1a1a1))
+  );
+  --color-disabled-text: light-dark(
+    var(--palette-light-disabled-text, var(--palette-light-muted-text,
+      #d0d0d0)),
+    var(--palette-dark-disabled-text, var(--palette-dark-muted-text, #5d5d5d))
+  );
+
+  /* Status colors. */
+  --color-success: light-dark(
+    var(--palette-light-success, #10b981),
+    var(--palette-dark-success, #b6fae3)
+  );
+  --color-success-surface: light-dark(
+    var(--palette-light-success-surface, #ecfdf5),
+    var(--palette-dark-success-surface, #02271c)
+  );
+  --color-warning: light-dark(
+    var(--palette-light-warning, #f59e0b),
+    var(--palette-dark-warning, #feeac7)
+  );
+  --color-warning-surface: light-dark(
+    var(--palette-light-warning-surface, #fffbeb),
+    var(--palette-dark-warning-surface, #342203)
+  );
+  --color-danger: light-dark(
+    var(--palette-light-danger, #931d33),
+    var(--palette-dark-danger, #ffadba)
+  );
+  --color-danger-surface: light-dark(
+    var(--palette-light-danger-surface, #dc2626),
+    var(--palette-dark-danger-surface, #a22e2e)
+  );
+  --color-danger-indicator: light-dark(
+    var(--palette-light-danger-indicator, var(--palette-light-danger,
+      #ef4444)),
+    var(--palette-dark-danger-indicator, var(--palette-dark-danger, #9b1c1c))
+  );
+  --color-danger-text: light-dark(
+    var(--palette-light-danger-text, var(--color-control-base)),
+    var(--palette-dark-danger-text, var(--color-subtle-text))
+  );
+  --color-info: light-dark(
+    var(--palette-light-info, var(--color-subtle-text)),
+    var(--palette-dark-info, var(--color-strong-border))
+  );
+  --color-info-surface: light-dark(
+    var(--palette-light-info-surface, var(--color-control-base)),
+    var(--palette-dark-info-surface, var(--color-active-surface))
+  );
+  --color-dislike: light-dark(
+    var(--palette-light-dislike, var(--color-danger)),
+    var(--palette-dark-dislike, var(--color-danger))
+  );
+
+  /* Overlays and artwork controls. */
+  --color-shadow: light-dark(
+    var(--palette-light-shadow, #000),
+    var(--palette-dark-shadow, #000)
+  );
+  --color-scrim: light-dark(
+    var(--palette-light-scrim, #000),
+    var(--palette-dark-scrim, #000)
+  );
+  --color-artwork-surface: light-dark(
+    var(--palette-light-artwork-surface, #0f1111),
+    var(--palette-dark-artwork-surface, #0f1111)
+  );
+  --color-artwork-text: light-dark(
+    var(--palette-light-artwork-text, #fff),
+    var(--palette-dark-artwork-text, #fff)
+  );
+  --color-artwork-action: light-dark(
+    var(--palette-light-artwork-action, var(--palette-light-accent, #eaf3ed)),
+    var(--palette-dark-artwork-action, var(--palette-dark-accent, #eaf3ed))
+  );
+  --color-artwork-action-text: light-dark(
+    var(--palette-light-artwork-action-text, var(--palette-light-accent-text,
+      #141815)),
+    var(--palette-dark-artwork-action-text, var(--palette-dark-accent-text,
+      #141815))
+  );
+  --color-artwork-action-hover: light-dark(
+    var(--palette-light-artwork-action-hover, var(--artwork-light-hover,
+      #b6e4cc)),
+    var(--palette-dark-artwork-action-hover, var(--artwork-dark-hover,
+      #b6e4cc))
+  );
+
+  /* General-purpose swatches. */
+  --color-white: light-dark(
+    var(--palette-light-white, #fff),
+    var(--palette-dark-white, #fff)
+  );
+  --color-black: light-dark(
+    var(--palette-light-black, #000),
+    var(--palette-dark-black, #000)
+  );
+  --color-gray: light-dark(
+    var(--palette-light-gray, #62676d),
+    var(--palette-dark-gray, #aeb4bb)
+  );
+  --color-red: light-dark(
+    var(--palette-light-red, #b72c42),
+    var(--palette-dark-red, #ff8495)
+  );
+  --color-orange: light-dark(
+    var(--palette-light-orange, #9c470f),
+    var(--palette-dark-orange, #ffad78)
+  );
+  --color-yellow: light-dark(
+    var(--palette-light-yellow, #775b00),
+    var(--palette-dark-yellow, #f7d672)
+  );
+  --color-lime: light-dark(
+    var(--palette-light-lime, #526c10),
+    var(--palette-dark-lime, #c3e376)
+  );
+  --color-green: light-dark(
+    var(--palette-light-green, #247449),
+    var(--palette-dark-green, #82d8a2)
+  );
+  --color-teal: light-dark(
+    var(--palette-light-teal, #006f67),
+    var(--palette-dark-teal, #73dacc)
+  );
+  --color-cyan: light-dark(
+    var(--palette-light-cyan, #006a83),
+    var(--palette-dark-cyan, #7ed9f3)
+  );
+  --color-blue: light-dark(
+    var(--palette-light-blue, #225bb4),
+    var(--palette-dark-blue, #8db7ff)
+  );
+  --color-indigo: light-dark(
+    var(--palette-light-indigo, #4c4fa8),
+    var(--palette-dark-indigo, #b1adff)
+  );
+  --color-purple: light-dark(
+    var(--palette-light-purple, #783da0),
+    var(--palette-dark-purple, #d3acfa)
+  );
+  --color-pink: light-dark(
+    var(--palette-light-pink, #a53771),
+    var(--palette-dark-pink, #f8a7d1)
+  );
+  --color-brown: light-dark(
+    var(--palette-light-brown, #76513d),
+    var(--palette-dark-brown, #d5aa8b)
+  );
+}
+
+/* The focus override is shared. In its absence, keep each default role. */
+:root {
+  --color-accent-focus: light-dark(
+    var(--palette-light-focus, var(--color-accent)),
+    var(--palette-dark-focus, var(--color-accent))
+  );
+  --color-link-focus: light-dark(
+    var(--palette-light-focus, var(--color-link)),
+    var(--palette-dark-focus, var(--color-link))
+  );
+
+  /* These expressions are valid only when a custom surface was supplied.
+   * Each neutral shade above can also be overridden explicitly.
+   */
+  --surface-light-text: var(--palette-light-text, #202222);
+  --surface-light-97: color-mix(
+    in srgb, var(--palette-light-surface) 97%, var(--surface-light-text)
+  );
+  --surface-light-94: color-mix(
+    in srgb, var(--palette-light-surface) 94%, var(--surface-light-text)
+  );
+  --surface-light-88: color-mix(
+    in srgb, var(--palette-light-surface) 88%, var(--surface-light-text)
+  );
+  --surface-dark-text: var(--palette-dark-text, #efefef);
+  --surface-dark-97: color-mix(
+    in srgb, var(--palette-dark-surface) 97%, var(--surface-dark-text)
+  );
+  --surface-dark-94: color-mix(
+    in srgb, var(--palette-dark-surface) 94%, var(--surface-dark-text)
+  );
+  --surface-dark-88: color-mix(
+    in srgb, var(--palette-dark-surface) 88%, var(--surface-dark-text)
+  );
+}
+
+/* Shared component states derived from the active scheme. */
+:root {
+  --artwork-light-hover: color-mix(
+    in srgb, var(--palette-light-artwork-action, var(--palette-light-accent)),
+    var(--color-artwork-action-text) 12%
+  );
+  --artwork-dark-hover: color-mix(
+    in srgb, var(--palette-dark-artwork-action, var(--palette-dark-accent)),
+    var(--color-artwork-action-text) 12%
+  );
+  --color-transport-hover-text: light-dark(
+    var(--palette-light-accent-text, var(--color-surface)),
+    var(--palette-dark-accent-text, var(--color-surface))
+  );
+  --color-artwork-hover-text: light-dark(
+    var(--palette-light-artwork-action-text,
+      var(--color-transport-hover-text)),
+    var(--palette-dark-artwork-action-text,
+      var(--color-transport-hover-text))
+  );
+  --color-link-action: light-dark(
+    var(--palette-light-link, var(--color-action)),
+    var(--palette-dark-link, var(--color-action))
+  );
+  --color-switch-thumb-checked: light-dark(
+    var(--palette-light-action-text,
+      var(--palette-light-accent-text, var(--color-control-base))),
+    var(--palette-dark-action-text,
+      var(--palette-dark-accent-text, var(--color-control-surface)))
+  );
+  --color-input-texture: light-dark(
+    var(--palette-light-text, var(--color-white)),
+    var(--palette-dark-text, var(--color-white))
+  );
+  --color-input-tint: color-mix(
+    in srgb, var(--color-input-texture) 14.9019607843%, transparent
+  );
+}

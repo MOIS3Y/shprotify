@@ -131,7 +131,7 @@
 
 .dx-button[data-style="primary"] {
   background-color: var(--secondary-color-2);
-  color: var(--primary-color);
+  color: var(--color-action-text);
 }
 
 .dx-button[data-style="primary"]:not(:disabled):hover {
@@ -167,7 +167,7 @@
     var(--dark, var(--primary-color-7));
   background-color: var(--light, var(--primary-color))
     var(--dark, color-mix(in oklab, var(--primary-color-7) 30%, transparent));
-  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 5%);
+  box-shadow: 0 1px 2px 0 color-mix(in srgb, var(--color-shadow) 5%, transparent);
   color: var(--secondary-color-4);
 }
 
@@ -199,7 +199,7 @@
 
 .dx-button[data-style="link"] {
   background-color: transparent;
-  color: var(--secondary-color-2);
+  color: var(--color-link-action);
   cursor: pointer;
   text-decoration: none;
   text-underline-offset: 0.25rem;
