@@ -927,50 +927,51 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   ) {
     display: none;
   }
-  .track-menu {
-    display: block;
-    position: relative;
-    anchor-scope: --track-menu-trigger;
-  }
-  .track-menu-trigger {
-    min-width: 2rem;
-    min-height: 2rem;
-    anchor-name: --track-menu-trigger;
-  }
-  .track-menu-popup {
-    position: absolute;
-    z-index: 4;
-    inset-inline-end: 0;
-    inset-block-start: calc(100% + .25rem);
-    width: max-content;
-    padding: .25rem;
-    border: 1px solid var(--color-border);
-    border-radius: .625rem;
-    background: var(--color-control-surface);
-    box-shadow: 0 .5rem 1.5rem color-mix(in srgb, var(--color-shadow) 22%,
-        transparent);
-    color: var(--color-text);
-    text-align: start;
-  }
-  .track-menu-item {
-    display: flex;
-    min-height: 44px;
-    align-items: center;
-    gap: .6rem;
-    padding: .4rem .65rem;
-    border-radius: .375rem;
-    cursor: pointer;
-    font-size: .875rem;
-  }
-  .track-menu-item[data-disabled="true"] {
-    opacity: .5;
-    cursor: default;
-  }
-  .track-menu-item:is(:hover, :focus-visible) {
-    background: var(--color-active-surface);
-  }
-  .table-frame:has(.track-menu-popup) { overflow: visible; }
+  .track-menu { display: block; }
 }
+
+.track-menu {
+  position: relative;
+  anchor-scope: --track-menu-trigger;
+}
+.track-menu-trigger {
+  min-width: 2rem;
+  min-height: 2rem;
+  anchor-name: --track-menu-trigger;
+}
+.track-menu-popup {
+  position: absolute;
+  z-index: 4;
+  inset-inline-end: 0;
+  inset-block-start: calc(100% + .25rem);
+  width: max-content;
+  padding: .25rem;
+  border: 1px solid var(--color-border);
+  border-radius: .625rem;
+  background: var(--color-control-surface);
+  box-shadow: 0 .5rem 1.5rem color-mix(in srgb, var(--color-shadow) 22%,
+      transparent);
+  color: var(--color-text);
+  text-align: start;
+}
+.track-menu-item {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: .6rem;
+  padding: .4rem .65rem;
+  border-radius: .375rem;
+  cursor: pointer;
+  font-size: .875rem;
+}
+.track-menu-item[data-disabled="true"] {
+  opacity: .5;
+  cursor: default;
+}
+.track-menu-item:is(:hover, :focus-visible) {
+  background: var(--color-active-surface);
+}
+.table-frame:has(.track-menu-popup) { overflow: visible; }
 
 @supports (position-anchor: --track-menu-trigger)
   and (anchor-scope: --track-menu-trigger) {
@@ -3141,7 +3142,11 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 
 .wishlist-add-action { margin-block-start: 1rem; }
-.wishlist-dialog-actions { gap: .5rem; }
+.wishlist-entry-form {
+  overflow-y: auto;
+  padding-inline-end: .4rem;
+  scrollbar-gutter: stable;
+}
 .wishlist-entry-form input {
   width: 100%;
   min-width: 0;
@@ -3162,31 +3167,31 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   font-variant-numeric: tabular-nums;
 }
 
-.wishlist-acquisition,
-.wishlist-action-space {
+.wishlist-table :is(th, td) { overflow-wrap: anywhere; }
+.wishlist-table .wishlist-actions-cell { width: 1%; }
+.wishlist-table th.wishlist-actions-cell { text-align: end; }
+.wishlist-desktop-actions {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
 }
-
-.external-row[data-wishlist="true"] { --wishlist-action-size: 2.25rem; }
-
-.wishlist-action-space {
-  width: var(--wishlist-action-size);
-  height: var(--wishlist-action-size);
+.wishlist-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .3rem;
 }
-
-.external-row[data-wishlist="true"] .external-row-links {
-  display: grid;
-  grid-template-columns: 8.5rem 8.25rem;
-  gap: 0;
-  font-size: .875rem;
+.wishlist-desktop-actions button[aria-pressed="true"] {
+  color: var(--color-accent);
 }
-
-.wishlist-availability {
-  justify-self: end;
-  padding-inline-end: .75rem;
+.wishlist-table :is(.wishlist-menu, .wishlist-summary-inline) {
+  display: none;
 }
+.wishlist-album-date {
+  display: block;
+  margin-block-start: .2rem;
+  font-variant-numeric: tabular-nums;
+}
+.wishlist-title-cell p { margin: .25rem 0 0; }
 
 .wishlist-library {
   display: inline-flex;
@@ -3218,36 +3223,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   font-size: .8rem;
 }
 
-.wishlist-source {
-  min-width: 0;
-  padding-inline-start: .75rem;
-  border-inline-start: 1px solid var(--color-border);
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 720px) {
-  .external-row[data-wishlist="true"] {
-    --wishlist-action-size: 44px;
-    grid-template-columns: minmax(0, 1fr) max-content;
-    gap: .375rem .75rem;
-  }
-
-  .external-row[data-wishlist="true"] .external-row-links {
-    grid-row: 2;
-    grid-column: 1 / -1;
-    grid-template-columns: 8rem minmax(0, 1fr);
-  }
-
-  .external-row[data-wishlist="true"] .external-row-actions {
-    grid-row: 1;
-    grid-column: 2;
-  }
-
-  .external-row[data-wishlist="true"] .external-row-actions button {
-    min-width: 44px;
-    min-height: 44px;
-  }
-}
+.wishlist-frame:has([role="tooltip"]) { overflow: visible; }
 
 @media (max-width: 515px) {
   .wishlist-summary .for-you-wave-copy > p { padding-inline-end: 3rem; }
@@ -3684,6 +3660,60 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
     white-space: nowrap;
   }
   .track-duration-inline { font-variant-numeric: tabular-nums; }
+
+  /* Wishlist rows bring album and artist metadata under the track title. */
+  .wishlist-table,
+  .wishlist-table tbody { display: block; }
+  .wishlist-table tbody tr {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .35rem .7rem;
+    padding: .65rem .75rem;
+  }
+  .wishlist-table tbody tr + tr {
+    border-block-start: 1px solid var(--color-border);
+  }
+  .wishlist-table tbody td {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+  .wishlist-table .wishlist-title-cell { grid-column: 1 / 3; }
+  .wishlist-table .wishlist-library-cell {
+    grid-area: 2 / 1;
+    font-size: .75rem;
+  }
+  .wishlist-table .wishlist-source-cell {
+    grid-area: 2 / 2;
+    font-size: .75rem;
+  }
+  .wishlist-source-cell .for-you-link { font-size: inherit; }
+  .wishlist-table .wishlist-actions-cell {
+    grid-area: 1 / 3 / span 2;
+    width: auto;
+  }
+  .wishlist-table :is(.wishlist-detail-cell, .wishlist-desktop-actions) {
+    display: none;
+  }
+  .wishlist-table .wishlist-menu { display: block; }
+  .wishlist-menu .track-menu-trigger {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+  .wishlist-table .wishlist-summary-inline {
+    display: grid;
+    gap: .2rem;
+    margin-block-start: .2rem;
+    font-size: .8125rem;
+  }
+  .wishlist-track-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .2rem .55rem;
+    font-size: .75rem;
+  }
+  .wishlist-track-meta:empty { display: none; }
 
   /* Administrative and import rows put labels beside their data. */
   :is(.scan-history-table, .download-history-table, .user-table),

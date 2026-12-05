@@ -940,6 +940,7 @@ mod tests {
             "Private wish",
             "Private artist",
             None,
+            None,
         )
         .await
         .unwrap();

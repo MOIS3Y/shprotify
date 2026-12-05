@@ -1,0 +1,631 @@
+//! Private wishlist, manual entries and audio acquisition actions.
+
+use dioxus::prelude::*;
+use dioxus_icons::lucide::{
+    ArrowRight, Bookmark, BookmarkCheck, Compass, Copy, Download,
+    EllipsisVertical, ExternalLink, Library, LoaderCircle, Plus, RotateCw,
+    Upload, X,
+};
+use dioxus_primitives::{
+    dialog::{DialogContent, DialogRoot, DialogTitle},
+    dropdown_menu::{
+        DropdownMenu, DropdownMenuContent, DropdownMenuItem,
+        DropdownMenuTrigger,
+    },
+    toast::{ToastOptions, use_toast},
+    tooltip::{Tooltip, TooltipContent, TooltipTrigger},
+};
+use gloo_timers::future::TimeoutFuture;
+use shprotify_core::{
+    CandidateKind, DownloadStatus, ImportSource, Recommendation, WishlistSave,
+};
+
+use crate::{
+    Route,
+    catalog::{Pagination, duration, query_view, use_catalog},
+    controls::{
+        button::{Button, ButtonVariant},
+        card::Card,
+        input::Input,
+    },
+    downloads::{
+        WishlistDownloadDialog, WishlistTarget, review::ReviewFlow,
+        uploads::WishlistUploadDialog, use_download_retry,
+    },
+    session::AppState,
+};
+
+use super::{
+    is_source_link, library_route, message, provider_label, use_copy_track,
+    use_wanted,
+};
+
+#[component]
+pub(crate) fn WishlistPage() -> Element {
+    let app: AppState = use_context();
+    let signed_in = app
+        .connection
+        .read()
+        .as_ref()
+        .is_some_and(|connection| connection.account().is_some());
+    rsx! {
+        section { class: "for-you-page tracks-page",
+            h1 { "Wishlist" }
+            if signed_in {
+                WishlistItems {}
+            } else {
+                WishlistSummary { progress: None }
+                Link { to: Route::Account {}, "Sign in to see your wishlist" }
+            }
+        }
+    }
+}
+
+#[component]
+fn WishlistSummary(
+    progress: Option<(i64, i64)>,
+    on_add: Option<EventHandler<()>>,
+) -> Element {
+    rsx! {
+        Card { class: "for-you-wave wishlist-summary",
+            div { class: "for-you-wave-copy",
+                h2 { "Saved for later" }
+                p { "Keep the music you want to explore and see what’s already in your library." }
+                if let Some((in_library, total)) = progress {
+                    div { class: "wishlist-progress",
+                        strong { "{in_library} / {total}" }
+                        span { "in your library" }
+                    }
+                }
+                if let Some(on_add) = on_add {
+                    div { class: "wishlist-add-action",
+                        Button {
+                            variant: ButtonVariant::Primary,
+                            onclick: move |_| on_add.call(()),
+                            Plus { size: "1rem" }
+                            "Add to wishlist"
+                        }
+                    }
+                }
+            }
+            div { class: "for-you-wave-art", aria_hidden: "true",
+                Bookmark { size: "3.25rem" }
+            }
+        }
+    }
+}
+
+#[component]
+fn ManualWishDialog(
+    on_close: EventHandler<()>,
+    on_saved: EventHandler<WishlistSave>,
+) -> Element {
+    let app: AppState = use_context();
+    let toast = use_toast();
+    let mut title = use_signal(String::new);
+    let mut artist = use_signal(String::new);
+    let mut album = use_signal(String::new);
+    let mut url = use_signal(String::new);
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    let mut existing = use_signal(|| None::<WishlistSave>);
+    let duplicate = existing();
+
+    rsx! {
+        DialogRoot {
+            class: "metadata-overlay", open: true,
+            on_open_change: move |visible: bool| {
+                if !visible && !busy() { on_close.call(()); }
+            },
+            DialogContent { class: "metadata-dialog", tabindex: "-1",
+                header {
+                    DialogTitle { "Add to wishlist" }
+                    Button {
+                        r#type: "button", variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                        aria_label: "Close wishlist form", disabled: busy(),
+                        onclick: move |_| on_close.call(()),
+                        X { size: "1rem" }
+                    }
+                }
+                form { class: "metadata-fields wishlist-entry-form",
+                    onsubmit: move |event| async move {
+                        event.prevent_default();
+                        if *busy.peek() || existing.peek().is_some() { return; }
+                        let Some((revision, connection)) = app.snapshot() else { return };
+                        let (title, artist, album, url) = (title(), artist(), album(), url());
+                        busy.set(true);
+                        error.set(None);
+                        let result = app.check(
+                            revision,
+                            connection
+                                .add_wishlist_track(&title, &artist, Some(&album), Some(&url))
+                                .await,
+                        );
+                        if revision != *app.revision.peek() { return; }
+                        busy.set(false);
+                        match result {
+                            Ok(saved) if saved.already_saved => existing.set(Some(saved)),
+                            Ok(saved) => {
+                                toast.success("Added to wishlist".into(), ToastOptions::new());
+                                on_saved.call(saved);
+                            }
+                            Err(failure) => error.set(Some(message(&failure))),
+                        }
+                    },
+                    label { r#for: "wishlist-track-title", "Track title" }
+                    Input { id: "wishlist-track-title", value: title(), required: true,
+                        disabled: busy(), maxlength: "255",
+                        oninput: move |event: FormEvent| {
+                            title.set(event.value());
+                            existing.set(None);
+                        },
+                    }
+                    label { r#for: "wishlist-track-artist", "Artist" }
+                    Input { id: "wishlist-track-artist", value: artist(), required: true,
+                        disabled: busy(), maxlength: "255",
+                        oninput: move |event: FormEvent| {
+                            artist.set(event.value());
+                            existing.set(None);
+                        },
+                    }
+                    label { r#for: "wishlist-track-album", "Album (optional)" }
+                    Input { id: "wishlist-track-album", value: album(),
+                        disabled: busy(), maxlength: "255",
+                        oninput: move |event: FormEvent| album.set(event.value()),
+                    }
+                    label { r#for: "wishlist-source-url", "Source link (optional)" }
+                    Input { id: "wishlist-source-url", r#type: "url", value: url(),
+                        disabled: busy(), maxlength: "4096", placeholder: "https://",
+                        oninput: move |event: FormEvent| url.set(event.value()),
+                    }
+                    if let Some(error) = error() {
+                        p { class: "error", role: "alert", "{error}" }
+                    }
+                    if duplicate.is_some() {
+                        p { class: "muted", role: "status", "This track is already in your wishlist." }
+                    }
+                    div { class: "metadata-footer",
+                        if let Some(saved) = duplicate {
+                            Button { r#type: "button", variant: ButtonVariant::Primary,
+                                onclick: move |_| on_saved.call(saved),
+                                "Show saved track"
+                            }
+                        } else {
+                            Button { r#type: "submit", variant: ButtonVariant::Primary,
+                                disabled: busy() || title.read().trim().is_empty() || artist.read().trim().is_empty(),
+                                "Add track"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn WishlistItems() -> Element {
+    let mut offset = use_signal(|| 0);
+    let mut adding = use_signal(|| false);
+    let mut selected = use_signal(|| None::<i64>);
+    let mut query = use_catalog(move |connection, limit| {
+        let start = offset();
+        async move { connection.wishlist(limit, start).await }
+    });
+    let response = query.read();
+    let page = response
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|result| result.as_ref().ok());
+    let limit = page.map_or(1, |page| page.limit.max(1));
+    let progress = page.and_then(|page| page.in_library.zip(page.total));
+    rsx! {
+        WishlistSummary { progress, on_add: move |_| adding.set(true) }
+        if adding() {
+            ManualWishDialog {
+                on_close: move |_| adding.set(false),
+                on_saved: move |saved: WishlistSave| {
+                    adding.set(false);
+                    selected.set(Some(saved.id));
+                    let start = saved.position / limit * limit;
+                    if *offset.peek() == start { query.restart(); }
+                    else { offset.set(start); }
+                },
+            }
+        }
+        section { class: "external-results", aria_label: "Saved music",
+            {query_view(query, |page| rsx! {
+                if page.items.is_empty() {
+                    if offset() == 0 {
+                        Card { class: "wishlist-empty",
+                            div { class: "wishlist-empty-icon", aria_hidden: "true",
+                                Compass { size: "1.5rem" }
+                            }
+                            h2 { "Your wishlist is empty" }
+                            p { "Save the music you discover to keep it handy for later." }
+                            Link { to: Route::BeyondLibrary {}, class: "picks-source-link",
+                                "Beyond your library"
+                                ArrowRight { size: "1rem" }
+                            }
+                        }
+                    } else {
+                        p { class: "muted", "No entries on this page." }
+                    }
+                } else {
+                    div { class: "table-frame wishlist-frame",
+                        table { class: "catalog-table wishlist-table", aria_label: "Wishlist tracks",
+                            thead {
+                                tr {
+                                    th { scope: "col", "Track" }
+                                    th { scope: "col", "Artist" }
+                                    th { scope: "col", "Album" }
+                                    th { scope: "col", class: "table-number", "Duration" }
+                                    th { scope: "col", "Library" }
+                                    th { scope: "col", "Source" }
+                                    th { scope: "col", class: "wishlist-actions-cell", "Actions" }
+                                }
+                            }
+                            tbody {
+                                for item in &page.items {
+                                    WishlistRow {
+                                        key: "{item.id}", item: item.clone(),
+                                        focus_on_mount: selected() == Some(item.id),
+                                        on_changed: move |_| query.restart(),
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Pagination {
+                    offset, limit: page.limit, total: page.total,
+                    has_more: page.items.len() as i64 == page.limit,
+                }
+            })}
+        }
+    }
+}
+
+#[component]
+fn WishlistRow(
+    item: Recommendation,
+    focus_on_mount: bool,
+    on_changed: EventHandler<()>,
+) -> Element {
+    let (saving, error, remove) = use_wanted(&item, on_changed);
+    let in_library = library_route(&item);
+    let candidate = item.candidate;
+    let recording = candidate.kind == CandidateKind::Recording;
+    let artists: Vec<_> = candidate
+        .artists
+        .into_iter()
+        .map(|artist| artist.name)
+        .collect();
+    let artist_label = artists.join(", ");
+    let copy = use_copy_track(&artist_label, &candidate.title);
+    let album = candidate.release_title.as_deref();
+    let date = candidate.release_date.as_deref();
+    let length = duration(candidate.duration_ms);
+    let provider = provider_label(&candidate.provider);
+    let source = candidate.url.as_deref().filter(|url| is_source_link(url));
+
+    rsx! {
+        tr {
+            tabindex: focus_on_mount.then_some("-1"),
+            onmounted: move |event| async move {
+                if focus_on_mount {
+                    let _ = event.set_focus(true).await;
+                }
+            },
+            td { class: "wishlist-title-cell",
+                strong { "{candidate.title}" }
+                div { class: "wishlist-summary-inline muted",
+                    if !artist_label.is_empty() { span { "{artist_label}" } }
+                    div { class: "wishlist-track-meta",
+                        if let Some(album) = album { span { "{album}" } }
+                        if let Some(length) = length.as_deref() { span { "{length}" } }
+                        if let Some(date) = date { span { "{date}" } }
+                    }
+                }
+                if let Some(text) = error() {
+                    p { role: "alert", class: "error", "{text}" }
+                }
+            }
+            td { class: "wishlist-detail-cell", {value_or_dash(&artist_label)} }
+            td { class: "wishlist-detail-cell",
+                {album.unwrap_or("–")}
+                if let Some(date) = date {
+                    small { class: "wishlist-album-date muted", "{date}" }
+                }
+            }
+            td { class: "wishlist-detail-cell table-number muted", {length.as_deref().unwrap_or("–")} }
+            td { class: "wishlist-library-cell", WishlistAvailability { route: in_library } }
+            td { class: "wishlist-source-cell",
+                if let Some(url) = source {
+                    a { class: "for-you-link", href: url, target: "_blank",
+                        rel: "noopener noreferrer",
+                        "{provider}"
+                        ExternalLink { size: ".85rem" }
+                    }
+                } else if candidate.provider != "manual" {
+                    span { class: "muted", "{provider}" }
+                } else {
+                    span { class: "wishlist-detail-cell muted", "–" }
+                }
+            }
+            td { class: "wishlist-actions-cell",
+                WishlistActions {
+                    item: WishlistTarget { id: item.id, title: candidate.title, artists },
+                    can_acquire: recording && !item.has_registered_audio,
+                    copy: recording.then_some(copy),
+                    on_imported: on_changed, remove, saving,
+                }
+            }
+        }
+    }
+}
+
+fn value_or_dash(value: &str) -> &str {
+    if value.is_empty() { "–" } else { value }
+}
+
+#[component]
+fn WishlistAvailability(route: Option<Route>) -> Element {
+    rsx! {
+        if let Some(route) = route {
+            Link { class: "for-you-link wishlist-library", to: route,
+                Library { size: ".9rem" }
+                "In your library"
+            }
+        } else {
+            Tooltip { class: "wishlist-library-tooltip",
+                TooltipTrigger { class: "wishlist-library muted",
+                    aria_label: "Not in your library",
+                    Library { size: ".9rem" }
+                    "In your library"
+                }
+                TooltipContent { class: "wishlist-tooltip-content",
+                    "This item isn’t in your library yet."
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum WishAction {
+    Download,
+    Retry(i64),
+    Upload,
+    Review,
+    Copy,
+    Remove,
+}
+
+impl WishAction {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Download => "Download from YouTube",
+            Self::Retry(_) => "Retry download",
+            Self::Upload => "Upload audio file",
+            Self::Review => "Review import",
+            Self::Copy => "Copy artist and title",
+            Self::Remove => "Remove from wishlist",
+        }
+    }
+
+    fn icon(self) -> Element {
+        match self {
+            Self::Download => rsx! { Download { size: "1rem" } },
+            Self::Retry(_) => rsx! { RotateCw { size: "1rem" } },
+            Self::Upload => rsx! { Upload { size: "1rem" } },
+            Self::Review => rsx! { ArrowRight { size: "1rem" } },
+            Self::Copy => rsx! { Copy { size: "1rem" } },
+            Self::Remove => rsx! { BookmarkCheck { size: "1rem" } },
+        }
+    }
+}
+
+/// Keep each row's import state and dialogs shared between desktop and mobile.
+#[component]
+fn WishlistActions(
+    item: WishlistTarget,
+    can_acquire: bool,
+    copy: Option<Callback<()>>,
+    on_imported: EventHandler<()>,
+    remove: Callback<()>,
+    saving: Signal<bool>,
+) -> Element {
+    let app: AppState = use_context();
+    let navigator = use_navigator();
+    let toast = use_toast();
+    let mut open = use_signal(|| false);
+    let mut upload = use_signal(|| false);
+    let mut was_active = use_signal(|| false);
+    let (mut review_id, retrying, retry) = use_download_retry();
+    let (youtube, upload_limit) = app
+        .connection
+        .read()
+        .as_ref()
+        .filter(|_| can_acquire)
+        .map(|connection| {
+            let limits = connection.capabilities();
+            (limits.downloads_enabled, limits.upload_limit_bytes)
+        })
+        .unwrap_or_default();
+
+    let id = item.id;
+    let mut query = use_catalog(move |connection, _| async move {
+        if youtube || upload_limit.is_some() {
+            Ok(connection
+                .downloads(1, 0, Some(id))
+                .await?
+                .items
+                .into_iter()
+                .next())
+        } else {
+            Ok(None)
+        }
+    });
+    let data = query.read();
+    let latest = data
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|result| result.as_ref().ok())
+        .and_then(Option::as_ref);
+    let active = latest.is_some_and(|job| job.status.is_active());
+    use_effect(move || {
+        if query.state()() != dioxus::hooks::UseResourceState::Ready {
+            return;
+        }
+        let data = query.read();
+        let latest = data
+            .as_ref()
+            .and_then(Option::as_ref)
+            .and_then(|result| result.as_ref().ok())
+            .and_then(Option::as_ref);
+        if let Some(job) = latest {
+            if job.status.is_active() {
+                was_active.set(true);
+            } else if *was_active.peek() {
+                was_active.set(false);
+                if job.status == DownloadStatus::Completed {
+                    on_imported.call(());
+                } else if job.source == ImportSource::Upload
+                    && job.status != DownloadStatus::Ready
+                {
+                    toast.error(
+                        "Could not import audio".into(),
+                        ToastOptions::new().description(
+                            job.message.clone().unwrap_or_else(|| {
+                                "Select the file again.".into()
+                            }),
+                        ),
+                    );
+                }
+            }
+        }
+    });
+    use_future(move || async move {
+        if !youtube && upload_limit.is_none() {
+            return;
+        }
+        loop {
+            TimeoutFuture::new(1_500).await;
+            if *was_active.peek() && query.finished() {
+                query.restart();
+            }
+        }
+    });
+
+    let mut actions = Vec::with_capacity(4);
+    if latest.is_some_and(|job| job.status == DownloadStatus::Ready) {
+        actions.push(WishAction::Review);
+    } else if !active {
+        if youtube {
+            let attempt = latest.filter(|job| {
+                job.source == ImportSource::Youtube
+                    && job.status != DownloadStatus::Completed
+            });
+            actions.push(attempt.map_or(WishAction::Download, |job| {
+                WishAction::Retry(job.id)
+            }));
+        }
+        if upload_limit.is_some() {
+            actions.push(WishAction::Upload);
+        }
+    }
+    if copy.is_some() {
+        actions.push(WishAction::Copy);
+    }
+    actions.push(WishAction::Remove);
+    let disabled = |action| match action {
+        WishAction::Remove => saving(),
+        WishAction::Retry(_) => retrying() || review_id().is_some(),
+        _ => false,
+    };
+    let action_title = |action: WishAction| match action {
+        WishAction::Retry(_) => latest
+            .and_then(|job| job.message.as_deref())
+            .unwrap_or_else(|| action.label()),
+        _ => action.label(),
+    };
+    let select = use_callback(move |action: WishAction| match action {
+        WishAction::Download => open.set(true),
+        WishAction::Retry(id) => retry.call(id),
+        WishAction::Upload => upload.set(true),
+        WishAction::Review => {
+            navigator.push(Route::ImportHistory {});
+        }
+        WishAction::Copy => {
+            if let Some(copy) = copy {
+                copy.call(());
+            }
+        }
+        WishAction::Remove => remove.call(()),
+    });
+
+    rsx! {
+        div { class: "wishlist-row-actions",
+            if active {
+                span { class: "wishlist-import-spinner picks-spinner", role: "status",
+                    aria_label: "Import in progress", title: "Import in progress",
+                    LoaderCircle { size: "1rem" }
+                }
+            }
+            div { class: "wishlist-desktop-actions",
+                for action in actions.iter().copied() {
+                    Button {
+                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                        aria_label: action.label(), title: action_title(action),
+                        aria_pressed: (action == WishAction::Remove).then_some("true"),
+                        disabled: disabled(action), onclick: move |_| select.call(action),
+                        {action.icon()}
+                    }
+                }
+            }
+            DropdownMenu { class: "track-menu wishlist-menu",
+                DropdownMenuTrigger {
+                    class: "icon-button track-menu-trigger",
+                    aria_label: "More wishlist actions",
+                    EllipsisVertical { size: "1rem" }
+                }
+                DropdownMenuContent { class: "track-menu-popup",
+                    for (index, action) in actions.into_iter().enumerate() {
+                        DropdownMenuItem::<WishAction> {
+                            class: "track-menu-item", index, value: action,
+                            title: action_title(action),
+                            disabled: disabled(action), on_select: select,
+                            {action.icon()}
+                            {action.label()}
+                        }
+                    }
+                }
+            }
+        }
+        if review_id().is_some() {
+            ReviewFlow { job_id: review_id, on_changed: move |_| {
+                review_id.set(None);
+                was_active.set(true);
+                query.restart();
+            }}
+        }
+        if upload() && let Some(limit) = upload_limit {
+            WishlistUploadDialog {
+                item: item.clone(), limit, open: upload,
+                on_queued: move |_| {
+                    was_active.set(true);
+                    query.restart();
+                },
+            }
+        }
+        if open() {
+            WishlistDownloadDialog {
+                item, open, on_queued: move |_| {
+                    was_active.set(true);
+                    query.restart();
+                },
+            }
+        }
+    }
+}

@@ -162,12 +162,19 @@ pub(crate) async fn save_manual_wish(
     user: i64,
     title: &str,
     artist: &str,
+    release_title: Option<&str>,
     url: Option<&str>,
 ) -> Result<WishlistSave, DiscoveryError> {
     let title = crate::discovery::text(title, 255)
         .map_err(|_| DiscoveryError::Invalid("Enter a track title"))?;
     let artist = crate::discovery::text(artist, 255)
         .map_err(|_| DiscoveryError::Invalid("Enter an artist name"))?;
+    let release_title = release_title
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| crate::discovery::text(value, 255))
+        .transpose()
+        .map_err(|_| DiscoveryError::Invalid("Enter a valid album title"))?;
     let normalized = |value: &str| {
         value
             .split_whitespace()
@@ -192,7 +199,7 @@ pub(crate) async fn save_manual_wish(
             .filter(|url| !url.is_empty())
             .map(str::to_owned),
         release_date: None,
-        release_title: None,
+        release_title,
         duration_ms: None,
     };
     entry.validate().map_err(|_| {

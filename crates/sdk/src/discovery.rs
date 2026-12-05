@@ -417,6 +417,7 @@ impl Client {
     }
 
     /// Save a track entered by hand and return its wishlist location.
+    /// The album title and source link are optional display metadata.
     ///
     /// # Errors
     ///
@@ -426,9 +427,13 @@ impl Client {
         session: &Credential,
         title: &str,
         artist: &str,
+        release_title: Option<&str>,
         url: Option<&str>,
     ) -> Result<WishlistSave, Error> {
-        let body = serde_json::json!({ "title": title, "artist": artist, "url": url });
+        let body = serde_json::json!({
+            "title": title, "artist": artist,
+            "release_title": release_title, "url": url,
+        });
         self.transport
             .send(
                 Method::POST,

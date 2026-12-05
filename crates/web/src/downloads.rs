@@ -32,7 +32,7 @@ use crate::{
     session::AppState,
 };
 
-mod review;
+pub(crate) mod review;
 pub(crate) mod uploads;
 
 const POLL_MS: u32 = 1_500;
@@ -722,14 +722,9 @@ fn HistoryRow(
 pub(crate) fn RetryDownload(
     id: i64,
     completed: bool,
-    #[props(default)] compact: bool,
-    #[props(default)] detail: Option<String>,
     on_changed: EventHandler<()>,
 ) -> Element {
-    let app: AppState = use_context();
-    let toast = use_toast();
-    let mut review_id = use_signal(|| None::<i64>);
-    let mut busy = use_signal(|| false);
+    let (mut review_id, busy, retry) = use_download_retry();
     let label = if completed { "Download again" } else { "Retry" };
     if busy() || review_id().is_some() {
         return rsx! {
@@ -742,29 +737,46 @@ pub(crate) fn RetryDownload(
     rsx! {
         Button {
             variant: ButtonVariant::Ghost,
-            "data-size": if compact { "icon" } else { "default" },
-            aria_label: if compact { Some("Retry download") } else { None },
-            title: detail,
             disabled: busy(),
-            onclick: move |_| async move {
-                if *busy.peek() { return; }
-                let Some((revision, connection)) = app.snapshot() else { return };
-                busy.set(true);
-                let result = app.check(revision, connection.retry_download(id).await);
-                if revision != *app.revision.peek() { return; }
-                busy.set(false);
-                match result {
-                    Ok(job) => review_id.set(Some(job.id)),
-                    Err(error) => toast.error(
-                        "Could not repeat download".into(),
-                        ToastOptions::new().description(error_message(&error)),
-                    ),
-                }
-            },
+            onclick: move |_| retry.call(id),
             RotateCw { size: "1rem" }
-            if !compact { "{label}" }
+            "{label}"
         }
     }
+}
+
+/// Requeue a terminal job and expose the new job to the import review dialog.
+pub(crate) fn use_download_retry()
+-> (Signal<Option<i64>>, Signal<bool>, Callback<i64>) {
+    let app: AppState = use_context();
+    let toast = use_toast();
+    let mut review_id = use_signal(|| None);
+    let mut busy = use_signal(|| false);
+    let retry = use_callback(move |id| {
+        spawn(async move {
+            if *busy.peek() || review_id.peek().is_some() {
+                return;
+            }
+            let Some((revision, connection)) = app.snapshot() else {
+                return;
+            };
+            busy.set(true);
+            let result =
+                app.check(revision, connection.retry_download(id).await);
+            if revision != *app.revision.peek() {
+                return;
+            }
+            busy.set(false);
+            match result {
+                Ok(job) => review_id.set(Some(job.id)),
+                Err(error) => toast.error(
+                    "Could not repeat download".into(),
+                    ToastOptions::new().description(error_message(&error)),
+                ),
+            }
+        });
+    });
+    (review_id, busy, retry)
 }
 
 #[component]

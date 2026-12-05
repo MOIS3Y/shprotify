@@ -474,6 +474,8 @@ struct ManualWish {
     title: String,
     /// Display name of the credited artist.
     artist: String,
+    /// Optional album title for display.
+    release_title: Option<String>,
     /// Optional HTTP(S) page; the server does not fetch it.
     url: Option<String>,
 }
@@ -501,6 +503,7 @@ async fn add_wishlist_track(
         user.id,
         &input.title,
         &input.artist,
+        input.release_title.as_deref(),
         input.url.as_deref(),
     )
     .await?;
@@ -1605,6 +1608,7 @@ mod tests {
         let path = "/api/v1/me/discovery/wishlist";
         let wish = json!({
             "title": "North Wind", "artist": "Сова",
+            "release_title": "  Winter songs  ",
             "url": "https://artist.example/track"
         });
         let (status, _, saved) =
@@ -1638,6 +1642,26 @@ mod tests {
             request(&f.app, "GET", path, Some(&f.alice), None).await;
         assert_eq!(list["total"], 2);
         assert_eq!(list["items"][1]["candidate"]["url"], wish["url"]);
+        assert_eq!(
+            list["items"][1]["candidate"]["release_title"],
+            "Winter songs"
+        );
+        assert!(list["items"][0]["candidate"]["release_title"].is_null());
+        assert_eq!(
+            request(
+                &f.app,
+                "POST",
+                path,
+                Some(&f.alice),
+                Some(json!({
+                    "title":"Invalid album", "artist":"Сова",
+                    "release_title":"Winter\nsongs"
+                })),
+            )
+            .await
+            .0,
+            422
+        );
 
         let item = format!("/api/v1/me/discovery/candidates/{id}");
         assert_eq!(

@@ -1407,10 +1407,17 @@ impl Connection {
         &self,
         title: &str,
         artist: &str,
+        release_title: Option<&str>,
         url: Option<&str>,
     ) -> Result<WishlistSave, Error> {
         self.client
-            .add_wishlist_track(self.require_credential()?, title, artist, url)
+            .add_wishlist_track(
+                self.require_credential()?,
+                title,
+                artist,
+                release_title,
+                url,
+            )
             .await
     }
 

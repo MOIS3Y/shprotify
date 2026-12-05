@@ -26,7 +26,7 @@ use super::{DownloadSpinner, POLL_MS, error_message};
 
 /// Keep preparation, preview and publication inside a cancellable dialog.
 #[component]
-pub(super) fn ReviewFlow(
+pub(crate) fn ReviewFlow(
     job_id: ReadSignal<Option<i64>>,
     #[props(default = "Starting import…")] pending_label: &'static str,
     on_changed: EventHandler<()>,
