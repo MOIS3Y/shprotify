@@ -7,10 +7,16 @@ use std::{collections::HashSet, future::Future};
 
 use dioxus::{hooks::UseResourceState, prelude::*, router::Navigator};
 use dioxus_icons::lucide::{
-    ArrowDown, ArrowUp, AudioLines, BadgeCheck, ChevronRight, Disc3,
-    ExternalLink, LayoutGrid, Pencil, Table2, UserRound,
+    ArrowDown, ArrowUp, AudioLines, BadgeCheck, Check, ChevronDown,
+    ChevronRight, Disc3, ExternalLink, LayoutGrid, Pencil, Table2, UserRound,
 };
-use dioxus_primitives::toggle_group::{ToggleGroup, ToggleItem};
+use dioxus_primitives::{
+    select::{
+        Select, SelectItemIndicator, SelectList, SelectOption, SelectTrigger,
+        SelectValue,
+    },
+    toggle_group::{ToggleGroup, ToggleItem},
+};
 use shprotify_core::{
     ArtistSummary, CatalogSort, Connection, EntityKind, Error, Recording,
     Release,
@@ -39,6 +45,9 @@ use crate::{
 };
 
 const PAGE_SIZE: i64 = 24;
+
+#[css_module("/src/controls/select/style.css")]
+struct SelectStyles;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum CatalogLayout {
@@ -333,23 +342,39 @@ fn CompactSort(
         "Sort descending"
     };
     let route_for_field = route.clone();
-    let fields = options.clone();
+    let sort = browse.sort;
+    let selected = use_memo(use_reactive!(|sort| sort));
+    let library_order = (sort == Some(CatalogSort::Id))
+        .then_some((CatalogSort::Id, "Library order"));
     rsx! {
         div { class: "compact-table-sort",
-            label {
-                "Sort by"
-                select { aria_label: "Sort by", value: browse.sort.map(CatalogSort::as_str).unwrap_or_default(),
-                    onchange: move |event: FormEvent| {
-                        let value = event.value();
-                        if let Some((field, _)) = fields.iter().find(|(field, _)| field.as_str() == value) {
-                            navigate_browse(navigator, &route_for_field, browse.sorted_by(*field));
-                        }
-                    },
-                    if browse.sort == Some(CatalogSort::Id) {
-                        option { value: CatalogSort::Id.as_str(), disabled: true, "Library order" }
+            span { class: "compact-table-sort-label", aria_hidden: "true", "Sort by" }
+            Select::<CatalogSort> {
+                class: SelectStyles::dx_select,
+                value: Some(ReadSignal::from(selected)),
+                on_value_change: move |field| {
+                    if let Some(field) = field && Some(field) != sort {
+                        navigate_browse(navigator, &route_for_field, browse.sorted_by(field));
                     }
-                    for (field, label) in options.iter() {
-                        option { value: field.as_str(), "{label}" }
+                },
+                SelectTrigger {
+                    class: SelectStyles::dx_select_trigger,
+                    aria_label: "Sort by",
+                    SelectValue {}
+                    span { aria_hidden: "true", ChevronDown { size: "1rem" } }
+                }
+                SelectList { class: SelectStyles::dx_select_list, aria_label: "Sort by",
+                    for (index, (field, label)) in library_order.into_iter().chain(options).enumerate() {
+                        SelectOption::<CatalogSort> {
+                            key: "{field.as_str()}",
+                            class: SelectStyles::dx_select_option,
+                            index, value: field, text_value: label,
+                            disabled: field == CatalogSort::Id,
+                            "{label}"
+                            SelectItemIndicator {
+                                span { aria_hidden: "true", Check { size: "1rem" } }
+                            }
+                        }
                     }
                 }
             }
