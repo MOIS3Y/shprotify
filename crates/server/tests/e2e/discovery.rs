@@ -138,6 +138,8 @@ enabled = true
 [library.audio_analysis.neural]
 enabled = true
 embedding_model_path = "unused.onnx"
+[recommendations.moods.mixes.calm]
+enabled = false
 "#,
     )?;
     let missing = server.path("missing-onnxruntime.so");
@@ -149,6 +151,15 @@ embedding_model_path = "unused.onnx"
         .await?;
     assert_eq!(status["enabled"], true);
     assert_eq!(status["neural_enabled"], false);
+    let calm = server
+        .get("/api/v1/me/discovery/moods/calm", &server.admin)
+        .await?;
+    let energetic = server
+        .get("/api/v1/me/discovery/moods/energetic", &server.admin)
+        .await?;
+    assert_eq!(calm["status"], "hidden");
+    assert_eq!(energetic["status"], "disabled");
+
     assert!(
         fs::read_to_string(server.path("server.log"))?
             .contains("Cannot load ONNX Runtime")

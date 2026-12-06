@@ -3184,6 +3184,7 @@
       "MoodStatus": {
         "description": "Availability of the shared mood selection, including empty results.",
         "enum": [
+          "hidden",
           "disabled",
           "analyzing",
           "unanalyzed",

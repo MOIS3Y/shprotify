@@ -226,3 +226,23 @@ max_schedules = 50
 local = true
 # Enable external lookup with ["lrclib"].
 providers = []
+
+# --- Shared mood mixes ---
+# Omit this section to use the built-in mixes and their defaults.
+# [recommendations.moods]
+# size = 40
+# max_tracks_per_artist = 3
+# rotation = "daily" # daily or weekly, in UTC
+#
+# [recommendations.moods.mixes.calm]
+# enabled = true
+# threshold = 0.035
+#
+# [recommendations.moods.mixes.energetic]
+# enabled = true
+# threshold = 0.20
+# size = 30
+# rotation = "weekly"
+#
+# [recommendations.moods.mixes.melancholic]
+# enabled = false

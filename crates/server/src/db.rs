@@ -20,6 +20,7 @@ pub(crate) mod lyrics;
 mod matching;
 pub(crate) mod media;
 pub(crate) mod metadata;
+pub(crate) mod mood_mixes;
 pub(crate) mod playlists;
 pub(crate) mod queue;
 pub(crate) mod reactions;

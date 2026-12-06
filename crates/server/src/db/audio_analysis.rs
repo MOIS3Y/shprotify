@@ -8,7 +8,7 @@ use crate::{
     library::{
         audio_analysis::VERSION,
         browse::RecordingWithRelease,
-        neural::{self, ModelKeys, Mood},
+        neural::{self, ModelKeys},
     },
 };
 
@@ -309,46 +309,6 @@ pub(crate) async fn recordings(
          ORDER BY CAST(j.key AS INTEGER)",
     ))
     .bind(Json(ranked))
-    .fetch_all(pool)
-    .await
-}
-
-/// Select qualifying mood tracks from the shared catalog, without a user ID.
-pub(crate) async fn mood_tracks(
-    pool: &SqlitePool,
-    models: &ModelKeys,
-    mood: Mood,
-) -> Result<Vec<RecordingWithRelease>, sqlx::Error> {
-    sqlx::query_as(concat!(
-        "WITH candidates AS (
-           SELECT f.recording_id,MAX(CASE ?3
-             WHEN 'calm' THEN n.calm WHEN 'energetic' THEN n.energetic
-             ELSE n.melancholic END) AS score
-           FROM neural_audio_results n
-           JOIN audio_file_hashes h ON h.sha256=n.sha256
-           JOIN audio_files f ON f.id=h.file_id
-           WHERE n.embedding_key=?1 AND n.mood_key=?2
-             AND NOT EXISTS (SELECT 1 FROM file_removals d
-               WHERE d.file_id=f.id AND d.status='pending')
-           GROUP BY f.recording_id HAVING score>=?4
-         ), ranked AS (
-           SELECT c.*,ROW_NUMBER() OVER (
-             PARTITION BY a.artist_id,
-               CASE WHEN a.artist_id IS NULL THEN c.recording_id END
-             ORDER BY c.score DESC,c.recording_id) AS artist_position
-           FROM candidates c LEFT JOIN recording_artists a
-             ON a.recording_id=c.recording_id AND a.position=0
-         )
-         SELECT r.*, ",
-        representative_release_sql!(),
-        " FROM ranked c JOIN client_recordings r ON r.id=c.recording_id
-         WHERE c.artist_position<=3
-         ORDER BY c.score DESC,c.recording_id LIMIT 40",
-    ))
-    .bind(&models.embedding)
-    .bind(&models.mood)
-    .bind(mood.column())
-    .bind(mood.minimum_score())
     .fetch_all(pool)
     .await
 }

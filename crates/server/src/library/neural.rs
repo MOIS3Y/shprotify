@@ -31,7 +31,7 @@ const MOOD_REVISION: &str = "jamendo-patch-mean-v1";
 const MOOD_CLASSES: usize = 56;
 
 /// Mood labels exposed by the catalog, in the classifier's original order.
-#[derive(Clone, Copy, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Mood {
     Calm,
@@ -71,6 +71,7 @@ impl Mood {
 }
 
 /// Cache identity includes weight hashes and preprocessing revisions.
+#[derive(Debug)]
 pub(crate) struct ModelKeys {
     pub(crate) embedding: String,
     pub(crate) mood: Option<String>,

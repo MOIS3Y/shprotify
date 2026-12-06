@@ -7,6 +7,7 @@
 pub(crate) mod automation;
 pub(crate) mod clients;
 mod palette;
+pub(crate) mod recommendations;
 pub(crate) use automation::AutomationConfig;
 pub(crate) use clients::{ClientSettings, PlaybackConfig};
 pub(crate) use palette::WebPalette;
@@ -36,6 +37,8 @@ pub(crate) struct Config {
     pub(crate) downloads: DownloadsConfig,
     /// Recommendation adapters, response caching and refresh admission.
     pub(crate) discovery: DiscoveryConfig,
+    /// Selection rules for local recommendations.
+    pub(crate) recommendations: recommendations::RecommendationsConfig,
     /// Optional external metadata services and acoustic identification.
     pub(crate) metadata: MetadataConfig,
     /// Local and opt-in online playback lyrics.
@@ -577,6 +580,7 @@ impl Config {
                 .contains(&config.library.audio_analysis.similar_tracks_limit),
             "library.audio_analysis.similar_tracks_limit must be between 1 and 50"
         );
+        config.recommendations.moods.validate()?;
         let analysis = &config.library.audio_analysis;
         let neural = &analysis.neural;
         ensure!(
@@ -942,6 +946,35 @@ mod tests {
     }
 
     /// TOML overrides preserve omitted audio analysis defaults.
+    #[test]
+    fn resolves_and_validates_mood_overrides() {
+        use crate::library::neural::Mood;
+        let config = from_toml(
+            "[recommendations.moods]\nsize=25\nrotation='weekly'\n\
+             [recommendations.moods.mixes.calm]\nenabled=false\n\
+             [recommendations.moods.mixes.energetic]\nsize=12\nthreshold=0.3",
+        )
+        .unwrap();
+        let moods = config.recommendations.moods;
+        let calm = moods.policy(Mood::Calm);
+        assert!(!calm.enabled);
+        assert_eq!(calm.size, 25);
+        assert_eq!(calm.rotation.window(86_400 * 4), 86_400 * 4);
+        let energetic = moods.policy(Mood::Energetic);
+        assert!(energetic.enabled);
+        assert_eq!(energetic.size, 12);
+        assert_eq!(energetic.threshold, 0.3);
+        assert!(moods.policy(Mood::Melancholic).enabled);
+        for input in ["size=0", "threshold=1.1", "rotation='monthly'"] {
+            assert!(
+                from_toml(&format!(
+                    "[recommendations.moods.mixes.calm]\n{input}"
+                ))
+                .is_err()
+            );
+        }
+    }
+
     #[test]
     fn validates_opt_in_neural_analysis() {
         let config = from_toml("").unwrap();

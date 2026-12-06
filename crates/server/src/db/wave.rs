@@ -472,7 +472,8 @@ pub(crate) async fn files(
 mod tests {
     use super::*;
     use crate::{
-        db::audio_analysis,
+        config::recommendations::MoodMixesConfig,
+        db::mood_mixes,
         library::neural::{ModelKeys, Mood},
     };
 
@@ -567,16 +568,99 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            ids(audio_analysis::mood_tracks(&pool, &models, Mood::Calm)
-                .await
-                .unwrap()),
+            ids(mood_mixes::tracks(
+                &pool,
+                &models,
+                Mood::Calm,
+                MoodMixesConfig::default().policy(Mood::Calm),
+                0,
+                false
+            )
+            .await
+            .unwrap()),
             [5],
         );
         assert!(
-            audio_analysis::mood_tracks(&pool, &models, Mood::Energetic)
-                .await
-                .unwrap()
-                .is_empty()
+            mood_mixes::tracks(
+                &pool,
+                &models,
+                Mood::Energetic,
+                MoodMixesConfig::default().policy(Mood::Energetic),
+                0,
+                false
+            )
+            .await
+            .unwrap()
+            .is_empty()
+        );
+
+        let mut policy = MoodMixesConfig::default().policy(Mood::Calm);
+        policy.size = 2;
+        sqlx::query(
+            "UPDATE neural_audio_results
+             SET calm=0.5 WHERE sha256 IN (SELECT sha256
+                 FROM audio_file_hashes WHERE file_id BETWEEN 1 AND 4)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let initial = ids(mood_mixes::tracks(
+            &pool,
+            &models,
+            Mood::Calm,
+            policy,
+            1,
+            false,
+        )
+        .await
+        .unwrap());
+        assert_eq!(initial, [5, 1]);
+        sqlx::query(
+            "UPDATE neural_audio_results SET calm=0.8 WHERE sha256=(
+                SELECT sha256 FROM audio_file_hashes WHERE file_id=6)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            ids(mood_mixes::tracks(
+                &pool,
+                &models,
+                Mood::Calm,
+                policy,
+                2,
+                false,
+            )
+            .await
+            .unwrap()),
+            initial
+        );
+        assert_eq!(
+            ids(mood_mixes::tracks(
+                &pool,
+                &models,
+                Mood::Calm,
+                policy,
+                86_400,
+                false,
+            )
+            .await
+            .unwrap()),
+            [5, 6]
+        );
+        policy.threshold = 0.85;
+        assert_eq!(
+            ids(mood_mixes::tracks(
+                &pool,
+                &models,
+                Mood::Calm,
+                policy,
+                86_401,
+                false,
+            )
+            .await
+            .unwrap()),
+            [5]
         );
 
         let first = ids(daily(&pool, 1, None).await.unwrap());

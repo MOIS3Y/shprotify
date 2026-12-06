@@ -149,6 +149,7 @@ pub(crate) async fn run() -> Result<()> {
         config.library.audio_analysis.clone(),
         media_roots,
     )
+    .with_moods(config.recommendations.moods.clone())
     .with_neural()
     .await;
     let automation = crate::jobs::automation::AutomationService::new(

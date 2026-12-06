@@ -166,6 +166,7 @@ struct MixContent {
 impl MixContent {
     fn message(&self) -> &'static str {
         match self.mood_status {
+            Some(MoodStatus::Hidden) => "This mix is disabled on this server.",
             Some(MoodStatus::Disabled) => "Mood analysis is disabled.",
             Some(MoodStatus::Analyzing) => "Analyzing the library…",
             Some(MoodStatus::Unanalyzed) => "Waiting for audio analysis.",
@@ -234,19 +235,29 @@ fn MoodShelf() -> Element {
         (Mood::Energetic, use_mix(Mix::Mood(Mood::Energetic))),
         (Mood::Melancholic, use_mix(Mix::Mood(Mood::Melancholic))),
     ];
-    let statuses = mixes.map(|(_, query)| {
-        query
-            .read()
-            .as_ref()
-            .and_then(Option::as_ref)
-            .and_then(|result| result.as_ref().ok())
-            .and_then(|content| content.mood_status)
-    });
-    let message = if statuses.contains(&Some(MoodStatus::Analyzing)) {
+    let mixes: Vec<_> = mixes
+        .into_iter()
+        .filter_map(|(mood, query)| {
+            let status = query
+                .read()
+                .as_ref()
+                .and_then(Option::as_ref)
+                .and_then(|result| result.as_ref().ok())
+                .and_then(|content| content.mood_status);
+            (status != Some(MoodStatus::Hidden))
+                .then_some((mood, query, status))
+        })
+        .collect();
+    if mixes.is_empty() {
+        return rsx! {};
+    }
+    let statuses = mixes.iter().map(|(_, _, status)| *status);
+    let message = if statuses.clone().any(|s| s == Some(MoodStatus::Analyzing))
+    {
         Some("Analyzing the library…")
-    } else if statuses == [Some(MoodStatus::Disabled); 3] {
+    } else if statuses.clone().all(|s| s == Some(MoodStatus::Disabled)) {
         Some("Mood analysis is disabled on this server.")
-    } else if statuses == [Some(MoodStatus::Unanalyzed); 3] {
+    } else if statuses.clone().all(|s| s == Some(MoodStatus::Unanalyzed)) {
         Some("Mood mixes will appear after audio analysis.")
     } else {
         None
@@ -262,7 +273,7 @@ fn MoodShelf() -> Element {
                 }
             }
             div { class: "mix-grid",
-                {mixes.into_iter().map(|(mood, query)| {
+                {mixes.into_iter().map(|(mood, query, _)| {
                     let slug = mood.slug();
                     rsx! {
                         MixPreviewCard {

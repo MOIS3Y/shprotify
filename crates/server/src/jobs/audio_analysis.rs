@@ -16,7 +16,7 @@ use tokio::{sync::Mutex, task::JoinHandle};
 use utoipa::ToSchema;
 
 use crate::{
-    config::AudioAnalysisConfig,
+    config::{AudioAnalysisConfig, recommendations::MoodMixesConfig},
     db,
     library::{
         audio_analysis,
@@ -91,6 +91,8 @@ pub(crate) struct SimilarTracks {
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MoodStatus {
+    /// This mix was explicitly hidden by the server administrator.
+    Hidden,
     /// Neural mood analysis is unavailable in this configuration.
     Disabled,
     /// The analysis worker is filling the cache.
@@ -126,6 +128,7 @@ pub(crate) enum StartError {
 pub(crate) struct AnalysisService {
     pool: SqlitePool,
     config: AudioAnalysisConfig,
+    moods: MoodMixesConfig,
     roots: Arc<Vec<PathBuf>>,
     neural: Option<Arc<Analyzer>>,
     worker: Arc<Mutex<Option<JoinHandle<()>>>>,
@@ -142,11 +145,18 @@ impl AnalysisService {
         Self {
             pool,
             config,
+            moods: MoodMixesConfig::default(),
             roots: Arc::new(roots),
             neural: None,
             worker: Arc::default(),
             stopping: Arc::default(),
         }
+    }
+
+    /// Attach the configured policy for the shared recommendation mixes.
+    pub(crate) fn with_moods(mut self, moods: MoodMixesConfig) -> Self {
+        self.moods = moods;
+        self
     }
 
     /// Attach neural inference when its runtime and models are available.
@@ -183,6 +193,13 @@ impl AnalysisService {
         &self,
         mood: Mood,
     ) -> Result<MoodMix, sqlx::Error> {
+        let policy = self.moods.policy(mood);
+        if !policy.enabled {
+            return Ok(MoodMix {
+                status: MoodStatus::Hidden,
+                items: vec![],
+            });
+        }
         let Some(models) = self.models().filter(|keys| keys.mood.is_some())
         else {
             return Ok(MoodMix {
@@ -190,11 +207,16 @@ impl AnalysisService {
                 items: vec![],
             });
         };
-        let items =
-            db::audio_analysis::mood_tracks(&self.pool, models, mood).await?;
         let running = db::audio_analysis::latest(&self.pool)
             .await?
             .is_some_and(|job| job.status == ScanStatus::Running);
+        let now = sqlx::query_scalar("SELECT unixepoch()")
+            .fetch_one(&self.pool)
+            .await?;
+        let items = db::mood_mixes::tracks(
+            &self.pool, models, mood, policy, now, running,
+        )
+        .await?;
         let status = if running {
             MoodStatus::Analyzing
         } else if !items.is_empty()
