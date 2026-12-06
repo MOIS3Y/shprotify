@@ -3268,6 +3268,8 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
     grid-row: 1 / span 2;
     grid-column: 2;
   }
+  .external-pick-row .external-row-title { grid-column: 1 / -1; }
+  .external-pick-row .external-row-actions { grid-row: 2; }
   .external-row-actions button {
     min-width: 44px;
     min-height: 44px;

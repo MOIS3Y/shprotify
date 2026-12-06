@@ -3429,7 +3429,7 @@
             ]
           },
           "has_taste": {
-            "description": "The account has enough positive signals to generate its first picks.",
+            "description": "Local library or personal signals can seed the first picks.",
             "type": "boolean"
           },
           "job": {
@@ -3444,7 +3444,7 @@
             ]
           },
           "needs_artist_link": {
-            "description": "ListenBrainz needs a confirmed MusicBrainz ID on a seed artist.",
+            "description": "Personal signals exist but neither artist nor genre radio can use them.",
             "type": "boolean"
           },
           "provider_enabled": {

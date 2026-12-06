@@ -76,32 +76,25 @@ impl DiscoveryProviders {
         self.config.enabled && self.config.listenbrainz.enabled
     }
 
-    /// Find individual recordings through ListenBrainz's artist radio.
-    pub(crate) async fn similar_recordings(
+    /// Return recording identities from artist or tag radio, cached per seed.
+    pub(crate) async fn picks_radio_ids(
         &self,
-        artist: &str,
-        id: &str,
-    ) -> Result<GeneratedFeed> {
-        let id = mbid(id).map_err(anyhow::Error::msg)?;
-        let title = format!("ListenBrainz radio for {artist}");
-        let collection = self
-            .collection(
-                "listenbrainz-radio",
-                json!({"artist_mbid":id,"inc":RADIO_METADATA_SECTIONS}),
-                title,
-                None,
-            )
-            .await?;
-        Ok(generated(
-            collection,
-            &format!("Similar to {artist} on ListenBrainz"),
-        ))
-    }
-
-    /// Resolve a bounded artist-radio response in one metadata batch.
-    async fn radio_tracks(&self, id: &str) -> Result<Vec<CandidateData>> {
-        let radio = self
-            .get_json(
+        artist: bool,
+        seed: &str,
+    ) -> Result<Vec<String>> {
+        let kind = if artist { "artist" } else { "tag" };
+        let key = crate::discovery::digest(&format!("{kind}:{seed}"));
+        let ttl = self.config.cache_ttl_seconds;
+        if let Some(value) =
+            db::discovery::cached(&self.pool, "picks-radio-v1", &key, ttl)
+                .await?
+        {
+            return Ok(serde_json::from_value(value)?);
+        }
+        let timeout = Some(Duration::from_secs(12));
+        let radio = if artist {
+            let id = mbid(seed).map_err(anyhow::Error::msg)?;
+            self.get_json(
                 &format!("{}/lb-radio/artist/{id}", self.listenbrainz),
                 &[
                     ("mode", "easy"),
@@ -110,43 +103,87 @@ impl DiscoveryProviders {
                     ("pop_begin", "0"),
                     ("pop_end", "100"),
                 ],
-                None,
+                timeout,
             )
-            .await?;
-        let groups =
-            radio.as_object().context("Missing radio artist groups")?;
+            .await?
+        } else {
+            self.get_json(
+                &format!("{}/lb-radio/tags", self.listenbrainz),
+                &[
+                    ("tag", seed),
+                    ("count", "25"),
+                    ("pop_begin", "0"),
+                    ("pop_end", "100"),
+                ],
+                timeout,
+            )
+            .await?
+        };
         let mut ids = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for tracks in groups.values() {
-            for track in list(tracks)? {
-                let Some(id) = track["recording_mbid"].as_str() else {
-                    continue;
-                };
-                let Ok(id) = mbid(id) else { continue };
-                if seen.insert(id.clone()) {
-                    ids.push(id);
-                }
+        if artist {
+            for tracks in
+                radio.as_object().context("Missing radio groups")?.values()
+            {
+                ids.extend(radio_ids(list(tracks)?));
             }
+        } else {
+            ids.extend(radio_ids(list(&radio)?));
         }
+        let mut seen = std::collections::HashSet::new();
+        ids.retain(|id| seen.insert(id.clone()));
         ids.truncate(30);
+        db::discovery::cache(
+            &self.pool,
+            "picks-radio-v1",
+            &key,
+            &json!(ids),
+            ttl,
+        )
+        .await?;
+        Ok(ids)
+    }
+
+    /// Enrich a deduplicated batch, with metadata cached independently of seeds.
+    pub(crate) async fn picks_metadata(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<CandidateData>> {
         if ids.is_empty() {
             return Ok(vec![]);
         }
-        let metadata = self
+        let mut ids = ids.to_vec();
+        ids.sort_unstable();
+        let key = crate::discovery::digest(&ids.join(","));
+        let ttl = self.config.cache_ttl_seconds;
+        if let Some(value) =
+            db::discovery::cached(&self.pool, "picks-metadata-v1", &key, ttl)
+                .await?
+        {
+            return Ok(serde_json::from_value(value)?);
+        }
+        let value = self
             .get_json(
                 &format!("{}/metadata/recording/", self.listenbrainz),
                 &[
                     ("recording_mbids", &ids.join(",")),
                     ("inc", RADIO_METADATA_SECTIONS),
                 ],
-                None,
+                Some(Duration::from_secs(12)),
             )
             .await?;
         let items: Vec<_> = ids
             .iter()
-            .filter_map(|id| radio_candidate(id, &metadata[id]))
+            .filter_map(|id| radio_candidate(id, &value[id]))
             .collect();
         ensure!(!items.is_empty(), "Missing ListenBrainz recording metadata");
+        db::discovery::cache(
+            &self.pool,
+            "picks-metadata-v1",
+            &key,
+            &json!(items),
+            ttl,
+        )
+        .await?;
         Ok(items)
     }
 
@@ -302,17 +339,6 @@ impl DiscoveryProviders {
                     title,
                     source_url,
                     items: weekly_tracks(&value)?,
-                    truncated: false,
-                }
-            }
-            "listenbrainz-radio" => {
-                let artist = params["artist_mbid"]
-                    .as_str()
-                    .context("Missing radio artist")?;
-                Collection {
-                    title,
-                    source_url,
-                    items: self.radio_tracks(artist).await?,
                     truncated: false,
                 }
             }
@@ -477,6 +503,12 @@ impl DiscoveryProviders {
             })?;
         Ok(serde_json::from_slice(&bytes)?)
     }
+}
+
+fn radio_ids(tracks: Vec<&Value>) -> impl Iterator<Item = String> {
+    tracks
+        .into_iter()
+        .filter_map(|track| mbid(track["recording_mbid"].as_str()?).ok())
 }
 
 /// Keep the first occurrence of each recording in the provider's ranking.
@@ -736,6 +768,9 @@ mod tests {
                 assert!(query.contains("pop_end=100"));
                 let id = db::discovery::tests::MBID;
                 Json(json!({id:[{"recording_mbid":id},{"recording_mbid":id}]}))
+            })).route("/lb/lb-radio/tags",get(|uri: OriginalUri|async move {
+                assert!(uri.0.query().unwrap().contains("tag=dream+pop"));
+                Json(json!([{"recording_mbid":db::discovery::tests::MBID}]))
             })).route("/lb/metadata/recording/",get(|uri: OriginalUri, headers: axum::http::HeaderMap|async move {
                 let id = db::discovery::tests::MBID;
                 assert_eq!(headers[axum::http::header::ACCEPT_ENCODING], "gzip");
@@ -858,9 +893,10 @@ mod tests {
     async fn resolves_radio_recordings_and_caches_normalized_tracks() {
         let f = Fixture::new().await;
         let id = db::discovery::tests::MBID;
-        let result = f.client.similar_recordings("Кино", id).await.unwrap();
-        assert_eq!(result.items.len(), 1);
-        let candidate = &result.items[0].candidate;
+        let ids = f.client.picks_radio_ids(true, id).await.unwrap();
+        let result = f.client.picks_metadata(&ids).await.unwrap();
+        assert_eq!(result.len(), 1);
+        let candidate = &result[0];
         assert_eq!(candidate.kind, CandidateKind::Recording);
         assert_eq!(candidate.mbid.as_deref(), Some(id));
         assert_eq!(candidate.external_id, format!("recording:{id}"));
@@ -872,13 +908,14 @@ mod tests {
             Some("Звезда по имени Солнце")
         );
         assert_eq!(candidate.duration_ms, Some(225_000));
+        let tagged =
+            f.client.picks_radio_ids(false, "dream pop").await.unwrap();
+        assert_eq!(tagged, ids);
         f.task.abort();
-        let cached = f.client.similar_recordings("Кино", id).await.unwrap();
-        assert_eq!(cached.items[0].candidate.identity(), candidate.identity());
-        assert_eq!(
-            cached.items[0].candidate.release_title,
-            candidate.release_title
-        );
+        let ids = f.client.picks_radio_ids(true, id).await.unwrap();
+        let cached = f.client.picks_metadata(&ids).await.unwrap();
+        assert_eq!(cached[0].identity(), candidate.identity());
+        assert_eq!(cached[0].release_title, candidate.release_title);
         f.pool.close().await;
     }
 

@@ -166,9 +166,9 @@ pub struct PersonalPicks {
     /// Configured sources available for their own collection.
     #[serde(default)]
     pub providers: Vec<PicksProvider>,
-    /// Whether the account has positive taste signals or explicit preferences.
+    /// Whether the library or personal profile has input for recommendations.
     pub has_taste: bool,
-    /// The chosen source requires a linked seed artist and none is available.
+    /// Neither a linked artist nor a genre is available to seed this source.
     #[serde(default)]
     pub needs_artist_link: bool,
     /// Previously requested feed, including unsuccessful first generations.
@@ -191,6 +191,9 @@ pub struct WeeklyTop {
 /// Metadata for a persisted personal feed.
 #[derive(Deserialize)]
 pub struct DiscoveryFeed {
+    /// Increments whenever a new feed is saved.
+    #[serde(default)]
+    pub version: i64,
     /// ID used to read or refresh the collection.
     pub id: i64,
     /// Last successful generation time in Unix seconds.
@@ -278,6 +281,12 @@ pub struct WishlistSave {
 /// Current wishlist state and its concurrency precondition.
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 pub struct WishlistDecision {
+    /// Explicit feedback on this recommendation.
+    #[serde(default)]
+    pub reaction: Option<crate::Reaction>,
+    /// Whether this recommendation was hidden.
+    #[serde(default)]
+    pub hidden: bool,
     /// Feedback revision to pass with the next change.
     pub version: i64,
     /// Whether the recommendation is in the account's wishlist.
@@ -295,7 +304,10 @@ pub struct Recommendation {
     pub local_id: Option<i64>,
     /// Whether the local match has registered audio.
     pub has_registered_audio: bool,
-    /// Current wishlist decision.
+    /// Reasons retained by the server for this feed entry.
+    #[serde(default)]
+    pub reasons: Vec<String>,
+    /// Current feedback and wishlist decision.
     pub feedback: WishlistDecision,
 }
 
@@ -654,6 +666,35 @@ impl Client {
                 Method::PUT,
                 self.address
                     .endpoint(&format!("me/discovery/candidates/{id}/wanted")),
+                Some(&session.access_token),
+                Some(body.to_string()),
+            )
+            .await?
+            .json()
+    }
+
+    /// Update the feedback on a saved discovery candidate.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a stale version, denied access, or request failures.
+    pub async fn set_discovery_reaction(
+        &self,
+        session: &Credential,
+        id: i64,
+        feedback: &WishlistDecision,
+        reaction: Option<crate::Reaction>,
+    ) -> Result<WishlistDecision, Error> {
+        let body = serde_json::json!({
+            "version": feedback.version, "reaction": reaction,
+            "hidden": feedback.hidden, "wanted": feedback.wanted,
+        });
+        self.transport
+            .send(
+                Method::PUT,
+                self.address.endpoint(&format!(
+                    "me/discovery/candidates/{id}/feedback"
+                )),
                 Some(&session.access_token),
                 Some(body.to_string()),
             )

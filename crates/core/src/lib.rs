@@ -1590,6 +1590,27 @@ impl Connection {
             .await
     }
 
+    /// React to a discovery candidate, preserving its wishlist state.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access, stale feedback, or request failures.
+    pub async fn set_discovery_reaction(
+        &self,
+        id: i64,
+        feedback: &WishlistDecision,
+        reaction: Option<Reaction>,
+    ) -> Result<WishlistDecision, Error> {
+        self.client
+            .set_discovery_reaction(
+                self.require_credential()?,
+                id,
+                feedback,
+                reaction,
+            )
+            .await
+    }
+
     /// Choose a batch for the signed-in account's local radio.
     ///
     /// # Errors

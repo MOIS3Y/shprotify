@@ -530,6 +530,16 @@ pub(crate) async fn complete(
     job: &DiscoveryJob,
     generated: GeneratedFeed,
 ) -> Result<(), DiscoveryError> {
+    complete_with_sources(pool, job, generated, None).await
+}
+
+/// Save a feed and its successful source rotation in the same transaction.
+pub(crate) async fn complete_with_sources(
+    pool: &SqlitePool,
+    job: &DiscoveryJob,
+    generated: GeneratedFeed,
+    sources: Option<Vec<String>>,
+) -> Result<(), DiscoveryError> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let Json(request): Json<FeedRequest> =
         sqlx::query_scalar("SELECT request FROM discovery_feeds WHERE id=?")
@@ -577,6 +587,24 @@ pub(crate) async fn complete(
     .bind(job.feed_id)
     .execute(&mut *tx)
     .await?;
+    if let Some(sources) = sources {
+        sqlx::query(
+            "INSERT INTO personal_picks_recent (feed_id,version,sources,recordings)
+             SELECT f.id,f.version,?,coalesce((
+                 SELECT json_group_array(c.identity_key)
+                 FROM discovery_feed_items i JOIN discovery_candidates c
+                   ON c.id=i.candidate_id WHERE i.feed_id=f.id
+             ),'[]') FROM discovery_feeds f WHERE f.id=?",
+        )
+        .bind(Json(sources)).bind(job.feed_id).execute(&mut *tx).await?;
+        sqlx::query(
+            "DELETE FROM personal_picks_recent WHERE feed_id=?1 AND version <=
+             (SELECT version-3 FROM discovery_feeds WHERE id=?1)",
+        )
+        .bind(job.feed_id)
+        .execute(&mut *tx)
+        .await?;
+    }
     sqlx::query(
         "UPDATE discovery_jobs SET status='completed', \
         finished_at=unixepoch() WHERE id=?",
@@ -640,6 +668,49 @@ struct ItemRow {
     /// Per-feed explanation.
     #[sqlx(json)]
     reasons: Vec<String>,
+}
+
+/// Omit candidates already in the library or dismissed by this account.
+pub(crate) async fn eligible_picks(
+    pool: &SqlitePool,
+    user: i64,
+    items: &[crate::discovery::Suggestion],
+) -> Result<std::collections::HashSet<String>, DiscoveryError> {
+    let documents: Vec<_> = items
+        .iter()
+        .map(|item| (item.candidate.identity(), &item.candidate))
+        .collect();
+    let mut tx = pool.begin().await?;
+    let rows = sqlx::query_as(
+        "SELECT coalesce(c.id,-1) AS id, json_extract(j.value,'$[1]') document,
+           f.version,f.reaction,f.hidden,f.wanted,0.0 weight,'[]' reasons
+         FROM json_each(?1) j LEFT JOIN discovery_candidates c
+           ON c.identity_key=json_extract(j.value,'$[0]')
+         LEFT JOIN discovery_feedback f ON f.candidate_id=c.id AND f.user_id=?2
+         WHERE coalesce(f.hidden,0)=0 AND f.reaction IS NOT 'dislike'",
+    )
+    .bind(Json(documents)).bind(user).fetch_all(&mut *tx).await?;
+    let visible = decorate(&mut tx, user, rows, true).await?;
+    tx.commit().await?;
+    Ok(visible
+        .into_iter()
+        .filter(|item| item.reaction != Some(Reaction::Dislike))
+        .map(|item| item.candidate.identity())
+        .collect())
+}
+
+/// Recently selected sources or displayed recordings, newest first.
+pub(crate) async fn picks_recent(
+    pool: &SqlitePool,
+    feed: i64,
+) -> Result<Vec<(Json<Vec<String>>, Json<Vec<String>>)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT sources,recordings FROM personal_picks_recent
+         WHERE feed_id=? ORDER BY version DESC",
+    )
+    .bind(feed)
+    .fetch_all(pool)
+    .await
 }
 
 /// Read consistent collection version and membership before live decoration.

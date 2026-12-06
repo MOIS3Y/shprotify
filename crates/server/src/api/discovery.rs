@@ -154,9 +154,9 @@ struct PersonalPicks {
     provider_enabled: bool,
     /// External sources available for their own recommendations page.
     providers: Vec<PicksProvider>,
-    /// The account has enough positive signals to generate its first picks.
+    /// Local library or personal signals can seed the first picks.
     has_taste: bool,
-    /// ListenBrainz needs a confirmed MusicBrainz ID on a seed artist.
+    /// Personal signals exist but neither artist nor genre radio can use them.
     needs_artist_link: bool,
     /// Saved personal feed, if previously requested.
     feed: Option<Feed>,
@@ -197,6 +197,12 @@ async fn get_personal_picks(
     let (feed, job) =
         db::discovery::feed_status(&state.pool, user.id, &request).await?;
     let provider_enabled = state.service.external_picks_enabled();
+    let has_sources =
+        state.service.picks_have_sources(user.id, &profile).await?;
+    let has_taste = has_sources
+        || !profile.artists.is_empty()
+        || !profile.tracks.is_empty()
+        || !profile.preferences.tags.is_empty();
     Ok(private(Json(PersonalPicks {
         provider_enabled,
         providers: if provider_enabled {
@@ -204,10 +210,8 @@ async fn get_personal_picks(
         } else {
             Vec::new()
         },
-        has_taste: !profile.artists.is_empty()
-            || !profile.tracks.is_empty()
-            || !profile.preferences.tags.is_empty(),
-        needs_artist_link: state.service.picks_need_artist_link(&profile),
+        has_taste,
+        needs_artist_link: provider_enabled && !has_sources,
         feed,
         job,
     })))
@@ -618,14 +622,29 @@ async fn get_items(
     paging.validate()?;
     let (feed, items) =
         db::discovery::contents(&state.pool, user.id, id).await?;
-    let profile = db::taste::profile(&state.pool, user.id).await?;
-    let mut items = crate::discovery::ranking::rank(
-        items,
-        &profile,
-        feed.request.personalized(),
-        query.include_hidden,
-        query.missing_only,
-    );
+    let picks = matches!(feed.request, FeedRequest::PersonalPicks { .. });
+    let mut items = if picks {
+        items
+            .into_iter()
+            .filter(|item| {
+                query.include_hidden
+                    || (!item.feedback.hidden
+                        && item.reaction
+                            != Some(
+                                crate::library::reactions::Reaction::Dislike,
+                            ))
+            })
+            .collect()
+    } else {
+        let profile = db::taste::profile(&state.pool, user.id).await?;
+        crate::discovery::ranking::rank(
+            items,
+            &profile,
+            feed.request.personalized(),
+            query.include_hidden,
+            query.missing_only,
+        )
+    };
     if matches!(feed.request, FeedRequest::Personal {})
         && !query.include_hidden
     {
@@ -1239,6 +1258,86 @@ mod tests {
         f.service.close().await;
     }
 
+    /// A tagged library starts Personal Picks without history or artist IDs.
+    #[tokio::test]
+    async fn personal_picks_can_start_cold_with_only_genres() {
+        let mut config = crate::config::DiscoveryConfig {
+            enabled: true,
+            user_agent: "Shprotify tests (test@example.org)".into(),
+            ..Default::default()
+        };
+        config.listenbrainz.enabled = true;
+        let f = Fixture::with_discovery(config).await;
+        sqlx::raw_sql(
+            "INSERT INTO genres(id,name,name_key) VALUES (19,'Dream Pop','dream pop');
+             UPDATE recordings SET genres_manual=1 WHERE id=2;
+             INSERT INTO recording_genres VALUES (2,19);
+             INSERT INTO audio_files (recording_id,path,format)
+                VALUES (2,'/music/fixture.flac','flac');"
+        ).execute(&f.pool).await.unwrap();
+        let recording = "12345678-1234-1234-1234-123456789acf";
+        let item = db::discovery::tests::suggestion(
+            "listenbrainz",
+            recording,
+            "Discovery by tag",
+            Some(recording),
+        );
+        for (cache, key, value) in [
+            ("picks-radio-v1", "tag:dream pop", json!([recording])),
+            ("picks-metadata-v1", recording, json!([item.candidate])),
+        ] {
+            db::discovery::cache(
+                &f.pool,
+                cache,
+                &crate::discovery::digest(key),
+                &value,
+                60,
+            )
+            .await
+            .unwrap();
+        }
+        let root = "/api/v1/me/discovery";
+        let status = request(
+            &f.app,
+            "GET",
+            &format!("{root}/personal-picks"),
+            Some(&f.alice),
+            None,
+        )
+        .await
+        .2;
+        assert_eq!(status["has_taste"], true);
+        assert_eq!(status["needs_artist_link"], false);
+        let (code, _, job) = request(
+            &f.app,
+            "POST",
+            &format!("{root}/feeds"),
+            Some(&f.alice),
+            Some(json!({"kind":"personal_picks"})),
+        )
+        .await;
+        assert_eq!(code, 202);
+        f.service.close().await;
+        let id = job["feed_id"].as_i64().unwrap();
+        let page = request(
+            &f.app,
+            "GET",
+            &format!("{root}/feeds/{id}/items"),
+            Some(&f.alice),
+            None,
+        )
+        .await
+        .2;
+        assert_eq!(page["items"][0]["candidate"]["title"], "Discovery by tag");
+        assert_eq!(
+            page["items"][0]["reasons"][0],
+            "From your library genres: dream pop"
+        );
+        let recent = db::discovery::picks_recent(&f.pool, id).await.unwrap();
+        assert_eq!(recent[0].0.0, ["tag:dream pop"]);
+        assert_eq!(recent[0].1.0, [format!("recording:{recording}")]);
+    }
+
     /// External picks use a dedicated feed and exclude playable local matches.
     #[tokio::test]
     async fn generates_track_picks_and_retains_a_saved_candidate() {
@@ -1271,6 +1370,7 @@ mod tests {
             .bind(artist_id).execute(&f.pool).await.unwrap();
         sqlx::query("INSERT INTO audio_files (recording_id,path,format) VALUES (2,'/music/kino.flac','flac')")
             .execute(&f.pool).await.unwrap();
+        let new_id = "12345678-1234-1234-1234-123456789abe";
         let suggestions = [
             db::discovery::tests::suggestion(
                 "listenbrainz",
@@ -1280,9 +1380,9 @@ mod tests {
             ),
             db::discovery::tests::suggestion(
                 "listenbrainz",
-                "external-track",
+                new_id,
                 "New recording",
-                None,
+                Some(new_id),
             ),
         ];
         let mut items: Vec<_> =
@@ -1290,12 +1390,20 @@ mod tests {
         items[1].release_title = Some("New album".into());
         items[1].release_date = Some("2025-03-26".into());
         items[1].duration_ms = Some(245_000);
-        let params = json!({"artist_mbid":artist_id,"inc":"artist release"});
         db::discovery::cache(
             &f.pool,
-            "listenbrainz-radio",
-            &crate::discovery::digest(&params.to_string()),
-            &json!({"title":"Cached radio","source_url":null,"items":items}),
+            "picks-radio-v1",
+            &crate::discovery::digest(&format!("artist:{artist_id}")),
+            &json!([other_id, new_id]),
+            60,
+        )
+        .await
+        .unwrap();
+        db::discovery::cache(
+            &f.pool,
+            "picks-metadata-v1",
+            &crate::discovery::digest(&format!("{other_id},{new_id}")),
+            &json!(items),
             60,
         )
         .await

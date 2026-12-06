@@ -1,5 +1,7 @@
 //! Supervised private discovery refreshes; HTTP reads never invoke providers.
 
+mod picks;
+
 use crate::{
     config::DiscoveryConfig,
     db::{
@@ -49,11 +51,18 @@ impl DiscoveryService {
         self.providers.listenbrainz_enabled()
     }
 
-    /// ListenBrainz requires a linked artist to seed Personal Picks.
-    pub(crate) fn picks_need_artist_link(&self, profile: &Profile) -> bool {
-        self.providers.listenbrainz_enabled()
-            && !profile.artists.iter().any(|a| a.mbid.is_some())
+    /// Whether artist or tag radio can generate an initial feed.
+    pub(crate) async fn picks_have_sources(
+        &self,
+        user: i64,
+        profile: &Profile,
+    ) -> Result<bool, sqlx::Error> {
+        if !self.providers.listenbrainz_enabled() {
+            return Ok(false);
+        }
+        picks::has_sources(&self.pool, user, profile).await
     }
+
     /// Initialize idle adapters; no network activity or periodic tasks start.
     pub(crate) fn new(
         pool: SqlitePool,
@@ -125,13 +134,34 @@ impl DiscoveryService {
         };
         let service = self.clone();
         workers.tasks.spawn(async move {
-            let result = tokio::time::timeout(
-                Duration::from_secs(120),
-                service.generate(user, &request),
-            )
-            .await;
+            let result =
+                tokio::time::timeout(Duration::from_secs(120), async {
+                    if matches!(request, FeedRequest::PersonalPicks { .. }) {
+                        service
+                            .generate_picks(user, job.feed_id)
+                            .await
+                            .map(|(feed, sources)| (feed, Some(sources)))
+                    } else {
+                        service
+                            .generate(user, &request)
+                            .await
+                            .map(|feed| (feed, None))
+                    }
+                })
+                .await;
             let failure = match result {
-                Ok(Ok(generated)) => {
+                Ok(Ok((generated, Some(sources)))) => {
+                    db::discovery::complete_with_sources(
+                        &service.pool,
+                        &job,
+                        generated,
+                        Some(sources),
+                    )
+                    .await
+                    .err()
+                    .map(|_| "Could not save discovery results")
+                }
+                Ok(Ok((generated, None))) => {
                     db::discovery::complete(&service.pool, &job, generated)
                         .await
                         .err()
@@ -177,7 +207,6 @@ impl DiscoveryService {
         if !matches!(
             request,
             FeedRequest::Personal {}
-                | FeedRequest::PersonalPicks { .. }
                 | FeedRequest::Rediscover {}
                 | FeedRequest::NewReleases {}
         ) {
@@ -220,41 +249,18 @@ impl DiscoveryService {
             return Ok(generated);
         }
         let rediscover = matches!(request, FeedRequest::Rediscover {});
-        let picks = matches!(request, FeedRequest::PersonalPicks { .. });
-        let mut items = if picks {
-            Vec::new()
-        } else {
-            db::taste::local(&self.pool, user, &profile, rediscover).await?
-        };
+        let mut items =
+            db::taste::local(&self.pool, user, &profile, rediscover).await?;
         items.truncate(150);
         if !rediscover && self.providers.listenbrainz_enabled() {
-            let result = if picks {
-                if let Some((name, id)) =
-                    profile.artists.iter().find_map(|a| {
-                        a.mbid.as_deref().map(|id| (a.name.as_str(), id))
-                    })
-                {
-                    Some(self.providers.similar_recordings(name, id).await)
-                } else {
-                    None
-                }
-            } else {
-                let query = profile
-                    .preferences
-                    .tags
-                    .first()
-                    .map(String::as_str)
-                    .or_else(|| {
-                        profile.artists.first().map(|a| a.name.as_str())
-                    });
-                if let Some(query) = query.filter(|q| q.chars().count() >= 3) {
-                    Some(self.providers.personal_playlists(query).await)
-                } else {
-                    None
-                }
-            };
-            if let Some(result) = result {
-                let feed = result.inspect_err(|error| {
+            let query = profile
+                .preferences
+                .tags
+                .first()
+                .map(String::as_str)
+                .or_else(|| profile.artists.first().map(|a| a.name.as_str()));
+            if let Some(query) = query.filter(|q| q.chars().count() >= 3) {
+                let feed = self.providers.personal_playlists(query).await.inspect_err(|error| {
                     tracing::warn!(%error, "ListenBrainz discovery failed");
                 })?;
                 items.extend(feed.items);
@@ -289,8 +295,6 @@ impl DiscoveryService {
         Ok(GeneratedFeed {
             title: if rediscover {
                 "Rediscover your favorites"
-            } else if picks {
-                "Personal Picks"
             } else {
                 "Personal discoveries"
             }

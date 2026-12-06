@@ -6,13 +6,13 @@ pub(crate) use wishlist::WishlistPage;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, ArrowRight, Bookmark, BookmarkCheck, ChartNoAxesColumn,
-    Compass, Copy, ExternalLink, LoaderCircle, RefreshCw,
+    Compass, Copy, ExternalLink, Heart, HeartOff, LoaderCircle, RefreshCw,
 };
 use dioxus_primitives::toast::{ToastOptions, use_toast};
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
     CandidateKind, DiscoveryFeed, DiscoveryJob, DiscoveryStatus, Error,
-    PicksProvider, Recommendation,
+    PicksProvider, Reaction, Recommendation,
 };
 use wasm_bindgen_futures::JsFuture;
 
@@ -171,9 +171,9 @@ fn CollectionContents(collection: ExternalCollection) -> Element {
                     let notice = if !picks.provider_enabled {
                         Some("Ask your server administrator to enable ListenBrainz.".into())
                     } else if !picks.has_taste {
-                        Some("Like or listen to tracks from your library to get your first picks.".into())
+                        Some("Add tracks with genres or linked artists to your library to get your first picks.".into())
                     } else if picks.needs_artist_link {
-                        Some("Ask your server administrator to link one of your favorite artists to MusicBrainz so ListenBrainz can find similar tracks.".into())
+                        Some("Personal Picks needs track genres or a MusicBrainz link for an artist.".into())
                     } else {
                         None
                     };
@@ -200,10 +200,12 @@ fn CollectionContents(collection: ExternalCollection) -> Element {
                     on_finish: move |_| query.restart(),
                 }
                 if let Some(feed) = generated {
-                    for warning in &feed.warnings {
-                        p { key: "{warning}", class: "muted", "{warning}" }
+                    div { key: "{feed.id}-{feed.version}",
+                        for warning in &feed.warnings {
+                            p { key: "{warning}", class: "muted", "{warning}" }
+                        }
+                        Recommendations { feed_id: feed.id, collection }
                     }
-                    Recommendations { feed_id: feed.id, collection }
                 }
             }
         })}
@@ -402,6 +404,7 @@ fn Recommendations(feed_id: i64, collection: ExternalCollection) -> Element {
                     ul { class: "external-list",
                         for item in &page.items {
                             CandidateRow { key: "{item.id}", item: item.clone(),
+                                show_reason: collection == ExternalCollection::Personal,
                                 on_changed: move |_| query.restart(),
                             }
                         }
@@ -416,9 +419,11 @@ fn Recommendations(feed_id: i64, collection: ExternalCollection) -> Element {
 #[component]
 fn CandidateRow(
     item: Recommendation,
+    #[props(default)] show_reason: bool,
     on_changed: EventHandler<()>,
 ) -> Element {
-    let (saving, error, toggle) = use_wanted(&item, on_changed);
+    let (saving, error, update) = use_candidate_feedback(&item, on_changed);
+    let liked = item.feedback.reaction == Some(Reaction::Like);
     let wanted = item.feedback.wanted;
     let label = if wanted {
         "Remove from wishlist"
@@ -448,10 +453,13 @@ fn CandidateRow(
     .join(" · ");
 
     rsx! {
-        li { class: "external-row",
+        li { class: if show_reason { "external-row external-pick-row" } else { "external-row" },
             div { class: "external-row-title",
                 strong { "{candidate.title}" }
                 if !artists.is_empty() { span { class: "muted", "{artists}" } }
+                if show_reason && let Some(reason) = item.reasons.first() {
+                    span { class: "external-row-details muted", "{reason}" }
+                }
                 if !details.is_empty() {
                     span { class: "external-row-details muted", "{details}" }
                 }
@@ -476,6 +484,20 @@ fn CandidateRow(
                 }
             }
             div { class: "external-row-actions",
+                if show_reason {
+                    Button { class: "favorite-toggle", variant: ButtonVariant::Ghost, "data-size": "icon",
+                        aria_label: "Like recommendation", title: "Like recommendation",
+                        aria_pressed: liked.to_string(), disabled: saving(),
+                        onclick: move |_| update.call(CandidateAction::React(if liked { None } else { Some(Reaction::Like) })),
+                        Heart { size: "1rem" }
+                    }
+                    Button { variant: ButtonVariant::Ghost, "data-size": "icon",
+                        aria_label: "Dislike recommendation", title: "Dislike recommendation",
+                        disabled: saving(),
+                        onclick: move |_| update.call(CandidateAction::React(Some(Reaction::Dislike))),
+                        HeartOff { size: "1rem" }
+                    }
+                }
                 if candidate.kind == CandidateKind::Recording {
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon",
@@ -487,7 +509,7 @@ fn CandidateRow(
                 Button {
                     variant: ButtonVariant::Ghost, "data-size": "icon",
                     aria_label: label, title: label, aria_pressed: wanted,
-                    disabled: saving(), onclick: move |_| toggle.call(()),
+                    disabled: saving(), onclick: move |_| update.call(CandidateAction::Wishlist),
                     if wanted { BookmarkCheck { size: "1rem" } }
                     else { Bookmark { size: "1rem" } }
                 }
@@ -545,16 +567,37 @@ fn use_copy_track(artists: &str, title: &str) -> Callback<()> {
     })
 }
 
+#[derive(Clone, Copy)]
+enum CandidateAction {
+    Wishlist,
+    React(Option<Reaction>),
+}
+
 fn use_wanted(
     item: &Recommendation,
     on_changed: EventHandler<()>,
 ) -> (Signal<bool>, Signal<Option<String>>, Callback<()>) {
+    let (saving, error, update) = use_candidate_feedback(item, on_changed);
+    let toggle =
+        use_callback(move |()| update.call(CandidateAction::Wishlist));
+    (saving, error, toggle)
+}
+
+fn use_candidate_feedback(
+    item: &Recommendation,
+    on_changed: EventHandler<()>,
+) -> (
+    Signal<bool>,
+    Signal<Option<String>>,
+    Callback<CandidateAction>,
+) {
     let app: AppState = use_context();
     let mut saving = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
-    let (id, version, wanted) =
-        (item.id, item.feedback.version, item.feedback.wanted);
-    let toggle = use_callback(move |()| {
+    let id = item.id;
+    let feedback = item.feedback.clone();
+    let update = use_callback(move |action| {
+        let feedback = feedback.clone();
         spawn(async move {
             if *saving.peek() {
                 return;
@@ -564,10 +607,19 @@ fn use_wanted(
             };
             saving.set(true);
             error.set(None);
-            let result = app.check(
-                revision,
-                connection.set_wanted(id, version, !wanted).await,
-            );
+            let response = match action {
+                CandidateAction::Wishlist => {
+                    connection
+                        .set_wanted(id, feedback.version, !feedback.wanted)
+                        .await
+                }
+                CandidateAction::React(reaction) => {
+                    connection
+                        .set_discovery_reaction(id, &feedback, reaction)
+                        .await
+                }
+            };
+            let result = app.check(revision, response);
             if revision != *app.revision.peek() {
                 return;
             }
@@ -579,7 +631,7 @@ fn use_wanted(
             }
         });
     });
-    (saving, error, toggle)
+    (saving, error, update)
 }
 
 fn message(error: &Error) -> String {

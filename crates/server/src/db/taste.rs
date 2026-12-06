@@ -491,6 +491,84 @@ struct LocalRow {
     artists: Vec<Credit>,
 }
 
+/// Rank effective track genres by personal signals, with library fallback.
+pub(crate) async fn picks_genres(
+    pool: &SqlitePool,
+    user: i64,
+) -> Result<Vec<(String, f64)>, sqlx::Error> {
+    sqlx::query_as(
+        "WITH plays AS (
+           SELECT recording_id, min(6.0, sum(CASE
+               WHEN started_at >= unixepoch()-2592000 THEN 1.0 ELSE 0.3 END)) w
+           FROM playback_events WHERE user_id=?1 AND kind='full'
+             AND started_at >= unixepoch()-7776000 GROUP BY recording_id
+         ), signals AS (
+           SELECT recording_id, w FROM plays
+           UNION ALL SELECT recording_id, 7.0 FROM recording_reactions
+             WHERE user_id=?1 AND reaction='like'
+           UNION ALL SELECT a.recording_id, 1.5 FROM recording_artists a
+             JOIN artist_reactions v ON v.artist_id=a.artist_id
+             WHERE v.user_id=?1 AND v.reaction='like'
+           UNION ALL SELECT DISTINCT t.recording_id, 0.75 FROM release_tracks t
+             JOIN release_reactions v ON v.release_id=t.release_id
+             WHERE v.user_id=?1 AND v.reaction='like'
+         ), weighted AS (
+           SELECT s.recording_id AS id, min(9.0, sum(s.w)) AS weight
+           FROM signals s
+           WHERE NOT EXISTS (SELECT 1 FROM recording_reactions v
+             WHERE v.user_id=?1 AND v.reaction='dislike'
+               AND v.recording_id=s.recording_id)
+           GROUP BY s.recording_id
+         )
+         SELECT g.name_key, min(64.0, sum(coalesce(s.weight,0.0))) AS weight
+         FROM playable_recording_genres pg JOIN genres g ON g.id=pg.genre_id
+         LEFT JOIN weighted s ON s.id=pg.recording_id
+         WHERE length(g.name_key) <= 64
+         GROUP BY g.id ORDER BY weight DESC, count(*) DESC, g.name_key LIMIT 24",
+    )
+    .bind(user).fetch_all(pool).await
+}
+
+/// Linked library artists and the account's explicit artist/release signals.
+pub(crate) async fn picks_artists(
+    pool: &SqlitePool,
+    user: i64,
+) -> Result<Vec<ArtistAffinity>, sqlx::Error> {
+    let rows: Vec<(String, Option<String>, f64)> = sqlx::query_as(
+        "WITH albums AS (
+           SELECT a.artist_id, min(9.0, sum(CASE v.reaction
+               WHEN 'like' THEN 3.0 ELSE -2.0 END)) AS w
+           FROM release_artists a
+           JOIN release_reactions v ON v.release_id=a.release_id AND v.user_id=?1
+           GROUP BY a.artist_id
+         )
+         SELECT a.name,m.mbid,
+           CASE v.reaction WHEN 'like' THEN 14.0 WHEN 'dislike' THEN -40.0
+                ELSE 0.0 END + coalesce(albums.w,0.0) AS weight
+         FROM artists a
+         JOIN catalog_metadata m ON m.entity_type='artist' AND m.entity_id=a.id
+         LEFT JOIN artist_reactions v ON v.artist_id=a.id AND v.user_id=?1
+         LEFT JOIN albums ON albums.artist_id=a.id
+         WHERE m.mbid IS NOT NULL AND (
+           v.reaction IS NOT NULL OR albums.w IS NOT NULL OR EXISTS (
+             SELECT 1 FROM recording_artists credit JOIN audio_files f
+               ON f.recording_id=credit.recording_id
+             WHERE credit.artist_id=a.id AND NOT EXISTS (
+               SELECT 1 FROM file_removals d
+               WHERE d.file_id=f.id AND d.status='pending'
+             )
+           )
+         )
+         ORDER BY (v.reaction IS NOT NULL OR albums.w IS NOT NULL) DESC,
+                  weight DESC, a.id LIMIT 100",
+    )
+    .bind(user).fetch_all(pool).await?;
+    Ok(rows
+        .into_iter()
+        .map(|(name, mbid, weight)| ArtistAffinity { name, mbid, weight })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     //! Personal signals, onboarding, bounded repeats and offline generation.
