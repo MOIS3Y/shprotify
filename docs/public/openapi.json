@@ -3160,6 +3160,24 @@
         ],
         "type": "object"
       },
+      "Mood": {
+        "description": "A supported library mix, in its display order.",
+        "enum": [
+          "calm",
+          "energetic",
+          "melancholic",
+          "good_mood",
+          "on_the_road",
+          "focus",
+          "night_mix",
+          "workout",
+          "dark",
+          "party",
+          "cinematic",
+          "romantic"
+        ],
+        "type": "string"
+      },
       "MoodMix": {
         "description": "A bounded selection from the shared catalog, identical for all accounts.",
         "properties": {
@@ -3180,6 +3198,27 @@
           "items"
         ],
         "type": "object"
+      },
+      "MoodShelfItem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MoodMix",
+            "description": "Availability and ordered tracks."
+          },
+          {
+            "properties": {
+              "mood": {
+                "$ref": "#/components/schemas/Mood",
+                "description": "Stable identifier used to open the full mix."
+              }
+            },
+            "required": [
+              "mood"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "One visible mood and its selection in the shared shelf."
       },
       "MoodStatus": {
         "description": "Availability of the shared mood selection, including empty results.",
@@ -8408,6 +8447,41 @@
           }
         ],
         "summary": "Read one owned refresh status, including crash interruption.",
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
+    "/api/v1/me/discovery/moods": {
+      "get": {
+        "operationId": "list_mood_mixes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MoodShelfItem"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Enabled mood mixes"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Current state and selections for all enabled mood mixes.",
         "tags": [
           "Discovery"
         ]

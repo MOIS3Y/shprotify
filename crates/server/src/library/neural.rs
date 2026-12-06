@@ -3,6 +3,7 @@
 mod mel;
 
 use std::{
+    collections::BTreeMap,
     env, fs,
     io::Seek,
     path::{Path, PathBuf},
@@ -27,48 +28,177 @@ use super::audio_analysis::{decode_pcm, open_indexed_source, pcm_samples};
 
 const DIMENSIONS: usize = 1280;
 const EMBEDDING_REVISION: &str = "discogs-effnet-mel-v1";
-const MOOD_REVISION: &str = "jamendo-patch-mean-v1";
+const MOOD_REVISION: &str = "jamendo-patch-mean-v2";
 const MOOD_CLASSES: usize = 56;
 
-/// Mood labels exposed by the catalog, in the classifier's original order.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
+/// A supported library mix, in its display order.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Deserialize,
+    Eq,
+    Ord,
+    PartialEq,
+    PartialOrd,
+    Serialize,
+    ToSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Mood {
     Calm,
     Energetic,
     Melancholic,
+    #[serde(rename = "good_mood")]
+    Cheerful,
+    OnTheRoad,
+    Focus,
+    NightMix,
+    Workout,
+    Dark,
+    Party,
+    Cinematic,
+    Romantic,
 }
 
 impl Mood {
-    /// Index of the corresponding output in the official Jamendo export.
-    fn class(self) -> usize {
-        match self {
-            Self::Calm => 5,
-            Self::Energetic => 18,
-            Self::Melancholic => 33,
-        }
-    }
+    /// Mixes available in this API version.
+    pub(crate) const ALL: [Self; 12] = [
+        Self::Calm,
+        Self::Energetic,
+        Self::Melancholic,
+        Self::Cheerful,
+        Self::OnTheRoad,
+        Self::Focus,
+        Self::NightMix,
+        Self::Workout,
+        Self::Dark,
+        Self::Party,
+        Self::Cinematic,
+        Self::Romantic,
+    ];
 
-    /// Starting cutoffs for the mean Jamendo scores across sampled clips.
-    ///
-    /// The labels have different score distributions in this export.
+    /// Baseline mean score required for this mix.
     pub(crate) fn minimum_score(self) -> f32 {
         match self {
             Self::Calm => 0.035,
             Self::Energetic => 0.20,
             Self::Melancholic => 0.045,
+            Self::Cheerful => 0.085,
+            Self::OnTheRoad => 0.020,
+            Self::Focus => 0.055,
+            Self::NightMix => 0.070,
+            Self::Workout => 0.048,
+            Self::Dark => 0.068,
+            Self::Party => 0.039,
+            Self::Cinematic => 0.041,
+            Self::Romantic => 0.044,
         }
     }
 
-    /// Cache column for this supported label, independent of user history.
-    pub(crate) fn column(self) -> &'static str {
+    /// Stable API, configuration and snapshot identifier.
+    pub(crate) fn slug(self) -> &'static str {
         match self {
             Self::Calm => "calm",
             Self::Energetic => "energetic",
             Self::Melancholic => "melancholic",
+            Self::Cheerful => "good_mood",
+            Self::OnTheRoad => "on_the_road",
+            Self::Focus => "focus",
+            Self::NightMix => "night_mix",
+            Self::Workout => "workout",
+            Self::Dark => "dark",
+            Self::Party => "party",
+            Self::Cinematic => "cinematic",
+            Self::Romantic => "romantic",
+        }
+    }
+
+    /// Model labels and weights used to score candidates for this mix.
+    pub(crate) fn terms(self) -> &'static [(&'static str, f32)] {
+        match self {
+            Self::Calm => &[("calm", 1.0)],
+            Self::Energetic => &[("energetic", 1.0)],
+            Self::Melancholic => &[("melancholic", 1.0)],
+            Self::Cheerful => &[("happy", 1.0)],
+            Self::OnTheRoad => {
+                &[("travel", 0.7), ("adventure", 0.2), ("upbeat", 0.1)]
+            }
+            Self::Focus => {
+                &[("background", 0.6), ("meditative", 0.25), ("soft", 0.15)]
+            }
+            Self::NightMix => &[("relaxing", 1.0)],
+            Self::Workout => &[("sport", 1.0)],
+            Self::Dark => &[("dark", 1.0)],
+            Self::Party => &[("party", 1.0)],
+            Self::Cinematic => &[("film", 0.5), ("movie", 0.5)],
+            Self::Romantic => &[("romantic", 1.0)],
         }
     }
 }
+
+// Output ordering from the official MTG-Jamendo ONNX model metadata.
+const MOOD_LABELS: [&str; MOOD_CLASSES] = [
+    "action",
+    "adventure",
+    "advertising",
+    "background",
+    "ballad",
+    "calm",
+    "children",
+    "christmas",
+    "commercial",
+    "cool",
+    "corporate",
+    "dark",
+    "deep",
+    "documentary",
+    "drama",
+    "dramatic",
+    "dream",
+    "emotional",
+    "energetic",
+    "epic",
+    "fast",
+    "film",
+    "fun",
+    "funny",
+    "game",
+    "groovy",
+    "happy",
+    "heavy",
+    "holiday",
+    "hopeful",
+    "inspiring",
+    "love",
+    "meditative",
+    "melancholic",
+    "melodic",
+    "motivational",
+    "movie",
+    "nature",
+    "party",
+    "positive",
+    "powerful",
+    "relaxing",
+    "retro",
+    "romantic",
+    "sad",
+    "sexy",
+    "slow",
+    "soft",
+    "soundscape",
+    "space",
+    "sport",
+    "summer",
+    "trailer",
+    "travel",
+    "upbeat",
+    "uplifting",
+];
+
+/// Mean scores keyed by the model's original labels.
+pub(crate) type MoodScores = BTreeMap<&'static str, f32>;
 
 /// Cache identity includes weight hashes and preprocessing revisions.
 #[derive(Debug)]
@@ -80,7 +210,7 @@ pub(crate) struct ModelKeys {
 /// Persist one normalized embedding and optional mean mood scores.
 pub(crate) struct Features {
     pub(crate) embedding: Vec<u8>,
-    pub(crate) moods: Option<[f32; 3]>,
+    pub(crate) moods: Option<MoodScores>,
 }
 
 /// The configured sessions are reused by the single background worker.
@@ -292,7 +422,7 @@ fn classify(
     session: &mut Session,
     patches: usize,
     values: &[f32],
-) -> Result<[f32; 3]> {
+) -> Result<MoodScores> {
     let input = Tensor::from_array(([patches, DIMENSIONS], values.to_vec()))?;
     let outputs = session.run(ort::inputs![input])?;
     let (shape, scores) = outputs[0].try_extract_tensor::<f32>()?;
@@ -301,17 +431,16 @@ fn classify(
             && scores.iter().all(|&score| (0.0..=1.0).contains(&score)),
         "Unexpected MTG-Jamendo scores"
     );
-    Ok(
-        [Mood::Calm, Mood::Energetic, Mood::Melancholic].map(|mood| {
-            scores
-                .as_chunks::<MOOD_CLASSES>()
-                .0
-                .iter()
-                .map(|patch| patch[mood.class()])
-                .sum::<f32>()
-                / patches as f32
-        }),
-    )
+    let mut totals = [0.0; MOOD_CLASSES];
+    for patch in scores.as_chunks::<MOOD_CLASSES>().0 {
+        for (total, score) in totals.iter_mut().zip(patch) {
+            *total += score;
+        }
+    }
+    Ok(MOOD_LABELS
+        .into_iter()
+        .zip(totals.map(|total| total / patches as f32))
+        .collect())
 }
 
 /// Unit length makes later dot products equivalent to cosine similarity.

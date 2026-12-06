@@ -20,7 +20,7 @@ use crate::{
         ScanIssue,
         audio_analysis::{
             AnalysisJob, AnalysisService, AnalysisStatus, MoodMix,
-            SimilarTracks, StartError,
+            MoodShelfItem, SimilarTracks, StartError,
         },
     },
     library::{browse::RecordingWithRelease, neural::Mood},
@@ -72,6 +72,7 @@ pub(super) fn mixes(
 ) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(mood_mix))
+        .routes(routes!(mood_shelf))
         .routes(routes!(daily_mix))
         .with_state(AnalysisState { pool, service })
 }
@@ -95,6 +96,24 @@ async fn mood_mix(
 ) -> Result<Json<MoodMix>, ApiError> {
     let Path(mood) = mood.map_err(|_| ApiError::Validation("Unknown mood"))?;
     Ok(Json(state.service.mood(mood).await?))
+}
+
+/// Current state and selections for all enabled mood mixes.
+#[utoipa::path(
+    get, path = "/me/discovery/moods", tag = "Discovery",
+    operation_id = "list_mood_mixes",
+    security(("personal_key" = [])),
+    responses(
+        (status = 200, body = Vec<MoodShelfItem>, description = "Enabled mood mixes"),
+        (status = 401, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    )
+)]
+async fn mood_shelf(
+    _user: CurrentUser,
+    State(state): State<AnalysisState>,
+) -> Result<Json<Vec<MoodShelfItem>>, ApiError> {
+    Ok(Json(state.service.moods().await?))
 }
 
 /// A short personal selection generated for the UTC day.

@@ -159,6 +159,14 @@ enabled = false
         .await?;
     assert_eq!(calm["status"], "hidden");
     assert_eq!(energetic["status"], "disabled");
+    let shelf = server
+        .get("/api/v1/me/discovery/moods", &server.admin)
+        .await?;
+    let mixes = shelf.as_array().unwrap();
+    assert_eq!(mixes.len(), 11);
+    assert!(mixes.iter().any(|mix| mix["mood"] == "cinematic"));
+    assert!(mixes.iter().all(|mix| mix["status"] == "disabled"));
+    assert!(!mixes.iter().any(|mix| mix["mood"] == "calm"));
 
     assert!(
         fs::read_to_string(server.path("server.log"))?

@@ -112,6 +112,23 @@ pub(crate) struct MoodMix {
     pub(crate) items: Vec<RecordingWithRelease>,
 }
 
+/// One visible mood and its selection in the shared shelf.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct MoodShelfItem {
+    /// Stable identifier used to open the full mix.
+    mood: Mood,
+    /// Availability and ordered tracks.
+    #[serde(flatten)]
+    mix: MoodMix,
+}
+
+#[derive(Clone, Copy)]
+struct MoodContext {
+    now: i64,
+    running: bool,
+    has_scores: bool,
+}
+
 /// Expected admission errors keep private storage diagnostics out of the API.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum StartError {
@@ -188,10 +205,55 @@ impl AnalysisService {
         self.neural.as_ref().map(|analyzer| &analyzer.keys)
     }
 
-    /// Read a shared mood mix and distinguish disabled or pending analysis.
+    /// Read one mix, including the status of explicitly hidden mixes.
     pub(crate) async fn mood(
         &self,
         mood: Mood,
+    ) -> Result<MoodMix, sqlx::Error> {
+        self.mood_in(mood, self.mood_context().await?).await
+    }
+
+    /// Return the enabled mixes in display order using one availability read.
+    pub(crate) async fn moods(
+        &self,
+    ) -> Result<Vec<MoodShelfItem>, sqlx::Error> {
+        let context = self.mood_context().await?;
+        let mut items = Vec::new();
+        for mood in Mood::ALL {
+            if self.moods.policy(mood).enabled {
+                items.push(MoodShelfItem {
+                    mood,
+                    mix: self.mood_in(mood, context).await?,
+                });
+            }
+        }
+        Ok(items)
+    }
+
+    async fn mood_context(&self) -> Result<Option<MoodContext>, sqlx::Error> {
+        let Some(models) = self.models().filter(|keys| keys.mood.is_some())
+        else {
+            return Ok(None);
+        };
+        let running = db::audio_analysis::latest(&self.pool)
+            .await?
+            .is_some_and(|job| job.status == ScanStatus::Running);
+        let has_scores =
+            db::audio_analysis::has_mood_scores(&self.pool, models).await?;
+        let now = sqlx::query_scalar("SELECT unixepoch()")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(Some(MoodContext {
+            now,
+            running,
+            has_scores,
+        }))
+    }
+
+    async fn mood_in(
+        &self,
+        mood: Mood,
+        context: Option<MoodContext>,
     ) -> Result<MoodMix, sqlx::Error> {
         let policy = self.moods.policy(mood);
         if !policy.enabled {
@@ -200,28 +262,28 @@ impl AnalysisService {
                 items: vec![],
             });
         }
-        let Some(models) = self.models().filter(|keys| keys.mood.is_some())
-        else {
+        let (Some(models), Some(context)) = (self.models(), context) else {
             return Ok(MoodMix {
                 status: MoodStatus::Disabled,
                 items: vec![],
             });
         };
-        let running = db::audio_analysis::latest(&self.pool)
+        let items = if context.has_scores {
+            db::mood_mixes::tracks(
+                &self.pool,
+                models,
+                mood,
+                policy,
+                context.now,
+                context.running,
+            )
             .await?
-            .is_some_and(|job| job.status == ScanStatus::Running);
-        let now = sqlx::query_scalar("SELECT unixepoch()")
-            .fetch_one(&self.pool)
-            .await?;
-        let items = db::mood_mixes::tracks(
-            &self.pool, models, mood, policy, now, running,
-        )
-        .await?;
-        let status = if running {
+        } else {
+            vec![]
+        };
+        let status = if context.running {
             MoodStatus::Analyzing
-        } else if !items.is_empty()
-            || db::audio_analysis::has_mood_scores(&self.pool, models).await?
-        {
+        } else if context.has_scores {
             MoodStatus::Ready
         } else {
             MoodStatus::Unanalyzed

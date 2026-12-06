@@ -64,9 +64,9 @@ pub use catalog::{
 };
 pub use discovery::{
     CandidateKind, DiscoveryCandidate, DiscoveryCredit, DiscoveryFeed,
-    DiscoveryJob, DiscoveryStatus, Mood, MoodMix, MoodStatus, PersonalPicks,
-    PicksProvider, Recommendation, RecommendationPage, WeeklyTop,
-    WishlistDecision, WishlistSave,
+    DiscoveryJob, DiscoveryStatus, Mood, MoodMix, MoodShelfItem, MoodStatus,
+    PersonalPicks, PicksProvider, Recommendation, RecommendationPage,
+    WeeklyTop, WishlistDecision, WishlistSave,
 };
 pub use downloads::{
     DownloadFormat, DownloadJob, DownloadPage, DownloadSearch, DownloadSource,

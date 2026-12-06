@@ -518,7 +518,7 @@ mod tests {
                 .unwrap();
             sqlx::query(
                 "INSERT INTO neural_audio_results
-                 VALUES (?,'test-embed',?,'test-mood',?,0.0,0.0)",
+                 VALUES (?,'test-embed',?,'test-mood',json_object('calm',?))",
             )
             .bind(hash)
             .bind(blob)
@@ -594,11 +594,31 @@ mod tests {
             .is_empty()
         );
 
+        sqlx::query(
+            "UPDATE neural_audio_results
+             SET mood_scores=json_set(mood_scores,
+                 '$.background',0.1,'$.meditative',0.2,'$.soft',0.1)
+             WHERE sha256=(SELECT sha256 FROM audio_file_hashes WHERE file_id=2)",
+        ).execute(&pool).await.unwrap();
+        assert_eq!(
+            ids(mood_mixes::tracks(
+                &pool,
+                &models,
+                Mood::Focus,
+                MoodMixesConfig::default().policy(Mood::Focus),
+                0,
+                false,
+            )
+            .await
+            .unwrap()),
+            [2]
+        );
+
         let mut policy = MoodMixesConfig::default().policy(Mood::Calm);
         policy.size = 2;
         sqlx::query(
             "UPDATE neural_audio_results
-             SET calm=0.5 WHERE sha256 IN (SELECT sha256
+             SET mood_scores=json_set(mood_scores,'$.calm',0.5) WHERE sha256 IN (SELECT sha256
                  FROM audio_file_hashes WHERE file_id BETWEEN 1 AND 4)",
         )
         .execute(&pool)
@@ -616,7 +636,7 @@ mod tests {
         .unwrap());
         assert_eq!(initial, [5, 1]);
         sqlx::query(
-            "UPDATE neural_audio_results SET calm=0.8 WHERE sha256=(
+            "UPDATE neural_audio_results SET mood_scores=json_set(mood_scores,'$.calm',0.8) WHERE sha256=(
                 SELECT sha256 FROM audio_file_hashes WHERE file_id=6)",
         )
         .execute(&pool)

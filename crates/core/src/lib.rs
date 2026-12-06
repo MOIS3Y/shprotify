@@ -17,7 +17,7 @@ mod playlists;
 pub use player::{Listening, PlaybackOrder, Repeat};
 pub use playlists::PlaylistSnapshot;
 pub use shprotify_sdk::{
-    LyricLine, Lyrics, LyricsSource, Mood, MoodMix, MoodStatus,
+    LyricLine, Lyrics, LyricsSource, Mood, MoodMix, MoodShelfItem, MoodStatus,
 };
 
 use shprotify_sdk::Client;
@@ -1012,6 +1012,15 @@ impl Connection {
     /// Requires sign-in. See [`Client::mood_mix`] for request errors.
     pub async fn mood_mix(&self, mood: Mood) -> Result<MoodMix, Error> {
         self.client.mood_mix(self.require_credential()?, mood).await
+    }
+
+    /// Read all enabled mood mixes.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::mood_shelf`] for request errors.
+    pub async fn mood_shelf(&self) -> Result<Vec<MoodShelfItem>, Error> {
+        self.client.mood_shelf(self.require_credential()?).await
     }
 
     /// Read the signed-in account's selection for the current UTC day.

@@ -229,6 +229,8 @@ providers = []
 
 # --- Shared mood mixes ---
 # Omit this section to use the built-in mixes and their defaults.
+# Mix keys: calm, energetic, melancholic, good_mood, on_the_road, focus,
+# night_mix, workout, dark, party, cinematic, romantic.
 # [recommendations.moods]
 # size = 40
 # max_tracks_per_artist = 3

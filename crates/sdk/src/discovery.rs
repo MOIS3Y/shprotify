@@ -14,15 +14,50 @@ struct LocalMix {
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mood {
-    /// Calm tracks.
+    /// Easygoing tracks from your library.
     Calm,
-    /// Energetic tracks.
+    /// High-energy tracks from your library.
     Energetic,
-    /// Melancholic tracks.
+    /// Music for a reflective mood.
     Melancholic,
+    /// Bright, uplifting tracks.
+    #[serde(rename = "good_mood")]
+    Cheerful,
+    /// Music to take on a journey.
+    OnTheRoad,
+    /// A backdrop for focused work.
+    Focus,
+    /// Relaxed tracks for late hours.
+    NightMix,
+    /// Music to keep moving.
+    Workout,
+    /// Brooding, atmospheric sounds.
+    Dark,
+    /// Tracks for a lively room.
+    Party,
+    /// Music with a soundtrack feel.
+    Cinematic,
+    /// Warm tracks for a romantic mood.
+    Romantic,
 }
 
 impl Mood {
+    /// Supported mood mixes in the server's display order.
+    pub const ALL: [Self; 12] = [
+        Self::Calm,
+        Self::Energetic,
+        Self::Melancholic,
+        Self::Cheerful,
+        Self::OnTheRoad,
+        Self::Focus,
+        Self::NightMix,
+        Self::Workout,
+        Self::Dark,
+        Self::Party,
+        Self::Cinematic,
+        Self::Romantic,
+    ];
+
     /// Stable URL segment for this mood.
     #[must_use]
     pub const fn slug(self) -> &'static str {
@@ -30,6 +65,15 @@ impl Mood {
             Self::Calm => "calm",
             Self::Energetic => "energetic",
             Self::Melancholic => "melancholic",
+            Self::Cheerful => "good_mood",
+            Self::OnTheRoad => "on_the_road",
+            Self::Focus => "focus",
+            Self::NightMix => "night_mix",
+            Self::Workout => "workout",
+            Self::Dark => "dark",
+            Self::Party => "party",
+            Self::Cinematic => "cinematic",
+            Self::Romantic => "romantic",
         }
     }
 }
@@ -57,6 +101,16 @@ pub struct MoodMix {
     pub status: MoodStatus,
     /// Recordings that passed the selected mood's threshold.
     pub items: Vec<Recording>,
+}
+
+/// One enabled mix in the shared mood selection.
+#[derive(Deserialize)]
+pub struct MoodShelfItem {
+    /// Stable identifier used to open the mix.
+    pub mood: Mood,
+    /// Availability and ordered tracks.
+    #[serde(flatten)]
+    pub mix: MoodMix,
 }
 
 /// One external source for a Personal Picks collection.
@@ -275,6 +329,18 @@ impl Client {
         )
         .await?
         .json()
+    }
+
+    /// Read all enabled mood mixes and their shared selections.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access or request failures.
+    pub async fn mood_shelf(
+        &self,
+        session: &Credential,
+    ) -> Result<Vec<MoodShelfItem>, Error> {
+        self.get("me/discovery/moods", Some(session)).await?.json()
     }
 
     /// Read today's saved selection for the signed-in account.

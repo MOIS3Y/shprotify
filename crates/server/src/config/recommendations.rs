@@ -1,5 +1,7 @@
 //! Shared mood selection policy with independent per-mix overrides.
 
+use std::collections::BTreeMap;
+
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +21,7 @@ pub(crate) struct MoodMixesConfig {
     size: u32,
     max_tracks_per_artist: u32,
     rotation: Rotation,
-    mixes: Overrides,
+    mixes: BTreeMap<Mood, MixOverride>,
 }
 
 impl Default for MoodMixesConfig {
@@ -28,17 +30,9 @@ impl Default for MoodMixesConfig {
             size: 40,
             max_tracks_per_artist: 3,
             rotation: Rotation::Daily,
-            mixes: Overrides::default(),
+            mixes: BTreeMap::new(),
         }
     }
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
-struct Overrides {
-    calm: MixOverride,
-    energetic: MixOverride,
-    melancholic: MixOverride,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -85,11 +79,8 @@ pub(crate) struct MoodMixPolicy {
 impl MoodMixesConfig {
     /// Apply only the fields explicitly supplied for this mood.
     pub(crate) fn policy(&self, mood: Mood) -> MoodMixPolicy {
-        let options = match mood {
-            Mood::Calm => &self.mixes.calm,
-            Mood::Energetic => &self.mixes.energetic,
-            Mood::Melancholic => &self.mixes.melancholic,
-        };
+        let defaults = MixOverride::default();
+        let options = self.mixes.get(&mood).unwrap_or(&defaults);
         MoodMixPolicy {
             enabled: options.enabled.unwrap_or(true),
             threshold: options
@@ -113,7 +104,7 @@ impl MoodMixesConfig {
             (1..=100).contains(&self.max_tracks_per_artist),
             "recommendations.moods.max_tracks_per_artist must be between 1 and 100"
         );
-        for mood in [Mood::Calm, Mood::Energetic, Mood::Melancholic] {
+        for mood in Mood::ALL {
             let policy = self.policy(mood);
             ensure!(
                 (1..=100).contains(&policy.size)
@@ -121,7 +112,7 @@ impl MoodMixesConfig {
                     && (0.0..=1.0).contains(&policy.threshold),
                 "Invalid settings for recommendations.moods.mixes.{}: \
                  use sizes and artist limits of 1–100 and thresholds of 0–1",
-                mood.column(),
+                mood.slug(),
             );
         }
         Ok(())

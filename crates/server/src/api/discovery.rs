@@ -1694,6 +1694,7 @@ mod tests {
             ("GET", "/rediscover"),
             ("GET", "/unheard"),
             ("GET", "/daily"),
+            ("GET", "/moods"),
             ("GET", "/moods/calm"),
             ("GET", "/personal-picks"),
             ("GET", "/weekly-top"),
@@ -1778,7 +1779,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 24);
+        assert_eq!(count, 25);
         assert_eq!(
             request(
                 &f.app,

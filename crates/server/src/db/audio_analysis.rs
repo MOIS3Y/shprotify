@@ -190,22 +190,17 @@ pub(crate) async fn record(
                 .await?;
             }
             if let (Some(keys), Some(neural)) = (models, &result.neural) {
-                let moods =
-                    neural.moods.map_or([None; 3], |scores| scores.map(Some));
                 sqlx::query(
-                    "INSERT INTO neural_audio_results VALUES (?,?,?,?,?,?,?)
+                    "INSERT INTO neural_audio_results VALUES (?,?,?,?,?)
                      ON CONFLICT(sha256,embedding_key) DO UPDATE SET
                        embedding=excluded.embedding, mood_key=excluded.mood_key,
-                       calm=excluded.calm, energetic=excluded.energetic,
-                       melancholic=excluded.melancholic",
+                       mood_scores=excluded.mood_scores",
                 )
                 .bind(sha256)
                 .bind(&keys.embedding)
                 .bind(&neural.embedding)
                 .bind(&keys.mood)
-                .bind(moods[0])
-                .bind(moods[1])
-                .bind(moods[2])
+                .bind(neural.moods.as_ref().map(Json))
                 .execute(&mut *tx)
                 .await?;
             }

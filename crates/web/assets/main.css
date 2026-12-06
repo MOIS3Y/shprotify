@@ -2938,6 +2938,10 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
   gap: .8rem;
 }
+.mood-mix-grid {
+  grid-template-columns: repeat(auto-fit,
+      minmax(min(100%, max(23rem, calc((100% - 1.6rem) / 3))), 1fr));
+}
 .mix-preview[data-slot="card"] {
   display: flex;
   flex-direction: row;

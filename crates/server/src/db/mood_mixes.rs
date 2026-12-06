@@ -39,7 +39,7 @@ pub(crate) async fn tracks(
     now: i64,
     analyzing: bool,
 ) -> Result<Vec<RecordingWithRelease>, sqlx::Error> {
-    let label = mood.column();
+    let label = mood.slug();
     let window = policy.rotation.window(now);
     let profile = format!("{models:?}:{policy:?}");
     let query = "SELECT window,profile,newest_file_id,recording_ids
@@ -76,9 +76,11 @@ pub(crate) async fn tracks(
     let candidates: Vec<Candidate> = sqlx::query_as(
         "WITH scores AS (
            SELECT f.recording_id AS id, MAX(f.id) AS newest_file_id,
-              MAX(CASE ?3 WHEN 'calm' THEN n.calm
-                  WHEN 'energetic' THEN n.energetic ELSE n.melancholic
-              END) AS score
+              MAX((SELECT SUM(
+                COALESCE(json_extract(n.mood_scores,
+                  '$.' || json_extract(t.value,'$[0]')),0)
+                  * json_extract(t.value,'$[1]'))
+                FROM json_each(?5) t)) AS score
            FROM neural_audio_results n
            JOIN audio_file_hashes h ON h.sha256=n.sha256
            JOIN audio_files f ON f.id=h.file_id
@@ -97,6 +99,7 @@ pub(crate) async fn tracks(
     .bind(&models.mood)
     .bind(label)
     .bind(policy.threshold)
+    .bind(Json(mood.terms()))
     .fetch_all(&mut *tx)
     .await?;
     let newest = candidates.iter().map(|track| track.newest_file_id).max();
@@ -200,8 +203,11 @@ async fn resolve(
            JOIN audio_file_hashes h ON h.file_id=f.id
            JOIN neural_audio_results n ON n.sha256=h.sha256
            WHERE f.recording_id=r.id AND n.embedding_key=?2 AND n.mood_key=?3
-             AND CASE ?4 WHEN 'calm' THEN n.calm
-                  WHEN 'energetic' THEN n.energetic ELSE n.melancholic END>=?5
+             AND (SELECT SUM(
+               COALESCE(json_extract(n.mood_scores,
+                 '$.' || json_extract(t.value,'$[0]')),0)
+                 * json_extract(t.value,'$[1]'))
+               FROM json_each(?4) t)>=?5
              AND NOT EXISTS (SELECT 1 FROM file_removals d
                WHERE d.file_id=f.id AND d.status='pending')
          ) ORDER BY CAST(j.key AS INTEGER)",
@@ -209,7 +215,7 @@ async fn resolve(
     .bind(Json(ids))
     .bind(&models.embedding)
     .bind(&models.mood)
-    .bind(mood.column())
+    .bind(Json(mood.terms()))
     .bind(policy.threshold)
     .fetch_all(pool)
     .await
