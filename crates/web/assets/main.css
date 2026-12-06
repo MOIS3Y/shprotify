@@ -3188,6 +3188,53 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   display: flex;
   color: var(--color-accent);
 }
+.picks-progress-panel {
+  margin: 0;
+  background: var(--color-surface);
+}
+
+.picks-progress-panel .picks-loading { min-height: auto; }
+
+.picks-refresh-actions {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+}
+
+.picks-warning-icon {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: .5rem;
+  background: transparent;
+  color: var(--color-warning);
+  cursor: help;
+}
+
+.picks-warning-icon:hover { background: var(--color-warning-surface); }
+
+.picks-warning-icon:focus-visible {
+  outline: 2px solid var(--color-accent-focus);
+}
+
+.picks-warning-tooltip {
+  position: absolute;
+  z-index: 3;
+  inset-block-end: calc(100% + .4rem);
+  inset-inline-start: 0;
+  width: max-content;
+  max-width: min(18rem, 100%);
+  padding: .5rem .65rem;
+  border: 1px solid var(--color-border);
+  border-radius: .5rem;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: .8125rem;
+}
+
 .picks-loading {
   display: inline-flex;
   align-items: center;
@@ -3242,6 +3289,17 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .external-row-title p { margin: 0; }
 .external-row-details { font-size: .8125rem; }
+
+.external-pick-reason {
+  justify-self: start;
+  margin-block-start: .2rem;
+  padding: .15rem .5rem;
+  border-radius: .4rem;
+  background: var(--color-info-surface);
+  color: var(--color-text);
+  font-size: .75rem;
+}
+
 .external-row-links {
   display: flex;
   gap: .75rem;

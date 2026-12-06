@@ -216,6 +216,25 @@ pub enum DiscoveryStatus {
     Interrupted,
 }
 
+/// The current stage of a Personal Picks refresh.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(tag = "stage", rename_all = "snake_case")]
+pub enum DiscoveryProgress {
+    /// Local taste signals and sources are being selected.
+    Profile,
+    /// Processing responses from the selected radio sources.
+    Sources {
+        /// Completed attempts, including failed and empty responses.
+        checked: usize,
+        /// Radio requests selected for this run.
+        total: usize,
+    },
+    /// Resolving recording metadata.
+    Metadata,
+    /// Filtering and ordering the new picks.
+    Ranking,
+}
+
 /// A refresh accepted for the signed-in account.
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 pub struct DiscoveryJob {
@@ -225,6 +244,9 @@ pub struct DiscoveryJob {
     pub status: DiscoveryStatus,
     /// Safe diagnostic for a failed or interrupted job.
     pub message: Option<String>,
+    /// Current phase when provided by the server.
+    #[serde(default)]
+    pub progress: Option<DiscoveryProgress>,
 }
 
 /// The type of music or external collection described by a recommendation.

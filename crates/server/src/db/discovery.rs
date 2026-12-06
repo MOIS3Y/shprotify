@@ -50,6 +50,20 @@ pub(crate) struct Feed {
     pub(crate) warnings: Vec<String>,
 }
 
+/// Current phase of a Personal Picks refresh, without provider internals.
+#[derive(Debug, Clone, Copy, serde::Deserialize, Serialize, ToSchema)]
+#[serde(tag = "stage", rename_all = "snake_case")]
+pub(crate) enum DiscoveryProgress {
+    /// Gather local taste and choose sources.
+    Profile,
+    /// Radio requests processed, including empty or failed responses.
+    Sources { checked: usize, total: usize },
+    /// Recording metadata is being fetched.
+    Metadata,
+    /// Filter and order the candidates for the new feed.
+    Ranking,
+}
+
 /// Persisted account-scoped refresh lifecycle.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct DiscoveryJob {
@@ -65,6 +79,9 @@ pub(crate) struct DiscoveryJob {
     pub(crate) finished_at: Option<i64>,
     /// Safe failure/recovery message; never a raw request URL or API key.
     pub(crate) message: Option<String>,
+    /// Present while a Personal Picks refresh is running.
+    #[sqlx(json(nullable))]
+    pub(crate) progress: Option<DiscoveryProgress>,
 }
 
 /// Read an owned feed using the same connection as its content snapshot.
@@ -130,7 +147,7 @@ pub(crate) async fn feed_status(
     .await?;
     let job = if let Some(feed) = &feed {
         sqlx::query_as(
-            "SELECT id,feed_id,status,created_at,finished_at,message
+            "SELECT id,feed_id,status,created_at,finished_at,message,progress
              FROM discovery_jobs WHERE user_id=? AND feed_id=?
              ORDER BY id DESC LIMIT 1",
         )
@@ -347,12 +364,16 @@ pub(crate) async fn admit(
     .fetch_one(&mut *tx)
     .await?;
     let job = sqlx::query_as(
-        "INSERT INTO discovery_jobs (user_id,feed_id) \
-        VALUES (?,?) RETURNING id,feed_id,status,created_at, \
-        finished_at,message",
+        "INSERT INTO discovery_jobs (user_id,feed_id,progress) \
+        VALUES (?,?,?) RETURNING id,feed_id,status,created_at, \
+        finished_at,message,progress",
     )
     .bind(user)
     .bind(id)
+    .bind(
+        matches!(request, FeedRequest::PersonalPicks { .. })
+            .then_some(Json(DiscoveryProgress::Profile)),
+    )
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -366,7 +387,7 @@ pub(crate) async fn job(
     id: i64,
 ) -> Result<DiscoveryJob, DiscoveryError> {
     sqlx::query_as(
-        "SELECT id,feed_id,status,created_at,finished_at,message \
+        "SELECT id,feed_id,status,created_at,finished_at,message,progress \
         FROM discovery_jobs WHERE user_id=? AND id=?",
     )
     .bind(user)
@@ -384,7 +405,7 @@ pub(crate) async fn jobs(
     offset: i64,
 ) -> Result<Vec<DiscoveryJob>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id,feed_id,status,created_at,finished_at,message \
+        "SELECT id,feed_id,status,created_at,finished_at,message,progress \
         FROM discovery_jobs WHERE user_id=? ORDER BY id DESC LIMIT ? OFFSET ?",
     )
     .bind(user)
@@ -606,13 +627,29 @@ pub(crate) async fn complete_with_sources(
         .await?;
     }
     sqlx::query(
-        "UPDATE discovery_jobs SET status='completed', \
+        "UPDATE discovery_jobs SET status='completed',progress=NULL, \
         finished_at=unixepoch() WHERE id=?",
     )
     .bind(job.id)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    Ok(())
+}
+
+/// Publish progress while preserving terminal status on late writes.
+pub(crate) async fn update_progress(
+    pool: &SqlitePool,
+    id: i64,
+    progress: DiscoveryProgress,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE discovery_jobs SET progress=? WHERE id=? AND status='running'",
+    )
+    .bind(Json(progress))
+    .bind(id)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -623,7 +660,7 @@ pub(crate) async fn fail(
     message: &'static str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE discovery_jobs SET status='failed', \
+        "UPDATE discovery_jobs SET status='failed',progress=NULL, \
         finished_at=unixepoch(),message=? \
         WHERE id=? AND status='running'",
     )
@@ -638,7 +675,7 @@ pub(crate) async fn fail(
 /// replayed.
 pub(crate) async fn recover(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE discovery_jobs SET status='interrupted', \
+        "UPDATE discovery_jobs SET status='interrupted',progress=NULL, \
         finished_at=unixepoch(),message='Server stopped before completion' \
         WHERE status='running'",
     )
@@ -1432,6 +1469,41 @@ pub(crate) mod tests {
     }
 
     /// Provider feeds keep their source links while sharing Wishlist identity.
+    #[tokio::test]
+    async fn reports_progress_only_while_personal_picks_are_running() {
+        let (_dir, pool) = setup().await;
+        let request = FeedRequest::PersonalPicks { provider: None };
+        let accepted = admit(&pool, 1, &request, 0).await.unwrap();
+        assert!(matches!(
+            accepted.progress,
+            Some(DiscoveryProgress::Profile)
+        ));
+        update_progress(
+            &pool,
+            accepted.id,
+            DiscoveryProgress::Sources {
+                checked: 1,
+                total: 3,
+            },
+        )
+        .await
+        .unwrap();
+        let running = job(&pool, 1, accepted.id).await.unwrap();
+        assert!(matches!(
+            running.progress,
+            Some(DiscoveryProgress::Sources {
+                checked: 1,
+                total: 3
+            })
+        ));
+        assert!(job(&pool, 2, accepted.id).await.is_err());
+        fail(&pool, accepted.id, "offline").await.unwrap();
+        update_progress(&pool, accepted.id, DiscoveryProgress::Ranking)
+            .await
+            .unwrap();
+        assert!(job(&pool, 1, accepted.id).await.unwrap().progress.is_none());
+    }
+
     #[tokio::test]
     async fn keeps_provider_feed_documents_and_shares_candidate_identity() {
         let (_dir, pool) = setup().await;

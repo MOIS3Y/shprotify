@@ -6,13 +6,17 @@ pub(crate) use wishlist::WishlistPage;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, ArrowRight, Bookmark, BookmarkCheck, ChartNoAxesColumn,
-    Compass, Copy, ExternalLink, Heart, HeartOff, LoaderCircle, RefreshCw,
+    CircleAlert, Compass, Copy, ExternalLink, Heart, HeartOff, LoaderCircle,
+    RefreshCw,
 };
-use dioxus_primitives::toast::{ToastOptions, use_toast};
+use dioxus_primitives::{
+    toast::{ToastOptions, use_toast},
+    tooltip::{Tooltip, TooltipContent, TooltipTrigger},
+};
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    CandidateKind, DiscoveryFeed, DiscoveryJob, DiscoveryStatus, Error,
-    PicksProvider, Reaction, Recommendation,
+    CandidateKind, DiscoveryFeed, DiscoveryJob, DiscoveryProgress,
+    DiscoveryStatus, Error, PicksProvider, Reaction, Recommendation,
 };
 use wasm_bindgen_futures::JsFuture;
 
@@ -196,13 +200,16 @@ fn CollectionContents(collection: ExternalCollection) -> Element {
                     collection, notice: picks.notice.clone(),
                     feed_id: feed.map(|feed| feed.id),
                     generated: generated.is_some(),
+                    warnings: generated.map(|feed| feed.warnings.clone()).unwrap_or_default(),
                     job: picks.job.clone(),
                     on_finish: move |_| query.restart(),
                 }
                 if let Some(feed) = generated {
                     div { key: "{feed.id}-{feed.version}",
-                        for warning in &feed.warnings {
-                            p { key: "{warning}", class: "muted", "{warning}" }
+                        if collection == ExternalCollection::WeeklyTop {
+                            for warning in &feed.warnings {
+                                p { key: "{warning}", class: "muted", "{warning}" }
+                            }
                         }
                         Recommendations { feed_id: feed.id, collection }
                     }
@@ -218,6 +225,7 @@ fn CollectionHeading(
     notice: Option<String>,
     feed_id: Option<i64>,
     generated: bool,
+    warnings: Vec<String>,
     job: Option<DiscoveryJob>,
     on_finish: EventHandler<()>,
 ) -> Element {
@@ -251,57 +259,63 @@ fn CollectionHeading(
         }
     };
 
-    rsx! {
-        header { class: "mix-heading picks-heading",
-            div {
-                h1 { "{title}" }
-                if let Some(notice) = notice {
-                    p { "{notice}" }
-                } else if collection == ExternalCollection::WeeklyTop {
-                    p { "{WEEKLY_TOP_DESCRIPTION}" }
+    let refresh_status = rsx! {
+        if let Some(job) = running.as_ref() {
+            RefreshStatus { key: "{job.id}", id: job.id, initial: job.progress, fallback: progress,
+                panel: collection == ExternalCollection::Personal,
+                on_finish: move |_| {
+                    pending.set(None);
+                    on_finish.call(());
                 }
             }
-            if let Some(job) = running {
-                RefreshStatus { key: "{job.id}", id: job.id, progress,
-                    on_finish: move |_| {
-                        pending.set(None);
-                        on_finish.call(());
-                    }
-                }
-            } else if submitting() {
+        } else if submitting() {
+            if collection == ExternalCollection::Personal {
+                PicksProgressPanel { label: "Starting refresh…" }
+            } else {
                 PicksSpinner { label: "Starting refresh…" }
-            } else if enabled {
-                Button {
-                    onclick: move |_| async move {
-                        if *submitting.peek() || pending.peek().is_some() {
-                            return;
-                        }
-                        let Some((revision, connection)) = app.snapshot() else { return };
-                        submitting.set(true);
-                        error.set(None);
-                        let refreshed = match collection {
-                            ExternalCollection::WeeklyTop => connection.refresh_weekly_top(feed_id).await,
-                            ExternalCollection::Personal => connection.refresh_provider_picks(PicksProvider::ListenBrainz, feed_id).await,
-                        };
-                        let result = app.check(revision, refreshed);
-                        if revision != *app.revision.peek() {
-                            return;
-                        }
-                        submitting.set(false);
-                        match result {
-                            Ok(job) if job.status == DiscoveryStatus::Running => pending.set(Some(job)),
-                            Ok(_) => on_finish.call(()),
-                            Err(err) if err.is_conflict() => {
-                                error.set(Some("A refresh is running or recently finished. Try again shortly.".into()));
-                            }
-                            Err(err) => error.set(Some(message(&err))),
-                        }
-                    },
-                    RefreshCw { size: "1rem" }
-                    "{button_label}"
-                }
             }
         }
+    };
+    let refresh = rsx! {
+        if collection == ExternalCollection::Personal
+            && (running.is_some() || submitting()) {
+            Button { disabled: true,
+                RefreshCw { size: "1rem" }
+                "{button_label}"
+            }
+        } else if enabled && running.is_none() && !submitting() {
+            Button {
+                onclick: move |_| async move {
+                    if *submitting.peek() || pending.peek().is_some() {
+                        return;
+                    }
+                    let Some((revision, connection)) = app.snapshot() else { return };
+                    submitting.set(true);
+                    error.set(None);
+                    let refreshed = match collection {
+                        ExternalCollection::WeeklyTop => connection.refresh_weekly_top(feed_id).await,
+                        ExternalCollection::Personal => connection.refresh_provider_picks(PicksProvider::ListenBrainz, feed_id).await,
+                    };
+                    let result = app.check(revision, refreshed);
+                    if revision != *app.revision.peek() {
+                        return;
+                    }
+                    submitting.set(false);
+                    match result {
+                        Ok(job) if job.status == DiscoveryStatus::Running => pending.set(Some(job)),
+                        Ok(_) => on_finish.call(()),
+                        Err(err) if err.is_conflict() => {
+                            error.set(Some("A refresh is running or recently finished. Try again shortly.".into()));
+                        }
+                        Err(err) => error.set(Some(message(&err))),
+                    }
+                },
+                RefreshCw { size: "1rem" }
+                "{button_label}"
+            }
+        }
+    };
+    let alert = rsx! {
         if let Some(error) = error() {
             p { role: "alert", class: "error", "{error}" }
         } else if enabled && pending().is_none()
@@ -311,11 +325,58 @@ fn CollectionHeading(
                 {job.message.as_deref().unwrap_or("The previous refresh did not finish.")}
             }
         }
+    };
+
+    match collection {
+        ExternalCollection::Personal => rsx! {
+            Card { class: "for-you-wave mix-hero picks-hero",
+                div { class: "for-you-wave-copy",
+                    h1 { "{title}" }
+                    if let Some(notice) = notice {
+                        p { "{notice}" }
+                    } else {
+                        p { "Discover music beyond your library, based on the tracks and genres you enjoy." }
+                    }
+                    div { class: "picks-refresh-actions",
+                        {refresh}
+                        if !warnings.is_empty() {
+                            Tooltip {
+                                TooltipTrigger { class: "picks-warning-icon",
+                                    aria_label: "Last refresh warning",
+                                    CircleAlert { size: "1.1rem" }
+                                }
+                                TooltipContent { class: "picks-warning-tooltip",
+                                    for warning in warnings {
+                                        div { key: "{warning}", "{warning}" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    {alert}
+                }
+                div { class: "for-you-wave-art", aria_hidden: "true",
+                    Compass { size: "3.25rem" }
+                }
+            }
+            {refresh_status}
+        },
+        ExternalCollection::WeeklyTop => rsx! {
+            header { class: "mix-heading picks-heading",
+                div {
+                    h1 { "{title}" }
+                    p { "{notice.as_deref().unwrap_or(WEEKLY_TOP_DESCRIPTION)}" }
+                }
+                {refresh}
+                {refresh_status}
+            }
+            {alert}
+        },
     }
 }
 
 #[component]
-fn PicksSpinner(label: &'static str) -> Element {
+fn PicksSpinner(label: String) -> Element {
     rsx! {
         span { class: "picks-loading", role: "status",
             span { class: "picks-spinner", aria_hidden: "true",
@@ -326,15 +387,40 @@ fn PicksSpinner(label: &'static str) -> Element {
     }
 }
 
+/// Keep the running stage visible independently of the hero and saved list.
+#[component]
+fn PicksProgressPanel(
+    label: String,
+    #[props(default)] counts: Option<(usize, usize)>,
+) -> Element {
+    rsx! {
+        div { class: "scan-live picks-progress-panel",
+            div { class: "scan-live-heading",
+                strong { "Refreshing picks" }
+                span { class: "scan-state", "data-status": "running", "Running" }
+            }
+            PicksSpinner { label }
+            if let Some((checked, total)) = counts {
+                progress { class: "analysis-progress", aria_label: "ListenBrainz sources checked",
+                    max: "{total}", value: "{checked}"
+                }
+            }
+        }
+    }
+}
+
 /// A mounted panel polls its job. Returning to the tab resumes from SQLite.
 #[component]
 fn RefreshStatus(
     id: i64,
-    progress: &'static str,
+    initial: Option<DiscoveryProgress>,
+    fallback: &'static str,
+    panel: bool,
     on_finish: EventHandler<()>,
 ) -> Element {
     let app: AppState = use_context();
     let mut error = use_signal(|| None::<String>);
+    let mut progress = use_signal(|| initial);
     let mut poll = use_future(move || async move {
         loop {
             TimeoutFuture::new(1_000).await;
@@ -347,7 +433,11 @@ fn RefreshStatus(
                 return;
             }
             match result {
-                Ok(job) if job.status == DiscoveryStatus::Running => {}
+                Ok(job) if job.status == DiscoveryStatus::Running => {
+                    if *progress.peek() != job.progress {
+                        progress.set(job.progress);
+                    }
+                }
                 Ok(_) => {
                     on_finish.call(());
                     return;
@@ -360,6 +450,21 @@ fn RefreshStatus(
         }
     });
 
+    let label = match progress() {
+        Some(DiscoveryProgress::Profile) => {
+            "Getting to know your music taste…".into()
+        }
+        Some(DiscoveryProgress::Sources { checked, total }) => format!(
+            "Looking for tracks on ListenBrainz · {checked} of {total} sources checked"
+        ),
+        Some(DiscoveryProgress::Metadata) => {
+            "Getting the track details…".into()
+        }
+        Some(DiscoveryProgress::Ranking) => {
+            "Putting your picks together…".into()
+        }
+        None => fallback.into(),
+    };
     rsx! {
         if let Some(text) = error() {
             p { role: "alert", class: "error", "{text}" }
@@ -368,7 +473,14 @@ fn RefreshStatus(
                 "Check refresh status"
             }
         } else {
-            PicksSpinner { label: progress }
+            if panel {
+                PicksProgressPanel { label, counts: match progress() {
+                    Some(DiscoveryProgress::Sources { checked, total }) => Some((checked, total)),
+                    _ => None,
+                } }
+            } else {
+                PicksSpinner { label }
+            }
         }
     }
 }
@@ -457,11 +569,11 @@ fn CandidateRow(
             div { class: "external-row-title",
                 strong { "{candidate.title}" }
                 if !artists.is_empty() { span { class: "muted", "{artists}" } }
-                if show_reason && let Some(reason) = item.reasons.first() {
-                    span { class: "external-row-details muted", "{reason}" }
-                }
                 if !details.is_empty() {
                     span { class: "external-row-details muted", "{details}" }
+                }
+                if show_reason && let Some(reason) = item.reasons.first() {
+                    span { class: "external-pick-reason", "{reason}" }
                 }
                 if let Some(text) = error() {
                     p { role: "alert", class: "error", "{text}" }

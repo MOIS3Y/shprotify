@@ -1,12 +1,15 @@
 //! Combine bounded ListenBrainz radio requests with private taste and rotation.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use anyhow::Result;
 use sqlx::SqlitePool;
 
 use crate::{
-    db,
+    db::{
+        self,
+        discovery::{DiscoveryJob, DiscoveryProgress},
+    },
     discovery::{GeneratedFeed, Profile, Suggestion},
 };
 
@@ -185,9 +188,10 @@ impl DiscoveryService {
     pub(super) async fn generate_picks(
         &self,
         user: i64,
-        feed_id: i64,
+        job: &DiscoveryJob,
     ) -> Result<(GeneratedFeed, Vec<String>)> {
         let profile = db::taste::profile(&self.pool, user).await?;
+        let feed_id = job.feed_id;
         let recent = db::discovery::picks_recent(&self.pool, feed_id).await?;
         let mut sources = HashMap::new();
         let mut seen = HashSet::new();
@@ -214,6 +218,12 @@ impl DiscoveryService {
         let mut origins: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
         let mut used = Vec::new();
         let mut failure = None;
+        let total = seeds.len();
+        self.picks_progress(
+            job.id,
+            DiscoveryProgress::Sources { checked: 0, total },
+        )
+        .await;
         for (index, seed) in seeds.iter().enumerate() {
             match self
                 .providers
@@ -228,15 +238,49 @@ impl DiscoveryService {
                 }
                 Ok(_) => {}
                 Err(error) => {
-                    failure = Some(error);
+                    log_picks_failure(job.id, "radio", &error);
+                    failure = Some(("Radio", error));
                 }
             }
+            self.picks_progress(
+                job.id,
+                DiscoveryProgress::Sources {
+                    checked: index + 1,
+                    total,
+                },
+            )
+            .await;
         }
         let mut ids: Vec<_> = origins.keys().cloned().collect();
         ids.sort_unstable();
         let mut ranked = Vec::new();
-        for batch in ids.chunks(30) {
-            match self.providers.picks_metadata(batch).await {
+        if !ids.is_empty() {
+            self.picks_progress(job.id, DiscoveryProgress::Metadata)
+                .await;
+        }
+        // A slow metadata server must leave time to save the batches we have.
+        let metadata_deadline =
+            tokio::time::Instant::now() + std::time::Duration::from_secs(65);
+        let mut batches: VecDeque<_> = ids.chunks(30).collect();
+        while let Some(batch) = batches.pop_front() {
+            let result = tokio::time::timeout_at(
+                metadata_deadline,
+                self.providers.picks_metadata(batch),
+            )
+            .await;
+            let response = match result {
+                Ok(response) => response,
+                Err(error) => {
+                    tracing::warn!(
+                        job_id = job.id,
+                        phase = "metadata",
+                        "ListenBrainz metadata time budget exhausted"
+                    );
+                    failure = Some(("Track metadata", error.into()));
+                    break;
+                }
+            };
+            match response {
                 Ok(items) => {
                     for candidate in items {
                         let Some(matches) = candidate
@@ -272,16 +316,31 @@ impl DiscoveryService {
                         ));
                     }
                 }
+                Err(error)
+                    if batch.len() > 15 && is_request_timeout(&error) =>
+                {
+                    let (first, second) = batch.split_at(batch.len() / 2);
+                    batches.push_front(second);
+                    batches.push_front(first);
+                    tracing::debug!(
+                        job_id = job.id,
+                        size = batch.len(),
+                        "Retrying timed-out ListenBrainz metadata in smaller batches"
+                    );
+                }
                 Err(error) => {
-                    failure = Some(error);
+                    log_picks_failure(job.id, "metadata", &error);
+                    failure = Some(("Track metadata", error));
                 }
             }
         }
         if ranked.is_empty()
-            && let Some(error) = failure
+            && let Some((_, error)) = failure
         {
             return Err(error);
         }
+        self.picks_progress(job.id, DiscoveryProgress::Ranking)
+            .await;
         ranked.sort_by(|(_, a), (_, b)| {
             b.weight.total_cmp(&a.weight).then_with(|| {
                 a.candidate.identity().cmp(&b.candidate.identity())
@@ -348,13 +407,43 @@ impl DiscoveryService {
                 )
             });
         generated.items.truncate(PICK_LIMIT);
-        if partial {
-            generated.warnings.push(
-                "Some ListenBrainz sources could not be refreshed.".into(),
-            );
+        if let Some((stage, error)) = failure {
+            generated.warnings.push(format!(
+                "Picks were partially updated. {stage}: {}.",
+                super::refresh_error(&error)
+            ));
         }
         Ok((generated, used))
     }
+
+    async fn picks_progress(&self, id: i64, progress: DiscoveryProgress) {
+        if let Err(error) =
+            db::discovery::update_progress(&self.pool, id, progress).await
+        {
+            tracing::warn!(job_id = id, %error, "Could not report discovery progress");
+        }
+    }
+}
+
+fn is_request_timeout(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<reqwest::Error>()
+        .is_some_and(reqwest::Error::is_timeout)
+}
+
+/// Keep provider diagnostics in the server log without recording request URLs.
+fn log_picks_failure(job_id: i64, phase: &'static str, error: &anyhow::Error) {
+    let status = error
+        .downcast_ref::<reqwest::Error>()
+        .and_then(reqwest::Error::status)
+        .map(|status| status.as_u16());
+    tracing::warn!(
+        job_id,
+        phase,
+        status,
+        reason = super::refresh_error(error),
+        "ListenBrainz request failed during Personal Picks"
+    );
 }
 
 #[cfg(test)]

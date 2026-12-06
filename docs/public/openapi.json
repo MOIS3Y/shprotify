@@ -1359,6 +1359,17 @@
               "null"
             ]
           },
+          "progress": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiscoveryProgress",
+                "description": "Present while a Personal Picks refresh is running."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "description": "running/completed/failed/interrupted.",
             "type": "string"
@@ -1411,6 +1422,81 @@
           "offset"
         ],
         "type": "object"
+      },
+      "DiscoveryProgress": {
+        "description": "Current phase of a Personal Picks refresh, without provider internals.",
+        "oneOf": [
+          {
+            "description": "Gather local taste and choose sources.",
+            "properties": {
+              "stage": {
+                "enum": [
+                  "profile"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "stage"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Radio requests processed, including empty or failed responses.",
+            "properties": {
+              "checked": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "stage": {
+                "enum": [
+                  "sources"
+                ],
+                "type": "string"
+              },
+              "total": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "checked",
+              "total",
+              "stage"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Recording metadata is being fetched.",
+            "properties": {
+              "stage": {
+                "enum": [
+                  "metadata"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "stage"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Filter and order the candidates for the new feed.",
+            "properties": {
+              "stage": {
+                "enum": [
+                  "ranking"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "stage"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "DownloadFormat": {
         "description": "Requested encoding for a managed download.",

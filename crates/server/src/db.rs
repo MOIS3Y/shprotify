@@ -405,49 +405,39 @@ mod tests {
         users::create(&pool, "listener", &crate::auth::digest("listener"))
             .await
             .unwrap();
-        let request = crate::discovery::FeedRequest::Personal {};
-        let job = discovery::admit(&pool, 1, &request, 0).await.unwrap();
+        let source_url = "https://example.test/recording";
         let mut item = discovery::tests::suggestion(
             "lastfm",
             "saved-track",
             "Saved track",
             None,
         );
-        let source_url = "https://example.test/recording";
         item.candidate.url = Some(source_url.into());
-        discovery::complete(
-            &pool,
-            &job,
-            discovery::tests::generated(vec![item]),
-        )
-        .await
-        .unwrap();
-        let id =
-            discovery::contents(&pool, 1, job.feed_id).await.unwrap().1[0].id;
-        discovery::set_wanted(&pool, 1, id, 0, true).await.unwrap();
-        sqlx::query("UPDATE discovery_feeds SET request = ? WHERE id = ?")
-            .bind(r#"{"kind":"personal_picks","provider":"lastfm"}"#)
-            .bind(job.feed_id)
-            .execute(&pool)
-            .await
-            .unwrap();
+        // Seed the actual pre-migration schema; current helpers expect newer fields.
         sqlx::query(
-            "INSERT INTO automation_schedules
-             (kind,owner_id,feed_id,enabled,interval_seconds)
-             VALUES ('discovery',1,?,1,3600)",
+            "INSERT INTO discovery_candidates (id,identity_key,kind,document)
+             VALUES (1,'lastfm:saved-track','recording',?)",
         )
-        .bind(job.feed_id)
+        .bind(sqlx::types::Json(item.candidate))
         .execute(&pool)
         .await
         .unwrap();
-        let current = discovery::admit(
-            &pool,
-            1,
-            &crate::discovery::FeedRequest::WeeklyTop {},
-            0,
-        )
-        .await
-        .unwrap();
+        sqlx::raw_sql(
+            r#"INSERT INTO discovery_feeds (id,user_id,request_key,request,title)
+               VALUES (1,1,'legacy','{"kind":"personal_picks","provider":"lastfm"}','Legacy'),
+                      (2,1,'chart','{"kind":"weekly_top"}','Weekly chart');
+               INSERT INTO discovery_jobs (id,user_id,feed_id,status)
+               VALUES (1,1,1,'completed'), (2,1,2,'running');
+               INSERT INTO discovery_feed_items
+                   (feed_id,candidate_id,position,weight,reasons)
+               VALUES (1,1,1,1.0,'[]');
+               INSERT INTO discovery_feedback
+                   (user_id,candidate_id,version,hidden,wanted,changed_at)
+               VALUES (1,1,1,0,1,'2026-01-01T00:00:00Z');
+               INSERT INTO automation_schedules
+                   (kind,owner_id,feed_id,enabled,interval_seconds)
+               VALUES ('discovery',1,1,1,3600);"#,
+        ).execute(&pool).await.unwrap();
         for provider in ["lastfm", "lastfm-artists", "listenbrainz-chart"] {
             discovery::cache(
                 &pool,
@@ -462,14 +452,14 @@ mod tests {
         pool.close().await;
 
         let pool = connect(&path).await.unwrap();
-        assert!(discovery::feed(&pool, 1, job.feed_id).await.is_err());
-        assert!(discovery::feed(&pool, 1, current.feed_id).await.is_ok());
+        assert!(discovery::feed(&pool, 1, 1).await.is_err());
+        assert!(discovery::feed(&pool, 1, 2).await.is_ok());
         let remaining_jobs: Vec<i64> =
             sqlx::query_scalar("SELECT id FROM discovery_jobs")
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        assert_eq!(remaining_jobs, [current.id]);
+        assert_eq!(remaining_jobs, [2]);
         let schedules: i64 =
             sqlx::query_scalar("SELECT count(*) FROM automation_schedules")
                 .fetch_one(&pool)
@@ -484,7 +474,7 @@ mod tests {
         .unwrap();
         assert_eq!(cached, ["listenbrainz-chart"]);
         let saved = discovery::wishlist(&pool, 1, 50, 0).await.unwrap();
-        assert_eq!(saved.items[0].id, id);
+        assert_eq!(saved.items[0].id, 1);
         assert_eq!(saved.items[0].candidate.url.as_deref(), Some(source_url));
     }
 

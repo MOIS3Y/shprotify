@@ -131,6 +131,7 @@ impl DiscoveryService {
             created_at: job.created_at,
             finished_at: job.finished_at,
             message: job.message.clone(),
+            progress: job.progress,
         };
         let service = self.clone();
         workers.tasks.spawn(async move {
@@ -138,7 +139,7 @@ impl DiscoveryService {
                 tokio::time::timeout(Duration::from_secs(120), async {
                     if matches!(request, FeedRequest::PersonalPicks { .. }) {
                         service
-                            .generate_picks(user, job.feed_id)
+                            .generate_picks(user, &job)
                             .await
                             .map(|(feed, sources)| (feed, Some(sources)))
                     } else {
@@ -319,6 +320,9 @@ impl DiscoveryService {
 
 /// Give clients a stable explanation without exposing URLs or upstream data.
 fn refresh_error(error: &anyhow::Error) -> &'static str {
+    if error.is::<tokio::time::error::Elapsed>() {
+        return "Recommendation source timed out";
+    }
     match error.downcast_ref::<reqwest::Error>() {
         Some(error) if error.is_timeout() => "Recommendation source timed out",
         Some(error) if error.is_connect() => {

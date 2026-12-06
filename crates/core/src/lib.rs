@@ -35,9 +35,9 @@ pub use shprotify_sdk::{
 };
 pub use shprotify_sdk::{
     CandidateKind, DiscoveryCandidate, DiscoveryCredit, DiscoveryFeed,
-    DiscoveryJob, DiscoveryStatus, PersonalPicks, PicksProvider,
-    Recommendation, RecommendationPage, WeeklyTop, WishlistDecision,
-    WishlistSave,
+    DiscoveryJob, DiscoveryProgress, DiscoveryStatus, PersonalPicks,
+    PicksProvider, Recommendation, RecommendationPage, WeeklyTop,
+    WishlistDecision, WishlistSave,
 };
 pub use shprotify_sdk::{
     DownloadFormat, DownloadJob, DownloadPage, DownloadSearch, DownloadSource,

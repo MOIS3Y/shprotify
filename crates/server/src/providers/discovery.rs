@@ -168,7 +168,7 @@ impl DiscoveryProviders {
                     ("recording_mbids", &ids.join(",")),
                     ("inc", RADIO_METADATA_SECTIONS),
                 ],
-                Some(Duration::from_secs(12)),
+                Some(Duration::from_secs(28)),
             )
             .await?;
         let items: Vec<_> = ids
