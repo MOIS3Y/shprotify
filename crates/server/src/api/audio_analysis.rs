@@ -14,15 +14,16 @@ use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::{
-    auth::Admin,
+    auth::{Admin, CurrentUser},
     db,
     jobs::{
         ScanIssue,
         audio_analysis::{
-            AnalysisJob, AnalysisService, AnalysisStatus, SimilarTracks,
-            StartError,
+            AnalysisJob, AnalysisService, AnalysisStatus, MoodMix,
+            SimilarTracks, StartError,
         },
     },
+    library::{browse::RecordingWithRelease, neural::Mood},
 };
 
 use super::{
@@ -62,6 +63,64 @@ pub(super) fn catalog(
     OpenApiRouter::new()
         .routes(routes!(similar))
         .with_state(AnalysisState { pool, service })
+}
+
+/// Expose mood selections to signed-in clients independently of administration.
+pub(super) fn mixes(
+    pool: SqlitePool,
+    service: AnalysisService,
+) -> OpenApiRouter {
+    OpenApiRouter::new()
+        .routes(routes!(mood_mix))
+        .routes(routes!(daily_mix))
+        .with_state(AnalysisState { pool, service })
+}
+
+#[utoipa::path(
+    get, path = "/me/discovery/moods/{mood}", tag = "Discovery",
+    operation_id = "get_mood_mix",
+    params(("mood" = Mood, Path, description = "Jamendo mood label")),
+    security(("personal_key" = [])),
+    responses(
+        (status = 200, body = MoodMix, description = "Shared mood selection"),
+        (status = 401, response = ErrorResponse),
+        (status = 422, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    )
+)]
+async fn mood_mix(
+    _user: CurrentUser,
+    State(state): State<AnalysisState>,
+    mood: Result<Path<Mood>, PathRejection>,
+) -> Result<Json<MoodMix>, ApiError> {
+    let Path(mood) = mood.map_err(|_| ApiError::Validation("Unknown mood"))?;
+    Ok(Json(state.service.mood(mood).await?))
+}
+
+/// A short personal selection generated for the UTC day.
+#[derive(Serialize, ToSchema)]
+struct DailyMix {
+    /// Tracks in the day's saved order.
+    items: Vec<RecordingWithRelease>,
+}
+
+#[utoipa::path(
+    get, path = "/me/discovery/daily", tag = "Discovery",
+    operation_id = "get_daily_mix",
+    security(("personal_key" = [])),
+    responses(
+        (status = 200, body = DailyMix, description = "Today's personal mix"),
+        (status = 401, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    )
+)]
+async fn daily_mix(
+    CurrentUser(user): CurrentUser,
+    State(state): State<AnalysisState>,
+) -> Result<Json<DailyMix>, ApiError> {
+    let model = state.service.models().map(|keys| keys.embedding.as_str());
+    let items = db::wave::daily(&state.pool, user.id, model).await?;
+    Ok(Json(DailyMix { items }))
 }
 
 #[utoipa::path(

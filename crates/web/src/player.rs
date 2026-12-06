@@ -62,6 +62,10 @@ pub(crate) enum Mix {
     Rediscover,
     /// Library tracks without a counted play.
     Unheard,
+    /// The account's selection for the current UTC day.
+    Daily,
+    /// A shared selection from the library for the specified mood.
+    Mood(shprotify_core::Mood),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

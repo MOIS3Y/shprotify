@@ -256,11 +256,21 @@
             "format": "int32",
             "minimum": 0,
             "type": "integer"
+          },
+          "mood_enabled": {
+            "description": "Whether the neural mood classifier is configured.",
+            "type": "boolean"
+          },
+          "neural_enabled": {
+            "description": "Whether a neural embedding model is active.",
+            "type": "boolean"
           }
         },
         "required": [
           "enabled",
-          "max_audio_seconds"
+          "max_audio_seconds",
+          "neural_enabled",
+          "mood_enabled"
         ],
         "type": "object"
       },
@@ -1188,6 +1198,22 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "DailyMix": {
+        "description": "A short personal selection generated for the UTC day.",
+        "properties": {
+          "items": {
+            "description": "Tracks in the day's saved order.",
+            "items": {
+              "$ref": "#/components/schemas/RecordingWithRelease"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -2824,6 +2850,13 @@
             "description": "Display name of the credited artist.",
             "type": "string"
           },
+          "release_title": {
+            "description": "Optional album title for display.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "title": {
             "description": "Track title.",
             "type": "string"
@@ -3126,6 +3159,37 @@
           "offset"
         ],
         "type": "object"
+      },
+      "MoodMix": {
+        "description": "A bounded selection from the shared catalog, identical for all accounts.",
+        "properties": {
+          "items": {
+            "description": "Qualified catalog recordings in descending mood score.",
+            "items": {
+              "$ref": "#/components/schemas/RecordingWithRelease"
+            },
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MoodStatus",
+            "description": "Model and analysis availability."
+          }
+        },
+        "required": [
+          "status",
+          "items"
+        ],
+        "type": "object"
+      },
+      "MoodStatus": {
+        "description": "Availability of the shared mood selection, including empty results.",
+        "enum": [
+          "disabled",
+          "analyzing",
+          "unanalyzed",
+          "ready"
+        ],
+        "type": "string"
       },
       "PageLimits": {
         "description": "Advertised bounds match the shared catalog pagination contract.",
@@ -3920,7 +3984,7 @@
           "items": {
             "description": "Full display/audio summaries; no request per track is needed.",
             "items": {
-              "$ref": "#/components/schemas/RecordingSummary"
+              "$ref": "#/components/schemas/RecordingWithRelease"
             },
             "type": "array"
           },
@@ -4222,13 +4286,38 @@
         ],
         "type": "object"
       },
+      "RecordingWithRelease": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RecordingSummary",
+            "description": "Ordered credits and registered files for the recording."
+          },
+          {
+            "properties": {
+              "release": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/BrowseRelease",
+                    "description": "Associated release with the lowest catalog ID, when present."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "Recording details for personal collections, including the displayed release."
+      },
       "RediscoverMix": {
         "description": "Live Rediscover mix from the signed-in account's catalog.",
         "properties": {
           "items": {
             "description": "Up to 40 favorites with audio and no full play in the last 30 days.",
             "items": {
-              "$ref": "#/components/schemas/RecordingSummary"
+              "$ref": "#/components/schemas/RecordingWithRelease"
             },
             "type": "array"
           }
@@ -5350,7 +5439,7 @@
           "items": {
             "description": "Closest matches in Bliss distance order, with per-artist limits.",
             "items": {
-              "$ref": "#/components/schemas/RecordingSummary"
+              "$ref": "#/components/schemas/RecordingWithRelease"
             },
             "type": "array"
           },
@@ -5505,7 +5594,7 @@
           "items": {
             "description": "Up to 40 recordings with audio, no full play, and no dislike.",
             "items": {
-              "$ref": "#/components/schemas/RecordingSummary"
+              "$ref": "#/components/schemas/RecordingWithRelease"
             },
             "type": "array"
           }
@@ -7573,6 +7662,37 @@
         ]
       }
     },
+    "/api/v1/me/discovery/daily": {
+      "get": {
+        "operationId": "get_daily_mix",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DailyMix"
+                }
+              }
+            },
+            "description": "Today's personal mix"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
     "/api/v1/me/discovery/feedback": {
       "get": {
         "operationId": "list_discovery_feedback",
@@ -8287,6 +8407,51 @@
           }
         ],
         "summary": "Read one owned refresh status, including crash interruption.",
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
+    "/api/v1/me/discovery/moods/{mood}": {
+      "get": {
+        "operationId": "get_mood_mix",
+        "parameters": [
+          {
+            "description": "Jamendo mood label",
+            "in": "path",
+            "name": "mood",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Mood"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoodMix"
+                }
+              }
+            },
+            "description": "Shared mood selection"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "tags": [
           "Discovery"
         ]

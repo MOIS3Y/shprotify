@@ -16,6 +16,12 @@ pub struct AudioAnalysisStatus {
     pub enabled: bool,
     /// Maximum analyzed duration in seconds, or zero for whole files.
     pub max_audio_seconds: u32,
+    /// Whether the server has an active neural embedding model.
+    #[serde(default)]
+    pub neural_enabled: bool,
+    /// Whether this analysis also classifies moods.
+    #[serde(default)]
+    pub mood_enabled: bool,
     /// Latest persisted analysis run, if any.
     pub latest: Option<AudioAnalysisJob>,
 }

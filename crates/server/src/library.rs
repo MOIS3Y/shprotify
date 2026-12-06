@@ -10,6 +10,7 @@ pub(crate) mod file_state;
 pub(crate) mod genres;
 pub(crate) mod matching;
 pub(crate) mod metadata;
+pub(crate) mod neural;
 pub(crate) mod reactions;
 pub(crate) mod recordings;
 pub(crate) mod release_tracks;

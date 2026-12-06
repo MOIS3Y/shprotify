@@ -330,7 +330,7 @@ impl Default for LibraryConfig {
 }
 
 /// Local audio analysis startup policy.
-#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AudioAnalysisConfig {
     /// Allow background audio analysis and expose audio similarity.
@@ -339,6 +339,8 @@ pub(crate) struct AudioAnalysisConfig {
     pub(crate) max_audio_seconds: u32,
     /// Maximum number of similar tracks returned for one recording (1–50).
     pub(crate) similar_tracks_limit: usize,
+    /// Optional models used by recommendations and mood mixes.
+    pub(crate) neural: NeuralAnalysisConfig,
 }
 
 impl Default for AudioAnalysisConfig {
@@ -347,6 +349,32 @@ impl Default for AudioAnalysisConfig {
             enabled: false,
             max_audio_seconds: 0,
             similar_tracks_limit: 12,
+            neural: NeuralAnalysisConfig::default(),
+        }
+    }
+}
+
+/// CPU inference settings for the supported Discogs and Jamendo exports.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NeuralAnalysisConfig {
+    /// Enable embedding analysis with locally provided weights.
+    pub(crate) enabled: bool,
+    /// Official dynamic-batch Discogs-EffNet ONNX export.
+    pub(crate) embedding_model_path: Option<PathBuf>,
+    /// Matching MTG-Jamendo Mood and Theme ONNX classifier.
+    pub(crate) mood_model_path: Option<PathBuf>,
+    /// Maximum intra-op threads for each sequential inference session.
+    pub(crate) threads: usize,
+}
+
+impl Default for NeuralAnalysisConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            embedding_model_path: None,
+            mood_model_path: None,
+            threads: 1,
         }
     }
 }
@@ -548,6 +576,17 @@ impl Config {
             (1..=50)
                 .contains(&config.library.audio_analysis.similar_tracks_limit),
             "library.audio_analysis.similar_tracks_limit must be between 1 and 50"
+        );
+        let analysis = &config.library.audio_analysis;
+        let neural = &analysis.neural;
+        ensure!(
+            (1..=16).contains(&neural.threads),
+            "library.audio_analysis.neural.threads must be between 1 and 16"
+        );
+        ensure!(
+            !neural.enabled
+                || (analysis.enabled && neural.embedding_model_path.is_some()),
+            "Neural analysis requires audio_analysis.enabled and +             neural.embedding_model_path"
         );
         ensure!(
             !config.metadata.enabled
@@ -903,6 +942,29 @@ mod tests {
     }
 
     /// TOML overrides preserve omitted audio analysis defaults.
+    #[test]
+    fn validates_opt_in_neural_analysis() {
+        let config = from_toml("").unwrap();
+        assert!(!config.library.audio_analysis.neural.enabled);
+        let section = "[library.audio_analysis]\nenabled=true\n\
+                       [library.audio_analysis.neural]\n";
+        assert!(from_toml(&format!("{section}enabled=true")).is_err());
+        let enabled = format!(
+            "{section}enabled=true\nembedding_model_path='discogs.onnx'"
+        );
+        let config = from_toml(&enabled).unwrap();
+        assert!(config.library.audio_analysis.neural.enabled);
+        assert!(
+            config
+                .library
+                .audio_analysis
+                .neural
+                .mood_model_path
+                .is_none()
+        );
+        assert!(from_toml(&format!("{enabled}\nthreads=0")).is_err());
+    }
+
     #[test]
     fn configures_optional_audio_analysis() {
         let config = from_toml(

@@ -1,6 +1,7 @@
 //! Isolated executable fixtures; all interactions use public CLI and HTTP.
 
 use std::{
+    ffi::OsStr,
     fs,
     net::SocketAddr,
     path::PathBuf,
@@ -162,10 +163,19 @@ deno_path = {provider}
 
     /// Start the real server on port zero and discover its assigned address.
     pub async fn start(&mut self) -> Result<()> {
+        self.start_with_env(&[]).await
+    }
+
+    /// Start with additional environment overrides for this fixture.
+    pub async fn start_with_env(
+        &mut self,
+        env: &[(&str, &OsStr)],
+    ) -> Result<()> {
         ensure!(self.child.is_none(), "Server already running");
         let log = fs::File::create(self.path("server.log"))?;
         let mut command = self.command().into_std();
         command
+            .envs(env.iter().copied())
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log);

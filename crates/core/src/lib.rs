@@ -16,7 +16,9 @@ mod playlists;
 
 pub use player::{Listening, PlaybackOrder, Repeat};
 pub use playlists::PlaylistSnapshot;
-pub use shprotify_sdk::{LyricLine, Lyrics, LyricsSource};
+pub use shprotify_sdk::{
+    LyricLine, Lyrics, LyricsSource, Mood, MoodMix, MoodStatus,
+};
 
 use shprotify_sdk::Client;
 pub use shprotify_sdk::{
@@ -1001,6 +1003,24 @@ impl Connection {
     /// Requires sign-in. See [`Client::unheard`] for request errors.
     pub async fn unheard(&self) -> Result<Vec<Recording>, Error> {
         self.client.unheard(self.require_credential()?).await
+    }
+
+    /// Read a shared mood mix from the connected server.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::mood_mix`] for request errors.
+    pub async fn mood_mix(&self, mood: Mood) -> Result<MoodMix, Error> {
+        self.client.mood_mix(self.require_credential()?, mood).await
+    }
+
+    /// Read the signed-in account's selection for the current UTC day.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [`Client::daily_mix`] for request errors.
+    pub async fn daily_mix(&self) -> Result<Vec<Recording>, Error> {
+        self.client.daily_mix(self.require_credential()?).await
     }
 
     /// Read the personal recommendations overview.

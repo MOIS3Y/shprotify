@@ -18,7 +18,11 @@ use utoipa::ToSchema;
 use crate::{
     config::AudioAnalysisConfig,
     db,
-    library::{audio_analysis, browse::RecordingWithRelease},
+    library::{
+        audio_analysis,
+        browse::RecordingWithRelease,
+        neural::{Analyzer, ModelKeys, Mood},
+    },
 };
 
 use super::ScanStatus;
@@ -54,6 +58,10 @@ pub(crate) struct AnalysisStatus {
     pub(crate) enabled: bool,
     /// Current duration limit, or zero for full tracks.
     pub(crate) max_audio_seconds: u32,
+    /// Whether a neural embedding model is active.
+    pub(crate) neural_enabled: bool,
+    /// Whether the neural mood classifier is configured.
+    pub(crate) mood_enabled: bool,
     /// Latest run, including interrupted and failed runs.
     pub(crate) latest: Option<AnalysisJob>,
 }
@@ -79,6 +87,29 @@ pub(crate) struct SimilarTracks {
     pub(crate) items: Vec<RecordingWithRelease>,
 }
 
+/// Availability of the shared mood selection, including empty results.
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MoodStatus {
+    /// Neural mood analysis is unavailable in this configuration.
+    Disabled,
+    /// The analysis worker is filling the cache.
+    Analyzing,
+    /// Indexed audio has no results from the active model yet.
+    Unanalyzed,
+    /// The model has results, which may contain no matches for this mood.
+    Ready,
+}
+
+/// A bounded selection from the shared catalog, identical for all accounts.
+#[derive(Serialize, ToSchema)]
+pub(crate) struct MoodMix {
+    /// Model and analysis availability.
+    pub(crate) status: MoodStatus,
+    /// Qualified catalog recordings in descending mood score.
+    pub(crate) items: Vec<RecordingWithRelease>,
+}
+
 /// Expected admission errors keep private storage diagnostics out of the API.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum StartError {
@@ -96,6 +127,7 @@ pub(crate) struct AnalysisService {
     pool: SqlitePool,
     config: AudioAnalysisConfig,
     roots: Arc<Vec<PathBuf>>,
+    neural: Option<Arc<Analyzer>>,
     worker: Arc<Mutex<Option<JoinHandle<()>>>>,
     stopping: Arc<AtomicBool>,
 }
@@ -111,9 +143,68 @@ impl AnalysisService {
             pool,
             config,
             roots: Arc::new(roots),
+            neural: None,
             worker: Arc::default(),
             stopping: Arc::default(),
         }
+    }
+
+    /// Attach neural inference when its runtime and models are available.
+    pub(crate) async fn with_neural(mut self) -> Self {
+        let config = self.config.neural.clone();
+        let analyzer =
+            tokio::task::spawn_blocking(move || Analyzer::load(&config))
+                .await
+                .map_err(anyhow::Error::from)
+                .flatten();
+        match analyzer {
+            Ok(Some(analyzer)) => {
+                self.neural = Some(Arc::new(analyzer));
+                tracing::info!("Neural audio analysis initialized");
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(
+                    error = %format_args!("{error:#}"),
+                    "Neural audio analysis unavailable; starting without it"
+                );
+            }
+        }
+        self
+    }
+
+    /// Cache namespace active on this server, if inference is enabled.
+    pub(crate) fn models(&self) -> Option<&ModelKeys> {
+        self.neural.as_ref().map(|analyzer| &analyzer.keys)
+    }
+
+    /// Read a shared mood mix and distinguish disabled or pending analysis.
+    pub(crate) async fn mood(
+        &self,
+        mood: Mood,
+    ) -> Result<MoodMix, sqlx::Error> {
+        let Some(models) = self.models().filter(|keys| keys.mood.is_some())
+        else {
+            return Ok(MoodMix {
+                status: MoodStatus::Disabled,
+                items: vec![],
+            });
+        };
+        let items =
+            db::audio_analysis::mood_tracks(&self.pool, models, mood).await?;
+        let running = db::audio_analysis::latest(&self.pool)
+            .await?
+            .is_some_and(|job| job.status == ScanStatus::Running);
+        let status = if running {
+            MoodStatus::Analyzing
+        } else if !items.is_empty()
+            || db::audio_analysis::has_mood_scores(&self.pool, models).await?
+        {
+            MoodStatus::Ready
+        } else {
+            MoodStatus::Unanalyzed
+        };
+        Ok(MoodMix { status, items })
     }
 
     /// Construct a default disabled service for unrelated router tests.
@@ -132,6 +223,10 @@ impl AnalysisService {
         Ok(AnalysisStatus {
             enabled: self.config.enabled,
             max_audio_seconds: self.config.max_audio_seconds,
+            neural_enabled: self.models().is_some(),
+            mood_enabled: self
+                .models()
+                .is_some_and(|keys| keys.mood.is_some()),
             latest: db::audio_analysis::latest(&self.pool).await?,
         })
     }
@@ -154,7 +249,10 @@ impl AnalysisService {
         }
         let limit = self.config.max_audio_seconds;
         let mut sources = BTreeMap::<_, Vec<_>>::new();
-        for source in db::audio_analysis::pending(&self.pool, limit).await? {
+        for source in
+            db::audio_analysis::pending(&self.pool, limit, self.models())
+                .await?
+        {
             sources
                 .entry(source.sha256.clone())
                 .or_default()
@@ -207,16 +305,7 @@ impl AnalysisService {
                 if self.stopping.load(Ordering::Relaxed) {
                     return Ok(ScanStatus::Interrupted);
                 }
-                let path = PathBuf::from(&source.path);
-                match audio_analysis::analyze(
-                    Arc::clone(&self.roots),
-                    path,
-                    source.state,
-                    source.sha256,
-                    limit,
-                )
-                .await
-                {
+                match self.analyze_source(&source).await {
                     Ok(result) => {
                         outcome = Some(Ok(result));
                         break;
@@ -237,7 +326,8 @@ impl AnalysisService {
                     id,
                     limit,
                     &sha256,
-                    outcome.as_deref().map_err(|(path, message)| {
+                    self.models(),
+                    outcome.as_ref().map_err(|(path, message)| {
                         (path.as_str(), message.as_str())
                     }),
                 )
@@ -245,6 +335,41 @@ impl AnalysisService {
             }
         }
         Ok(ScanStatus::Completed)
+    }
+
+    async fn analyze_source(
+        &self,
+        source: &db::audio_analysis::Source,
+    ) -> Result<db::audio_analysis::AnalyzedAudio> {
+        let bliss = if source.needs_bliss {
+            Some(
+                audio_analysis::analyze(
+                    Arc::clone(&self.roots),
+                    PathBuf::from(&source.path),
+                    source.state.clone(),
+                    source.sha256.clone(),
+                    self.config.max_audio_seconds,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
+        let neural = match &self.neural {
+            Some(analyzer) if source.needs_neural => Some(
+                analyzer
+                    .analyze(
+                        Arc::clone(&self.roots),
+                        PathBuf::from(&source.path),
+                        source.state.clone(),
+                        source.sha256.clone(),
+                        source.duration_ms,
+                    )
+                    .await?,
+            ),
+            _ => None,
+        };
+        Ok(db::audio_analysis::AnalyzedAudio { bliss, neural })
     }
 
     /// Finish the current file and stop before starting another.

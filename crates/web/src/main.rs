@@ -96,6 +96,10 @@ enum Route {
     Rediscover {},
     #[route("/for-you/unheard")]
     Unheard {},
+    #[route("/for-you/daily")]
+    DailyMix {},
+    #[route("/for-you/moods/:mood")]
+    MoodMix { mood: String },
     #[route("/history")]
     History {},
     #[route("/playlists")]
@@ -543,6 +547,22 @@ fn Rediscover() -> Element {
 #[component]
 fn Unheard() -> Element {
     rsx! { for_you::MixPage { mix: player::Mix::Unheard } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn DailyMix() -> Element {
+    rsx! { for_you::MixPage { mix: player::Mix::Daily } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn MoodMix(mood: String) -> Element {
+    if let Some(mood) = for_you::mood_by_slug(&mood) {
+        rsx! { for_you::MixPage { mix: player::Mix::Mood(mood) } }
+    } else {
+        rsx! { for_you::ForYouPage {} }
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

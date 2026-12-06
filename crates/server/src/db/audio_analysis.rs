@@ -5,7 +5,11 @@ use sqlx::{SqlitePool, types::Json};
 use crate::{
     db::browse::representative_release_sql,
     jobs::{ScanIssue, ScanStatus, audio_analysis::AnalysisJob},
-    library::{audio_analysis::VERSION, browse::RecordingWithRelease},
+    library::{
+        audio_analysis::VERSION,
+        browse::RecordingWithRelease,
+        neural::{self, ModelKeys, Mood},
+    },
 };
 
 /// Verified file observation and the hash it had when scanned.
@@ -19,25 +23,50 @@ pub(crate) struct Source {
     pub(crate) sha256: String,
     /// Serialized filesystem observation used to detect stale hashes.
     pub(crate) state: String,
+    /// Indexed duration for sampling several parts of the recording.
+    pub(crate) duration_ms: Option<i64>,
+    /// Whether this hash needs analysis under the current Bliss settings.
+    pub(crate) needs_bliss: bool,
+    /// Whether the active embedding or mood model needs a result.
+    pub(crate) needs_neural: bool,
+}
+
+/// Results still needed by one hash at the start of this job.
+#[derive(Default)]
+pub(crate) struct AnalyzedAudio {
+    pub(crate) bliss: Option<Vec<u8>>,
+    pub(crate) neural: Option<neural::Features>,
 }
 
 /// List possible sources for hashes missing the selected analysis profile.
 pub(crate) async fn pending(
     pool: &SqlitePool,
     limit: u32,
+    models: Option<&ModelKeys>,
 ) -> Result<Vec<Source>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT f.id,f.path,h.sha256,s.state FROM audio_files f \
-         JOIN audio_file_hashes h ON h.file_id=f.id \
-         JOIN audio_file_states s ON s.file_id=f.id \
-         WHERE NOT EXISTS (SELECT 1 FROM audio_analysis_results a \
-           WHERE a.sha256=h.sha256 AND a.version=? AND a.max_audio_seconds=?) \
-         AND NOT EXISTS (SELECT 1 FROM file_removals d \
-           WHERE d.file_id=f.id AND d.status='pending') \
-         ORDER BY h.sha256,f.id",
+        "SELECT * FROM (
+           SELECT f.id,f.path,h.sha256,s.state,f.duration_ms,
+             a.sha256 IS NULL AS needs_bliss,
+             (?3 IS NOT NULL AND (n.sha256 IS NULL
+                  OR (?4 IS NOT NULL AND n.mood_key IS NOT ?4)))
+                AS needs_neural
+           FROM audio_files f
+           JOIN audio_file_hashes h ON h.file_id=f.id
+           JOIN audio_file_states s ON s.file_id=f.id
+           LEFT JOIN audio_analysis_results a ON a.sha256=h.sha256
+             AND a.version=?1 AND a.max_audio_seconds=?2
+           LEFT JOIN neural_audio_results n ON n.sha256=h.sha256
+             AND n.embedding_key=?3
+           WHERE NOT EXISTS (SELECT 1 FROM file_removals d
+             WHERE d.file_id=f.id AND d.status='pending')
+         ) WHERE needs_bliss OR needs_neural
+         ORDER BY sha256,id",
     )
     .bind(VERSION)
     .bind(limit)
+    .bind(models.map(|keys| keys.embedding.as_str()))
+    .bind(models.and_then(|keys| keys.mood.as_deref()))
     .fetch_all(pool)
     .await
 }
@@ -130,7 +159,8 @@ pub(crate) async fn record(
     job: i64,
     limit: u32,
     sha256: &str,
-    outcome: Result<&[u8], (&str, &str)>,
+    models: Option<&ModelKeys>,
+    outcome: Result<&AnalyzedAudio, (&str, &str)>,
 ) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     let updated = sqlx::query(
@@ -146,17 +176,39 @@ pub(crate) async fn record(
         return Err(sqlx::Error::RowNotFound);
     }
     match outcome {
-        Ok(features) => {
-            sqlx::query(
-                "INSERT INTO audio_analysis_results VALUES (?,?,?,?) \
+        Ok(result) => {
+            if let Some(features) = &result.bliss {
+                sqlx::query(
+                    "INSERT INTO audio_analysis_results VALUES (?,?,?,?) \
                  ON CONFLICT(sha256,version,max_audio_seconds) DO NOTHING",
-            )
-            .bind(sha256)
-            .bind(VERSION)
-            .bind(limit)
-            .bind(features)
-            .execute(&mut *tx)
-            .await?;
+                )
+                .bind(sha256)
+                .bind(VERSION)
+                .bind(limit)
+                .bind(features)
+                .execute(&mut *tx)
+                .await?;
+            }
+            if let (Some(keys), Some(neural)) = (models, &result.neural) {
+                let moods =
+                    neural.moods.map_or([None; 3], |scores| scores.map(Some));
+                sqlx::query(
+                    "INSERT INTO neural_audio_results VALUES (?,?,?,?,?,?,?)
+                     ON CONFLICT(sha256,embedding_key) DO UPDATE SET
+                       embedding=excluded.embedding, mood_key=excluded.mood_key,
+                       calm=excluded.calm, energetic=excluded.energetic,
+                       melancholic=excluded.melancholic",
+                )
+                .bind(sha256)
+                .bind(&keys.embedding)
+                .bind(&neural.embedding)
+                .bind(&keys.mood)
+                .bind(moods[0])
+                .bind(moods[1])
+                .bind(moods[2])
+                .execute(&mut *tx)
+                .await?;
+            }
         }
         Err((path, message)) => {
             sqlx::query(
@@ -261,6 +313,65 @@ pub(crate) async fn recordings(
     .await
 }
 
+/// Select qualifying mood tracks from the shared catalog, without a user ID.
+pub(crate) async fn mood_tracks(
+    pool: &SqlitePool,
+    models: &ModelKeys,
+    mood: Mood,
+) -> Result<Vec<RecordingWithRelease>, sqlx::Error> {
+    sqlx::query_as(concat!(
+        "WITH candidates AS (
+           SELECT f.recording_id,MAX(CASE ?3
+             WHEN 'calm' THEN n.calm WHEN 'energetic' THEN n.energetic
+             ELSE n.melancholic END) AS score
+           FROM neural_audio_results n
+           JOIN audio_file_hashes h ON h.sha256=n.sha256
+           JOIN audio_files f ON f.id=h.file_id
+           WHERE n.embedding_key=?1 AND n.mood_key=?2
+             AND NOT EXISTS (SELECT 1 FROM file_removals d
+               WHERE d.file_id=f.id AND d.status='pending')
+           GROUP BY f.recording_id HAVING score>=?4
+         ), ranked AS (
+           SELECT c.*,ROW_NUMBER() OVER (
+             PARTITION BY a.artist_id,
+               CASE WHEN a.artist_id IS NULL THEN c.recording_id END
+             ORDER BY c.score DESC,c.recording_id) AS artist_position
+           FROM candidates c LEFT JOIN recording_artists a
+             ON a.recording_id=c.recording_id AND a.position=0
+         )
+         SELECT r.*, ",
+        representative_release_sql!(),
+        " FROM ranked c JOIN client_recordings r ON r.id=c.recording_id
+         WHERE c.artist_position<=3
+         ORDER BY c.score DESC,c.recording_id LIMIT 40",
+    ))
+    .bind(&models.embedding)
+    .bind(&models.mood)
+    .bind(mood.column())
+    .bind(mood.minimum_score())
+    .fetch_all(pool)
+    .await
+}
+
+/// Report whether any currently indexed audio has scores for these weights.
+pub(crate) async fn has_mood_scores(
+    pool: &SqlitePool,
+    models: &ModelKeys,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1
+          FROM neural_audio_results n
+          JOIN audio_file_hashes h ON h.sha256=n.sha256
+          WHERE n.embedding_key=? AND n.mood_key=?
+          AND NOT EXISTS (SELECT 1 FROM file_removals d
+            WHERE d.file_id=h.file_id AND d.status='pending'))",
+    )
+    .bind(&models.embedding)
+    .bind(&models.mood)
+    .fetch_one(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,13 +461,20 @@ mod tests {
                 job.id,
                 0,
                 &hash.to_string().repeat(64),
-                Ok(&buffer),
+                None,
+                Ok(&AnalyzedAudio {
+                    bliss: Some(buffer),
+                    neural: None,
+                }),
             )
             .await
             .unwrap();
         }
-        assert!(pending(&pool, 0).await.unwrap().is_empty());
-        assert_eq!(pending(&pool, 45).await.unwrap().len(), sources.len());
+        assert!(pending(&pool, 0, None).await.unwrap().is_empty());
+        assert_eq!(
+            pending(&pool, 45, None).await.unwrap().len(),
+            sources.len()
+        );
 
         let expected = [2, 5, 7, 8, 9, 11, 12, 13];
         for limit in [1, 5, 12, 50] {
@@ -394,7 +512,7 @@ mod tests {
         let pool = crate::db::connect(&db).await.unwrap();
         let first = create(&pool, 0, 2).await.unwrap();
         for path in ["/music/missing.flac", "/music/broken.flac"] {
-            record(&pool, first.id, 0, "", Err((path, "Cannot decode")))
+            record(&pool, first.id, 0, "", None, Err((path, "Cannot decode")))
                 .await
                 .unwrap();
         }

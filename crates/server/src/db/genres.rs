@@ -242,7 +242,7 @@ mod tests {
                 .unwrap();
                 correction.validate(EntityKind::Recording).unwrap();
                 db::metadata::correct(
-                    &pool,
+                    pool,
                     EntityKind::Recording,
                     1,
                     correction,

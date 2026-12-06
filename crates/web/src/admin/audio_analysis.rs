@@ -80,6 +80,11 @@ pub(super) fn AudioAnalysis() -> Element {
                                 CardTitle { h2 { id: "analysis-heading", "Audio analysis" } }
                                 CardDescription {
                                     "Analyze audio to find similar tracks ({mode})."
+                                    if status.mood_enabled {
+                                        " Also analyzes tracks for My Wave and Mood Mixes."
+                                    } else if status.neural_enabled {
+                                        " Also analyzes tracks for My Wave."
+                                    }
                                 }
                             }
                             div { class: "scan-actions",

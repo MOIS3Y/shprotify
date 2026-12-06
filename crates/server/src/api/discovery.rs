@@ -1693,6 +1693,8 @@ mod tests {
             ("GET", "/profile"),
             ("GET", "/rediscover"),
             ("GET", "/unheard"),
+            ("GET", "/daily"),
+            ("GET", "/moods/calm"),
             ("GET", "/personal-picks"),
             ("GET", "/weekly-top"),
             ("PUT", "/preferences"),
@@ -1776,7 +1778,31 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 22);
+        assert_eq!(count, 24);
+        assert_eq!(
+            request(
+                &f.app,
+                "GET",
+                &format!("{root}/moods/calm"),
+                Some(&f.alice),
+                None
+            )
+            .await
+            .2,
+            json!({"status":"disabled","items":[]})
+        );
+        assert_eq!(
+            request(
+                &f.app,
+                "GET",
+                &format!("{root}/moods/invalid"),
+                Some(&f.alice),
+                None
+            )
+            .await
+            .0,
+            422
+        );
         f.service.close().await;
         f.pool.close().await;
     }

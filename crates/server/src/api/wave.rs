@@ -18,13 +18,16 @@ use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::error::{ApiError, ErrorResponse};
-use crate::{audio, auth::CurrentUser, db};
+use crate::{
+    audio, auth::CurrentUser, db, jobs::audio_analysis::AnalysisService,
+};
 
 /// Share the same filesystem roots as authenticated audio streaming.
 #[derive(Clone)]
 struct WaveState {
     pool: SqlitePool,
     roots: Arc<Vec<PathBuf>>,
+    analysis: AnalysisService,
 }
 
 impl FromRef<WaveState> for SqlitePool {
@@ -37,11 +40,16 @@ impl FromRef<WaveState> for SqlitePool {
 pub(super) fn router(
     pool: SqlitePool,
     roots: Arc<Vec<PathBuf>>,
+    analysis: AnalysisService,
 ) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(next_wave_tracks))
         .layer(DefaultBodyLimit::max(8192))
-        .with_state(WaveState { pool, roots })
+        .with_state(WaveState {
+            pool,
+            roots,
+            analysis,
+        })
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -131,7 +139,7 @@ async fn next_wave_tracks(
                     }
                     unique
                 });
-        let candidates = db::wave::candidates(
+        let mut candidates = db::wave::candidates(
             &state.pool,
             user.id,
             &input.formats,
@@ -139,6 +147,19 @@ async fn next_wave_tracks(
             &recent,
         )
         .await?;
+        if let Some(models) = state.analysis.models()
+            && let Err(error) = db::wave::rerank(
+                &state.pool,
+                user.id,
+                &models.embedding,
+                input.after_recording_id,
+                recent.len() + input.exclude_ids.len(),
+                &mut candidates,
+            )
+            .await
+        {
+            tracing::warn!(%error, "Cannot apply neural My Wave ranking");
+        }
         let previous_artist = match input.after_recording_id {
             Some(id) => db::wave::primary_artist(&state.pool, id).await?,
             None => None,
@@ -317,9 +338,13 @@ mod tests {
                 .await
                 .unwrap();
             }
-            let router = router(pool.clone(), Arc::new(vec![root]))
-                .split_for_parts()
-                .0;
+            let router = router(
+                pool.clone(),
+                Arc::new(vec![root]),
+                AnalysisService::disabled(&pool),
+            )
+            .split_for_parts()
+            .0;
             Self {
                 _dir: dir,
                 router,

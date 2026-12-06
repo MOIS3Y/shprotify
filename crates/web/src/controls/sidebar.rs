@@ -193,6 +193,8 @@ pub(crate) fn SidebarLink(
                 Route::ForYou {},
                 Route::Rediscover {}
                     | Route::Unheard {}
+                    | Route::DailyMix {}
+                    | Route::MoodMix { .. }
                     | Route::BeyondLibrary {}
                     | Route::ListenBrainzPicks {}
                     | Route::WeeklyTop {}

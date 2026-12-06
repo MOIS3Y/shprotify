@@ -120,3 +120,38 @@ async fn local_discovery_and_wishlist_work_without_external_services()
     );
     server.stop().await
 }
+
+/// An unavailable inference library must not block HTTP or disable Bliss.
+#[tokio::test]
+async fn missing_neural_runtime_keeps_local_analysis_available() -> Result<()>
+{
+    use std::{fs, io::Write};
+
+    let mut server = Fixture::new(false).await?;
+    writeln!(
+        fs::OpenOptions::new()
+            .append(true)
+            .open(server.path("config.toml"))?,
+        r#"
+[library.audio_analysis]
+enabled = true
+[library.audio_analysis.neural]
+enabled = true
+embedding_model_path = "unused.onnx"
+"#,
+    )?;
+    let missing = server.path("missing-onnxruntime.so");
+    server
+        .start_with_env(&[("ORT_DYLIB_PATH", missing.as_os_str())])
+        .await?;
+    let status = server
+        .get("/api/v1/library/audio-analysis", &server.admin)
+        .await?;
+    assert_eq!(status["enabled"], true);
+    assert_eq!(status["neural_enabled"], false);
+    assert!(
+        fs::read_to_string(server.path("server.log"))?
+            .contains("Cannot load ONNX Runtime")
+    );
+    server.stop().await
+}

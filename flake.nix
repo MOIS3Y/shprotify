@@ -28,6 +28,10 @@
           chromaprint
         ];
 
+        onnxRuntimeLibrary =
+          "${pkgs.lib.getLib pkgs.onnxruntime}/lib/libonnxruntime"
+          + pkgs.stdenv.hostPlatform.extensions.sharedLibrary;
+
         commonArgs = {
           pname = cargoPackage.name;
           version = cargoPackage.version;
@@ -70,7 +74,8 @@
               wrapProgram "$out/bin/shprotify" \
                 --prefix PATH : ${pkgs.lib.makeBinPath runtimeTools} \
                 --set-default SSL_CERT_FILE \
-                  ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+                  ${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt \
+                --set-default ORT_DYLIB_PATH ${onnxRuntimeLibrary}
             '';
           }
         );
@@ -204,6 +209,7 @@
               graphviz
             ]);
 
+          ORT_DYLIB_PATH = onnxRuntimeLibrary;
           RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
           FONTCONFIG_FILE = pkgs.makeFontsConf {
             fontDirectories = [ pkgs.dejavu_fonts ];

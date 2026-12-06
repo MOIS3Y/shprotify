@@ -38,6 +38,30 @@ pub(crate) async fn analyze(
     })
     .await??;
 
+    let pcm = decode_pcm(&source, 22_050, 0.0, max_audio_seconds).await?;
+    spawn_blocking(move || {
+        state.verify(&source, Path::new(&path))?;
+        let analysis = Song::analyze(&pcm_samples(&pcm)?)?;
+        let features = analysis.as_vec();
+        ensure!(
+            analysis.features_version == FeaturesVersion::Version2
+                && features.len() == NUMBER_FEATURES
+                && features.iter().all(|feature| feature.is_finite()),
+            "Unexpected Bliss features"
+        );
+        Ok(features.into_iter().flat_map(f32::to_le_bytes).collect())
+    })
+    .await?
+}
+
+/// Decode mono PCM from a verified descriptor. The caller rewinds it
+/// between clips and checks the indexed observation after the final decode.
+pub(super) async fn decode_pcm(
+    source: &File,
+    rate: u32,
+    start: f64,
+    seconds: u32,
+) -> Result<Vec<u8>> {
     let mut ffmpeg = Command::new("ffmpeg");
     // Make only the already verified file accessible to the input demuxer.
     ffmpeg.args([
@@ -50,12 +74,15 @@ pub(crate) async fn analyze(
         "fd",
         "-fd",
         "0",
-        "-i",
-        "fd:",
     ]);
-    if max_audio_seconds != 0 {
-        ffmpeg.args(["-t", &max_audio_seconds.to_string()]);
+    if start > 0.0 {
+        ffmpeg.args(["-ss", &format!("{start:.3}")]);
     }
+    ffmpeg.args(["-i", "fd:"]);
+    if seconds != 0 {
+        ffmpeg.args(["-t", &seconds.to_string()]);
+    }
+
     let mut child = ffmpeg
         .args([
             "-map",
@@ -63,7 +90,7 @@ pub(crate) async fn analyze(
             "-ac",
             "1",
             "-ar",
-            "22050",
+            &rate.to_string(),
             "-c:a",
             "pcm_f32le",
             "-f",
@@ -93,28 +120,17 @@ pub(crate) async fn analyze(
         String::from_utf8_lossy(&diagnostic).trim(),
     );
 
-    spawn_blocking(move || {
-        state.verify(&source, Path::new(&path))?;
-        let (samples, trailing) = decoded.stdout.as_chunks::<4>();
-        ensure!(trailing.is_empty(), "Incomplete decoded PCM sample");
-        let samples: Vec<_> =
-            samples.iter().copied().map(f32::from_le_bytes).collect();
-        drop(decoded);
-        let analysis = Song::analyze(&samples)?;
-        let features = analysis.as_vec();
-        ensure!(
-            analysis.features_version == FeaturesVersion::Version2
-                && features.len() == NUMBER_FEATURES
-                && features.iter().all(|feature| feature.is_finite()),
-            "Unexpected Bliss features"
-        );
-        Ok(features.into_iter().flat_map(f32::to_le_bytes).collect())
-    })
-    .await?
+    Ok(decoded.stdout)
+}
+
+pub(super) fn pcm_samples(pcm: &[u8]) -> Result<Vec<f32>> {
+    let (samples, trailing) = pcm.as_chunks::<4>();
+    ensure!(trailing.is_empty(), "Incomplete decoded PCM sample");
+    Ok(samples.iter().copied().map(f32::from_le_bytes).collect())
 }
 
 /// Keep the fast filesystem check and rehash if only the observation differs.
-fn open_indexed_source(
+pub(super) fn open_indexed_source(
     roots: &[PathBuf],
     path: &Path,
     expected_state: &str,

@@ -86,12 +86,20 @@ directories = []
 # --- Local audio analysis ---
 
 [library.audio_analysis]
-# Enable Bliss analysis for local track recommendations.
+# Enable background audio analysis.
 enabled = false
-# Maximum audio duration analyzed per track. 0 analyzes the whole track.
+# Maximum duration for Bliss. 0 analyzes the whole track.
 max_audio_seconds = 0
 # Maximum number of similar tracks returned per recording (1–50).
 similar_tracks_limit = 12
+
+[library.audio_analysis.neural]
+# Enable local Discogs-EffNet embeddings for My Wave.
+enabled = false
+threads = 1
+# embedding_model_path = "/models/discogs-effnet-bsdynamic-1.onnx"
+# Optional MTG-Jamendo classifier for shared Mood Mixes.
+# mood_model_path = "/models/mtg_jamendo_moodtheme-discogs-effnet-1.onnx"
 
 # --- Metadata and discovery ---
 

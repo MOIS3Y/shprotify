@@ -171,7 +171,8 @@ pub(crate) fn router_with_services(
             media_roots.clone(),
             lyrics_config,
         ))
-        .merge(audio_analysis::admin(pool.clone(), audio_analysis))
+        .merge(audio_analysis::mixes(pool.clone(), audio_analysis.clone()))
+        .merge(audio_analysis::admin(pool.clone(), audio_analysis.clone()))
         .merge(removals::router(pool.clone(), removal_service))
         .routes(routes!(health))
         .merge(automation::router(
@@ -195,7 +196,7 @@ pub(crate) fn router_with_services(
         .merge(personal::router(pool.clone()))
         .merge(history::router(pool.clone()))
         .merge(queue::router(pool.clone()))
-        .merge(wave::router(pool.clone(), media_roots))
+        .merge(wave::router(pool.clone(), media_roots, audio_analysis))
         .merge(playlists::router(pool.clone()))
         .merge(users::router(pool.clone()))
         .merge(duplicates::router(pool.clone()))

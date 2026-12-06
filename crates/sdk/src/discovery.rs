@@ -10,6 +10,53 @@ struct LocalMix {
     items: Vec<Recording>,
 }
 
+/// A shared library mix from one supported mood label.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mood {
+    /// Calm tracks.
+    Calm,
+    /// Energetic tracks.
+    Energetic,
+    /// Melancholic tracks.
+    Melancholic,
+}
+
+impl Mood {
+    /// Stable URL segment for this mood.
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Calm => "calm",
+            Self::Energetic => "energetic",
+            Self::Melancholic => "melancholic",
+        }
+    }
+}
+
+/// Whether the catalog can provide a mood selection.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoodStatus {
+    /// The server has no active mood model.
+    Disabled,
+    /// The worker is analyzing tracks.
+    Analyzing,
+    /// No analysis has completed for the current model and catalog.
+    Unanalyzed,
+    /// The model is ready; this mood can still have no matches.
+    Ready,
+}
+
+/// Mood availability and the same bounded track list for every account.
+#[derive(Deserialize)]
+pub struct MoodMix {
+    /// Model and analysis status.
+    pub status: MoodStatus,
+    /// Recordings that passed the selected mood's threshold.
+    pub items: Vec<Recording>,
+}
+
 /// One external source for a Personal Picks collection.
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -208,6 +255,36 @@ impl Client {
         session: &Credential,
     ) -> Result<Vec<Recording>, Error> {
         self.local_mix(session, "me/discovery/unheard").await
+    }
+
+    /// Read the shared mix for a supported mood.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access or request failures.
+    pub async fn mood_mix(
+        &self,
+        session: &Credential,
+        mood: Mood,
+    ) -> Result<MoodMix, Error> {
+        self.get(
+            &format!("me/discovery/moods/{}", mood.slug()),
+            Some(session),
+        )
+        .await?
+        .json()
+    }
+
+    /// Read today's saved selection for the signed-in account.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access or request failures.
+    pub async fn daily_mix(
+        &self,
+        session: &Credential,
+    ) -> Result<Vec<Recording>, Error> {
+        self.local_mix(session, "me/discovery/daily").await
     }
 
     /// Read personal recommendations availability and saved refresh status.

@@ -2,11 +2,12 @@
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
-    ArrowLeft, ArrowRight, CircleQuestionMark, History, Pause, Play, Radio,
-    Square,
+    ArrowLeft, ArrowRight, CalendarDays, CircleQuestionMark, CloudRain,
+    History, Info, Moon, Pause, Play, Radio, Square, Zap,
 };
 use dioxus_primitives::tabs::{TabContent, TabList, TabTrigger, Tabs};
-use shprotify_core::{Error, Recording};
+use gloo_timers::future::TimeoutFuture;
+use shprotify_core::{Error, Mood, MoodStatus, Recording};
 
 use crate::{
     Route,
@@ -28,6 +29,10 @@ impl Mix {
         match self {
             Self::Rediscover => "Rediscover",
             Self::Unheard => "Unheard",
+            Self::Daily => "Daily Mix",
+            Self::Mood(Mood::Calm) => "Calm",
+            Self::Mood(Mood::Energetic) => "Energetic",
+            Self::Mood(Mood::Melancholic) => "Melancholic",
         }
     }
 
@@ -39,6 +44,12 @@ impl Mix {
             Self::Unheard => {
                 "Library tracks without a counted play in your history."
             }
+            Self::Daily => "A fresh selection from your library each day.",
+            Self::Mood(Mood::Calm) => "Easygoing tracks from your library.",
+            Self::Mood(Mood::Energetic) => {
+                "High-energy tracks from your library."
+            }
+            Self::Mood(Mood::Melancholic) => "Music for a reflective mood.",
         }
     }
 
@@ -46,6 +57,10 @@ impl Mix {
         match self {
             Self::Rediscover => Route::Rediscover {},
             Self::Unheard => Route::Unheard {},
+            Self::Daily => Route::DailyMix {},
+            Self::Mood(mood) => Route::MoodMix {
+                mood: mood.slug().into(),
+            },
         }
     }
 
@@ -53,6 +68,10 @@ impl Mix {
         match self {
             Self::Rediscover => rsx! { History { size } },
             Self::Unheard => rsx! { CircleQuestionMark { size } },
+            Self::Daily => rsx! { CalendarDays { size } },
+            Self::Mood(Mood::Calm) => rsx! { Moon { size } },
+            Self::Mood(Mood::Energetic) => rsx! { Zap { size } },
+            Self::Mood(Mood::Melancholic) => rsx! { CloudRain { size } },
         }
     }
 }
@@ -88,8 +107,10 @@ pub(crate) fn ForYouPage(#[props(default)] beyond: bool) -> Element {
                             div { class: "mix-grid",
                                 MixPreview { mix: Mix::Rediscover }
                                 MixPreview { mix: Mix::Unheard }
+                                MixPreview { mix: Mix::Daily }
                             }
                         }
+                        MoodShelf {}
                     }
                 }
             } else {
@@ -130,31 +151,169 @@ fn WaveCard() -> Element {
     }
 }
 
-fn use_mix(mix: Mix) -> Resource<Option<Result<Vec<Recording>, Error>>> {
+const MOODS: [Mood; 3] = [Mood::Calm, Mood::Energetic, Mood::Melancholic];
+
+/// Resolve mood URLs to the same mix component used by personal selections.
+pub(crate) fn mood_by_slug(slug: &str) -> Option<Mood> {
+    MOODS.into_iter().find(|mood| mood.slug() == slug)
+}
+
+struct MixContent {
+    items: Vec<Recording>,
+    mood_status: Option<MoodStatus>,
+}
+
+impl MixContent {
+    fn message(&self) -> &'static str {
+        match self.mood_status {
+            Some(MoodStatus::Disabled) => "Mood analysis is disabled.",
+            Some(MoodStatus::Analyzing) => "Analyzing the library…",
+            Some(MoodStatus::Unanalyzed) => "Waiting for audio analysis.",
+            Some(MoodStatus::Ready) => "No tracks match this mood yet.",
+            None => "No tracks in this mix yet.",
+        }
+    }
+}
+
+fn use_mix(mix: Mix) -> Resource<Option<Result<MixContent, Error>>> {
     let favorites: Favorites = use_context();
     let player: Player = use_context();
-    use_catalog(move |connection, _| {
-        favorites.revision();
+    let mut query = use_catalog(move |connection, _| {
+        if matches!(mix, Mix::Rediscover | Mix::Unheard) {
+            favorites.revision();
+        }
         if mix == Mix::Unheard {
             player.history_revision();
         }
         async move {
-            match mix {
-                Mix::Rediscover => connection.rediscover().await,
-                Mix::Unheard => connection.unheard().await,
+            let items = match mix {
+                Mix::Rediscover => connection.rediscover().await?,
+                Mix::Unheard => connection.unheard().await?,
+                Mix::Daily => connection.daily_mix().await?,
+                Mix::Mood(mood) => {
+                    let result = connection.mood_mix(mood).await?;
+                    return Ok(MixContent {
+                        items: result.items,
+                        mood_status: Some(result.status),
+                    });
+                }
+            };
+            Ok(MixContent {
+                items,
+                mood_status: None,
+            })
+        }
+    });
+    use_future(move || async move {
+        if !matches!(mix, Mix::Mood(_)) {
+            return;
+        }
+        loop {
+            TimeoutFuture::new(4_000).await;
+            let analyzing = query
+                .peek()
+                .as_ref()
+                .and_then(Option::as_ref)
+                .and_then(|result| result.as_ref().ok())
+                .is_some_and(|mix| {
+                    mix.mood_status == Some(MoodStatus::Analyzing)
+                });
+            if analyzing {
+                query.restart();
             }
         }
-    })
+    });
+    query
+}
+
+/// Keep the section status alongside the resources used by its cards.
+#[component]
+fn MoodShelf() -> Element {
+    let mixes = [
+        (Mood::Calm, use_mix(Mix::Mood(Mood::Calm))),
+        (Mood::Energetic, use_mix(Mix::Mood(Mood::Energetic))),
+        (Mood::Melancholic, use_mix(Mix::Mood(Mood::Melancholic))),
+    ];
+    let statuses = mixes.map(|(_, query)| {
+        query
+            .read()
+            .as_ref()
+            .and_then(Option::as_ref)
+            .and_then(|result| result.as_ref().ok())
+            .and_then(|content| content.mood_status)
+    });
+    let message = if statuses.contains(&Some(MoodStatus::Analyzing)) {
+        Some("Analyzing the library…")
+    } else if statuses == [Some(MoodStatus::Disabled); 3] {
+        Some("Mood analysis is disabled on this server.")
+    } else if statuses == [Some(MoodStatus::Unanalyzed); 3] {
+        Some("Mood mixes will appear after audio analysis.")
+    } else {
+        None
+    };
+
+    rsx! {
+        section { class: "mix-shelf",
+            h2 { "Mood Mixes" }
+            if let Some(message) = message {
+                p { class: "mix-shelf-status", role: "status",
+                    span { aria_hidden: "true", Info { size: "1rem" } }
+                    span { "{message}" }
+                }
+            }
+            div { class: "mix-grid",
+                {mixes.into_iter().map(|(mood, query)| {
+                    let slug = mood.slug();
+                    rsx! {
+                        MixPreviewCard {
+                            key: "{slug}",
+                            mix: Mix::Mood(mood),
+                            query,
+                        }
+                    }
+                })}
+            }
+        }
+    }
 }
 
 #[component]
 fn MixPreview(mix: Mix) -> Element {
     let query = use_mix(mix);
+    rsx! { MixPreviewCard { mix, query } }
+}
+
+#[component]
+fn MixPreviewCard(
+    mix: Mix,
+    query: Resource<Option<Result<MixContent, Error>>>,
+) -> Element {
     let title = mix.title();
     let description = mix.description();
+    let disabled = query
+        .read()
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|result| result.as_ref().ok())
+        .is_some_and(|content| {
+            content.items.is_empty()
+                && matches!(
+                    content.mood_status,
+                    Some(
+                        MoodStatus::Disabled
+                            | MoodStatus::Unanalyzed
+                            | MoodStatus::Analyzing
+                    )
+                )
+        });
+    let class = if disabled {
+        "mix-preview mix-preview-disabled"
+    } else {
+        "mix-preview"
+    };
     rsx! {
-        Card { class: "mix-preview",
-            {query_view(query, |tracks| {
+        Card { class,
+            {query_view(query, |content| {
                 rsx! {
                     div { class: "mix-preview-art", aria_hidden: "true",
                         {mix.icon("2.25rem")}
@@ -162,13 +321,13 @@ fn MixPreview(mix: Mix) -> Element {
                     div { class: "mix-preview-copy",
                         h3 { "{title}" }
                         p { "{description}" }
-                        if tracks.is_empty() {
-                            p { class: "muted", "No tracks in this mix yet." }
-                        } else {
+                        if !content.items.is_empty() {
                             Link { class: "for-you-link", to: mix.route(),
                                 "View mix"
                                 ArrowRight { size: "1rem" }
                             }
+                        } else if !disabled {
+                            p { class: "muted", "{content.message()}" }
                         }
                     }
                 }
@@ -222,7 +381,9 @@ fn MixTracks(mix: Mix) -> Element {
             .as_ref()
             .and_then(Option::as_ref)
             .and_then(|result| result.as_ref().ok())
-            .map(|tracks| tracks.iter().map(|track| track.id).collect())
+            .map(|content| {
+                content.items.iter().map(|track| track.id).collect()
+            })
             .unwrap_or_default()
     });
 
@@ -231,7 +392,7 @@ fn MixTracks(mix: Mix) -> Element {
         .as_ref()
         .and_then(Option::as_ref)
         .and_then(|result| result.as_ref().ok())
-        .is_some_and(|tracks| !tracks.is_empty());
+        .is_some_and(|content| !content.items.is_empty());
     rsx! {
         DetailNavigation { layout: has_tracks.then_some(LayoutSection::Mixes),
             BackToForYou {}
@@ -246,14 +407,14 @@ fn MixTracks(mix: Mix) -> Element {
                 {mix.icon("3.25rem")}
             }
         }
-        {query_view(query, |tracks| rsx! {
-            if tracks.is_empty() {
-                p { class: "muted", "No tracks in this mix yet." }
+        {query_view(query, |content| rsx! {
+            if content.items.is_empty() {
+                p { class: "muted", "{content.message()}" }
             } else {
                 if grid {
-                    {recording_grid(tracks, false)}
+                    {recording_grid(&content.items, false)}
                 } else {
-                    {recording_table(tracks, title, true)}
+                    {recording_table(&content.items, title, true)}
                 }
             }
         })}
@@ -264,7 +425,7 @@ fn MixTracks(mix: Mix) -> Element {
 #[component]
 fn PlayMixButton(
     mix: Mix,
-    query: Resource<Option<Result<Vec<Recording>, Error>>>,
+    query: Resource<Option<Result<MixContent, Error>>>,
     #[props(default)] compact: bool,
 ) -> Element {
     let app: AppState = use_context();
@@ -277,7 +438,7 @@ fn PlayMixButton(
             .as_ref()
             .and_then(Option::as_ref)
             .and_then(|result| result.as_ref().ok())
-            .is_some_and(|tracks| !tracks.is_empty());
+            .is_some_and(|content| !content.items.is_empty());
     if !active && !has_tracks {
         return rsx! {};
     }
@@ -299,7 +460,7 @@ fn PlayMixButton(
                 let ids = query.peek().as_ref()
                     .and_then(Option::as_ref)
                     .and_then(|result| result.as_ref().ok())
-                    .map(|tracks| Player::mix_ids(tracks))
+                    .map(|content| Player::mix_ids(&content.items))
                     .unwrap_or_default();
                 player.toggle_mix(app, mix, &ids).await;
             },
