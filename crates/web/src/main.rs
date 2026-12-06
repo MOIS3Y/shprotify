@@ -100,6 +100,10 @@ enum Route {
     DailyMix {},
     #[route("/for-you/personal-mixes/:mix")]
     PersonalMixPage { mix: String },
+    #[route("/for-you/genres")]
+    GenreCollections {},
+    #[route("/for-you/genres/:id")]
+    GenreDetail { id: i64 },
     #[route("/for-you/moods/:mood")]
     MoodMix { mood: String },
     #[route("/history")]
@@ -566,6 +570,18 @@ fn PersonalMixPage(mix: String) -> Element {
         }
         None => rsx! { p { "Mix not found." } },
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn GenreCollections() -> Element {
+    rsx! { for_you::genres::GenreIndex {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn GenreDetail(id: i64) -> Element {
+    rsx! { for_you::genres::GenrePage { key: "{id}", id } }
 }
 
 #[cfg(target_arch = "wasm32")]

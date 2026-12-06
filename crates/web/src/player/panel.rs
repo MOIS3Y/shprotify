@@ -190,9 +190,13 @@ fn PlaybackMoreActions(
     }
 }
 
-/// Play an artist or release from its detail page.
+/// Play a catalog collection from its card or detail page.
 #[component]
-pub(crate) fn PlayCollection(group: CatalogGroup, available: bool) -> Element {
+pub(crate) fn PlayCollection(
+    group: CatalogGroup,
+    available: bool,
+    #[props(default)] compact: bool,
+) -> Element {
     let app: AppState = use_context();
     if !available {
         return rsx! {};
@@ -205,7 +209,7 @@ pub(crate) fn PlayCollection(group: CatalogGroup, available: bool) -> Element {
     {
         return rsx! { Link { to: Route::Account {}, "Sign in to play" } };
     }
-    rsx! { PlayCatalog { group, show_label: true } }
+    rsx! { PlayCatalog { group, show_label: !compact, table: compact } }
 }
 
 #[component]
@@ -222,6 +226,8 @@ fn PlayCatalog(
     let label = match (group, playing) {
         (CatalogGroup::Artist(_), true) => "Pause artist",
         (CatalogGroup::Artist(_), false) => "Play artist",
+        (CatalogGroup::Genre(_), true) => "Pause genre",
+        (CatalogGroup::Genre(_), false) => "Play genre",
         (CatalogGroup::Release(_), true) => "Pause release",
         (CatalogGroup::Release(_), false) => "Play release",
     };

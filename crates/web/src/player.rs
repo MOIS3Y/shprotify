@@ -556,14 +556,22 @@ impl Player {
     ) -> Result<(), Error> {
         let maximum = connection.capabilities().collection_limit;
         let existing = if play { 0 } else { queue.items.len() };
-        let Some(ids) = group
-            .recording_ids(
-                connection,
-                maximum.saturating_sub(existing),
-                |recording| compatible(recording).is_some(),
-            )
-            .await?
-        else {
+        let available = maximum.saturating_sub(existing);
+        let ids = match group {
+            CatalogGroup::Genre(id) if play && available > 0 => Some(
+                connection
+                    .genre_queue_ids(id, &supported_formats(), available)
+                    .await?,
+            ),
+            _ => {
+                group
+                    .recording_ids(connection, available, |recording| {
+                        compatible(recording).is_some()
+                    })
+                    .await?
+            }
+        };
+        let Some(ids) = ids else {
             self.notice.set(Some(
                 "This collection exceeds the available queue space.".into(),
             ));

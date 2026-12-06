@@ -45,6 +45,9 @@ pub use shprotify_sdk::{
     ImportReview, ImportSource, SaveImport, UploadAudio, UploadTarget,
 };
 pub use shprotify_sdk::{
+    GenreCollection, GenreCollectionsPage, GenreRecordingsPage,
+};
+pub use shprotify_sdk::{
     HistoryPage, PlaybackEvent, PlaybackKind, Playlist, PlaylistPage,
     PlaylistTrack, PlaylistTrackPage, WaveRequest, WaveTrack,
 };
@@ -774,6 +777,53 @@ impl Connection {
     ) -> Result<Page<Genre>, Error> {
         self.client
             .genres(self.credential(), phrase, limit, offset)
+            .await
+    }
+
+    /// Browse genres with playable recordings, largest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the catalog request fails.
+    pub async fn genre_collections(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<GenreCollectionsPage, Error> {
+        self.client
+            .genre_collections(self.credential(), limit, offset)
+            .await
+    }
+
+    /// Read playable recordings for one genre.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the catalog request fails.
+    pub async fn genre_collection(
+        &self,
+        id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<GenreRecordingsPage, Error> {
+        self.client
+            .genre_collection(self.credential(), id, limit, offset)
+            .await
+    }
+
+    /// Resolve playable genre tracks for the queue.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the catalog request fails.
+    pub async fn genre_queue_ids(
+        &self,
+        id: i64,
+        formats: &[&str],
+        limit: usize,
+    ) -> Result<Vec<i64>, Error> {
+        self.client
+            .genre_queue_ids(self.credential(), id, formats, limit)
             .await
     }
 

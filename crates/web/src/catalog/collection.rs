@@ -2,10 +2,11 @@
 
 use shprotify_core::{Connection, Error, Recording};
 
-/// An artist's credited recordings or an ordered release.
+/// A group of recordings resolved from the catalog.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CatalogGroup {
     Artist(i64),
+    Genre(i64),
     Release(i64),
 }
 
@@ -14,7 +15,7 @@ impl CatalogGroup {
     pub(crate) fn release_id(self) -> Option<i64> {
         match self {
             Self::Release(id) => Some(id),
-            Self::Artist(_) => None,
+            Self::Artist(_) | Self::Genre(_) => None,
         }
     }
 
@@ -35,6 +36,13 @@ impl CatalogGroup {
                     let page = connection
                         .artist_recordings(id, limit, offset)
                         .await?;
+                    (page.items, page.offset + page.limit, page.has_more)
+                }
+                Self::Genre(id) => {
+                    let page = connection
+                        .genre_collection(id, limit, offset)
+                        .await?
+                        .recordings;
                     (page.items, page.offset + page.limit, page.has_more)
                 }
                 Self::Release(id) => {

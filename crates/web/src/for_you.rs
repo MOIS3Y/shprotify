@@ -1,5 +1,7 @@
 //! Personalized playback and dynamic mixes from the local library.
 
+pub(crate) mod genres;
+
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, ArrowRight, CalendarDays, Car, CircleQuestionMark, CloudMoon,
@@ -162,6 +164,7 @@ pub(crate) fn ForYouPage(#[props(default)] beyond: bool) -> Element {
                             }
                         }
                         MoodShelf {}
+                        genres::GenreShelf {}
                     }
                 }
             } else {

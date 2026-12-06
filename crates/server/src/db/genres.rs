@@ -183,10 +183,163 @@ pub(super) async fn edit(
     Ok(())
 }
 
+/// A genre and its number of recordings with registered playable audio.
+#[derive(serde::Serialize, sqlx::FromRow, utoipa::ToSchema)]
+pub(crate) struct GenreCollection {
+    pub(crate) id: i64,
+    pub(crate) name: String,
+    pub(crate) recording_count: i64,
+}
+
+/// Count each recording once per genre without loading recording cards.
+pub(crate) async fn collections(
+    pool: &SqlitePool,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<GenreCollection>, bool), sqlx::Error> {
+    let mut items: Vec<GenreCollection> = sqlx::query_as(
+        "SELECT g.id, g.name, counts.recording_count
+         FROM (SELECT genre_id, count(*) AS recording_count
+               FROM playable_recording_genres GROUP BY genre_id) counts
+         JOIN genres g ON g.id=counts.genre_id
+         ORDER BY counts.recording_count DESC, g.name_key, g.id
+         LIMIT ? OFFSET ?",
+    )
+    .bind(limit + 1)
+    .bind(offset)
+    .fetch_all(pool)
+    .await?;
+    let has_more = items.len() as i64 > limit;
+    items.truncate(limit as usize);
+    Ok((items, has_more))
+}
+
+/// Genre metadata and recording cards read in a single snapshot.
+pub(crate) struct GenreCollectionPage {
+    pub(crate) genre: GenreCollection,
+    pub(crate) items: Vec<crate::library::browse::RecordingWithRelease>,
+}
+
+/// Read the genre and one bounded page from the same catalog snapshot.
+pub(crate) async fn collection(
+    pool: &SqlitePool,
+    id: i64,
+    limit: i64,
+    offset: i64,
+) -> Result<Option<GenreCollectionPage>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let genre = sqlx::query_as(
+        "SELECT g.id, g.name,
+            (SELECT count(*) FROM playable_recording_genres
+             WHERE genre_id=?1) AS recording_count
+         FROM genres g WHERE g.id=?1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(genre) = genre else { return Ok(None) };
+    let items = sqlx::query_as(concat!(
+        "WITH page AS MATERIALIZED (
+            SELECT recording_id FROM playable_recording_genres
+            WHERE genre_id=? ORDER BY recording_id LIMIT ? OFFSET ?
+        )
+        SELECT r.*, ",
+        super::browse::representative_release_sql!(),
+        " FROM page JOIN client_recordings r ON r.id=page.recording_id
+          ORDER BY page.recording_id",
+    ))
+    .bind(id)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Some(GenreCollectionPage { genre, items }))
+}
+
+/// Resolve queue entries without counting or hydrating recording cards.
+pub(crate) async fn queue_ids(
+    pool: &SqlitePool,
+    genre: i64,
+    formats: &[&str],
+    limit: i64,
+) -> Result<Vec<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT g.recording_id FROM playable_recording_genres g
+         WHERE g.genre_id=?1 AND EXISTS (
+             SELECT 1 FROM audio_files f
+             WHERE f.recording_id=g.recording_id
+               AND f.format IN (SELECT value FROM json_each(?2))
+               AND NOT EXISTS (SELECT 1 FROM file_removals d
+                   WHERE d.file_id=f.id AND d.status='pending')
+         )
+         ORDER BY g.recording_id LIMIT ?3",
+    )
+    .bind(genre)
+    .bind(Json(formats))
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{db, library::enrichment::Correction};
+
+    #[tokio::test]
+    async fn collections_follow_effective_tags_and_available_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = db::connect(&dir.path().join("catalog.db")).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO genres VALUES
+                (1,'Rock','rock'),(2,'Jazz','jazz'),(3,'Ambient','ambient');
+             INSERT INTO recordings (id,title,genres_manual) VALUES
+                (1,'Two formats',0),(2,'Override',1),(3,'Missing audio',1);
+             INSERT INTO audio_files (id,recording_id,path,format) VALUES
+                (1,1,'/one.mp3','mp3'),(2,1,'/two.flac','flac'),
+                (3,2,'/three.mp3','mp3');
+             INSERT INTO audio_file_genres VALUES (1,1),(2,1),(2,2),(3,2);
+             INSERT INTO recording_genres VALUES (2,1),(3,3);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let (shelf, more) = collections(&pool, 1, 0).await.unwrap();
+        assert_eq!(
+            (shelf[0].id, shelf[0].recording_count, more),
+            (1, 2, true)
+        );
+        let page = collection(&pool, 1, 1, 1).await.unwrap().unwrap();
+        assert_eq!(page.genre.recording_count, 2);
+        assert_eq!(page.items[0].recording.id, 2);
+        assert_eq!(queue_ids(&pool, 1, &["flac"], 10).await.unwrap(), [1]);
+        assert_eq!(queue_ids(&pool, 1, &["mp3"], 1).await.unwrap(), [1]);
+        let jazz = collection(&pool, 2, 10, 0).await.unwrap().unwrap();
+        assert_eq!(jazz.genre.recording_count, 1);
+        assert_eq!(jazz.items[0].recording.id, 1);
+
+        sqlx::query(
+            "INSERT INTO file_removals (recording_id,file_id,path,remove_file)
+             VALUES (2,3,'/three.mp3',0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let rock = collection(&pool, 1, 10, 0).await.unwrap().unwrap();
+        assert_eq!(rock.genre.recording_count, 1);
+        sqlx::query("INSERT INTO audio_file_genres VALUES (1,3)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (shelf, more) = collections(&pool, 10, 0).await.unwrap();
+        assert_eq!(
+            shelf.iter().map(|genre| genre.id).collect::<Vec<_>>(),
+            [3, 2, 1]
+        );
+        assert!(!more);
+    }
 
     #[tokio::test]
     async fn file_genres_are_unioned_and_manual_empty_survives_refresh() {

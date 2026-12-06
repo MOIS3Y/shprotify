@@ -84,6 +84,8 @@ pub(crate) async fn router(
         "/for-you/daily",
         "/for-you/personal-mixes/{mix}",
         "/for-you/moods/{mood}",
+        "/for-you/genres",
+        "/for-you/genres/{id}",
         // Downloads and imports.
         "/downloads/youtube",
         "/downloads/youtube/history",
@@ -216,6 +218,8 @@ mod tests {
             ("/for-you/unheard", StatusCode::OK, "text/html"),
             ("/for-you/daily", StatusCode::OK, "text/html"),
             ("/for-you/moods/calm", StatusCode::OK, "text/html"),
+            ("/for-you/genres", StatusCode::OK, "text/html"),
+            ("/for-you/genres/17", StatusCode::OK, "text/html"),
             // Downloads and imports.
             ("/downloads/youtube", StatusCode::OK, "text/html"),
             ("/downloads/youtube/history", StatusCode::OK, "text/html"),

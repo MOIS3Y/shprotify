@@ -196,6 +196,8 @@ pub(crate) fn SidebarLink(
                     | Route::DailyMix {}
                     | Route::PersonalMixPage { .. }
                     | Route::MoodMix { .. }
+                    | Route::GenreCollections {}
+                    | Route::GenreDetail { .. }
                     | Route::BeyondLibrary {}
                     | Route::ListenBrainzPicks {}
                     | Route::WeeklyTop {}

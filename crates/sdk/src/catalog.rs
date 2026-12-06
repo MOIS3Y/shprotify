@@ -63,6 +63,40 @@ pub struct Release {
     pub genres: Vec<Genre>,
 }
 
+/// A live library genre with its number of available recordings.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct GenreCollection {
+    /// Stable genre ID.
+    pub id: i64,
+    /// Catalog genre name.
+    pub name: String,
+    /// Number of distinct recordings with registered audio.
+    pub recording_count: i64,
+}
+
+/// A page of genres ordered by recording count.
+#[derive(Deserialize)]
+pub struct GenreCollectionsPage {
+    /// Genres with at least one available recording.
+    pub items: Vec<GenreCollection>,
+    /// Effective page size.
+    pub limit: i64,
+    /// Effective page offset.
+    pub offset: i64,
+    /// Whether a following page exists.
+    pub has_more: bool,
+}
+
+/// A genre and its paginated collection of recordings.
+#[derive(Deserialize)]
+pub struct GenreRecordingsPage {
+    /// Catalog genre and current count.
+    pub genre: GenreCollection,
+    /// Recordings in stable catalog order.
+    #[serde(flatten)]
+    pub recordings: Page<Recording>,
+}
+
 /// A window into a paginated catalog resource.
 #[derive(Clone, Deserialize)]
 pub struct Page<T> {
@@ -756,6 +790,72 @@ impl Client {
     ) -> Result<Page<Genre>, Error> {
         self.catalog_page("genres", session, limit, offset, [("q", phrase)])
             .await
+    }
+
+    /// Browse genres with available recordings, largest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the catalog request fails.
+    pub async fn genre_collections(
+        &self,
+        session: Option<&Credential>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<GenreCollectionsPage, Error> {
+        self.catalog_page("genre-collections", session, limit, offset, None)
+            .await
+    }
+
+    /// Read a page of playable recordings in a genre.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown genre or a failed request.
+    pub async fn genre_collection(
+        &self,
+        session: Option<&Credential>,
+        id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<GenreRecordingsPage, Error> {
+        self.catalog_page(
+            &format!("genre-collections/{id}"),
+            session,
+            limit,
+            offset,
+            None,
+        )
+        .await
+    }
+
+    /// Resolve a bounded list of playable genre recording IDs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the catalog request fails.
+    pub async fn genre_queue_ids(
+        &self,
+        session: Option<&Credential>,
+        id: i64,
+        formats: &[&str],
+        limit: usize,
+    ) -> Result<Vec<i64>, Error> {
+        let mut url = self
+            .address
+            .endpoint(&format!("genre-collections/{id}/queue"));
+        url.query_pairs_mut()
+            .append_pair("formats", &formats.join(","))
+            .append_pair("limit", &limit.to_string());
+        self.transport
+            .send(
+                Method::GET,
+                url,
+                session.map(|s| s.access_token.as_str()),
+                None,
+            )
+            .await?
+            .json()
     }
 
     async fn catalog_page<'a, T: DeserializeOwned>(

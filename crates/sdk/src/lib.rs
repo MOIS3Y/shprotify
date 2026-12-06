@@ -61,8 +61,9 @@ pub use audio_analysis::{
 };
 pub use catalog::{
     Artist, ArtistSummary, Artwork, AudioTags, BrowseRelease, CatalogSort,
-    EntityKind, Genre, Page, Recording, RecordingBatch, Release, ReleasePage,
-    SearchHit, SearchPage, Track,
+    EntityKind, Genre, GenreCollection, GenreCollectionsPage,
+    GenreRecordingsPage, Page, Recording, RecordingBatch, Release,
+    ReleasePage, SearchHit, SearchPage, Track,
 };
 pub use discovery::{
     CandidateKind, DiscoveryCandidate, DiscoveryCredit, DiscoveryFeed,
