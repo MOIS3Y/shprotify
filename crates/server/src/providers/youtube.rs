@@ -71,7 +71,6 @@ fn command(config: &DownloadsConfig) -> Result<Command> {
             "--js-runtimes",
             &format!("deno:{}", tool(&youtube.deno_path)?.display()),
             "--no-playlist",
-            "--no-warnings",
             "--no-colors",
             "--socket-timeout",
             "10",
@@ -153,12 +152,18 @@ async fn diagnostics(
 /// Translate known failures without disclosing raw provider output.
 fn provider_failure(bytes: &[u8], fallback: &'static str) -> DownloadError {
     let diagnostic = String::from_utf8_lossy(bytes).to_ascii_lowercase();
-    let message = if diagnostic.contains("sign in to confirm")
+    let message = if diagnostic
+        .contains("youtube account cookies are no longer valid")
+    {
+        "YouTube rejected the configured cookies; refresh the server cookie file"
+    } else if diagnostic.contains("sign in to confirm")
         && diagnostic.contains("not a bot")
     {
         "YouTube requires sign-in to verify this request"
     } else if diagnostic.contains("http error 429") {
         "YouTube rate-limited the server (HTTP 429); try again later"
+    } else if diagnostic.contains("http error 403") {
+        "YouTube refused the audio request (HTTP 403); check provider access"
     } else if diagnostic.contains("ffprobe and ffmpeg not found")
         || diagnostic.contains("ffmpeg-location")
             && diagnostic.contains("does not exist")
@@ -241,6 +246,56 @@ pub(crate) async fn search(
         return parse_entries(&[data], config.max_duration_seconds);
     }
     parse_search(&data, config.max_duration_seconds)
+}
+
+/// Select a search result with both title and artist evidence. Prefer
+/// results closest to the advertised recording duration.
+pub(crate) async fn preview_source(
+    config: &DownloadsConfig,
+    target: &Target,
+) -> Result<Source> {
+    let sources = search(config, target).await?;
+    select_preview(target, sources)
+        .ok_or(DownloadError::Failed("No close YouTube match was found"))
+}
+
+fn select_preview(target: &Target, sources: Vec<Source>) -> Option<Source> {
+    fn words(text: &str) -> Vec<String> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    }
+    let title = words(&target.title);
+    let artist = target.artists.first().map_or_else(Vec::new, |a| words(a));
+    let expected = target.candidate.as_ref().and_then(|c| c.duration_ms);
+    sources
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, source)| {
+            let found = words(&source.title);
+            let channel = words(source.channel.as_deref().unwrap_or_default());
+            if title.is_empty()
+                || !found.windows(title.len()).any(|part| part == title)
+                || !artist
+                    .iter()
+                    .all(|word| found.contains(word) || channel.contains(word))
+            {
+                return None;
+            }
+            let delta = expected
+                .zip(source.duration_seconds)
+                .map(|(expected, seconds)| expected.abs_diff(seconds * 1000));
+            if expected.zip(delta).is_some_and(|(expected, delta)| {
+                delta > (expected.unsigned_abs() / 10).max(15_000)
+            }) {
+                return None;
+            }
+            let exact_title = found == title;
+            Some(((!exact_title, delta.unwrap_or(u64::MAX), index), source))
+        })
+        .min_by_key(|(score, _)| *score)
+        .map(|(_, source)| source)
 }
 
 /// Validate provider metadata and retain stable video identity, not stream
@@ -372,6 +427,25 @@ pub(crate) async fn download(
 mod tests {
     //! Stable provider output contract and strict video-only input boundaries.
     use super::*;
+
+    #[test]
+    fn distinguishes_rotated_youtube_cookies_from_other_access_errors() {
+        let forbidden =
+            b"ERROR: unable to download video data: HTTP Error 403: Forbidden";
+        assert!(matches!(
+            provider_failure(forbidden, "fallback"),
+            DownloadError::Failed(
+                "YouTube refused the audio request (HTTP 403); check provider access"
+            ),
+        ));
+        let rotated = b"WARNING: [youtube] The provided YouTube account cookies are no longer valid.\nERROR: HTTP Error 403: Forbidden";
+        assert!(matches!(
+            provider_failure(rotated, "fallback"),
+            DownloadError::Failed(
+                "YouTube rejected the configured cookies; refresh the server cookie file"
+            ),
+        ));
+    }
 
     /// The provider may rewrite its copy without modifying operator cookies.
     #[tokio::test]

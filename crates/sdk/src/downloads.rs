@@ -292,6 +292,27 @@ impl Client {
         .await
     }
 
+    /// Stage a Discovery recording for private audio preview.
+    ///
+    /// Poll the returned job, then use the import review, preview and confirm
+    /// methods. Cancel the job to discard the staged file.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the candidate is unavailable or acquisition cannot accept it.
+    pub async fn preview_candidate(
+        &self,
+        session: &Credential,
+        candidate: i64,
+    ) -> Result<DownloadJob, Error> {
+        self.submit_download(
+            session,
+            serde_json::json!({ "preview_candidate_id": candidate }),
+            None,
+        )
+        .await
+    }
+
     /// Queue one public YouTube link as a server-owned download.
     ///
     /// # Errors

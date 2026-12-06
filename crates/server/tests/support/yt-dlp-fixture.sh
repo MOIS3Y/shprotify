@@ -25,6 +25,11 @@ if [ "$lookup" = true ]; then
       'https://www.youtube.com/watch?v=abcdefghijk')
         printf '%s\n' '{"id":"abcdefghijk",
 "title":"Video title","channel":"Artist","duration":1}' ;;
+      'ytsearch5:Artist Video title')
+        printf '%s\n' '{"entries":[
+{"id":"01234567890","title":"Video title","channel":"Cover Band","duration":1},
+{"id":"ABCDEFGHIJK","title":"Other recording","channel":"Artist","duration":1},
+{"id":"abcdefghijk","title":"Video title","channel":"Artist","duration":1}]}' ;;
       ytsearch5:*)
         printf '%s\n' '{"entries":[{"id":"abcdefghijk",
 "title":"Video title","channel":"Artist","duration":1}]}' ;;

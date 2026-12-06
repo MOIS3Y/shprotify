@@ -353,6 +353,7 @@ impl DownloadService {
                 .await?;
             }
         }
+        db::downloads::expire_pick_previews(&self.0.pool).await?;
         let queued = db::downloads::recover(&self.0.pool).await?;
         if let Some(storage) = &self.0.storage {
             let ended: Vec<i64> = sqlx::query_scalar(
@@ -380,6 +381,42 @@ impl DownloadService {
             }
         }
         Ok(())
+    }
+
+    /// Reclaim abandoned previews while the server is running.
+    pub(crate) async fn start_preview_cleanup(&self) {
+        let Some(storage) = self.0.storage.clone() else {
+            return;
+        };
+        let pool = self.0.pool.clone();
+        let mut shutdown = self.0.shutdown.subscribe();
+        let mut workers = self.0.workers.lock().await;
+        workers.tasks.spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = shutdown.wait_for(|stopping| *stopping) => return,
+                    _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                }
+                match db::downloads::expire_pick_previews(&pool).await {
+                    Ok(ids) if !ids.is_empty() => {
+                        let storage = storage.clone();
+                        let result = tokio::task::spawn_blocking(move || {
+                            for id in ids {
+                                if let Err(error) = storage.cleanup(id) {
+                                    tracing::warn!(job_id=id, %error,
+                                        "Cannot remove expired preview audio");
+                                }
+                            }
+                        }).await;
+                        if let Err(error) = result {
+                            tracing::warn!(%error, "Preview cleanup worker stopped");
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => tracing::warn!(%error, "Cannot expire audio previews"),
+                }
+            }
+        });
     }
 
     /// Remove only a generated object unreferenced by catalog or other
@@ -579,6 +616,36 @@ impl DownloadService {
         .await
     }
 
+    /// Stage an owned recommendation for listening and optional import.
+    pub(crate) async fn preview_candidate(
+        &self,
+        user: i64,
+        id: i64,
+        format: Option<DownloadFormat>,
+    ) -> Result<DownloadJob> {
+        self.available()?;
+        let mut target = db::downloads::target(
+            &self.0.pool,
+            user,
+            SearchRequest::Candidate { id },
+        )
+        .await?;
+        if target.recording_id.is_some() {
+            return Err(DownloadError::Conflict(
+                "Track is already in your library",
+            ));
+        }
+        target.pick_preview = true;
+        self.admit(
+            user,
+            &target,
+            None,
+            None,
+            format.unwrap_or_else(|| self.format()),
+        )
+        .await
+    }
+
     /// Queue a direct link as a single download that survives client exit.
     pub(crate) async fn download_link(
         &self,
@@ -642,6 +709,7 @@ impl DownloadService {
         target.recording_id = old.recording_id.or(target.recording_id);
         target.source_duration_seconds = old.source_duration_seconds;
         target.lookup_source = old.lookup_source;
+        target.pick_preview = old.pick_preview;
         Ok(target)
     }
 
@@ -709,6 +777,7 @@ impl DownloadService {
             db::downloads::target(&self.0.pool, user, old.request).await?
         };
         if completed {
+            target.pick_preview = false;
             target.recording_id = job.recording_id.or(target.recording_id);
         }
         self.admit(
@@ -872,7 +941,7 @@ impl DownloadService {
         if let Some(upload) = upload {
             return self.run_upload(&mut work, upload).await;
         }
-        if work.job.operation == "download" {
+        if work.job.operation == "download" && !work.target.pick_preview {
             match self.try_reuse(&work, None).await? {
                 ExistingAudio::Reused => return Ok(()),
                 ExistingAudio::Missing => {}
@@ -903,6 +972,21 @@ impl DownloadService {
                 if let SearchRequest::Direct { url } = &work.target.request {
                     self.fetch_audio(url, stage).await?;
                     return Ok(None);
+                }
+                if work.target.pick_preview && work.job.video_id.is_none() {
+                    let source =
+                        youtube::preview_source(&self.0.config, &work.target)
+                            .await?;
+                    work.target.source_duration_seconds =
+                        source.duration_seconds;
+                    db::downloads::save_preview_source(
+                        &self.0.pool,
+                        id,
+                        &work.target,
+                        &source.video_id,
+                    )
+                    .await?;
+                    work.job.video_id = Some(source.video_id);
                 }
                 if work.target.lookup_source {
                     let source = youtube::search(&self.0.config, &work.target)
@@ -1205,7 +1289,11 @@ impl DownloadService {
             .sha256
             .as_deref()
             .ok_or(DownloadError::Failed("Missing audio content hash"))?;
-        let existing = self.try_reuse(work, Some(hash)).await?;
+        let existing = if work.target.pick_preview {
+            ExistingAudio::New
+        } else {
+            self.try_reuse(work, Some(hash)).await?
+        };
         if existing == ExistingAudio::Reused {
             return Ok(());
         }
@@ -1219,7 +1307,7 @@ impl DownloadService {
             .await?;
             return Ok(());
         }
-        if existing == ExistingAudio::New {
+        if existing == ExistingAudio::New && !work.target.pick_preview {
             db::download_import::check_policy(
                 &self.0.pool,
                 &work.target,
@@ -1227,16 +1315,26 @@ impl DownloadService {
             )
             .await?;
         }
-        let release = source
-            .tags
-            .album
-            .as_deref()
+        let recommended_release = work
+            .target
+            .candidate
+            .as_ref()
+            .filter(|_| work.target.pick_preview)
+            .and_then(|candidate| candidate.release_title.as_deref());
+        let release = recommended_release
+            .or(source.tags.album.as_deref())
             .map(str::trim)
             .filter(|name| crate::downloads::text(name).is_ok())
             .map(|name| ImportPlacement {
                 release: ImportCredit::Named { name: name.into() },
-                disc: source.tags.disc_number.filter(|n| *n > 0),
-                position: source.tags.track_number.filter(|n| *n > 0),
+                disc: source
+                    .tags
+                    .disc_number
+                    .filter(|n| *n > 0 && recommended_release.is_none()),
+                position: source
+                    .tags
+                    .track_number
+                    .filter(|n| *n > 0 && recommended_release.is_none()),
             });
         let draft = ImportDraft {
             audio_properties: source.properties,

@@ -1635,7 +1635,7 @@
         "type": "object"
       },
       "DownloadRequest": {
-        "description": "Download one owned selection or a single public YouTube video.",
+        "description": "Select an owned source, provide a link or stage a Discovery preview.",
         "oneOf": [
           {
             "properties": {
@@ -1658,6 +1658,30 @@
             },
             "required": [
               "source_id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "format": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DownloadFormat",
+                    "description": "Output encoding, or the configured default when omitted."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "preview_candidate_id": {
+                "description": "Owned Discovery recording to resolve automatically.",
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "preview_candidate_id"
             ],
             "type": "object"
           },
@@ -10492,7 +10516,7 @@
             "personal_key": []
           }
         ],
-        "summary": "Queue an owned recent source selection or one public YouTube link.",
+        "summary": "Queue a YouTube import or resolve audio for a private Discovery preview.",
         "tags": [
           "Imports"
         ]

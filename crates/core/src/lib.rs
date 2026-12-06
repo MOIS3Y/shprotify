@@ -1336,6 +1336,20 @@ impl Connection {
             .await
     }
 
+    /// Stage a Discovery recording for private audio preview.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and an available YouTube acquisition provider.
+    pub async fn preview_candidate(
+        &self,
+        candidate: i64,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .preview_candidate(self.require_credential()?, candidate)
+            .await
+    }
+
     /// Download a YouTube link with a format override.
     ///
     /// # Errors

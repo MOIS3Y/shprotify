@@ -6,8 +6,8 @@ pub(crate) use wishlist::WishlistPage;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, ArrowRight, Bookmark, BookmarkCheck, ChartNoAxesColumn,
-    CircleAlert, Compass, Copy, ExternalLink, Heart, HeartOff, LoaderCircle,
-    RefreshCw,
+    CircleAlert, Compass, Copy, ExternalLink, Headphones, Heart, HeartOff,
+    LoaderCircle, RefreshCw,
 };
 use dioxus_primitives::{
     toast::{ToastOptions, use_toast},
@@ -28,6 +28,7 @@ use crate::{
         button::{Button, ButtonVariant},
         card::Card,
     },
+    downloads::review::ReviewFlow,
     session::AppState,
 };
 
@@ -544,6 +545,14 @@ fn CandidateRow(
     };
     let in_library = library_route(&item);
     let candidate = item.candidate;
+    let app: AppState = use_context();
+    let can_preview = show_reason
+        && candidate.kind == CandidateKind::Recording
+        && in_library.is_none()
+        && app.connection.read().as_ref().is_some_and(|connection| {
+            connection.capabilities().downloads_enabled
+        });
+    let candidate_id = item.id;
     let artists = candidate
         .artists
         .iter()
@@ -596,6 +605,9 @@ fn CandidateRow(
                 }
             }
             div { class: "external-row-actions",
+                if can_preview {
+                    PickPreview { candidate_id, on_changed }
+                }
                 if show_reason {
                     Button { class: "favorite-toggle", variant: ButtonVariant::Ghost, "data-size": "icon",
                         aria_label: "Like recommendation", title: "Like recommendation",
@@ -624,6 +636,54 @@ fn CandidateRow(
                     disabled: saving(), onclick: move |_| update.call(CandidateAction::Wishlist),
                     if wanted { BookmarkCheck { size: "1rem" } }
                     else { Bookmark { size: "1rem" } }
+                }
+            }
+        }
+    }
+}
+
+/// Present a single preview using the private import player and review flow.
+#[component]
+fn PickPreview(candidate_id: i64, on_changed: EventHandler<()>) -> Element {
+    let app: AppState = use_context();
+    let mut job_id = use_signal(|| None::<i64>);
+    let mut open = use_signal(|| false);
+    let mut failure = use_signal(|| None::<String>);
+    rsx! {
+        Button {
+            variant: ButtonVariant::Ghost, "data-size": "icon",
+            aria_label: "Preview track", title: "Preview track",
+            disabled: open(),
+            onclick: move |_| async move {
+                if *open.peek() { return; }
+                let Some((revision, connection)) = app.snapshot() else { return };
+                failure.set(None);
+                open.set(true);
+                let result = app.check(
+                    revision, connection.preview_candidate(candidate_id).await,
+                );
+                if revision != *app.revision.peek() { return; }
+                match result {
+                    Ok(job) => job_id.set(Some(job.id)),
+                    Err(error) => {
+                        failure.set(Some(message(&error)));
+                        open.set(false);
+                    }
+                }
+            },
+            Headphones { size: "1rem" }
+        }
+        if let Some(error) = failure() {
+            span { class: "error", role: "alert", "{error}" }
+        }
+        if open() {
+            ReviewFlow {
+                title: "Preview recommendation", job_id,
+                pending_label: "Finding audio on YouTube…",
+                on_changed: move |_| {
+                    open.set(false);
+                    job_id.set(None);
+                    on_changed.call(());
                 }
             }
         }

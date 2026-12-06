@@ -28,6 +28,7 @@ use super::{DownloadSpinner, POLL_MS, error_message};
 #[component]
 pub(crate) fn ReviewFlow(
     job_id: ReadSignal<Option<i64>>,
+    #[props(default = "Review import")] title: &'static str,
     #[props(default = "Starting import…")] pending_label: &'static str,
     on_changed: EventHandler<()>,
 ) -> Element {
@@ -76,7 +77,7 @@ pub(crate) fn ReviewFlow(
             },
             DialogContent { class: "metadata-dialog import-review-dialog", tabindex: "-1",
                 header {
-                    DialogTitle { "Review import" }
+                    DialogTitle { "{title}" }
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
                         aria_label: "Close import", disabled: locked,

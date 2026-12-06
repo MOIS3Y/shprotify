@@ -103,6 +103,9 @@ pub(crate) struct Target {
     /// Direct-link jobs resolve metadata on the worker before downloading.
     #[serde(default)]
     pub(crate) lookup_source: bool,
+    /// Resolve and stage a recommendation for private listening.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) pick_preview: bool,
     /// Approximate source duration selected by the user, if known.
     #[serde(default)]
     pub(crate) source_duration_seconds: Option<i64>,

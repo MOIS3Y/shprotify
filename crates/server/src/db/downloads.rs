@@ -51,6 +51,7 @@ pub(crate) async fn target(
         candidate: None,
         source_duration_seconds: None,
         lookup_source: false,
+        pick_preview: false,
         review: None,
     };
     match request {
@@ -170,6 +171,8 @@ pub(crate) async fn jobs(
         CASE WHEN source='direct'
              THEN json_extract(target,'$.request.url') END AS source_url
         FROM download_jobs WHERE user_id=? \
+        AND (COALESCE(json_extract(target,'$.pick_preview'),0)=0
+            OR status='completed') \
         AND (NOT ? OR operation='download') \
         AND (? IS NULL OR source=?) \
         AND (? IS NULL OR json_extract(target,'$.candidate_id')=?) \
@@ -219,6 +222,32 @@ pub(crate) async fn save_draft(
         return Err(DownloadError::Conflict("Import was cancelled"));
     }
     Ok(())
+}
+
+/// Expire only abandoned recommendation drafts. The write transaction
+/// competes with the normal import confirmation boundary.
+pub(crate) async fn expire_pick_previews(
+    pool: &SqlitePool,
+) -> Result<Vec<i64>> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let ids = sqlx::query_scalar(
+        "UPDATE download_jobs SET status='cancelled',cancel_requested=1,
+            finished_at=unixepoch(),message='Audio preview expired'
+         WHERE id IN (SELECT job_id FROM import_drafts)
+            AND status='verifying' AND created_at<=unixepoch()-3600
+            AND json_extract(target,'$.pick_preview')=1
+         RETURNING id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for id in &ids {
+        sqlx::query("DELETE FROM import_drafts WHERE job_id=?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(ids)
 }
 
 /// Read ready audio and issue an expiring preview tied to the credential.
@@ -280,6 +309,33 @@ pub(crate) async fn save_target(
         .bind(job)
         .execute(pool)
         .await?;
+    Ok(())
+}
+
+/// Record the selected video before downloading so publication and retry
+/// keep the original source identity.
+pub(crate) async fn save_preview_source(
+    pool: &SqlitePool,
+    job: i64,
+    target: &Target,
+    video: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE download_jobs SET target=?,video_id=? WHERE id=?")
+        .bind(Json(target))
+        .bind(video)
+        .bind(job)
+        .execute(pool)
+        .await
+        .map_err(|error| {
+            if error
+                .as_database_error()
+                .is_some_and(|e| e.is_unique_violation())
+            {
+                DownloadError::Conflict("This YouTube video is already queued")
+            } else {
+                error.into()
+            }
+        })?;
     Ok(())
 }
 
@@ -365,7 +421,7 @@ async fn enqueue_job(
     let (source, operation, video) = match source {
         Acquisition::Youtube(video) => (
             ImportSource::Youtube,
-            if video.is_some() {
+            if video.is_some() || target.pick_preview {
                 "download"
             } else {
                 "search"
@@ -444,7 +500,8 @@ async fn enqueue_job(
     .bind(user)
     .bind(operation)
     .bind(Json(&target))
-    .bind(video.map(|_| target.key()))
+    .bind((operation == "download" && (video.is_some() || target.pick_preview))
+        .then(|| target.key()))
     .bind(video)
     .bind(retry_of)
     .bind(format)

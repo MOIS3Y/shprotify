@@ -66,13 +66,19 @@ pub(super) fn router(
         .with_state(DownloadState { pool, service })
 }
 
-/// Download one owned selection or a single public YouTube video.
+/// Select an owned source, provide a link or stage a Discovery preview.
 #[derive(Deserialize, ToSchema)]
 #[serde(untagged, deny_unknown_fields)]
 enum DownloadRequest {
     Selection {
         /// Owned source ID from a completed lookup.
         source_id: i64,
+        /// Output encoding, or the configured default when omitted.
+        format: Option<DownloadFormat>,
+    },
+    Preview {
+        /// Owned Discovery recording to resolve automatically.
+        preview_candidate_id: i64,
         /// Output encoding, or the configured default when omitted.
         format: Option<DownloadFormat>,
     },
@@ -297,7 +303,7 @@ async fn list_jobs(
     })))
 }
 
-/// Queue an owned recent source selection or one public YouTube link.
+/// Queue a YouTube import or resolve audio for a private Discovery preview.
 #[utoipa::path(post, path = "/me/imports/youtube", tag = "Imports",
     operation_id = "downloads_download", security(("personal_key" = [])),
     request_body = DownloadRequest,
@@ -323,6 +329,18 @@ async fn download(
         }
         DownloadRequest::Selection { .. } => {
             return Err(ApiError::Validation("Invalid source ID"));
+        }
+        DownloadRequest::Preview {
+            preview_candidate_id,
+            format,
+        } => {
+            if preview_candidate_id <= 0 {
+                return Err(ApiError::Validation("Invalid candidate ID"));
+            }
+            state
+                .service
+                .preview_candidate(user.id, preview_candidate_id, format)
+                .await?
         }
         DownloadRequest::Youtube {
             url,
@@ -722,6 +740,88 @@ mod tests {
         let bytes = to_bytes(response.into_body(), 512 * 1024).await.unwrap();
         let value = serde_json::from_slice(&bytes).unwrap();
         (status, headers, value)
+    }
+
+    #[tokio::test]
+    async fn recommendation_preview_is_private_and_expires_without_import() {
+        let f = Fixture::new().await;
+        let (app, alice, bob) = app(&f).await;
+        let candidate = db::discovery::save_manual_wish(
+            &f.pool,
+            1,
+            "Video title",
+            "Artist",
+            Some("Album"),
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
+        let body =
+            json!({"preview_candidate_id":candidate, "format":"original"});
+        let endpoint = "/api/v1/me/imports/youtube";
+        assert_eq!(
+            call(&app, "POST", endpoint, &bob, Some(body.clone()))
+                .await
+                .0,
+            404
+        );
+        let (status, headers, job) =
+            call(&app, "POST", endpoint, &alice, Some(body)).await;
+        assert_eq!(status, 202, "{job}");
+        let location = headers[header::LOCATION].to_str().unwrap();
+        let path = format!("{location}/review");
+        let draft =
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    let (status, _, value) =
+                        call(&app, "GET", &path, &alice, None).await;
+                    if status == StatusCode::OK {
+                        break value;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10))
+                        .await;
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(draft["format"], "wav");
+        let (_, _, ready) = call(&app, "GET", location, &alice, None).await;
+        assert_eq!(ready["status"], "ready");
+        assert_eq!(ready["video_id"], "abcdefghijk");
+        let preview = draft["stream_url"].as_str().unwrap();
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(preview)
+                    .header(header::RANGE, "bytes=0-7")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 206);
+        assert_eq!(draft["metadata"]["release"]["release"]["name"], "Album");
+        assert_eq!(call(&app, "GET", &path, &bob, None).await.0, 404);
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM recordings")
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+        let id = job["id"].as_i64().unwrap();
+        sqlx::query(
+            "UPDATE download_jobs SET created_at=unixepoch()-3601 WHERE id=?",
+        )
+        .bind(id)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            db::downloads::expire_pick_previews(&f.pool).await.unwrap(),
+            vec![id]
+        );
+        assert_eq!(call(&app, "GET", &path, &alice, None).await.0, 404);
+        f.service.close().await;
     }
 
     #[tokio::test]
