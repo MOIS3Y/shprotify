@@ -24,6 +24,7 @@ pub(crate) fn proposal(kind: EntityKind, value: &Value) -> Result<Proposal> {
     .as_str()
     .context("Missing provider display name")?;
     let name = crate::library::enrichment::Correction {
+        description: None,
         version: 1,
         name: name.into(),
         artist_ids: vec![],

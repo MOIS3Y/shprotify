@@ -55,6 +55,7 @@ pub(super) fn router(
         .routes(routes!(get_profile))
         .routes(routes!(get_rediscover))
         .routes(routes!(get_unheard))
+        .routes(routes!(get_personal_mix))
         .routes(routes!(get_personal_picks))
         .routes(routes!(get_weekly_top))
         .routes(routes!(set_preferences))
@@ -118,6 +119,32 @@ async fn get_unheard(
 ) -> Result<Response, ApiError> {
     let items = db::taste::unheard(&state.pool, user.id).await?;
     Ok(private(Json(UnheardMix { items })))
+}
+
+/// A live selection of up to 40 library recordings.
+#[derive(Serialize, ToSchema)]
+struct PersonalMixItems {
+    items: Vec<RecordingWithRelease>,
+}
+
+/// Read a personal mix from current history and reactions.
+#[utoipa::path(get, path = "/me/discovery/personal-mixes/{mix}",
+    tag = "Discovery",
+    params(("mix" = db::taste::PersonalMix, Path)),
+    security(("personal_key" = [])), responses(
+        (status = 200, body = PersonalMixItems, description = "Personal mix"),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn get_personal_mix(
+    CurrentUser(user): CurrentUser,
+    State(state): State<DiscoveryState>,
+    path: Result<Path<db::taste::PersonalMix>, PathRejection>,
+) -> Result<Response, ApiError> {
+    let Path(mix) = path.map_err(|_| ApiError::BadRequest("Invalid mix"))?;
+    let items = db::taste::personal_mix(&state.pool, user.id, mix).await?;
+    Ok(private(Json(PersonalMixItems { items })))
 }
 
 /// Current state of the account's external personal recommendations.
@@ -1693,6 +1720,7 @@ mod tests {
             ("GET", "/profile"),
             ("GET", "/rediscover"),
             ("GET", "/unheard"),
+            ("GET", "/personal-mixes/on-repeat"),
             ("GET", "/daily"),
             ("GET", "/moods"),
             ("GET", "/moods/calm"),
@@ -1779,7 +1807,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 25);
+        assert_eq!(count, 26);
         assert_eq!(
             request(
                 &f.app,

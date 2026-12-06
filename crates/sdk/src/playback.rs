@@ -80,6 +80,9 @@ pub struct QueueItem {
 /// A finalized listening event. Reuse its ID and body on retry.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct PlaybackReport {
+    /// Release context, when playback started from a release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_id: Option<i64>,
     /// Idempotency key for this play.
     pub event_id: String,
     /// Catalog recording identity.

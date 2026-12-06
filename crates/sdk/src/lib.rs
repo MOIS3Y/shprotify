@@ -40,6 +40,8 @@ mod address;
 mod audio_analysis;
 mod catalog;
 mod discovery;
+mod engagement;
+pub use engagement::Engagement;
 mod downloads;
 mod error;
 mod favorites;
@@ -65,8 +67,8 @@ pub use catalog::{
 pub use discovery::{
     CandidateKind, DiscoveryCandidate, DiscoveryCredit, DiscoveryFeed,
     DiscoveryJob, DiscoveryStatus, Mood, MoodMix, MoodShelfItem, MoodStatus,
-    PersonalPicks, PicksProvider, Recommendation, RecommendationPage,
-    WeeklyTop, WishlistDecision, WishlistSave,
+    PersonalMix, PersonalPicks, PicksProvider, Recommendation,
+    RecommendationPage, WeeklyTop, WishlistDecision, WishlistSave,
 };
 pub use downloads::{
     DownloadFormat, DownloadJob, DownloadPage, DownloadSearch, DownloadSource,

@@ -98,6 +98,8 @@ enum Route {
     Unheard {},
     #[route("/for-you/daily")]
     DailyMix {},
+    #[route("/for-you/personal-mixes/:mix")]
+    PersonalMixPage { mix: String },
     #[route("/for-you/moods/:mood")]
     MoodMix { mood: String },
     #[route("/history")]
@@ -553,6 +555,17 @@ fn Unheard() -> Element {
 #[component]
 fn DailyMix() -> Element {
     rsx! { for_you::MixPage { mix: player::Mix::Daily } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn PersonalMixPage(mix: String) -> Element {
+    match shprotify_core::PersonalMix::from_slug(&mix) {
+        Some(mix) => {
+            rsx! { for_you::MixPage { mix: player::Mix::Personal(mix) } }
+        }
+        None => rsx! { p { "Mix not found." } },
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

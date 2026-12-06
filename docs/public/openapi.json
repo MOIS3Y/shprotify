@@ -420,6 +420,13 @@
               "null"
             ]
           },
+          "description": {
+            "description": "Optional editorial description.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "genres": {
             "description": "Effective catalog genres for this entity.",
             "items": {
@@ -926,6 +933,13 @@
             "description": "Editorial review state for recordings.",
             "type": [
               "boolean",
+              "null"
+            ]
+          },
+          "description": {
+            "description": "Editorial description for an artist or release.",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -1686,6 +1700,44 @@
         "required": [
           "version",
           "name"
+        ],
+        "type": "object"
+      },
+      "Engagement": {
+        "description": "Lifetime counts and the authenticated listener's current reaction.",
+        "properties": {
+          "dislikes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "likes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "personal_plays": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reaction": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Reaction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "server_plays": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "personal_plays",
+          "server_plays",
+          "likes",
+          "dislikes"
         ],
         "type": "object"
       },
@@ -2907,6 +2959,13 @@
               "null"
             ]
           },
+          "description": {
+            "description": "Editorial description for an artist or release.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "entity_id": {
             "description": "Stable local identity; edits never merge/delete catalog entities.",
             "format": "int64",
@@ -3251,6 +3310,21 @@
         ],
         "type": "object"
       },
+      "PersonalMixItems": {
+        "description": "A live selection of up to 40 library recordings.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecordingWithRelease"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "PersonalPicks": {
         "description": "Current state of the account's external personal recommendations.",
         "properties": {
@@ -3348,6 +3422,14 @@
             "description": "Shared recording identity.",
             "format": "int64",
             "type": "integer"
+          },
+          "release_id": {
+            "description": "Catalog release to which this playback was attributed.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "started_at": {
             "description": "Reported playback start in Unix seconds, used to order history.",
@@ -4506,6 +4588,13 @@
             "format": "int64",
             "type": "integer"
           },
+          "description": {
+            "description": "Optional editorial description.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "duration_ms": {
             "description": "Sum only when all known tracks have a duration; otherwise null.",
             "format": "int64",
@@ -4806,6 +4895,15 @@
             "format": "int64",
             "minimum": 1,
             "type": "integer"
+          },
+          "release_id": {
+            "description": "Optional release context used for release-level counts.",
+            "format": "int64",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "started_at": {
             "description": "Playback start in Unix seconds; maximum five minutes ahead of server.",
@@ -5366,6 +5464,23 @@
           "token_type",
           "expires_at"
         ],
+        "type": "object"
+      },
+      "SetCatalogReaction": {
+        "additionalProperties": false,
+        "description": "Null clears the authenticated listener's assessment.",
+        "properties": {
+          "reaction": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Reaction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "SetPassword": {
@@ -6211,7 +6326,16 @@
             }
           },
           {
-            "description": "id, title, artist, release, year, duration or confirmed. Default id.",
+            "description": "Only tracks with a counted play or a like.",
+            "in": "query",
+            "name": "engaged",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "id, title, artist, release, year, duration, confirmed or popularity.\nDefault id.",
             "in": "query",
             "name": "sort",
             "required": false,
@@ -8532,6 +8656,51 @@
         ]
       }
     },
+    "/api/v1/me/discovery/personal-mixes/{mix}": {
+      "get": {
+        "operationId": "get_personal_mix",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mix",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PersonalMix"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalMixItems"
+                }
+              }
+            },
+            "description": "Personal mix"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Read a personal mix from current history and reactions.",
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
     "/api/v1/me/discovery/personal-picks": {
       "get": {
         "operationId": "get_personal_picks",
@@ -8886,6 +9055,128 @@
         "summary": "Save a manual wishlist track or return the existing entry's position.",
         "tags": [
           "Discovery"
+        ]
+      }
+    },
+    "/api/v1/me/engagement/{entity}/{id}": {
+      "get": {
+        "operationId": "get_engagement",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CatalogEntity"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engagement"
+                }
+              }
+            },
+            "description": "Catalog engagement"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Favorites"
+        ]
+      },
+      "put": {
+        "operationId": "set_catalog_reaction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CatalogEntity"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCatalogReaction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Engagement"
+                }
+              }
+            },
+            "description": "Updated engagement"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Favorites"
         ]
       }
     },
@@ -12152,7 +12443,16 @@
             }
           },
           {
-            "description": "id, title, artist, release, year, duration or confirmed. Default id.",
+            "description": "Only tracks with a counted play or a like.",
+            "in": "query",
+            "name": "engaged",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "id, title, artist, release, year, duration, confirmed or popularity.\nDefault id.",
             "in": "query",
             "name": "sort",
             "required": false,

@@ -9,6 +9,7 @@ mod discovery;
 mod docs;
 mod downloads;
 mod duplicates;
+mod engagement;
 pub(crate) mod error;
 mod genres;
 mod history;
@@ -195,6 +196,7 @@ pub(crate) fn router_with_services(
         .merge(sessions::router(pool.clone(), *auth))
         .merge(personal::router(pool.clone()))
         .merge(history::router(pool.clone()))
+        .merge(engagement::router(pool.clone()))
         .merge(queue::router(pool.clone()))
         .merge(wave::router(pool.clone(), media_roots, audio_analysis))
         .merge(playlists::router(pool.clone()))

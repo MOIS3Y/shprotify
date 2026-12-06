@@ -26,6 +26,8 @@ pub(crate) enum Sort {
     Year,
     /// Editorial confirmation of a recording.
     Confirmed,
+    /// Server plays, then likes.
+    Popularity,
     /// Release classification in display order by name.
     Kind,
     /// Number of track occurrences on the release.
@@ -47,6 +49,7 @@ impl Sort {
             Self::Release => "release",
             Self::Year => "year",
             Self::Confirmed => "confirmed",
+            Self::Popularity => "popularity",
             Self::Kind => "kind",
             Self::TrackCount => "track_count",
             Self::ReleaseCount => "release_count",
@@ -110,7 +113,10 @@ pub(crate) struct RecordingQuery {
     pub(crate) has_audio: Option<bool>,
     /// Limit results to reviewed or unreviewed recordings.
     pub(crate) confirmed: Option<bool>,
-    /// id, title, artist, release, year, duration or confirmed. Default id.
+    /// Only tracks with a counted play or a like.
+    pub(crate) engaged: bool,
+    /// id, title, artist, release, year, duration, confirmed or popularity.
+    /// Default id.
     pub(crate) sort: Sort,
     /// asc or desc, default asc.
     pub(crate) order: Order,
@@ -124,6 +130,7 @@ impl Default for RecordingQuery {
             artist_id: None,
             release_id: None,
             confirmed: None,
+            engaged: false,
             has_audio: None,
             sort: Sort::Id,
             order: Order::Asc,
@@ -143,10 +150,9 @@ impl RecordingQuery {
                 | Sort::Year
                 | Sort::Duration
                 | Sort::Confirmed
+                | Sort::Popularity
         ) {
-            return Err(
-                "Use id, title, artist, release, year, duration or confirmed sort",
-            );
+            return Err("Unsupported recording sort");
         }
         Ok(())
     }
@@ -357,6 +363,8 @@ pub(crate) struct RecordingDetail {
 /// Discography summary with track/audio counts and ready display credits.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct ReleaseSummary {
+    /// Optional editorial description.
+    pub(crate) description: Option<String>,
     /// Stable release ID.
     pub(crate) id: i64,
     /// Curated release title.
@@ -391,6 +399,8 @@ pub(crate) struct ReleaseSummary {
 /// Artist cards expose counts without requiring a full catalog download.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct ArtistSummary {
+    /// Optional editorial description.
+    pub(crate) description: Option<String>,
     /// Stable artist ID.
     pub(crate) id: i64,
     /// Current display name.

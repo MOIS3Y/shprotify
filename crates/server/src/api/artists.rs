@@ -265,7 +265,7 @@ mod tests {
             json!({
                 "items": [{"id": ids[1], "name": "Same",
                     "recording_count":0,"release_count":0,
-                    "artwork_url":null, "genres":[]}],
+                    "artwork_url":null, "genres":[], "description":null}],
                 "total":3,"has_more":true,
                 "limit": 1, "offset": 1,
             })

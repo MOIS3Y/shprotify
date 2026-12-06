@@ -347,6 +347,66 @@ pub(crate) async fn unheard(
     .await
 }
 
+/// A live, account-scoped mix backed by listening or artist reactions.
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum PersonalMix {
+    MostPlayed,
+    OnRepeat,
+    FavoriteArtists,
+}
+
+/// Select up to 40 playable recordings without including disliked tracks.
+pub(crate) async fn personal_mix(
+    pool: &SqlitePool,
+    user: i64,
+    mix: PersonalMix,
+) -> Result<Vec<RecordingWithRelease>, sqlx::Error> {
+    let (days, filter, order) = match mix {
+        PersonalMix::MostPlayed => {
+            (90, "p.plays > 0", "p.plays DESC, p.latest DESC, r.id")
+        }
+        PersonalMix::OnRepeat => (
+            14,
+            "p.days >= 2",
+            "p.days DESC, p.latest DESC, p.plays DESC, r.id",
+        ),
+        PersonalMix::FavoriteArtists => (
+            0,
+            "EXISTS (SELECT 1 FROM recording_artists a
+             JOIN artist_reactions v ON v.artist_id = a.artist_id
+             WHERE a.recording_id = r.id AND v.user_id = ?1
+                 AND v.reaction = 'like')",
+            "p.latest IS NOT NULL, p.latest, r.id",
+        ),
+    };
+    let query = format!(
+        concat!(
+        "WITH plays AS (
+           SELECT recording_id, count(*) AS plays,
+               count(DISTINCT date(started_at, 'unixepoch')) AS days,
+               max(started_at) AS latest
+           FROM playback_events WHERE user_id = ?1 AND kind = 'full'
+               AND (?2 = 0 OR started_at >= unixepoch() - ?2 * 86400)
+           GROUP BY recording_id
+         )
+         SELECT r.*, ",
+        representative_release_sql!(),
+        " FROM client_recordings r LEFT JOIN plays p ON p.recording_id = r.id
+         WHERE r.has_audio AND {} AND NOT EXISTS (
+             SELECT 1 FROM recording_reactions v WHERE v.user_id = ?1
+               AND v.recording_id = r.id AND v.reaction = 'dislike')
+         ORDER BY {} LIMIT 40",
+    ),
+        filter, order
+    );
+    sqlx::query_as(sqlx::AssertSqlSafe(query))
+        .bind(user)
+        .bind(days)
+        .fetch_all(pool)
+        .await
+}
+
 /// Bounded candidate pool; SQL first favors related artists before rotation.
 pub(crate) async fn local(
     pool: &SqlitePool,

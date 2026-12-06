@@ -37,7 +37,7 @@ pub(crate) async fn record(
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let existing: Option<PlaybackEvent> = sqlx::query_as(
         "SELECT h.id, h.event_id, h.recording_id, r.title, h.started_at, \
-        h.listened_ms, h.duration_ms, h.kind, h.received_at \
+        h.listened_ms, h.duration_ms, h.kind, h.received_at, h.release_id, h.reported_release_id \
         FROM playback_events h JOIN recordings r ON r.id = h.recording_id \
         WHERE h.user_id = ? AND h.event_id = ?",
     )
@@ -63,9 +63,16 @@ pub(crate) async fn record(
     }
     let id: Option<i64> = sqlx::query_scalar(
         "INSERT INTO playback_events (user_id, event_id, recording_id, \
-        started_at, listened_ms, duration_ms, kind) \
-        SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS \
-        (SELECT 1 FROM recordings WHERE id = ?) RETURNING id",
+        started_at, listened_ms, duration_ms, kind, release_id, \
+        reported_release_id) \
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, \
+        CASE WHEN ?8 IS NULL THEN ( \
+            SELECT min(release_id) FROM release_tracks WHERE recording_id=?3 \
+            HAVING count(DISTINCT release_id)=1 \
+        ) ELSE (SELECT release_id FROM release_tracks \
+            WHERE recording_id=?3 AND release_id=?8 LIMIT 1) END, ?8 \
+        WHERE EXISTS \
+        (SELECT 1 FROM recordings WHERE id = ?3) RETURNING id",
     )
     .bind(user)
     .bind(&input.event_id)
@@ -74,7 +81,7 @@ pub(crate) async fn record(
     .bind(input.listened_ms)
     .bind(input.duration_ms)
     .bind(input.kind)
-    .bind(input.recording_id)
+    .bind(input.release_id)
     .fetch_optional(&mut *tx)
     .await?;
     let id = id.ok_or(HistoryError::MissingRecording)?;
@@ -105,7 +112,7 @@ async fn read(
 ) -> Result<Option<PlaybackEvent>, sqlx::Error> {
     sqlx::query_as(
         "SELECT h.id, h.event_id, h.recording_id, r.title, h.started_at, \
-        h.listened_ms, h.duration_ms, h.kind, h.received_at \
+        h.listened_ms, h.duration_ms, h.kind, h.received_at, h.release_id, h.reported_release_id \
         FROM playback_events h JOIN recordings r ON r.id = h.recording_id \
         WHERE h.user_id = ? AND h.id = ?",
     )
@@ -131,7 +138,7 @@ pub(crate) async fn list(
     .await?;
     let items = sqlx::query_as(
         "SELECT h.id, h.event_id, h.recording_id, r.title, h.started_at, \
-        h.listened_ms, h.duration_ms, h.kind, h.received_at \
+        h.listened_ms, h.duration_ms, h.kind, h.received_at, h.release_id, h.reported_release_id \
         FROM playback_events h JOIN recordings r ON r.id = h.recording_id \
         WHERE h.user_id = ? ORDER BY h.started_at DESC, h.id DESC \
         LIMIT ? OFFSET ?",

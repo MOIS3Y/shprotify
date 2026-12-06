@@ -18,16 +18,17 @@ pub use player::{Listening, PlaybackOrder, Repeat};
 pub use playlists::PlaylistSnapshot;
 pub use shprotify_sdk::{
     LyricLine, Lyrics, LyricsSource, Mood, MoodMix, MoodShelfItem, MoodStatus,
+    PersonalMix,
 };
 
 use shprotify_sdk::Client;
 pub use shprotify_sdk::{
     Account, AccountPage, AccountProfile, AccountRole, Artist, ArtistSummary,
     Artwork, AudioFile, AudioTags, BrowseRelease, Capabilities, CatalogSort,
-    Credential, EntityKind, Error, FavoritePage, Genre, MediaTicket, Page,
-    PlaybackReport, Queue, Reaction, ReactionBatch, ReactionState, Recording,
-    RecordingBatch, Release, ReleasePage, ScanIssue, ScanJob, ScanPage,
-    ScanStatus, SearchPage, ServerAddress, Track,
+    Credential, Engagement, EntityKind, Error, FavoritePage, Genre,
+    MediaTicket, Page, PlaybackReport, Queue, Reaction, ReactionBatch,
+    ReactionState, Recording, RecordingBatch, Release, ReleasePage, ScanIssue,
+    ScanJob, ScanPage, ScanStatus, SearchPage, ServerAddress, Track,
 };
 pub use shprotify_sdk::{
     AudioAnalysisJob, AudioAnalysisStatus, SimilarStatus, SimilarTracks,
@@ -577,6 +578,29 @@ impl Connection {
             .await
     }
 
+    /// Browse an artist's recordings by server plays, then likes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the catalog request fails.
+    pub async fn popular_artist_recordings(
+        &self,
+        id: i64,
+        limit: i64,
+        offset: i64,
+        engaged_only: bool,
+    ) -> Result<Page<Recording>, Error> {
+        self.client
+            .popular_artist_recordings(
+                self.credential(),
+                id,
+                limit,
+                offset,
+                engaged_only,
+            )
+            .await
+    }
+
     /// Read one page of track occurrences in release order.
     ///
     /// # Errors
@@ -1003,6 +1027,56 @@ impl Connection {
     /// Requires sign-in. See [`Client::unheard`] for request errors.
     pub async fn unheard(&self) -> Result<Vec<Recording>, Error> {
         self.client.unheard(self.require_credential()?).await
+    }
+
+    /// Read catalog engagement for the signed-in account.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when signed out or when the request fails.
+    pub async fn engagement(
+        &self,
+        kind: EntityKind,
+        id: i64,
+    ) -> Result<Engagement, Error> {
+        self.client
+            .engagement(self.require_credential()?, kind, id)
+            .await
+    }
+
+    /// Change or clear the account's catalog reaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when signed out or when the request fails.
+    pub async fn set_catalog_reaction(
+        &self,
+        kind: EntityKind,
+        id: i64,
+        reaction: Option<Reaction>,
+    ) -> Result<Engagement, Error> {
+        self.client
+            .set_catalog_reaction(
+                self.require_credential()?,
+                kind,
+                id,
+                reaction,
+            )
+            .await
+    }
+
+    /// Read a live account-scoped catalog mix.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when signed out or when the request fails.
+    pub async fn personal_mix(
+        &self,
+        mix: PersonalMix,
+    ) -> Result<Vec<Recording>, Error> {
+        self.client
+            .personal_mix(self.require_credential()?, mix)
+            .await
     }
 
     /// Read a shared mood mix from the connected server.

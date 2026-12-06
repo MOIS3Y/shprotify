@@ -22,7 +22,7 @@ mod panel;
 mod volume;
 mod wave;
 pub(crate) use panel::{
-    CatalogActions, PlayActions, PlayRelease, PlayerBar, TrackMoreActions,
+    CatalogActions, PlayActions, PlayCollection, PlayerBar, TrackMoreActions,
 };
 use wave::Wave;
 
@@ -64,6 +64,8 @@ pub(crate) enum Mix {
     Unheard,
     /// The account's selection for the current UTC day.
     Daily,
+    /// A selection based on account history or reactions.
+    Personal(shprotify_core::PersonalMix),
     /// A shared selection from the library for the specified mood.
     Mood(shprotify_core::Mood),
 }
@@ -977,11 +979,19 @@ impl Player {
                 js_sys::Date::now() as u64,
                 (js_sys::Math::random() * (1_u64 << 52) as f64) as u64
             );
-            self.listening.set(Some(Listening::new(
-                id,
-                recording,
-                unix_seconds(),
-            )));
+            let release = self
+                .queue
+                .peek()
+                .as_ref()
+                .and_then(|queue| queue.current_position)
+                .and_then(|position| usize::try_from(position - 1).ok())
+                .and_then(|index| {
+                    self.release_sources.peek().get(index).copied().flatten()
+                });
+            self.listening.set(Some(
+                Listening::new(id, recording, unix_seconds())
+                    .with_release(release),
+            ));
         }
         self.playing.set(true);
         self.sample();

@@ -194,6 +194,7 @@ pub(crate) fn SidebarLink(
                 Route::Rediscover {}
                     | Route::Unheard {}
                     | Route::DailyMix {}
+                    | Route::PersonalMixPage { .. }
                     | Route::MoodMix { .. }
                     | Route::BeyondLibrary {}
                     | Route::ListenBrainzPicks {}

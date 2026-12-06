@@ -420,6 +420,17 @@ fn ManualMetadata(
                         option { value: "other", "Other" }
                     }
                 }
+                if kind != EntityKind::Recording {
+                    label { r#for: "catalog-description", "Description" }
+                    textarea {
+                        id: "catalog-description", rows: "4", maxlength: "4000",
+                        disabled: saving(),
+                        value: draft.read().description.clone().unwrap_or_default(),
+                        oninput: move |event: FormEvent| {
+                            draft.write().description = Some(event.value());
+                        },
+                    }
+                }
                 if kind == EntityKind::Release {
                     label { r#for: "metadata-release-year", "Release year" }
                     Input { id: "metadata-release-year", r#type: "number", min: "1", max: "9999",

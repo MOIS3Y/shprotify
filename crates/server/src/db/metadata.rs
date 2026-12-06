@@ -44,6 +44,7 @@ type MetadataRow = (
     bool,
     Option<u16>,
     Option<u16>,
+    Option<String>,
 );
 /// Pending suggestion together with its target and optional encoded image.
 type CandidateRow = (String, i64, String, Json<Proposal>, Option<Vec<u8>>);
@@ -58,20 +59,21 @@ async fn read(
 ) -> Result<Metadata, MetadataError> {
     let row: Option<MetadataRow> = sqlx::query_as(match kind {
         EntityKind::Artist => {
-            "SELECT m.version,m.mbid,m.source,a.name,NULL,a.genres,1,NULL,NULL
+            "SELECT m.version,m.mbid,m.source,a.name,NULL,a.genres,1,NULL,NULL,c.description
              FROM catalog_metadata m JOIN client_artists a ON a.id=m.entity_id
+             JOIN artists c ON c.id=a.id
              WHERE m.entity_type='artist' AND m.entity_id=?"
         }
         EntityKind::Release => {
             "SELECT m.version,m.mbid,m.source,r.title,r.kind,r.genres,1,
-                NULL,c.release_year
+                NULL,c.release_year,c.description
              FROM catalog_metadata m JOIN client_releases r ON r.id=m.entity_id
              JOIN releases c ON c.id=r.id
              WHERE m.entity_type='release' AND m.entity_id=?"
         }
         EntityKind::Recording => {
             "SELECT m.version,m.mbid,m.source,r.title,NULL,r.genres,
-                c.genres_manual,c.first_release_year,NULL
+                c.genres_manual,c.first_release_year,NULL,NULL
              FROM catalog_metadata m JOIN client_recordings r ON r.id=m.entity_id
              JOIN recordings c ON c.id=r.id
              WHERE m.entity_type='recording' AND m.entity_id=?"
@@ -90,6 +92,7 @@ async fn read(
         genres_manual,
         first_release_year,
         release_year,
+        description,
     ) = row.ok_or(MetadataError::NotFound)?;
     let artist_ids = match kind {
         EntityKind::Artist => Vec::new(),
@@ -141,6 +144,7 @@ async fn read(
         })
         .transpose()?;
     Ok(Metadata {
+        description,
         entity_type: kind,
         entity_id: id,
         version,
@@ -267,6 +271,24 @@ async fn write(
     .bind(id)
     .execute(&mut *c)
     .await?;
+    if let Some(description) = &input.description {
+        let query = match kind {
+            EntityKind::Artist => {
+                "UPDATE artists SET description=nullif(?, '') WHERE id=?"
+            }
+            EntityKind::Release => {
+                "UPDATE releases SET description=nullif(?, '') WHERE id=?"
+            }
+            EntityKind::Recording => {
+                return Err(MetadataError::Invalid("Unsupported description"));
+            }
+        };
+        sqlx::query(query)
+            .bind(description)
+            .bind(id)
+            .execute(&mut *c)
+            .await?;
+    }
     if let Some(release_kind) = input.release_kind {
         sqlx::query("UPDATE releases SET kind=? WHERE id=?")
             .bind(release_kind)
@@ -904,6 +926,7 @@ pub(crate) async fn apply(
         .await?
     } else {
         let mut input = Correction {
+            description: None,
             version: policy.version,
             name: old.name.clone(),
             artist_ids: old.artist_ids.clone(),
@@ -1155,6 +1178,7 @@ mod tests {
     /// changed.
     fn correction(version: i64, name: &str, id: Option<&str>) -> Correction {
         let mut input = Correction {
+            description: None,
             version,
             name: name.into(),
             artist_ids: vec![1],

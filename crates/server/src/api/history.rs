@@ -42,6 +42,9 @@ struct ReportPlayback {
     /// Shared catalog recording identity, independent of file encoding.
     #[schema(minimum = 1)]
     recording_id: i64,
+    /// Optional release context used for release-level counts.
+    #[schema(minimum = 1)]
+    release_id: Option<i64>,
     /// Playback start in Unix seconds; maximum five minutes ahead of server.
     #[schema(minimum = 0)]
     started_at: i64,
@@ -91,7 +94,7 @@ async fn report_playback(
     input: Result<Json<ReportPlayback>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(input) = input?;
-    let input = NewPlayback::new(
+    let mut report = NewPlayback::new(
         input.event_id,
         input.recording_id,
         input.started_at,
@@ -99,7 +102,11 @@ async fn report_playback(
         input.duration_ms,
     )
     .map_err(ApiError::Validation)?;
-    let saved = db::history::record(&pool, user.id, input).await
+    if input.release_id.is_some_and(|id| id <= 0) {
+        return Err(ApiError::Validation("release_id must be positive"));
+    }
+    report.release_id = input.release_id;
+    let saved = db::history::record(&pool, user.id, report).await
         .map_err(|error| match error {
             db::history::HistoryError::MissingRecording =>
                 ApiError::Validation("Recording does not exist"),

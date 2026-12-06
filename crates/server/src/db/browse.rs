@@ -35,12 +35,17 @@ pub(crate) async fn recordings(
             WHERE a.recording_id=r.id AND a.artist_id=?1)) \
         AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t \
             WHERE t.recording_id=r.id AND t.release_id=?2)) \
-        AND (?3 IS NULL OR r.has_audio=?3) AND (?4 IS NULL OR c.confirmed=?4)",
+        AND (?3 IS NULL OR r.has_audio=?3) AND (?4 IS NULL OR c.confirmed=?4)
+        AND (NOT ?5 OR EXISTS(SELECT 1 FROM playback_events h
+            WHERE h.recording_id=r.id AND h.kind='full')
+            OR EXISTS(SELECT 1 FROM recording_reactions v
+                WHERE v.recording_id=r.id AND v.reaction='like'))",
     )
     .bind(q.artist_id)
     .bind(q.release_id)
     .bind(q.has_audio)
     .bind(q.confirmed)
+    .bind(q.engaged)
     .fetch_one(&mut *tx)
     .await?;
     let items = sqlx::query_as(
@@ -48,6 +53,14 @@ pub(crate) async fn recordings(
             SELECT r.*, c.confirmed, album.id AS release_id,
                 album.title AS release_title,
                 COALESCE(c.first_release_year, album.release_year) AS year,
+                CASE WHEN ?4='popularity' THEN (
+                    SELECT count(*) FROM playback_events h
+                    WHERE h.recording_id=r.id AND h.kind='full'
+                ) END AS plays,
+                CASE WHEN ?4='popularity' THEN (
+                    SELECT count(*) FROM recording_reactions v
+                    WHERE v.recording_id=r.id AND v.reaction='like'
+                ) END AS likes,
                 CASE WHEN ?4='artist' THEN (
                     SELECT a.name FROM recording_artists credit
                     JOIN artists a ON a.id=credit.artist_id
@@ -65,6 +78,10 @@ pub(crate) async fn recordings(
             AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t
                 WHERE t.recording_id=r.id AND t.release_id=?2))
             AND (?3 IS NULL OR r.has_audio=?3) AND (?8 IS NULL OR c.confirmed=?8)
+        AND (NOT ?9 OR EXISTS(SELECT 1 FROM playback_events h
+            WHERE h.recording_id=r.id AND h.kind='full')
+            OR EXISTS(SELECT 1 FROM recording_reactions v
+                WHERE v.recording_id=r.id AND v.reaction='like'))
         )
         SELECT *, CASE WHEN release_id IS NOT NULL THEN
             json_object('id', release_id, 'title', release_title)
@@ -84,6 +101,10 @@ pub(crate) async fn recordings(
             WHEN 'year' THEN year WHEN 'confirmed' THEN confirmed END END ASC,
         CASE WHEN ?5=1 THEN CASE ?4 WHEN 'duration' THEN duration_ms
             WHEN 'year' THEN year WHEN 'confirmed' THEN confirmed END END DESC,
+        CASE WHEN ?5=0 THEN plays END ASC,
+        CASE WHEN ?5=0 THEN likes END ASC,
+        CASE WHEN ?5=1 THEN plays END DESC,
+        CASE WHEN ?5=1 THEN likes END DESC,
         CASE WHEN ?5=0 THEN id END ASC, CASE WHEN ?5=1 THEN id END DESC
         LIMIT ?6 OFFSET ?7",
     )
@@ -95,6 +116,7 @@ pub(crate) async fn recordings(
     .bind(q.limit)
     .bind(q.offset)
     .bind(q.confirmed)
+    .bind(q.engaged)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -159,7 +181,7 @@ pub(crate) async fn releases(
     .await?;
     let items = sqlx::query_as(
         "WITH candidates AS (
-            SELECT r.*, c.release_year,
+            SELECT r.*, c.release_year, c.description,
                 CASE WHEN ?5='artist' THEN (
                     SELECT a.name FROM release_artists credit
                     JOIN artists a ON a.id=credit.artist_id
@@ -212,7 +234,7 @@ pub(crate) async fn release(
     id: i64,
 ) -> Result<Option<ReleaseSummary>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT r.*, c.release_year FROM client_releases r \
+        "SELECT r.*, c.release_year, c.description FROM client_releases r \
          JOIN releases c ON c.id=r.id WHERE r.id=?",
     )
     .bind(id)
@@ -230,14 +252,15 @@ pub(crate) async fn artists(
         .fetch_one(&mut *tx)
         .await?;
     let items = sqlx::query_as(
-        "SELECT * FROM client_artists ORDER BY \
-        CASE WHEN ?1='name' AND ?2=0 THEN name END COLLATE catalog_name ASC, \
-        CASE WHEN ?1='name' AND ?2=1 THEN name END COLLATE catalog_name DESC, \
+        "SELECT a.*, c.description FROM client_artists a
+        JOIN artists c ON c.id=a.id ORDER BY \
+        CASE WHEN ?1='name' AND ?2=0 THEN a.name END COLLATE catalog_name ASC, \
+        CASE WHEN ?1='name' AND ?2=1 THEN a.name END COLLATE catalog_name DESC, \
         CASE WHEN ?2=0 THEN CASE ?1 WHEN 'release_count' THEN release_count
             WHEN 'recording_count' THEN recording_count END END ASC, \
         CASE WHEN ?2=1 THEN CASE ?1 WHEN 'release_count' THEN release_count
             WHEN 'recording_count' THEN recording_count END END DESC, \
-        CASE WHEN ?2=0 THEN id END ASC, CASE WHEN ?2=1 THEN id END DESC \
+        CASE WHEN ?2=0 THEN a.id END ASC, CASE WHEN ?2=1 THEN a.id END DESC \
         LIMIT ?3 OFFSET ?4",
     )
     .bind(q.sort.as_str())
@@ -255,10 +278,13 @@ pub(crate) async fn artist(
     pool: &SqlitePool,
     id: i64,
 ) -> Result<Option<ArtistSummary>, sqlx::Error> {
-    sqlx::query_as("SELECT * FROM client_artists WHERE id=?")
-        .bind(id)
-        .fetch_optional(pool)
-        .await
+    sqlx::query_as(
+        "SELECT a.*, c.description FROM client_artists a
+         JOIN artists c ON c.id=a.id WHERE a.id=?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
 }
 
 /// A track occurrence retains its original fields and gains its recording

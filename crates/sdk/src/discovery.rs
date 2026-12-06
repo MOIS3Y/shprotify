@@ -10,6 +10,35 @@ struct LocalMix {
     items: Vec<Recording>,
 }
 
+/// A live selection based on the authenticated listener's taste.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PersonalMix {
+    /// Most full plays in the last 90 days.
+    MostPlayed,
+    /// Full plays on multiple days in the last two weeks.
+    OnRepeat,
+    /// Tracks by artists the listener likes.
+    FavoriteArtists,
+}
+
+impl PersonalMix {
+    /// URL segment used by the API and built-in web client.
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::MostPlayed => "most-played",
+            Self::OnRepeat => "on-repeat",
+            Self::FavoriteArtists => "favorite-artists",
+        }
+    }
+
+    /// Parse a supported mix URL segment.
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        [Self::MostPlayed, Self::OnRepeat, Self::FavoriteArtists]
+            .into_iter()
+            .find(|mix| mix.slug() == slug)
+    }
+}
+
 /// A shared library mix from one supported mood label.
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -311,6 +340,23 @@ impl Client {
         session: &Credential,
     ) -> Result<Vec<Recording>, Error> {
         self.local_mix(session, "me/discovery/unheard").await
+    }
+
+    /// Read a live account-scoped catalog mix.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access or request failures.
+    pub async fn personal_mix(
+        &self,
+        session: &Credential,
+        mix: PersonalMix,
+    ) -> Result<Vec<Recording>, Error> {
+        self.local_mix(
+            session,
+            &format!("me/discovery/personal-mixes/{}", mix.slug()),
+        )
+        .await
     }
 
     /// Read the shared mix for a supported mood.

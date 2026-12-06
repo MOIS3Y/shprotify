@@ -40,6 +40,8 @@ pub struct Genre {
 /// A release and its display metadata.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Release {
+    /// Optional editorial description.
+    pub description: Option<String>,
     /// Stable release identifier.
     pub id: i64,
     /// Display title.
@@ -90,6 +92,8 @@ pub type ReleasePage = Page<Release>;
 /// Artist detail shared by the artist list and detail endpoints.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct ArtistSummary {
+    /// Optional editorial description.
+    pub description: Option<String>,
     /// Stable artist identifier.
     pub id: i64,
     /// Current display name.
@@ -546,6 +550,33 @@ impl Client {
             limit,
             offset,
             None,
+        )
+        .await
+    }
+
+    /// Browse an artist's recordings by descending server plays and likes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown artist or a failed request.
+    pub async fn popular_artist_recordings(
+        &self,
+        session: Option<&Credential>,
+        id: i64,
+        limit: i64,
+        offset: i64,
+        engaged_only: bool,
+    ) -> Result<Page<Recording>, Error> {
+        self.catalog_page(
+            &format!("artists/{id}/recordings"),
+            session,
+            limit,
+            offset,
+            [
+                ("sort", "popularity"),
+                ("order", "desc"),
+                ("engaged", if engaged_only { "true" } else { "false" }),
+            ],
         )
         .await
     }

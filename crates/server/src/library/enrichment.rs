@@ -48,6 +48,8 @@ pub(crate) struct RecordingPlacement {
 /// Complete editable metadata plus revision and artwork provenance.
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct Metadata {
+    /// Editorial description for an artist or release.
+    pub(crate) description: Option<String>,
     /// Shared catalog namespace.
     pub(crate) entity_type: EntityKind,
     /// Stable local identity; edits never merge/delete catalog entities.
@@ -88,6 +90,8 @@ pub(crate) struct Metadata {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Correction {
+    /// Editorial description for an artist or release.
+    pub(crate) description: Option<String>,
     /// Last observed metadata version; must be positive.
     pub(crate) version: i64,
     /// Display name/title, trimmed to 1–255 characters without controls.
@@ -124,6 +128,15 @@ impl Correction {
         &mut self,
         kind: EntityKind,
     ) -> Result<(), &'static str> {
+        if let Some(description) = &mut self.description {
+            if kind == EntityKind::Recording {
+                return Err("Descriptions require an artist or release");
+            }
+            *description = description.trim().to_owned();
+            if description.chars().count() > 4000 {
+                return Err("Use at most 4000 characters for the description");
+            }
+        }
         if (self.confirmed.is_some() || self.placements.is_some())
             && kind != EntityKind::Recording
         {
@@ -331,6 +344,7 @@ mod tests {
             assert!(mbid(id).is_err());
         }
         let mut input = Correction {
+            description: None,
             genre_edit: None,
             first_release_year: None,
             confirmed: None,

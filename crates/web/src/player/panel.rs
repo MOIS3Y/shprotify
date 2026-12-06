@@ -190,9 +190,9 @@ fn PlaybackMoreActions(
     }
 }
 
-/// Start a release from its detail page.
+/// Play an artist or release from its detail page.
 #[component]
-pub(crate) fn PlayRelease(id: i64, available: bool) -> Element {
+pub(crate) fn PlayCollection(group: CatalogGroup, available: bool) -> Element {
     let app: AppState = use_context();
     if !available {
         return rsx! {};
@@ -205,7 +205,7 @@ pub(crate) fn PlayRelease(id: i64, available: bool) -> Element {
     {
         return rsx! { Link { to: Route::Account {}, "Sign in to play" } };
     }
-    rsx! { PlayCatalog { group: CatalogGroup::Release(id), show_label: true } }
+    rsx! { PlayCatalog { group, show_label: true } }
 }
 
 #[component]

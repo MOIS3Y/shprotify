@@ -24,6 +24,8 @@ pub struct PlaybackEvent {
     pub event_id: String,
     /// Catalog recording played, independent of file or release.
     pub recording_id: i64,
+    /// Release attributed by the server, if known.
+    pub release_id: Option<i64>,
     /// Current catalog title.
     pub title: String,
     /// Playback start in Unix seconds.

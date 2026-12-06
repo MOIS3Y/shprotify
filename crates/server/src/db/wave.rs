@@ -88,7 +88,17 @@ pub(crate) async fn candidates(
                     OR p.last_played < unixepoch()-2592000) AS novel,
                 ABS(RANDOM()%1000000)/1000000.0 *
                 (1.0 + COALESCE(f.weight, 0.0) +
-                    CASE WHEN v.reaction = 'like' THEN 8 ELSE 0 END) AS score
+                    CASE WHEN v.reaction = 'like' THEN 8 ELSE 0 END +
+                    COALESCE((SELECT avg(CASE av.reaction
+                        WHEN 'like' THEN 0.4 ELSE -0.3 END)
+                        FROM recording_artists ca JOIN artist_reactions av
+                          ON av.artist_id = ca.artist_id AND av.user_id = ?1
+                        WHERE ca.recording_id = r.id), 0.0) +
+                    COALESCE((SELECT avg(CASE rv.reaction
+                        WHEN 'like' THEN 0.3 ELSE -0.2 END)
+                        FROM release_tracks ct JOIN release_reactions rv
+                          ON rv.release_id = ct.release_id AND rv.user_id = ?1
+                        WHERE ct.recording_id = r.id), 0.0)) AS score
             FROM recordings r
             LEFT JOIN recording_artists a
                 ON a.recording_id = r.id AND a.position = 0

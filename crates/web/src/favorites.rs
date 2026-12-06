@@ -121,6 +121,22 @@ impl Favorites {
         (self.revision)()
     }
 
+    /// Notify mounted catalog and mix views about a saved reaction.
+    pub(crate) fn catalog_reaction_changed(mut self) {
+        *self.revision.write() += 1;
+    }
+
+    /// Toggle a track using the detail page's assessment on a cache miss.
+    pub(crate) fn toggle_from_detail(
+        mut self,
+        id: i64,
+        current: Option<Reaction>,
+        target: Reaction,
+    ) {
+        self.reactions.write().entry(id).or_insert(current);
+        self.toggle.call((id, target));
+    }
+
     /// Whether a reaction to the recording is still being written.
     pub(crate) fn is_pending(self, id: i64) -> bool {
         self.pending.read().contains(&id)

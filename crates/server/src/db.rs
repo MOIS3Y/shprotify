@@ -13,6 +13,7 @@ pub(crate) mod discovery;
 pub(crate) mod download_import;
 pub(crate) mod downloads;
 pub(crate) mod duplicates;
+pub(crate) mod engagement;
 pub(crate) mod genres;
 pub(crate) mod history;
 pub(crate) mod indexing;
@@ -200,6 +201,7 @@ mod tests {
             kind,
             1,
             crate::library::enrichment::Correction {
+                description: None,
                 version: 1,
                 name: "Curated".into(),
                 artist_ids: vec![],

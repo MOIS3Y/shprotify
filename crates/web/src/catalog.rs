@@ -1,6 +1,7 @@
 //! Catalog views, paginated queries and authenticated artwork.
 
 mod collection;
+mod engagement;
 pub(crate) use collection::CatalogGroup;
 
 use std::{collections::HashSet, future::Future};
@@ -37,7 +38,7 @@ use crate::{
         EditMetadata, MetadataDialog, can_edit, genre_badges, musicbrainz_url,
     },
     player::{
-        CatalogActions, PlayActions, PlayRelease, Player, PlaylistPosition,
+        CatalogActions, PlayActions, PlayCollection, Player, PlaylistPosition,
         TrackMoreActions,
     },
     playlists::AddToPlaylist,
@@ -792,6 +793,70 @@ fn ArtistTable(artists: Vec<ArtistSummary>, browse: BrowseQuery) -> Element {
     }
 }
 
+/// Shared detail card with separate identity, playback and metadata rows.
+#[component]
+fn CatalogDetailCard(
+    kind: EntityKind,
+    id: i64,
+    artwork: Element,
+    identity: Element,
+    actions: Element,
+    metadata: Element,
+    #[props(default)] description: Option<String>,
+) -> Element {
+    rsx! {
+        header { class: "release-detail",
+            div { class: "catalog-detail-main",
+                {artwork}
+                div { class: "catalog-detail-body",
+                    div { class: "catalog-detail-copy", {identity} }
+                    {actions}
+                    engagement::CatalogEngagement { kind, id }
+                    {metadata}
+                }
+            }
+            if let Some(text) = description {
+                CatalogDescription { text }
+            }
+        }
+    }
+}
+
+/// Keep long descriptions below the main controls and expand on demand.
+#[component]
+fn CatalogDescription(text: String) -> Element {
+    let mut expanded = use_signal(|| false);
+    let mut overflow = use_signal(|| false);
+    let mut viewport = use_signal(|| None::<web_sys::Element>);
+    let measure = use_callback(move |()| {
+        if !expanded()
+            && let Some(element) = viewport.peek().as_ref()
+        {
+            overflow.set(element.scroll_height() > element.client_height());
+        }
+    });
+    rsx! {
+        div { class: "catalog-description",
+            div { class: "catalog-description-viewport",
+                "data-expanded": expanded().to_string(),
+                onmounted: move |event| {
+                    viewport.set(event.data().downcast::<web_sys::Element>().cloned());
+                    measure.call(());
+                },
+                onresize: move |_| measure.call(()),
+                p { onresize: move |_| measure.call(()), "{text}" }
+            }
+            if overflow() || expanded() {
+                Button { variant: ButtonVariant::Link,
+                    aria_expanded: expanded().to_string(),
+                    onclick: move |_| expanded.toggle(),
+                    if expanded() { "Read less" } else { "Read more" }
+                }
+            }
+        }
+    }
+}
+
 /// Show an artist and the releases and recordings that credit them.
 #[component]
 pub(crate) fn ArtistInfo(id: i64) -> Element {
@@ -812,25 +877,32 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
                 Link { to: Route::Artists { browse: Default::default() }, "Back to artists" }
             }
             {query_view(query, |artist| rsx! {
-                div { class: "release-detail",
-                    Cover {
-                        kind: EntityKind::Artist, id,
-                        available: artist.artwork_url.is_some(),
-                    }
-                    div {
+                CatalogDetailCard {
+                    kind: EntityKind::Artist, id, description: artist.description.clone(),
+                    artwork: rsx! {
+                        Cover { kind: EntityKind::Artist, id, available: artist.artwork_url.is_some() }
+                    },
+                    identity: rsx! {
                         h1 { "{artist.name}" }
-                        p { class: "muted",
-                            "Releases: {artist.release_count} · Recordings: {artist.recording_count}"
+                        p { class: "muted", "Releases: {artist.release_count} · Recordings: {artist.recording_count}" }
+                    },
+                    actions: rsx! {
+                        div { class: "recording-actions",
+                            PlayCollection { group: CatalogGroup::Artist(id), available: artist.recording_count > 0 }
+                            EditMetadata { kind: EntityKind::Artist, id, on_changed: move |_| query.restart() }
                         }
-                        {genre_badges(&artist.genres)}
-                        EditMetadata { kind: EntityKind::Artist, id, on_changed: move |_| query.restart() }
-                    }
+                    },
+                    metadata: rsx! {
+                        if !artist.genres.is_empty() {
+                            div { class: "catalog-detail-metadata", {genre_badges(&artist.genres)} }
+                        }
+                    },
+                }
+                if artist.recording_count > 0 {
+                    ArtistTracks { id, recording_count: artist.recording_count }
                 }
                 if artist.release_count > 0 {
                     Releases { artist_id: Some(id) }
-                }
-                if artist.recording_count > 0 {
-                    ArtistRecordings { id }
                 }
             })}
         }
@@ -838,31 +910,74 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
 }
 
 #[component]
-fn ArtistRecordings(id: i64) -> Element {
+fn ArtistTracks(id: i64, recording_count: i64) -> Element {
+    let mut expanded = use_signal(|| false);
+    let mut offset = use_signal(|| 0);
     let layout = use_context::<CatalogLayouts>().artist_detail;
-    let offset = use_signal(|| 0);
     let query = use_catalog(move |connection, limit| {
+        let expanded = expanded();
         let offset = offset();
-        async move { connection.artist_recordings(id, limit, offset).await }
-    });
-    use_page_favorites(query, |recording| recording.id);
-    rsx! {
-        section { aria_labelledby: "artist-tracks",
-            header { class: "catalog-toolbar",
-                h2 { id: "artist-tracks", "Tracks" }
+        async move {
+            if expanded {
+                return connection
+                    .popular_artist_recordings(id, limit, offset, false)
+                    .await
+                    .map(|page| (page, false));
             }
-            {query_view(query, |page| rsx! {
+            if let Ok(page) = connection
+                .popular_artist_recordings(id, limit.min(5), 0, true)
+                .await
+                && !page.items.is_empty()
+            {
+                return Ok((page, true));
+            }
+            connection
+                .artist_recordings(id, limit, offset)
+                .await
+                .map(|page| (page, false))
+        }
+    });
+    use_favorite_ids(move || {
+        query
+            .read()
+            .as_ref()
+            .and_then(Option::as_ref)
+            .and_then(|result| result.as_ref().ok())
+            .map(|(page, _)| page.items.iter().map(|track| track.id).collect())
+            .unwrap_or_default()
+    });
+
+    query_view(query, |(page, preview)| {
+        let title = if *preview { "Popular tracks" } else { "Tracks" };
+        rsx! {
+            section { aria_labelledby: "artist-tracks",
+                h2 { id: "artist-tracks", "{title}" }
                 if page.items.is_empty() {
                     p { "No recordings on this page." }
                 } else if layout() == CatalogLayout::Grid {
                     {recording_grid(&page.items, false)}
                 } else {
-                    {recording_table(&page.items, "Artist tracks", true)}
+                    {recording_table(&page.items, title, true)}
                 }
-                Pagination { offset, limit: page.limit, total: page.total }
-            })}
+                if !*preview {
+                    Pagination { offset, limit: page.limit, total: page.total }
+                }
+                if expanded() || (*preview && recording_count > page.items.len() as i64) {
+                    div { class: "artist-tracks-toggle",
+                        Button { variant: ButtonVariant::Link,
+                            aria_expanded: expanded().to_string(),
+                            onclick: move |_| {
+                                offset.set(0);
+                                expanded.toggle();
+                            },
+                            if expanded() { "Show popular tracks" }
+                            else { "View all tracks" }
+                        }
+                    }
+                }
+            }
         }
-    }
+    })
 }
 
 /// Browse the library's recordings with server-side sorting and paging.
@@ -1237,12 +1352,12 @@ pub(crate) fn Detail(id: i64) -> Element {
         section {
             Link { to: Route::Releases { browse: Default::default() }, "Back to releases" }
             {query_view(query, |release| rsx! {
-                div { class: "release-detail",
-                    Cover {
-                        kind: EntityKind::Release, id,
-                        available: release.artwork_url.is_some(),
-                    }
-                    div {
+                CatalogDetailCard {
+                    kind: EntityKind::Release, id, description: release.description.clone(),
+                    artwork: rsx! {
+                        Cover { kind: EntityKind::Release, id, available: release.artwork_url.is_some() }
+                    },
+                    identity: rsx! {
                         h1 { "{release.title}" }
                         p { class: "muted", {credits(&release.artists)} }
                         p { class: "release-format", "{release_type(&release.kind)}"
@@ -1250,15 +1365,21 @@ pub(crate) fn Detail(id: i64) -> Element {
                             " · Tracks: {release.track_count}"
                             if let Some(length) = duration(release.duration_ms) { " · {length}" }
                         }
-                        {genre_badges(&release.genres)}
+                    },
+                    actions: rsx! {
                         div { class: "recording-actions",
-                            PlayRelease { id, available: release.track_count > 0 }
+                            PlayCollection { group: CatalogGroup::Release(id), available: release.track_count > 0 }
                             EditMetadata { kind: EntityKind::Release, id,
                                 artists: release.artists.clone(),
                                 on_changed: move |_| query.restart(),
                             }
                         }
-                    }
+                    },
+                    metadata: rsx! {
+                        if !release.genres.is_empty() {
+                            div { class: "catalog-detail-metadata", {genre_badges(&release.genres)} }
+                        }
+                    },
                 }
                 TrackList { id }
             })}
@@ -1376,15 +1497,20 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
             {query_view(query, |recording| {
                 let artwork = recording.artwork_url.as_deref();
                 let release_artwork_id = artwork.and_then(artwork_release);
+                let mb_url = recording.mbid.as_deref()
+                    .and_then(|mbid| musicbrainz_url(EntityKind::Recording, mbid));
                 rsx! {
-                    header { class: "release-detail recording-header",
-                        Cover {
-                            key: "{id}-{artwork:?}",
-                            kind: EntityKind::Recording, id,
-                            available: artwork.is_some(),
-                            release_artwork_id,
-                        }
-                        div { class: "recording-header-copy",
+                    CatalogDetailCard {
+                        kind: EntityKind::Recording, id,
+                        artwork: rsx! {
+                            Cover {
+                                key: "{id}-{artwork:?}",
+                                kind: EntityKind::Recording, id,
+                                available: artwork.is_some(),
+                                release_artwork_id,
+                            }
+                        },
+                        identity: rsx! {
                             h1 { class: "recording-heading",
                                 "{recording.title}"
                                 if recording.confirmed { {confirmed_icon()} }
@@ -1399,22 +1525,14 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                             if let Some(year) = recording.first_release_year {
                                 p { class: "release-format", "First released in {year}" }
                             }
-                            {genre_badges(&recording.genres)}
-                            if let Some(url) = recording.mbid.as_deref().and_then(|mbid| musicbrainz_url(EntityKind::Recording, mbid)) {
-                                a { class: "recording-musicbrainz-link",
-                                    href: url,
-                                    target: "_blank", rel: "noopener noreferrer",
-                                    "View on MusicBrainz"
-                                    span { aria_hidden: "true", ExternalLink { size: ".875rem" } }
-                                }
-                            }
+                        },
+                        actions: rsx! {
                             div { class: "recording-actions recording-row-actions",
                                 PlayActions {
                                     recording_id: id,
                                     available: recording.has_audio,
                                     current: player.current_recording() == Some(id),
                                     show_labels: true,
-                                    after_play: rsx! { FavoriteButton { id } },
                                 }
                                 AddToPlaylist { id }
                                 if editable {
@@ -1432,7 +1550,21 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                                     on_edit_metadata: editable.then_some(open_metadata),
                                 }
                             }
-                        }
+                        },
+                        metadata: rsx! {
+                            if !recording.genres.is_empty() || mb_url.is_some() {
+                                div { class: "catalog-detail-metadata",
+                                    {genre_badges(&recording.genres)}
+                                    if let Some(url) = mb_url {
+                                        a { class: "recording-musicbrainz-link",
+                                            href: url, target: "_blank", rel: "noopener noreferrer",
+                                            "MusicBrainz"
+                                            span { aria_hidden: "true", ExternalLink { size: ".875rem" } }
+                                        }
+                                    }
+                                }
+                            }
+                        },
                     }
                     if editable {
                         MetadataDialog { kind: EntityKind::Recording, id,

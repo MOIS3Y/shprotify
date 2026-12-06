@@ -22,6 +22,8 @@ pub(crate) enum PlaybackKind {
 /// Immutable listening facts validated before any database mutation.
 #[derive(Debug)]
 pub(crate) struct NewPlayback {
+    /// Release context supplied by the playback client, if available.
+    pub(crate) release_id: Option<i64>,
     /// Opaque client idempotency key, unique within the user's history.
     pub(crate) event_id: String,
     /// Shared recording, independent of its file format or release position.
@@ -76,6 +78,7 @@ impl NewPlayback {
             PlaybackKind::Short
         };
         Ok(Self {
+            release_id: None,
             event_id,
             recording_id,
             started_at,
@@ -88,6 +91,7 @@ impl NewPlayback {
     /// Retrying the same key must preserve all originally reported facts.
     pub(crate) fn matches(&self, entry: &PlaybackEvent) -> bool {
         self.recording_id == entry.recording_id
+            && self.release_id == entry.reported_release_id
             && self.started_at == entry.started_at
             && self.listened_ms == entry.listened_ms
             && self.duration_ms == entry.duration_ms
@@ -97,6 +101,12 @@ impl NewPlayback {
 /// A user-scoped history item, with its current shared catalog title.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct PlaybackEvent {
+    /// Catalog release to which this playback was attributed.
+    pub(crate) release_id: Option<i64>,
+    /// Original release context, retained for idempotent retries.
+    #[serde(skip)]
+    #[schema(ignore)]
+    pub(crate) reported_release_id: Option<i64>,
     /// Stable history identifier; another user's ID grants no access.
     pub(crate) id: i64,
     /// Original client idempotency key.

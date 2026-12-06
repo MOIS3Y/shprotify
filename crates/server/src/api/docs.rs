@@ -493,7 +493,7 @@ mod tests {
         }
         let list = &paths["/api/v1/recordings"]["get"];
         assert_eq!(list["operationId"], "list_recordings");
-        assert_eq!(list["parameters"].as_array().unwrap().len(), 8);
+        assert_eq!(list["parameters"].as_array().unwrap().len(), 9);
         let detail = &paths["/api/v1/recordings/{id}"]["get"];
         assert_eq!(detail["operationId"], "get_recording");
         assert!(detail["responses"]["404"].is_object());

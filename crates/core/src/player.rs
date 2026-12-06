@@ -139,12 +139,19 @@ impl Listening {
             report: PlaybackReport {
                 event_id: id,
                 recording_id: recording,
+                release_id: None,
                 started_at,
                 listened_ms: 0,
                 duration_ms: None,
             },
             sample: None,
         }
+    }
+
+    /// Attach the optional release context from the selected queue entry.
+    pub fn with_release(mut self, release_id: Option<i64>) -> Self {
+        self.report.release_id = release_id;
+        self
     }
 
     /// Forget the baseline at a discontinuity such as pause or seek.

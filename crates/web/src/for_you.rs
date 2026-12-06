@@ -8,7 +8,7 @@ use dioxus_icons::lucide::{
 };
 use dioxus_primitives::tabs::{TabContent, TabList, TabTrigger, Tabs};
 use gloo_timers::future::TimeoutFuture;
-use shprotify_core::{Error, Mood, MoodStatus, Recording};
+use shprotify_core::{Error, Mood, MoodStatus, PersonalMix, Recording};
 
 use crate::{
     Route,
@@ -31,6 +31,9 @@ impl Mix {
             Self::Rediscover => "Rediscover",
             Self::Unheard => "Unheard",
             Self::Daily => "Daily Mix",
+            Self::Personal(PersonalMix::MostPlayed) => "Most Played",
+            Self::Personal(PersonalMix::OnRepeat) => "On Repeat",
+            Self::Personal(PersonalMix::FavoriteArtists) => "Favorite Artists",
             Self::Mood(Mood::Calm) => "Calm",
             Self::Mood(Mood::Energetic) => "Energetic",
             Self::Mood(Mood::Melancholic) => "Melancholic",
@@ -55,6 +58,15 @@ impl Mix {
                 "Library tracks without a counted play in your history."
             }
             Self::Daily => "A fresh selection from your library each day.",
+            Self::Personal(PersonalMix::MostPlayed) => {
+                "Your most-played tracks in the last 90 days."
+            }
+            Self::Personal(PersonalMix::OnRepeat) => {
+                "Tracks you came back to on different days in the last two weeks."
+            }
+            Self::Personal(PersonalMix::FavoriteArtists) => {
+                "Music to explore from artists you like."
+            }
             Self::Mood(Mood::Calm) => "Easygoing tracks from your library.",
             Self::Mood(Mood::Energetic) => {
                 "High-energy tracks from your library."
@@ -77,6 +89,9 @@ impl Mix {
             Self::Rediscover => Route::Rediscover {},
             Self::Unheard => Route::Unheard {},
             Self::Daily => Route::DailyMix {},
+            Self::Personal(mix) => Route::PersonalMixPage {
+                mix: mix.slug().into(),
+            },
             Self::Mood(mood) => Route::MoodMix {
                 mood: mood.slug().into(),
             },
@@ -88,6 +103,11 @@ impl Mix {
             Self::Rediscover => rsx! { History { size } },
             Self::Unheard => rsx! { CircleQuestionMark { size } },
             Self::Daily => rsx! { CalendarDays { size } },
+            Self::Personal(PersonalMix::MostPlayed) => rsx! { Play { size } },
+            Self::Personal(PersonalMix::OnRepeat) => rsx! { History { size } },
+            Self::Personal(PersonalMix::FavoriteArtists) => {
+                rsx! { Heart { size } }
+            }
             Self::Mood(Mood::Calm) => rsx! { Moon { size } },
             Self::Mood(Mood::Energetic) => rsx! { Zap { size } },
             Self::Mood(Mood::Melancholic) => rsx! { CloudRain { size } },
@@ -132,9 +152,12 @@ pub(crate) fn ForYouPage(#[props(default)] beyond: bool) -> Element {
                         WaveCard {}
                         section { class: "mix-shelf",
                             h2 { "Mixes" }
-                            div { class: "mix-grid",
+                            div { class: "mix-grid library-mix-grid",
                                 MixPreview { mix: Mix::Rediscover }
                                 MixPreview { mix: Mix::Unheard }
+                                MixPreview { mix: Mix::Personal(PersonalMix::MostPlayed) }
+                                MixPreview { mix: Mix::Personal(PersonalMix::OnRepeat) }
+                                MixPreview { mix: Mix::Personal(PersonalMix::FavoriteArtists) }
                                 MixPreview { mix: Mix::Daily }
                             }
                         }
@@ -189,14 +212,25 @@ struct MixContent {
     mood_status: Option<MoodStatus>,
 }
 
-fn mix_message(status: Option<MoodStatus>) -> &'static str {
+fn mix_message(mix: Mix, status: Option<MoodStatus>) -> &'static str {
     match status {
         Some(MoodStatus::Hidden) => "This mix is disabled on this server.",
         Some(MoodStatus::Disabled) => "Mood analysis is disabled.",
         Some(MoodStatus::Analyzing) => "Analyzing the library…",
         Some(MoodStatus::Unanalyzed) => "Waiting for audio analysis.",
         Some(MoodStatus::Ready) => "No tracks match this mood yet.",
-        None => "No tracks in this mix yet.",
+        None => match mix {
+            Mix::Personal(PersonalMix::MostPlayed) => {
+                "Play tracks to fill this mix."
+            }
+            Mix::Personal(PersonalMix::OnRepeat) => {
+                "Play a track on different days to see it here."
+            }
+            Mix::Personal(PersonalMix::FavoriteArtists) => {
+                "No playable tracks from liked artists yet."
+            }
+            _ => "No tracks in this mix yet.",
+        },
     }
 }
 
@@ -204,10 +238,10 @@ fn use_mix(mix: Mix) -> Resource<Option<Result<MixContent, Error>>> {
     let favorites: Favorites = use_context();
     let player: Player = use_context();
     let mut query = use_catalog(move |connection, _| {
-        if matches!(mix, Mix::Rediscover | Mix::Unheard) {
+        if matches!(mix, Mix::Rediscover | Mix::Unheard | Mix::Personal(_)) {
             favorites.revision();
         }
-        if mix == Mix::Unheard {
+        if matches!(mix, Mix::Unheard | Mix::Personal(_)) {
             player.history_revision();
         }
         async move {
@@ -215,6 +249,7 @@ fn use_mix(mix: Mix) -> Resource<Option<Result<MixContent, Error>>> {
                 Mix::Rediscover => connection.rediscover().await?,
                 Mix::Unheard => connection.unheard().await?,
                 Mix::Daily => connection.daily_mix().await?,
+                Mix::Personal(mix) => connection.personal_mix(mix).await?,
                 Mix::Mood(mood) => {
                     let result = connection.mood_mix(mood).await?;
                     return Ok(MixContent {
@@ -295,12 +330,9 @@ fn MoodShelf() -> Element {
             section { class: "mix-shelf",
                 h2 { "Mood Mixes" }
                 if let Some(message) = message {
-                    p { class: "mix-shelf-status", role: "status",
-                        span { aria_hidden: "true", Info { size: "1rem" } }
-                        span { "{message}" }
-                    }
+                    MixStatus { message }
                 }
-                div { class: "mix-grid mood-mix-grid",
+                div { class: "mix-grid library-mix-grid",
                     for entry in mixes {
                         {mix_card(
                             Mix::Mood(entry.mood),
@@ -312,6 +344,16 @@ fn MoodShelf() -> Element {
             }
         }
     })
+}
+
+#[component]
+fn MixStatus(message: &'static str) -> Element {
+    rsx! {
+        span { class: "mix-shelf-status", role: "status",
+            span { aria_hidden: "true", Info { size: "1rem" } }
+            span { "{message}" }
+        }
+    }
 }
 
 #[component]
@@ -358,7 +400,7 @@ fn mix_card(
                         ArrowRight { size: "1rem" }
                     }
                 } else if !disabled {
-                    p { class: "muted", "{mix_message(status)}" }
+                    MixStatus { message: mix_message(mix, status) }
                 }
             }
             PlayMixButton { mix, ids, compact: true }
@@ -442,7 +484,7 @@ fn MixTracks(mix: Mix) -> Element {
         }
         {query_view(query, |content| rsx! {
             if content.items.is_empty() {
-                p { class: "muted", "{mix_message(content.mood_status)}" }
+                MixStatus { message: mix_message(mix, content.mood_status) }
             } else {
                 if grid {
                     {recording_grid(&content.items, false)}

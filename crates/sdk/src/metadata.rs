@@ -76,6 +76,9 @@ pub enum GenreEdit {
 /// Editable catalog fields and their concurrency precondition.
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CatalogMetadata {
+    /// Optional editorial description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// Last observed metadata version.
     pub version: i64,
     /// Artist display name or recording/release title.

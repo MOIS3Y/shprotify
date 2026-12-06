@@ -82,6 +82,7 @@ pub(crate) async fn router(
         "/for-you/rediscover",
         "/for-you/unheard",
         "/for-you/daily",
+        "/for-you/personal-mixes/{mix}",
         "/for-you/moods/{mood}",
         // Downloads and imports.
         "/downloads/youtube",
