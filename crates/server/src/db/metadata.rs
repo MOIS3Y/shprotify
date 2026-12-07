@@ -1,7 +1,7 @@
 //! Transactional catalog corrections, revision audit and proposal decisions.
 
 use crate::{
-    downloads::{ImportCredit, ImportPlacement},
+    imports::{ImportCredit, ImportPlacement},
     library::{
         artwork::Artwork,
         enrichment::{

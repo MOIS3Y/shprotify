@@ -26,7 +26,7 @@ use utoipa::ToSchema;
 )]
 #[serde(rename_all = "snake_case")]
 #[sqlx(rename_all = "snake_case")]
-pub(crate) enum DownloadFormat {
+pub(crate) enum ImportFormat {
     /// Preserve the source codec.
     #[default]
     Original,
@@ -36,7 +36,7 @@ pub(crate) enum DownloadFormat {
     Flac,
 }
 
-impl DownloadFormat {
+impl ImportFormat {
     /// Format requested from the audio postprocessor.
     pub(crate) fn audio_format(self) -> &'static str {
         match self {
@@ -136,7 +136,7 @@ impl Target {
     pub(crate) fn validate(&self) -> Result<()> {
         text(&self.title)?;
         if self.artists.len() > 100 {
-            return Err(DownloadError::Invalid("Too many artist credits"));
+            return Err(ImportError::Invalid("Too many artist credits"));
         }
         for artist in &self.artists {
             text(artist)?;
@@ -164,7 +164,7 @@ pub(crate) fn text(value: &str) -> Result<()> {
         || value.chars().count() > 255
         || value.chars().any(char::is_control)
     {
-        return Err(DownloadError::Invalid(
+        return Err(ImportError::Invalid(
             "Display fields must be 1–255 characters without controls",
         ));
     }
@@ -277,16 +277,16 @@ impl SaveImport {
         text(&self.title)?;
         if let Some(value) = &mut self.mbid {
             *value = crate::library::enrichment::mbid(value)
-                .map_err(DownloadError::Invalid)?;
+                .map_err(ImportError::Invalid)?;
         }
         if self.artists.len() > 100 {
-            return Err(DownloadError::Invalid("Too many artist credits"));
+            return Err(ImportError::Invalid("Too many artist credits"));
         }
         for credit in &mut self.artists {
             credit.validate()?;
         }
         if self.releases.len() > 100 {
-            return Err(DownloadError::Invalid("Too many release placements"));
+            return Err(ImportError::Invalid("Too many release placements"));
         }
         let mut names = std::collections::HashSet::new();
         for placement in &mut self.releases {
@@ -294,12 +294,12 @@ impl SaveImport {
             if let ImportCredit::Named { name } = &placement.release
                 && !names.insert(name.to_lowercase())
             {
-                return Err(DownloadError::Invalid(
+                return Err(ImportError::Invalid(
                     "Duplicate new release name",
                 ));
             }
             if placement.disc == Some(0) || placement.position == Some(0) {
-                return Err(DownloadError::Invalid(
+                return Err(ImportError::Invalid(
                     "Disc and position must be positive",
                 ));
             }
@@ -313,7 +313,7 @@ impl ImportCredit {
         match self {
             Self::Existing { id } if *id > 0 => Ok(()),
             Self::Existing { .. } => {
-                Err(DownloadError::Invalid("Invalid catalog ID"))
+                Err(ImportError::Invalid("Invalid catalog ID"))
             }
             Self::Named { name } => {
                 *name = name.trim().into();
@@ -326,7 +326,7 @@ impl ImportCredit {
 /// Persisted, owned search/download state; paths and subprocess logs stay
 /// private.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
-pub(crate) struct DownloadJob {
+pub(crate) struct ImportJob {
     /// Durable positive job ID.
     pub(crate) id: i64,
     /// `search` or `download`.
@@ -349,7 +349,7 @@ pub(crate) struct DownloadJob {
     #[sqlx(default)]
     pub(crate) phase: Option<String>,
     /// Encoding selected at download admission and retained for retries.
-    pub(crate) format: DownloadFormat,
+    pub(crate) format: ImportFormat,
     /// YouTube ID selected for a download; null for searches.
     pub(crate) video_id: Option<String>,
     /// Original public audio link for an owned direct-link job.
@@ -389,7 +389,7 @@ pub(crate) struct DownloadJob {
 
 /// Typed acquisition failures; only static domain messages reach HTTP clients.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum DownloadError {
+pub(crate) enum ImportError {
     /// Owned resource is absent or not visible to this account.
     #[error("Resource not found")]
     NotFound,
@@ -417,7 +417,7 @@ pub(crate) enum DownloadError {
 }
 
 /// Domain result shared by the provider, worker and importer.
-pub(crate) type Result<T> = std::result::Result<T, DownloadError>;
+pub(crate) type Result<T> = std::result::Result<T, ImportError>;
 
 /// Stable video IDs are the only input used to construct YouTube URLs.
 pub(crate) fn video_id(value: &str) -> bool {
@@ -430,14 +430,14 @@ pub(crate) fn video_id(value: &str) -> bool {
 /// Extract a stable ID from a single-video YouTube link. The provider receives
 /// a canonical URL built from this ID, never the input URL.
 pub(crate) fn youtube_link(value: &str) -> Result<String> {
-    let invalid = DownloadError::Invalid("Enter a link to one YouTube video");
+    let invalid = ImportError::Invalid("Enter a link to one YouTube video");
     let url = reqwest::Url::parse(value.trim()).map_err(|_| invalid)?;
     if url.scheme() != "https"
         || !url.username().is_empty()
         || url.password().is_some()
         || url.port().is_some()
     {
-        return Err(DownloadError::Invalid("Use a public HTTPS YouTube link"));
+        return Err(ImportError::Invalid("Use a public HTTPS YouTube link"));
     }
     let id = match (url.host_str(), url.path()) {
         (
@@ -457,6 +457,6 @@ pub(crate) fn youtube_link(value: &str) -> Result<String> {
         _ => None,
     };
     id.filter(|id| video_id(id)).ok_or_else(|| {
-        DownloadError::Invalid("Enter a link to one YouTube video")
+        ImportError::Invalid("Enter a link to one YouTube video")
     })
 }

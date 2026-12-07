@@ -6,7 +6,7 @@ use tokio::process::Command;
 
 use crate::library::metadata::ScannedFile;
 
-use super::{DownloadError, DownloadFormat, Result};
+use super::{ImportError, ImportFormat, Result};
 
 /// Encode the first audio stream and copy tags and any attached cover.
 pub(crate) async fn convert(
@@ -14,7 +14,7 @@ pub(crate) async fn convert(
     input: &Path,
     output: &Path,
     source: &ScannedFile,
-    format: DownloadFormat,
+    format: ImportFormat,
 ) -> Result<()> {
     // Restrict input to the audio containers accepted by the catalog probe.
     let mut command = Command::new(ffmpeg);
@@ -50,22 +50,22 @@ pub(crate) async fn convert(
             "copy",
         ]);
     match format {
-        DownloadFormat::Mp3 => {
+        ImportFormat::Mp3 => {
             command.args(["-c:a", "libmp3lame", "-q:a", "0"]);
             if source.properties.channels.is_some_and(|count| count > 2) {
                 command.args(["-ac", "2"]);
             }
         }
-        DownloadFormat::Flac => {
+        ImportFormat::Flac => {
             command.args(["-c:a", "flac"]);
         }
-        DownloadFormat::Original => return Ok(()),
+        ImportFormat::Original => return Ok(()),
     }
     let status = command.arg(output).status().await.map_err(|_| {
-        DownloadError::Failed("Cannot start FFmpeg; check server tool paths")
+        ImportError::Failed("Cannot start FFmpeg; check server tool paths")
     })?;
     if !status.success() {
-        return Err(DownloadError::Failed("Could not convert audio"));
+        return Err(ImportError::Failed("Could not convert audio"));
     }
     Ok(())
 }

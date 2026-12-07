@@ -1,6 +1,6 @@
 //! One supervised removal at a time, with durable restart recovery.
 
-use crate::{db, downloads::storage::Storage};
+use crate::{db, imports::storage::Storage};
 use sqlx::SqlitePool;
 use std::sync::Arc;
 use tokio::{sync::Mutex, task::JoinSet};

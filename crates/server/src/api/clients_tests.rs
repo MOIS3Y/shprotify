@@ -4,7 +4,7 @@ use crate::{
     auth,
     config::{ClientSettings, DocsConfig},
     db,
-    downloads::storage::Storage,
+    imports::storage::Storage,
     jobs::{ScanService, removals::RemovalService},
 };
 use axum::{
@@ -105,9 +105,9 @@ async fn setup(public: bool) -> Fixture {
         crate::config::DiscoveryConfig::default(),
     )
     .unwrap();
-    let downloads = crate::jobs::downloads::DownloadService::new(
+    let imports = crate::jobs::imports::ImportService::new(
         pool.clone(),
-        crate::config::DownloadsConfig::default(),
+        crate::config::ImportsConfig::default(),
         Some(storage.clone()),
     );
     let removals = RemovalService::new(pool.clone(), Some(storage.clone()));
@@ -122,7 +122,7 @@ async fn setup(public: bool) -> Fixture {
                 crate::jobs::audio_analysis::AnalysisService::disabled(&pool),
             metadata,
             discovery,
-            downloads,
+            imports,
             removals: removals.clone(),
             automation: crate::config::AutomationConfig::default(),
             clients: ClientSettings {

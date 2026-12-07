@@ -9,7 +9,7 @@ use crate::{
     automation::{AutomationError, Schedule, ScheduleUpdate, Target},
     config::AutomationConfig,
     db,
-    downloads::policy::ImportPolicy,
+    imports::policy::ImportPolicy,
     library::enrichment::EntityKind,
 };
 use axum::{
@@ -373,9 +373,9 @@ mod tests {
             crate::config::DiscoveryConfig::default(),
         )
         .unwrap();
-        let downloads = crate::jobs::downloads::DownloadService::new(
+        let imports = crate::jobs::imports::ImportService::new(
             pool.clone(),
-            crate::config::DownloadsConfig::default(),
+            crate::config::ImportsConfig::default(),
             None,
         );
         let app = crate::api::router_with_services(
@@ -391,7 +391,7 @@ mod tests {
                     ),
                 metadata,
                 discovery,
-                downloads,
+                imports,
                 automation: config(),
                 clients: crate::config::ClientSettings::default(),
                 removals: crate::jobs::removals::RemovalService::new(

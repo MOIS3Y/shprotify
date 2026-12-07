@@ -7,10 +7,10 @@
 //! its catalog transaction finish once the import cancellation boundary wins.
 
 use crate::{
-    config::DownloadsConfig,
-    db::{self, downloads::Work},
-    downloads::{
-        DownloadError, DownloadFormat, DownloadJob, ImportCredit, ImportDraft,
+    config::ImportsConfig,
+    db::{self, imports::Work},
+    imports::{
+        ImportCredit, ImportDraft, ImportError, ImportFormat, ImportJob,
         ImportPlacement, ImportSource, Result, SaveImport, SearchRequest,
         Target, encoding, storage::Storage,
     },
@@ -46,14 +46,14 @@ enum ExistingAudio {
 
 /// Application-owned acquisition service; clones share limits and shutdown.
 #[derive(Clone)]
-pub(crate) struct DownloadService(Arc<Inner>);
+pub(crate) struct ImportService(Arc<Inner>);
 
 /// Shared lifecycle and immutable startup policy.
 struct Inner {
     /// Catalog and persisted job queue.
     pool: SqlitePool,
     /// Validated resource limits and trusted tool paths.
-    config: DownloadsConfig,
+    config: ImportsConfig,
     /// Explicit managed filesystem, absent in catalog-only deployments.
     storage: Option<Storage>,
     /// Includes source searches, downloads, verification and import.
@@ -77,11 +77,11 @@ struct Workers {
     tasks: JoinSet<()>,
 }
 
-impl DownloadService {
+impl ImportService {
     /// Construct without spawning tasks; call recovery before serving HTTP.
     pub(crate) fn new(
         pool: SqlitePool,
-        config: DownloadsConfig,
+        config: ImportsConfig,
         storage: Option<Storage>,
     ) -> Self {
         let (shutdown, _) = watch::channel(false);
@@ -98,17 +98,23 @@ impl DownloadService {
         }))
     }
 
-    /// Report configured availability; this is not a live YouTube health
-    /// probe.
-    pub(crate) fn enabled(&self) -> bool {
-        self.0.config.enabled
-            && self.0.config.youtube.enabled
-            && self.0.storage.is_some()
+    fn accepting(&self) -> bool {
+        self.0.config.enabled && self.0.storage.is_some()
     }
 
-    /// Return the byte limit when local import is configured.
+    /// Whether this instance accepts new YouTube import jobs.
+    pub(crate) fn youtube_enabled(&self) -> bool {
+        self.accepting() && self.0.config.youtube.enabled
+    }
+
+    /// Whether this instance accepts new direct-link import jobs.
+    pub(crate) fn links_enabled(&self) -> bool {
+        self.accepting() && self.0.config.links.enabled
+    }
+
+    /// Return the byte limit when device uploads are configured.
     pub(crate) fn upload_limit(&self) -> Option<u64> {
-        (self.0.config.enabled && self.0.storage.is_some())
+        (self.accepting() && self.0.config.files.enabled)
             .then_some(self.0.config.max_file_bytes)
     }
 
@@ -117,23 +123,23 @@ impl DownloadService {
         &self,
         user: i64,
         request: SearchRequest,
-        format: Option<DownloadFormat>,
+        format: Option<ImportFormat>,
         stage_audio: bool,
         body: impl AsyncRead + Send + 'static,
-    ) -> Result<DownloadJob> {
+    ) -> Result<ImportJob> {
         self.upload_limit()
-            .ok_or(DownloadError::Invalid("File uploads are disabled"))?;
+            .ok_or(ImportError::Invalid("File uploads are disabled"))?;
         let mut target =
-            db::downloads::target(&self.0.pool, user, request).await?;
+            db::imports::target(&self.0.pool, user, request).await?;
         target.stage_audio = stage_audio;
         let (received, accepted) = oneshot::channel();
         let job = {
             let mut workers = self.0.workers.lock().await;
             if workers.stopping {
-                return Err(DownloadError::Conflict("Server is stopping"));
+                return Err(ImportError::Conflict("Server is stopping"));
             }
             while workers.tasks.try_join_next().is_some() {}
-            let job = db::downloads::enqueue_upload(
+            let job = db::imports::enqueue_upload(
                 &self.0.pool,
                 &self.0.config,
                 user,
@@ -151,10 +157,10 @@ impl DownloadService {
             );
             job
         };
-        accepted.await.map_err(|_| {
-            DownloadError::Conflict("Upload was interrupted")
-        })??;
-        db::downloads::job(&self.0.pool, user, job.id).await
+        accepted
+            .await
+            .map_err(|_| ImportError::Conflict("Upload was interrupted"))??;
+        db::imports::job(&self.0.pool, user, job.id).await
     }
 
     /// Queue a public audio URL through the same stage as other imports.
@@ -162,13 +168,16 @@ impl DownloadService {
         &self,
         user: i64,
         url: String,
-        format: Option<DownloadFormat>,
+        format: Option<ImportFormat>,
         retry: Option<i64>,
         stage_audio: bool,
-    ) -> Result<DownloadJob> {
-        self.upload_limit()
-            .ok_or(DownloadError::Invalid("Imports are disabled"))?;
-        let mut target = db::downloads::target(
+    ) -> Result<ImportJob> {
+        if !self.links_enabled() {
+            return Err(ImportError::Invalid(
+                "Direct link imports are disabled",
+            ));
+        }
+        let mut target = db::imports::target(
             &self.0.pool,
             user,
             SearchRequest::Direct { url },
@@ -177,10 +186,10 @@ impl DownloadService {
         target.stage_audio = stage_audio;
         let mut workers = self.0.workers.lock().await;
         if workers.stopping {
-            return Err(DownloadError::Conflict("Server is stopping"));
+            return Err(ImportError::Conflict("Server is stopping"));
         }
         while workers.tasks.try_join_next().is_some() {}
-        let job = db::downloads::enqueue_direct(
+        let job = db::imports::enqueue_direct(
             &self.0.pool,
             &self.0.config,
             user,
@@ -198,16 +207,16 @@ impl DownloadService {
         &self,
         user: i64,
         id: i64,
-    ) -> Result<DownloadJob> {
-        let job = db::downloads::cancel(&self.0.pool, user, id).await?;
+    ) -> Result<ImportJob> {
+        let job = db::imports::cancel(&self.0.pool, user, id).await?;
         if job.status == "cancelled"
             && let Some(storage) = &self.0.storage
         {
             let storage = storage.clone();
             tokio::task::spawn_blocking(move || storage.cleanup(id))
                 .await
-                .map_err(|_| DownloadError::Failed("Import cleanup failed"))?
-                .map_err(|_| DownloadError::Failed("Import cleanup failed"))?;
+                .map_err(|_| ImportError::Failed("Import cleanup failed"))?
+                .map_err(|_| ImportError::Failed("Import cleanup failed"))?;
         }
         Ok(job)
     }
@@ -222,12 +231,12 @@ impl DownloadService {
             let path = Storage::artifact(
                 &storage.root.join(".staging").join(id.to_string()),
             )
-            .map_err(|_| DownloadError::NotFound)?;
+            .map_err(|_| ImportError::NotFound)?;
             crate::audio::open(std::slice::from_ref(&storage.root), &path)
-                .map_err(|_| DownloadError::NotFound)
+                .map_err(|_| ImportError::NotFound)
         })
         .await
-        .map_err(|_| DownloadError::Failed("Preview worker failed"))?
+        .map_err(|_| ImportError::Failed("Preview worker failed"))?
     }
 
     /// Confirm the audible alternative without publishing a catalog entry.
@@ -236,8 +245,8 @@ impl DownloadService {
         user: i64,
         current: i64,
         replacement: i64,
-    ) -> Result<DownloadJob> {
-        db::downloads::preview_format(
+    ) -> Result<ImportJob> {
+        db::imports::preview_format(
             &self.0.pool,
             replacement,
             Some(user),
@@ -245,7 +254,7 @@ impl DownloadService {
         )
         .await?;
         self.preview(replacement).await?;
-        db::downloads::replace_preview(
+        db::imports::replace_preview(
             &self.0.pool,
             user,
             current,
@@ -257,7 +266,7 @@ impl DownloadService {
         if let Err(error) = self.cancel(user, current).await {
             tracing::warn!(job_id=current, %error, "Cannot clean replaced preview");
         }
-        db::downloads::job(&self.0.pool, user, replacement).await
+        db::imports::job(&self.0.pool, user, replacement).await
     }
 
     /// Commit reviewed choices and supervise publication beyond the request.
@@ -266,7 +275,7 @@ impl DownloadService {
         user: i64,
         id: i64,
         review: SaveImport,
-    ) -> Result<DownloadJob> {
+    ) -> Result<ImportJob> {
         self.confirm_audio(user, id, review, None, None).await
     }
 
@@ -299,16 +308,15 @@ impl DownloadService {
         mut review: SaveImport,
         replace_file: Option<i64>,
         previous: Option<i64>,
-    ) -> Result<DownloadJob> {
-        let job = db::downloads::job(&self.0.pool, user, id).await?;
+    ) -> Result<ImportJob> {
+        let job = db::imports::job(&self.0.pool, user, id).await?;
         if job.status == "completed" {
             if replace_file.is_some() || previous.is_some() {
-                let target =
-                    db::downloads::work(&self.0.pool, id).await?.target;
+                let target = db::imports::work(&self.0.pool, id).await?.target;
                 if target.replace_file != replace_file
                     || target.previous_draft != previous
                 {
-                    return Err(DownloadError::Conflict(
+                    return Err(ImportError::Conflict(
                         "Import was already published",
                     ));
                 }
@@ -316,18 +324,19 @@ impl DownloadService {
             return Ok(job);
         }
         if job.status != "ready" {
-            return Err(DownloadError::Conflict(
+            return Err(ImportError::Conflict(
                 "Import is not ready for review",
             ));
         }
-        let mut work = db::downloads::work(&self.0.pool, id).await?;
+        let mut work = db::imports::work(&self.0.pool, id).await?;
         // A returned-to-review job must not inherit an earlier confirmation.
         work.target.replace_file = None;
         work.target.previous_draft = None;
         if let Some(file) = replace_file {
-            let recording = self.managed_recording(file).await?.ok_or(
-                DownloadError::Conflict("Choose a managed audio file"),
-            )?;
+            let recording = self
+                .managed_recording(file)
+                .await?
+                .ok_or(ImportError::Conflict("Choose a managed audio file"))?;
             work.target.recording_id = Some(recording);
             work.target.candidate_id = None;
             work.target.candidate = None;
@@ -336,15 +345,14 @@ impl DownloadService {
         } else if let Some(previous) =
             previous.filter(|previous| *previous != id)
         {
-            let prior =
-                db::downloads::job(&self.0.pool, user, previous).await?;
+            let prior = db::imports::job(&self.0.pool, user, previous).await?;
             if prior.status != "ready" {
-                return Err(DownloadError::Conflict(
+                return Err(ImportError::Conflict(
                     "Original import is no longer ready",
                 ));
             }
             let prior =
-                db::downloads::work(&self.0.pool, previous).await?.target;
+                db::imports::work(&self.0.pool, previous).await?.target;
             work.target.recording_id = prior.recording_id;
             work.target.candidate_id = prior.candidate_id;
             work.target.candidate = prior.candidate;
@@ -361,21 +369,21 @@ impl DownloadService {
         .bind(id)
         .fetch_optional(&self.0.pool)
         .await?
-        .ok_or(DownloadError::Conflict("Import is not ready for review"))?;
+        .ok_or(ImportError::Conflict("Import is not ready for review"))?;
         let storage = self.storage()?;
         let object = storage.object(&hash, &format);
         let path = object
             .to_str()
-            .ok_or(DownloadError::Failed("Invalid managed path"))?
+            .ok_or(ImportError::Failed("Invalid managed path"))?
             .to_owned();
         let (send, receive) = oneshot::channel();
         {
             let mut workers = self.0.workers.lock().await;
             if workers.stopping {
-                return Err(DownloadError::Conflict("Server is stopping"));
+                return Err(ImportError::Conflict("Server is stopping"));
             }
             while workers.tasks.try_join_next().is_some() {}
-            db::download_import::journal(
+            db::import_publication::journal(
                 &self.0.pool,
                 id,
                 &hash,
@@ -400,12 +408,12 @@ impl DownloadService {
                 let _ = send.send(result);
             });
         }
-        receive.await.map_err(|_| {
-            DownloadError::Failed("Publication worker failed")
-        })??;
-        let done = db::downloads::job(&self.0.pool, user, id).await?;
+        receive
+            .await
+            .map_err(|_| ImportError::Failed("Publication worker failed"))??;
+        let done = db::imports::job(&self.0.pool, user, id).await?;
         if done.status != "completed" {
-            return Err(DownloadError::Conflict(
+            return Err(ImportError::Conflict(
                 "The staged audio is missing; retry the import",
             ));
         }
@@ -415,8 +423,8 @@ impl DownloadService {
     /// Read-only policy projection for administrator configuration inspection.
     pub(crate) fn import_policy(
         &self,
-    ) -> &crate::downloads::policy::ImportPolicy {
-        &self.0.config.import
+    ) -> &crate::imports::policy::ImportPolicy {
+        &self.0.config.policy
     }
 
     /// Include previously managed audio in streaming even when fetching is
@@ -435,7 +443,7 @@ impl DownloadService {
         .await?;
         for (id, hash, path) in intents {
             if let Err(error) = self.recover_import(id, &hash, &path).await {
-                if matches!(error, DownloadError::Storage(_)) {
+                if matches!(error, ImportError::Storage(_)) {
                     return Err(error);
                 }
                 let ready: bool = sqlx::query_scalar(
@@ -457,7 +465,7 @@ impl DownloadService {
                         .await?;
                     self.remove_unused_object(&path, &hash).await?;
                 }
-                db::downloads::finish(
+                db::imports::finish(
                     &self.0.pool,
                     id,
                     "failed",
@@ -466,12 +474,12 @@ impl DownloadService {
                 .await?;
             }
         }
-        db::downloads::expire_drafts(
+        db::imports::expire_drafts(
             &self.0.pool,
             self.0.config.draft_retention_seconds(),
         )
         .await?;
-        let queued = db::downloads::recover(&self.0.pool).await?;
+        let queued = db::imports::recover(&self.0.pool).await?;
         if let Some(storage) = &self.0.storage {
             let ended: Vec<i64> = sqlx::query_scalar(
                 "SELECT id FROM download_jobs WHERE status NOT IN \
@@ -488,13 +496,22 @@ impl DownloadService {
         }
         let mut workers = self.0.workers.lock().await;
         for id in queued {
-            let source =
-                db::downloads::work(&self.0.pool, id).await?.job.source;
-            if (source == ImportSource::Direct
-                && self.upload_limit().is_some())
-                || self.enabled()
-            {
+            let source = db::imports::work(&self.0.pool, id).await?.job.source;
+            let enabled = match source {
+                ImportSource::Youtube => self.youtube_enabled(),
+                ImportSource::Direct => self.links_enabled(),
+                ImportSource::Upload => false,
+            };
+            if enabled {
                 self.spawn(&mut workers, id, None);
+            } else {
+                db::imports::finish(
+                    &self.0.pool,
+                    id,
+                    "interrupted",
+                    Some("Import source is unavailable"),
+                )
+                .await?;
             }
         }
         Ok(())
@@ -531,7 +548,7 @@ impl DownloadService {
         storage: &Storage,
         retention: i64,
     ) -> Result<()> {
-        let ids = db::downloads::expire_drafts(pool, retention).await?;
+        let ids = db::imports::expire_drafts(pool, retention).await?;
         if ids.is_empty() {
             return Ok(());
         }
@@ -544,7 +561,7 @@ impl DownloadService {
             }
         })
         .await
-        .map_err(|_| DownloadError::Failed("Draft cleanup worker stopped"))
+        .map_err(|_| ImportError::Failed("Draft cleanup worker stopped"))
     }
 
     /// Check real staging usage. External tools can write between samples,
@@ -559,10 +576,10 @@ impl DownloadService {
                     storage.has_temporary_space(budget, additional)
                 })
                 .await
-                .map_err(|_| DownloadError::Failed("Disk monitor failed"))?
+                .map_err(|_| ImportError::Failed("Disk monitor failed"))?
                 .map_err(|error| {
                     tracing::warn!(%error, "Cannot measure import staging");
-                    DownloadError::Failed("Cannot check temporary storage")
+                    ImportError::Failed("Cannot check temporary storage")
                 })
             }
         };
@@ -574,7 +591,7 @@ impl DownloadService {
             )
             .await?;
             if !check().await? {
-                return Err(DownloadError::Conflict(
+                return Err(ImportError::Conflict(
                     "Temporary import storage is full",
                 ));
             }
@@ -624,22 +641,22 @@ impl DownloadService {
     ) -> Result<()> {
         let storage = self.storage()?.clone();
         let object = storage.checked_object(path, hash).map_err(|_| {
-            DownloadError::Failed("Invalid import recovery path")
+            ImportError::Failed("Invalid import recovery path")
         })?;
         let stage = storage.stage(id).map_err(|_| {
-            DownloadError::Failed("Cannot open import scratch space")
+            ImportError::Failed("Cannot open import scratch space")
         })?;
         if !object.try_exists()? {
             if let Ok(artifact) = Storage::artifact(&stage) {
                 storage.publish(&artifact, &object).map_err(|_| {
-                    DownloadError::Failed("Cannot recover audio publication")
+                    ImportError::Failed("Cannot recover audio publication")
                 })?;
             } else {
                 sqlx::query("DELETE FROM download_imports WHERE job_id=?")
                     .bind(id)
                     .execute(&self.0.pool)
                     .await?;
-                db::downloads::finish(
+                db::imports::finish(
                     &self.0.pool,
                     id,
                     "interrupted",
@@ -647,7 +664,7 @@ impl DownloadService {
                 )
                 .await?;
                 storage.cleanup(id).map_err(|_| {
-                    DownloadError::Failed("Cannot clean interrupted download")
+                    ImportError::Failed("Cannot clean interrupted download")
                 })?;
                 return Ok(());
             }
@@ -662,23 +679,23 @@ impl DownloadService {
         // transaction succeeds, so a concurrent edit can return it to review.
         if !reviewed {
             storage.cleanup(id).map_err(|_| {
-                DownloadError::Failed("Cannot clean recovered download")
+                ImportError::Failed("Cannot clean recovered download")
             })?;
         }
-        let work = db::downloads::work(&self.0.pool, id).await?;
+        let work = db::imports::work(&self.0.pool, id).await?;
         let source = self.probe(object.clone()).await?;
-        let result = db::download_import::commit(
+        let result = db::import_publication::commit(
             &self.0.pool,
             &work,
             source,
-            &self.0.config.import,
+            &self.0.config.policy,
         )
         .await;
         if let Err(error) = result {
             let association_changed = matches!(
                 &error,
-                DownloadError::Conflict(_)
-            ) || matches!(&error, DownloadError::Storage(error)
+                ImportError::Conflict(_)
+            ) || matches!(&error, ImportError::Storage(error)
                     if error.as_database_error().is_some_and(|db| db.is_foreign_key_violation()));
             if reviewed && association_changed {
                 let mut tx = self.0.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -693,10 +710,10 @@ impl DownloadService {
                 .execute(&mut *tx)
                 .await?;
                 tx.commit().await?;
-                if matches!(&error, DownloadError::Conflict(_)) {
+                if matches!(&error, ImportError::Conflict(_)) {
                     return Err(error);
                 }
-                return Err(DownloadError::Conflict(
+                return Err(ImportError::Conflict(
                     "The catalog changed during import; check the selected artists and release",
                 ));
             }
@@ -746,11 +763,10 @@ impl DownloadService {
         &self,
         user: i64,
         request: SearchRequest,
-    ) -> Result<DownloadJob> {
+    ) -> Result<ImportJob> {
         self.available()?;
-        let target =
-            db::downloads::target(&self.0.pool, user, request).await?;
-        self.admit(user, &target, None, None, DownloadFormat::Original)
+        let target = db::imports::target(&self.0.pool, user, request).await?;
+        self.admit(user, &target, None, None, ImportFormat::Original)
             .await
     }
 
@@ -760,12 +776,12 @@ impl DownloadService {
         &self,
         user: i64,
         source: i64,
-        format: Option<DownloadFormat>,
+        format: Option<ImportFormat>,
         stage_audio: bool,
-    ) -> Result<DownloadJob> {
+    ) -> Result<ImportJob> {
         self.available()?;
         let (mut old, source) =
-            db::downloads::select(&self.0.pool, user, source).await?;
+            db::imports::select(&self.0.pool, user, source).await?;
         if matches!(
             old.request,
             SearchRequest::Youtube {
@@ -794,8 +810,8 @@ impl DownloadService {
         &self,
         user: i64,
         id: i64,
-        format: Option<DownloadFormat>,
-    ) -> Result<DownloadJob> {
+        format: Option<ImportFormat>,
+    ) -> Result<ImportJob> {
         self.prepare_preview(user, id, format, false, false).await
     }
 
@@ -804,7 +820,7 @@ impl DownloadService {
         &self,
         user: i64,
         id: i64,
-    ) -> Result<DownloadJob> {
+    ) -> Result<ImportJob> {
         self.prepare_preview(user, id, None, true, true).await
     }
 
@@ -813,8 +829,8 @@ impl DownloadService {
         &self,
         user: i64,
         id: i64,
-        format: Option<DownloadFormat>,
-    ) -> Result<DownloadJob> {
+        format: Option<ImportFormat>,
+    ) -> Result<ImportJob> {
         self.prepare_preview(user, id, format, false, true).await
     }
 
@@ -822,19 +838,19 @@ impl DownloadService {
         &self,
         user: i64,
         id: i64,
-        format: Option<DownloadFormat>,
+        format: Option<ImportFormat>,
         prewarm: bool,
         radio: bool,
-    ) -> Result<DownloadJob> {
+    ) -> Result<ImportJob> {
         self.available()?;
-        let mut target = db::downloads::target(
+        let mut target = db::imports::target(
             &self.0.pool,
             user,
             SearchRequest::Candidate { id },
         )
         .await?;
         if target.recording_id.is_some() {
-            return Err(DownloadError::Conflict(
+            return Err(ImportError::Conflict(
                 "Track is already in your library",
             ));
         }
@@ -857,8 +873,8 @@ impl DownloadService {
         user: i64,
         feed: i64,
         first: &str,
-    ) -> Result<Vec<db::downloads::ReadyStart>> {
-        db::downloads::ready_starts(
+    ) -> Result<Vec<db::imports::ReadyStart>> {
+        db::imports::ready_starts(
             &self.0.pool,
             user,
             feed,
@@ -873,17 +889,17 @@ impl DownloadService {
     pub(crate) async fn wait_for_preview(
         &self,
         user: i64,
-        mut job: DownloadJob,
-    ) -> Result<DownloadJob> {
+        mut job: ImportJob,
+    ) -> Result<ImportJob> {
         let mut shutdown = self.0.shutdown.subscribe();
         while matches!(job.status.as_str(), "queued" | "running" | "verifying")
         {
             tokio::select! {
                 _ = shutdown.wait_for(|stopping| *stopping) =>
-                    return Err(DownloadError::Conflict("Server is stopping")),
+                    return Err(ImportError::Conflict("Server is stopping")),
                 _ = tokio::time::sleep(Duration::from_millis(250)) => {}
             }
-            job = db::downloads::job(&self.0.pool, user, job.id).await?;
+            job = db::imports::job(&self.0.pool, user, job.id).await?;
         }
         Ok(job)
     }
@@ -894,12 +910,12 @@ impl DownloadService {
         user: i64,
         url: String,
         candidate_id: Option<i64>,
-        format: Option<DownloadFormat>,
+        format: Option<ImportFormat>,
         stage_audio: bool,
-    ) -> Result<DownloadJob> {
+    ) -> Result<ImportJob> {
         self.available()?;
-        let video = crate::downloads::youtube_link(&url)?;
-        let mut target = db::downloads::target(
+        let video = crate::imports::youtube_link(&url)?;
+        let mut target = db::imports::target(
             &self.0.pool,
             user,
             SearchRequest::Youtube { url, candidate_id },
@@ -925,7 +941,7 @@ impl DownloadService {
         retry: bool,
     ) -> Result<Target> {
         let mut target =
-            db::downloads::target(&self.0.pool, user, old.request.clone())
+            db::imports::target(&self.0.pool, user, old.request.clone())
                 .await?;
         if matches!(
             old.request,
@@ -946,7 +962,7 @@ impl DownloadService {
                     && (!retry || target.recording_id.is_some())
             })
         {
-            return Err(DownloadError::Conflict(
+            return Err(ImportError::Conflict(
                 "Target changed; search sources again",
             ));
         }
@@ -960,14 +976,10 @@ impl DownloadService {
 
     /// Explicit retry rechecks visibility, limits and the original source
     /// choice.
-    pub(crate) async fn retry(
-        &self,
-        user: i64,
-        id: i64,
-    ) -> Result<DownloadJob> {
-        let job = db::downloads::job(&self.0.pool, user, id).await?;
+    pub(crate) async fn retry(&self, user: i64, id: i64) -> Result<ImportJob> {
+        let job = db::imports::job(&self.0.pool, user, id).await?;
         if job.source == ImportSource::Upload {
-            return Err(DownloadError::Invalid("Select the local file again"));
+            return Err(ImportError::Invalid("Select the local file again"));
         }
         let completed =
             job.operation == "download" && job.status == "completed";
@@ -977,7 +989,7 @@ impl DownloadService {
                 "failed" | "cancelled" | "interrupted" | "expired"
             )
         {
-            return Err(DownloadError::Conflict(
+            return Err(ImportError::Conflict(
                 "Only terminal downloads or unsuccessful searches can be retried",
             ));
         }
@@ -988,12 +1000,12 @@ impl DownloadService {
         .fetch_one(&self.0.pool)
         .await?;
         if journaled {
-            return Err(DownloadError::Conflict(
+            return Err(ImportError::Conflict(
                 "Import awaits server recovery",
             ));
         }
         if job.source == ImportSource::Direct {
-            let old = db::downloads::work(&self.0.pool, id).await?;
+            let old = db::imports::work(&self.0.pool, id).await?;
             if let SearchRequest::Direct { url } = old.target.request {
                 return self
                     .direct(
@@ -1005,10 +1017,10 @@ impl DownloadService {
                     )
                     .await;
             }
-            return Err(DownloadError::Invalid("Missing direct audio URL"));
+            return Err(ImportError::Invalid("Missing direct audio URL"));
         }
         self.available()?;
-        let mut old = db::downloads::work(&self.0.pool, id).await?.target;
+        let mut old = db::imports::work(&self.0.pool, id).await?.target;
         if let Some(recording) = job.recording_id.or(old.recording_id)
             && db::recordings::find(&self.0.pool, recording)
                 .await?
@@ -1025,7 +1037,7 @@ impl DownloadService {
         let mut target = if job.operation == "download" {
             self.revalidate(user, &old, true).await?
         } else {
-            db::downloads::target(&self.0.pool, user, old.request).await?
+            db::imports::target(&self.0.pool, user, old.request).await?
         };
         target.stage_audio = old.stage_audio;
         if completed {
@@ -1057,22 +1069,20 @@ impl DownloadService {
 
     /// Disabled provider requests fail before any durable queue mutation.
     fn available(&self) -> Result<()> {
-        if !self.enabled() {
-            return Err(DownloadError::Invalid(
-                "YouTube downloads are disabled",
-            ));
+        if !self.youtube_enabled() {
+            return Err(ImportError::Invalid("YouTube imports are disabled"));
         }
         Ok(())
     }
 
     /// Default encoding advertised to clients when they leave it unspecified.
-    pub(crate) fn format(&self) -> DownloadFormat {
+    pub(crate) fn format(&self) -> ImportFormat {
         self.0.config.format
     }
 
     /// Require the explicitly configured managed root.
     fn storage(&self) -> Result<&Storage> {
-        self.0.storage.as_ref().ok_or(DownloadError::Failed(
+        self.0.storage.as_ref().ok_or(ImportError::Failed(
             "Configure managed storage to recover pending imports",
         ))
     }
@@ -1081,14 +1091,14 @@ impl DownloadService {
     async fn admit(
         &self,
         user: i64,
-        target: &crate::downloads::Target,
+        target: &crate::imports::Target,
         video: Option<&str>,
         retry: Option<i64>,
-        format: DownloadFormat,
-    ) -> Result<DownloadJob> {
+        format: ImportFormat,
+    ) -> Result<ImportJob> {
         let mut workers = self.0.workers.lock().await;
         if workers.stopping {
-            return Err(DownloadError::Conflict("Server is stopping"));
+            return Err(ImportError::Conflict("Server is stopping"));
         }
         while let Some(result) = workers.tasks.try_join_next() {
             if let Err(error) = result {
@@ -1098,7 +1108,7 @@ impl DownloadService {
         if retry.is_none()
             && target.pick_preview
             && let Some(candidate) = target.candidate_id
-            && let Some(id) = db::downloads::active_preview(
+            && let Some(id) = db::imports::active_preview(
                 &self.0.pool,
                 user,
                 candidate,
@@ -1106,12 +1116,12 @@ impl DownloadService {
             )
             .await?
         {
-            let existing = db::downloads::job(&self.0.pool, user, id).await?;
+            let existing = db::imports::job(&self.0.pool, user, id).await?;
             if existing.status == "ready" && self.preview(id).await.is_err() {
                 self.cancel(user, id).await?;
             } else {
                 if !target.prewarm {
-                    db::downloads::promote_preview(
+                    db::imports::promote_preview(
                         &self.0.pool,
                         user,
                         id,
@@ -1122,7 +1132,7 @@ impl DownloadService {
                 return Ok(existing);
             }
         }
-        let job = db::downloads::enqueue(
+        let job = db::imports::enqueue(
             &self.0.pool,
             &self.0.config,
             user,
@@ -1149,15 +1159,15 @@ impl DownloadService {
             if let Err(error) = service.run(id, upload).await {
                 tracing::warn!(job_id=id, %error, "Acquisition job failed");
                 let message = match &error {
-                    DownloadError::Failed(message)
-                    | DownloadError::Conflict(message)
-                    | DownloadError::Invalid(message) => *message,
-                    DownloadError::TooLarge => {
+                    ImportError::Failed(message)
+                    | ImportError::Conflict(message)
+                    | ImportError::Invalid(message) => *message,
+                    ImportError::TooLarge => {
                         "Audio exceeds the server's import size limit"
                     }
                     _ => "Acquisition failed; see server logs",
                 };
-                if let Err(error) = db::downloads::finish(
+                if let Err(error) = db::imports::finish(
                     &service.0.pool,
                     id,
                     "failed",
@@ -1197,7 +1207,7 @@ impl DownloadService {
         let acquire = limit.clone().acquire_owned();
         tokio::pin!(acquire);
         loop {
-            let job = db::downloads::work(&self.0.pool, id).await?.job;
+            let job = db::imports::work(&self.0.pool, id).await?.job;
             if *shutdown.borrow()
                 || job.status != "queued"
                 || (prewarm && !job.prewarmed)
@@ -1208,7 +1218,7 @@ impl DownloadService {
                 biased;
                 _ = shutdown.changed() => return Ok(None),
                 permit = &mut acquire => return permit.map(Some).map_err(|_|
-                    DownloadError::Conflict("Server is stopping")),
+                    ImportError::Conflict("Server is stopping")),
                 _ = tokio::time::sleep(Duration::from_millis(250)) => {}
             }
         }
@@ -1221,7 +1231,7 @@ impl DownloadService {
     ) -> Result<()> {
         let mut shutdown = self.0.shutdown.subscribe();
         let _background =
-            if db::downloads::work(&self.0.pool, id).await?.job.prewarmed {
+            if db::imports::work(&self.0.pool, id).await?.job.prewarmed {
                 self.wait_slot(id, &mut shutdown, &self.0.prewarm_limit, true)
                     .await?
             } else {
@@ -1233,10 +1243,10 @@ impl DownloadService {
         else {
             return Ok(());
         };
-        if !db::downloads::claim(&self.0.pool, id).await? {
+        if !db::imports::claim(&self.0.pool, id).await? {
             return Ok(());
         }
-        let mut work = db::downloads::work(&self.0.pool, id).await?;
+        let mut work = db::imports::work(&self.0.pool, id).await?;
         tracing::info!(job_id=id, user_id=work.user_id,
             operation=%work.job.operation, "Acquisition job started");
         if let Some(upload) = upload {
@@ -1250,10 +1260,10 @@ impl DownloadService {
                 ExistingAudio::Reused => return Ok(()),
                 ExistingAudio::Missing => {}
                 ExistingAudio::New => {
-                    db::download_import::check_policy(
+                    db::import_publication::check_policy(
                         &self.0.pool,
                         &work.target,
-                        &self.0.config.import,
+                        &self.0.config.policy,
                     )
                     .await?
                 }
@@ -1262,7 +1272,7 @@ impl DownloadService {
         let stage = if work.job.operation == "download" {
             self.check_staging_space(1).await?;
             Some(self.storage()?.stage(id).map_err(|_| {
-                DownloadError::Failed("Cannot prepare download scratch space")
+                ImportError::Failed("Cannot prepare download scratch space")
             })?)
         } else {
             None
@@ -1275,7 +1285,7 @@ impl DownloadService {
         let operation = async {
             if let Some(stage) = &stage {
                 if let SearchRequest::Direct { url } = &work.target.request {
-                    db::downloads::set_phase(
+                    db::imports::set_phase(
                         &self.0.pool,
                         id,
                         Some("downloading"),
@@ -1288,7 +1298,7 @@ impl DownloadService {
                     || (work.target.pick_preview
                         && work.job.video_id.is_none())
                 {
-                    db::downloads::set_phase(
+                    db::imports::set_phase(
                         &self.0.pool,
                         id,
                         Some("finding_source"),
@@ -1301,7 +1311,7 @@ impl DownloadService {
                             .await?;
                     work.target.source_duration_seconds =
                         source.duration_seconds;
-                    db::downloads::save_preview_source(
+                    db::imports::save_preview_source(
                         &self.0.pool,
                         id,
                         &work.target,
@@ -1315,7 +1325,7 @@ impl DownloadService {
                         .await?
                         .into_iter()
                         .next()
-                        .ok_or(DownloadError::Failed(
+                        .ok_or(ImportError::Failed(
                             "This video has no eligible audio",
                         ))?;
                     if work.target.candidate_id.is_none() {
@@ -1326,19 +1336,15 @@ impl DownloadService {
                     work.target.source_duration_seconds =
                         source.duration_seconds;
                     work.target.lookup_source = false;
-                    db::downloads::save_target(&self.0.pool, id, &work.target)
+                    db::imports::save_target(&self.0.pool, id, &work.target)
                         .await?;
                 }
-                db::downloads::set_phase(
-                    &self.0.pool,
-                    id,
-                    Some("downloading"),
-                )
-                .await?;
+                db::imports::set_phase(&self.0.pool, id, Some("downloading"))
+                    .await?;
                 youtube::download(
                     &self.0.config,
                     work.job.video_id.as_deref().ok_or(
-                        DownloadError::Failed("Missing source identity"),
+                        ImportError::Failed("Missing source identity"),
                     )?,
                     stage,
                 )
@@ -1353,19 +1359,19 @@ impl DownloadService {
         let result = tokio::select! {
             biased;
             _ = shutdown.changed() => {
-                db::downloads::finish(&self.0.pool, id, "interrupted",
+                db::imports::finish(&self.0.pool, id, "interrupted",
                     Some("Server stopped; retry explicitly")).await?;
                 return Ok(());
             }
             result = self.monitor(id, stage.as_deref()) => return result,
             result = tokio::time::timeout(
                 Duration::from_secs(seconds), operation) => {
-                result.map_err(|_| DownloadError::Failed(
+                result.map_err(|_| ImportError::Failed(
                     "Provider operation timed out"))??
             },
         };
         if let Some(sources) = result {
-            db::downloads::searched(&self.0.pool, id, &sources).await?;
+            db::imports::searched(&self.0.pool, id, &sources).await?;
             return Ok(());
         }
         sqlx::query(
@@ -1382,14 +1388,14 @@ impl DownloadService {
             &mut work,
             stage
                 .as_deref()
-                .ok_or(DownloadError::Failed("Missing download artifact"))?,
+                .ok_or(ImportError::Failed("Missing download artifact"))?,
         )
         .await
     }
 
     async fn fetch_audio(&self, url: &str, stage: &Path) -> Result<()> {
         let url = crate::providers::artwork_url::parse(url)
-            .map_err(DownloadError::Invalid)?;
+            .map_err(ImportError::Invalid)?;
         let mut response = crate::providers::artwork_url::public_response(
             url,
             Duration::from_secs(self.0.config.timeout_seconds),
@@ -1397,11 +1403,11 @@ impl DownloadService {
         )
         .await
         .map_err(|_| {
-            DownloadError::Failed("Could not fetch audio from this URL")
+            ImportError::Failed("Could not fetch audio from this URL")
         })?;
         let limit = self.0.config.max_file_bytes;
         if response.content_length().is_some_and(|size| size > limit) {
-            return Err(DownloadError::TooLarge);
+            return Err(ImportError::TooLarge);
         }
         let mut file = tokio::fs::OpenOptions::new()
             .create_new(true)
@@ -1411,11 +1417,11 @@ impl DownloadService {
             .await?;
         let mut bytes = 0u64;
         while let Some(chunk) = response.chunk().await.map_err(|_| {
-            DownloadError::Failed("Audio download was interrupted")
+            ImportError::Failed("Audio download was interrupted")
         })? {
             bytes = bytes.saturating_add(chunk.len() as u64);
             if bytes > limit {
-                return Err(DownloadError::TooLarge);
+                return Err(ImportError::TooLarge);
             }
             file.write_all(&chunk).await?;
         }
@@ -1431,7 +1437,7 @@ impl DownloadService {
         let id = work.job.id;
         let storage = self.storage()?;
         let stage = storage.stage(id).map_err(|_| {
-            DownloadError::Failed("Cannot prepare upload scratch space")
+            ImportError::Failed("Cannot prepare upload scratch space")
         })?;
         let mut shutdown = self.0.shutdown.subscribe();
         let seconds = self.0.config.timeout_seconds;
@@ -1449,10 +1455,10 @@ impl DownloadService {
                 tokio::io::copy(&mut upload.body.take(limit + 1), &mut file)
                     .await?;
             if bytes > limit {
-                return Err(DownloadError::TooLarge);
+                return Err(ImportError::TooLarge);
             }
             if bytes == 0 {
-                return Err(DownloadError::Invalid(
+                return Err(ImportError::Invalid(
                     "Select a nonempty audio file",
                 ));
             }
@@ -1462,7 +1468,7 @@ impl DownloadService {
         let result = tokio::select! {
             biased;
             _ = async { let _ = shutdown.wait_for(|stopping| *stopping).await; } => {
-                return db::downloads::finish(&self.0.pool, id, "interrupted",
+                return db::imports::finish(&self.0.pool, id, "interrupted",
                     Some("Server stopped; select the local file again")).await;
             }
             result = self.monitor(id, Some(&stage)) => match result {
@@ -1470,7 +1476,7 @@ impl DownloadService {
                 Err(error) => Err(error),
             },
             result = tokio::time::timeout(Duration::from_secs(seconds), transfer) =>
-                result.unwrap_or(Err(DownloadError::Invalid("Upload timed out"))),
+                result.unwrap_or(Err(ImportError::Invalid("Upload timed out"))),
         };
         let result = match result {
             Ok(bytes) => {
@@ -1493,14 +1499,14 @@ impl DownloadService {
             }
             Err(error) => {
                 let response = match error {
-                    DownloadError::TooLarge => DownloadError::TooLarge,
-                    DownloadError::Invalid(message) => {
-                        DownloadError::Invalid(message)
+                    ImportError::TooLarge => ImportError::TooLarge,
+                    ImportError::Invalid(message) => {
+                        ImportError::Invalid(message)
                     }
-                    DownloadError::Conflict(message) => {
-                        DownloadError::Conflict(message)
+                    ImportError::Conflict(message) => {
+                        ImportError::Conflict(message)
                     }
-                    _ => DownloadError::Invalid(
+                    _ => ImportError::Invalid(
                         "Could not receive the complete audio file",
                     ),
                 };
@@ -1523,16 +1529,16 @@ impl DownloadService {
                     Storage::stage_size(&stage)
                 })
                 .await
-                .map_err(|_| DownloadError::Failed("Disk monitor failed"))?
+                .map_err(|_| ImportError::Failed("Disk monitor failed"))?
                 .map_err(|_| {
-                    DownloadError::Failed("Invalid download scratch contents")
+                    ImportError::Failed("Invalid download scratch contents")
                 })?
             } else {
                 0
             };
             // Postprocessing can retain both the input and output file.
             if size > self.0.config.max_file_bytes.saturating_mul(2) {
-                return Err(DownloadError::Failed(
+                return Err(ImportError::Failed(
                     "Download exceeds disk size limit",
                 ));
             }
@@ -1543,8 +1549,8 @@ impl DownloadService {
                 next_space_check =
                     tokio::time::Instant::now() + Duration::from_secs(1);
             }
-            if db::downloads::progress(&self.0.pool, id, size).await? {
-                db::downloads::finish(&self.0.pool, id, "cancelled", None)
+            if db::imports::progress(&self.0.pool, id, size).await? {
+                db::imports::finish(&self.0.pool, id, "cancelled", None)
                     .await?;
                 return Ok(());
             }
@@ -1557,13 +1563,13 @@ impl DownloadService {
         self.check_staging_space(0).await?;
         let id = work.job.id;
         let mut path = Storage::artifact(stage).map_err(|_| {
-            DownloadError::Failed(
+            ImportError::Failed(
                 "Provider did not produce one complete audio file",
             )
         })?;
         let mut source = self.probe(path.clone()).await?;
         if !work.job.format.accepts(&source.format) {
-            db::downloads::set_phase(&self.0.pool, id, Some("converting"))
+            db::imports::set_phase(&self.0.pool, id, Some("converting"))
                 .await?;
             let output = stage.join(format!(
                 "audio.converted.{}",
@@ -1572,7 +1578,7 @@ impl DownloadService {
             let mut shutdown = self.0.shutdown.subscribe();
             let timeout = Duration::from_secs(self.0.config.timeout_seconds);
             let convert = encoding::convert(
-                &self.0.config.youtube.ffmpeg_path,
+                &self.0.config.ffmpeg_path,
                 &path,
                 &output,
                 &source,
@@ -1581,15 +1587,15 @@ impl DownloadService {
             tokio::select! {
                 biased;
                 _ = async { let _ = shutdown.wait_for(|stopping| *stopping).await; } => {
-                    return db::downloads::finish(&self.0.pool, id, "interrupted",
+                    return db::imports::finish(&self.0.pool, id, "interrupted",
                         Some("Server stopped during audio conversion")).await;
                 }
                 result = self.monitor(id, Some(stage)) => return result,
                 result = tokio::time::timeout(timeout, convert) => {
-                    result.map_err(|_| DownloadError::Failed("Audio conversion timed out"))??;
+                    result.map_err(|_| ImportError::Failed("Audio conversion timed out"))??;
                 }
             }
-            db::downloads::set_phase(&self.0.pool, id, None).await?;
+            db::imports::set_phase(&self.0.pool, id, None).await?;
             source = self.probe(output.clone()).await?;
             tokio::fs::remove_file(&path).await?;
             path = output;
@@ -1601,19 +1607,19 @@ impl DownloadService {
             && work.target.candidate_id.is_none()
         {
             if let Some(title) = source.tags.title.as_deref().map(str::trim)
-                && crate::downloads::text(title).is_ok()
+                && crate::imports::text(title).is_ok()
             {
                 work.target.title = title.into();
             }
             if let Some(artist) = source.tags.artist.as_deref().map(str::trim)
-                && crate::downloads::text(artist).is_ok()
+                && crate::imports::text(artist).is_ok()
             {
                 work.target.artists = vec![artist.into()];
             }
-            db::downloads::save_target(&self.0.pool, id, &work.target).await?;
+            db::imports::save_target(&self.0.pool, id, &work.target).await?;
         }
         if !work.job.format.accepts(&source.format) {
-            return Err(DownloadError::Failed(
+            return Err(ImportError::Failed(
                 "Downloaded audio is not in the requested format",
             ));
         }
@@ -1621,12 +1627,12 @@ impl DownloadService {
             let actual = source.properties.duration_ms.unwrap_or(0);
             let expected = expected.saturating_mul(1000);
             if (actual - expected).abs() > (expected / 20).max(10_000) {
-                return Err(DownloadError::Failed(
+                return Err(ImportError::Failed(
                     "Audio duration differs from source; search again",
                 ));
             }
         }
-        db::downloads::progress(
+        db::imports::progress(
             &self.0.pool,
             id,
             source.properties.size_bytes.unwrap_or(0) as u64,
@@ -1635,7 +1641,7 @@ impl DownloadService {
         let hash = source
             .sha256
             .as_deref()
-            .ok_or(DownloadError::Failed("Missing audio content hash"))?;
+            .ok_or(ImportError::Failed("Missing audio content hash"))?;
         let existing = if work.target.pick_preview || work.target.stage_audio {
             ExistingAudio::New
         } else {
@@ -1645,7 +1651,7 @@ impl DownloadService {
             return Ok(());
         }
         if *self.0.shutdown.borrow() {
-            db::downloads::finish(
+            db::imports::finish(
                 &self.0.pool,
                 id,
                 "interrupted",
@@ -1658,10 +1664,10 @@ impl DownloadService {
             && !work.target.pick_preview
             && !work.target.stage_audio
         {
-            db::download_import::check_policy(
+            db::import_publication::check_policy(
                 &self.0.pool,
                 &work.target,
-                &self.0.config.import,
+                &self.0.config.policy,
             )
             .await?;
         }
@@ -1674,7 +1680,7 @@ impl DownloadService {
         let release = recommended_release
             .or(source.tags.album.as_deref())
             .map(str::trim)
-            .filter(|name| crate::downloads::text(name).is_ok())
+            .filter(|name| crate::imports::text(name).is_ok())
             .map(|name| ImportPlacement {
                 release: ImportCredit::Named { name: name.into() },
                 disc: source
@@ -1707,14 +1713,8 @@ impl DownloadService {
             tokio::fs::File::open(parent).await?.sync_all().await?;
         }
         self.check_staging_space(0).await?;
-        db::downloads::save_draft(
-            &self.0.pool,
-            id,
-            hash,
-            &source.format,
-            draft,
-        )
-        .await
+        db::imports::save_draft(&self.0.pool, id, hash, &source.format, draft)
+            .await
     }
 
     /// Reuse a readable exact source/hash without trusting stale registry
@@ -1725,7 +1725,7 @@ impl DownloadService {
         hash: Option<&str>,
     ) -> Result<ExistingAudio> {
         let video = work.job.video_id.as_deref();
-        let Some((recording, file)) = db::download_import::existing(
+        let Some((recording, file)) = db::import_publication::existing(
             &self.0.pool,
             video,
             work.job.format,
@@ -1735,16 +1735,16 @@ impl DownloadService {
         else {
             return Ok(ExistingAudio::New);
         };
-        if self.0.config.import.duplicates
-            == crate::downloads::policy::DuplicatePolicy::Reject
+        if self.0.config.policy.duplicates
+            == crate::imports::policy::DuplicatePolicy::Reject
         {
-            return Err(DownloadError::Conflict(
+            return Err(ImportError::Conflict(
                 "Import policy rejects duplicates",
             ));
         }
         let existing = db::audio_files::find(&self.0.pool, recording, file)
             .await?
-            .ok_or(DownloadError::NotFound)?;
+            .ok_or(ImportError::NotFound)?;
         let registered: Option<String> = sqlx::query_scalar(
             "SELECT sha256 FROM audio_file_hashes WHERE file_id=?",
         )
@@ -1759,7 +1759,7 @@ impl DownloadService {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound)
         {
             if hash.is_some_and(|hash| hash != registered) {
-                return Err(DownloadError::Failed(
+                return Err(ImportError::Failed(
                     "YouTube returned different audio; existing entry was kept",
                 ));
             }
@@ -1769,16 +1769,16 @@ impl DownloadService {
         let actual = self.probe(PathBuf::from(existing.path)).await?;
         let expected = hash.or(registered.as_deref());
         if expected.is_none() || actual.sha256.as_deref() != expected {
-            return Err(DownloadError::Failed(
+            return Err(ImportError::Failed(
                 "Registered duplicate is unavailable or changed",
             ));
         }
-        db::download_import::reuse(
+        db::import_publication::reuse(
             &self.0.pool,
             work,
             recording,
             file,
-            &self.0.config.import,
+            &self.0.config.policy,
         )
         .await?;
         Ok(ExistingAudio::Reused)
@@ -1794,7 +1794,7 @@ impl DownloadService {
         roots.push(storage.root.clone());
         tokio::task::spawn_blocking(move || {
             let opened = crate::audio::open(&roots, &path).map_err(|_| {
-                DownloadError::Failed(
+                ImportError::Failed(
                     "Audio artifact is outside allowed storage",
                 )
             })?;
@@ -1803,34 +1803,32 @@ impl DownloadService {
                 || metadata.len() == 0
                 || metadata.len() > max_size
             {
-                return Err(DownloadError::Failed(
+                return Err(ImportError::Failed(
                     "Invalid audio file size or type",
                 ));
             }
             let source =
                 crate::library::metadata::read_opened(&path, opened.file)
                     .map_err(|_| {
-                        DownloadError::Failed(
+                        ImportError::Failed(
                             "Downloaded audio cannot be parsed",
                         )
                     })?
-                    .ok_or(DownloadError::Failed(
+                    .ok_or(ImportError::Failed(
                         "Provider output is not supported audio",
                     ))?;
             if source.properties.duration_ms.is_none_or(|d| d > duration)
                 || source.properties.sample_rate_hz.is_none()
                 || source.properties.channels.is_none()
             {
-                return Err(DownloadError::Failed(
+                return Err(ImportError::Failed(
                     "Invalid audio properties or duration",
                 ));
             }
             Ok(source)
         })
         .await
-        .map_err(|_| {
-            DownloadError::Failed("Audio verification worker failed")
-        })?
+        .map_err(|_| ImportError::Failed("Audio verification worker failed"))?
     }
 }
 
@@ -1857,11 +1855,11 @@ pub(crate) mod tests {
         /// Migrated database with two independent member accounts.
         pub(crate) pool: SqlitePool,
         /// Server limits can be adjusted before constructing a fresh service.
-        pub(crate) config: DownloadsConfig,
+        pub(crate) config: ImportsConfig,
         /// Exclusive prepared managed root.
         pub(crate) storage: Storage,
         /// Active service with the same production worker implementation.
-        pub(crate) service: DownloadService,
+        pub(crate) service: ImportService,
     }
 
     impl Fixture {
@@ -1899,16 +1897,16 @@ pub(crate) mod tests {
             .execute(&pool)
             .await
             .unwrap();
-            let mut config = DownloadsConfig::default();
+            let mut config = ImportsConfig::default();
             config.enabled = true;
             config.directory = root.join("managed");
-            config.request_interval_seconds = 1;
+            config.youtube.request_interval_seconds = 1;
             config.max_parallel_jobs = 1;
             config.youtube.enabled = true;
             config.youtube.yt_dlp_path = script.to_str().unwrap().into();
-            config.youtube.ffmpeg_path = script.to_str().unwrap().into();
+            config.ffmpeg_path = script.to_str().unwrap().into();
             let storage = Storage::prepare(&config.directory, &[]).unwrap();
-            let service = DownloadService::new(
+            let service = ImportService::new(
                 pool.clone(),
                 config.clone(),
                 Some(storage.clone()),
@@ -1946,21 +1944,20 @@ pub(crate) mod tests {
         }
 
         /// Wait for a terminal state with a bounded polling deadline.
-        pub(crate) async fn wait(&self, user: i64, id: i64) -> DownloadJob {
+        pub(crate) async fn wait(&self, user: i64, id: i64) -> ImportJob {
             self.wait_with(&self.service, user, id).await
         }
 
         pub(crate) async fn wait_with(
             &self,
-            service: &DownloadService,
+            service: &ImportService,
             user: i64,
             id: i64,
-        ) -> DownloadJob {
+        ) -> ImportJob {
             tokio::time::timeout(Duration::from_secs(10), async {
                 loop {
-                    let job = db::downloads::job(&self.pool, user, id)
-                        .await
-                        .unwrap();
+                    let job =
+                        db::imports::job(&self.pool, user, id).await.unwrap();
                     if job.status == "ready" {
                         let sql =
                             "SELECT draft FROM import_drafts WHERE job_id=?";
@@ -1993,7 +1990,7 @@ pub(crate) mod tests {
         pub(crate) async fn source(&self) -> i64 {
             let job = self.service.search(1, Self::query()).await.unwrap();
             assert_eq!(self.wait(1, job.id).await.status, "completed");
-            db::downloads::sources(&self.pool, 1, job.id).await.unwrap()[0].id
+            db::imports::sources(&self.pool, 1, job.id).await.unwrap()[0].id
         }
 
         /// Read the child PID only after the fake provider has started it.
@@ -2131,7 +2128,7 @@ pub(crate) mod tests {
             assert_eq!(count, 0);
         }
         f.mode("ok");
-        let jobs = db::downloads::jobs(&f.pool, 1, 1, 0, false, None, None)
+        let jobs = db::imports::jobs(&f.pool, 1, 1, 0, false, None, None)
             .await
             .unwrap();
         let job = f.service.retry(1, jobs[0].id).await.unwrap();
@@ -2139,7 +2136,7 @@ pub(crate) mod tests {
         assert_eq!(f.wait(1, job.id).await.status, "completed");
         assert!(matches!(
             f.service.retry(2, job.id).await,
-            Err(DownloadError::NotFound)
+            Err(ImportError::NotFound)
         ));
         f.service.close().await;
         f.pool.close().await;
@@ -2158,7 +2155,7 @@ pub(crate) mod tests {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let active =
-                    db::downloads::job(&f.pool, 1, job.id).await.unwrap();
+                    db::imports::job(&f.pool, 1, job.id).await.unwrap();
                 assert_eq!(active.status, "running", "{active:?}");
                 if active.downloaded_bytes > 0 {
                     break;
@@ -2168,7 +2165,7 @@ pub(crate) mod tests {
         })
         .await
         .expect("Running download must report bytes before cancellation");
-        db::downloads::cancel(&f.pool, 1, job.id).await.unwrap();
+        db::imports::cancel(&f.pool, 1, job.id).await.unwrap();
         assert_eq!(f.wait(1, job.id).await.status, "cancelled");
         assert_process_stopped(pid).await;
         fs::remove_file(f.dir.path().join("child.pid")).unwrap();
@@ -2189,18 +2186,18 @@ pub(crate) mod tests {
         f.service.close().await;
         assert_process_stopped(pid).await;
         assert_eq!(
-            db::downloads::job(&f.pool, 1, job.id).await.unwrap().status,
+            db::imports::job(&f.pool, 1, job.id).await.unwrap().status,
             "interrupted"
         );
         assert_eq!(
-            db::downloads::job(&f.pool, 1, pending.id)
+            db::imports::job(&f.pool, 1, pending.id)
                 .await
                 .unwrap()
                 .status,
             "queued"
         );
         f.mode("ok");
-        let restarted = DownloadService::new(
+        let restarted = ImportService::new(
             f.pool.clone(),
             f.config.clone(),
             Some(f.storage.clone()),
@@ -2245,7 +2242,7 @@ pub(crate) mod tests {
         f.mode("slow");
         let mut config = f.config.clone();
         config.timeout_seconds = 1;
-        let service = DownloadService::new(
+        let service = ImportService::new(
             f.pool.clone(),
             config,
             Some(f.storage.clone()),
@@ -2268,17 +2265,17 @@ pub(crate) mod tests {
     async fn recovers_journaled_import_before_publication_idempotently() {
         let f = Fixture::new().await;
         f.service.close().await;
-        let target = db::downloads::target(&f.pool, 1, Fixture::query())
+        let target = db::imports::target(&f.pool, 1, Fixture::query())
             .await
             .unwrap();
-        let job = db::downloads::enqueue(
+        let job = db::imports::enqueue(
             &f.pool,
             &f.config,
             1,
             &target,
             Some("abcdefghijk"),
             None,
-            crate::downloads::DownloadFormat::Original,
+            crate::imports::ImportFormat::Original,
         )
         .await
         .unwrap();
@@ -2293,7 +2290,7 @@ pub(crate) mod tests {
         let source = crate::library::metadata::read(&path).unwrap().unwrap();
         let hash = source.sha256.as_deref().unwrap();
         let object = f.storage.object(hash, &source.format);
-        db::download_import::journal(
+        db::import_publication::journal(
             &f.pool,
             job.id,
             hash,
@@ -2304,13 +2301,13 @@ pub(crate) mod tests {
         .unwrap();
         // Crash before publication: recovery publishes the retained staging
         // link.
-        let service = DownloadService::new(
+        let service = ImportService::new(
             f.pool.clone(),
             f.config.clone(),
             Some(f.storage.clone()),
         );
         service.recover().await.unwrap();
-        let done = db::downloads::job(&f.pool, 1, job.id).await.unwrap();
+        let done = db::imports::job(&f.pool, 1, job.id).await.unwrap();
         assert_eq!(done.status, "completed");
         service.recover().await.unwrap();
         let count: i64 =
@@ -2344,7 +2341,7 @@ mod failure_tests {
             } else {
                 config.max_file_bytes = 1000;
             }
-            let service = DownloadService::new(
+            let service = ImportService::new(
                 f.pool.clone(),
                 config,
                 Some(f.storage.clone()),
@@ -2370,17 +2367,17 @@ mod failure_tests {
     async fn invalid_import_recovery_does_not_break_local_service() {
         let f = Fixture::new().await;
         f.service.close().await;
-        let target = db::downloads::target(&f.pool, 1, Fixture::query())
+        let target = db::imports::target(&f.pool, 1, Fixture::query())
             .await
             .unwrap();
-        let job = db::downloads::enqueue(
+        let job = db::imports::enqueue(
             &f.pool,
             &f.config,
             1,
             &target,
             Some("abcdefghijk"),
             None,
-            crate::downloads::DownloadFormat::Original,
+            crate::imports::ImportFormat::Original,
         )
         .await
         .unwrap();
@@ -2391,7 +2388,7 @@ mod failure_tests {
             .unwrap();
         let hash = "a".repeat(64);
         let object = f.storage.object(&hash, "wav");
-        db::download_import::journal(
+        db::import_publication::journal(
             &f.pool,
             job.id,
             &hash,
@@ -2401,13 +2398,13 @@ mod failure_tests {
         .await
         .unwrap();
         std::fs::write(&object, b"invalid audio").unwrap();
-        let service = DownloadService::new(
+        let service = ImportService::new(
             f.pool.clone(),
             f.config.clone(),
             Some(f.storage.clone()),
         );
         service.recover().await.unwrap();
-        let failed = db::downloads::job(&f.pool, 1, job.id).await.unwrap();
+        let failed = db::imports::job(&f.pool, 1, job.id).await.unwrap();
         assert_eq!(failed.status, "failed");
         assert!(!object.exists());
         let resumed = service.retry(1, job.id).await.unwrap();

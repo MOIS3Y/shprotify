@@ -3,10 +3,10 @@
 //! File publication happens between journal creation and this transaction.
 //! Replaying a journal is idempotent; unrelated catalog metadata is preserved.
 
-use super::downloads::Work;
+use super::imports::Work;
 use crate::{
-    downloads::{
-        DownloadError, DownloadFormat, ImportCredit, ImportPlacement, Result,
+    imports::{
+        ImportCredit, ImportError, ImportFormat, ImportPlacement, Result,
         Target,
         policy::{DuplicatePolicy, ImportPolicy},
     },
@@ -31,7 +31,7 @@ pub(crate) async fn journal(
     .fetch_one(&mut *tx)
     .await?;
     if pending {
-        return Err(DownloadError::Conflict("File removal is pending"));
+        return Err(ImportError::Conflict("File removal is pending"));
     }
     if let Some(target) = reviewed {
         if let Some(file) = target.replace_file {
@@ -45,7 +45,7 @@ pub(crate) async fn journal(
                    AND j.user_id=(SELECT user_id FROM download_jobs WHERE id=?))",
             ).bind(previous).bind(id).fetch_one(&mut *tx).await?;
             if !ready {
-                return Err(DownloadError::Conflict(
+                return Err(ImportError::Conflict(
                     "Original import is no longer ready",
                 ));
             }
@@ -54,7 +54,7 @@ pub(crate) async fn journal(
             "SELECT EXISTS(SELECT 1 FROM import_drafts WHERE job_id=? AND sha256=?)",
         ).bind(id).bind(hash).fetch_one(&mut *tx).await?;
         if !draft_exists {
-            return Err(DownloadError::Conflict(
+            return Err(ImportError::Conflict(
                 "Import is not ready for review",
             ));
         }
@@ -71,7 +71,7 @@ pub(crate) async fn journal(
                     .fetch_one(&mut *tx)
                     .await?;
                     if !exists {
-                        return Err(DownloadError::Conflict(
+                        return Err(ImportError::Conflict(
                             "Selected artist no longer exists",
                         ));
                     }
@@ -93,7 +93,7 @@ pub(crate) async fn journal(
                 .fetch_one(&mut *tx)
                 .await?;
                 if !exists {
-                    return Err(DownloadError::Conflict(
+                    return Err(ImportError::Conflict(
                         "Selected release no longer exists",
                     ));
                 }
@@ -102,7 +102,7 @@ pub(crate) async fn journal(
                         "SELECT EXISTS(SELECT 1 FROM release_tracks WHERE release_id=? AND disc_number=? AND position=?)",
                     ).bind(id).bind(disc.unwrap_or(1)).bind(position).fetch_one(&mut *tx).await?;
                     if occupied {
-                        return Err(DownloadError::Conflict(
+                        return Err(ImportError::Conflict(
                             "That release position is already occupied",
                         ));
                     }
@@ -124,7 +124,7 @@ pub(crate) async fn journal(
     .await?
     .rows_affected();
     if changed != 1 {
-        return Err(DownloadError::Conflict("Download was cancelled"));
+        return Err(ImportError::Conflict("Download was cancelled"));
     }
     sqlx::query(
         "INSERT INTO download_imports (job_id,sha256,path) VALUES (?,?,?)",
@@ -142,7 +142,7 @@ pub(crate) async fn journal(
 pub(crate) async fn existing(
     pool: &SqlitePool,
     video: Option<&str>,
-    format: DownloadFormat,
+    format: ImportFormat,
     hash: Option<&str>,
 ) -> Result<Option<(i64, i64)>> {
     Ok(sqlx::query_as(
@@ -181,7 +181,7 @@ pub(crate) async fn check_policy(
         None
     };
     if recording.is_none() && !policy.create_recordings {
-        return Err(DownloadError::Conflict(
+        return Err(ImportError::Conflict(
             "Import policy requires an explicitly selected existing recording",
         ));
     }
@@ -194,7 +194,7 @@ pub(crate) async fn check_policy(
         .fetch_one(pool)
         .await?;
         if exists {
-            return Err(DownloadError::Conflict(
+            return Err(ImportError::Conflict(
                 "Import policy rejects alternative files for this track",
             ));
         }
@@ -206,7 +206,7 @@ pub(crate) async fn check_policy(
 /// target.
 fn compatible(target: &Target, recording: i64) -> Result<()> {
     if target.recording_id.is_some_and(|id| id != recording) {
-        return Err(DownloadError::Conflict(
+        return Err(ImportError::Conflict(
             "Source belongs to another recording; ask an administrator",
         ));
     }
@@ -223,9 +223,7 @@ pub(crate) async fn reuse(
     policy: &ImportPolicy,
 ) -> Result<()> {
     if policy.duplicates == DuplicatePolicy::Reject {
-        return Err(DownloadError::Conflict(
-            "Import policy rejects duplicates",
-        ));
+        return Err(ImportError::Conflict("Import policy rejects duplicates"));
     }
     compatible(&work.target, recording)?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -236,7 +234,7 @@ pub(crate) async fn reuse(
     .fetch_one(&mut *tx)
     .await?;
     if state.1 || !matches!(state.0.as_str(), "running" | "verifying") {
-        return Err(DownloadError::Conflict("Download was cancelled"));
+        return Err(ImportError::Conflict("Download was cancelled"));
     }
     let pending: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM file_removals \
@@ -246,7 +244,7 @@ pub(crate) async fn reuse(
     .fetch_one(&mut *tx)
     .await?;
     if pending {
-        return Err(DownloadError::Conflict("File removal is pending"));
+        return Err(ImportError::Conflict("File removal is pending"));
     }
     reconcile(&mut tx, &work.target, recording).await?;
     provenance(&mut tx, work, recording, file, Some("Already in library"))
@@ -262,7 +260,7 @@ pub(crate) async fn commit(
     source: ScannedFile,
     policy: &ImportPolicy,
 ) -> Result<()> {
-    let hash = source.sha256.as_deref().ok_or(DownloadError::Failed(
+    let hash = source.sha256.as_deref().ok_or(ImportError::Failed(
         "Audio verification did not produce a content hash",
     ))?;
     let video = work.job.video_id.as_deref();
@@ -274,7 +272,7 @@ pub(crate) async fn commit(
     .fetch_one(&mut *tx)
     .await?;
     if intent.0 != hash || intent.1 != source.path {
-        return Err(DownloadError::Failed(
+        return Err(ImportError::Failed(
             "Published audio failed verification",
         ));
     }
@@ -296,7 +294,7 @@ pub(crate) async fn commit(
         if policy.duplicates == DuplicatePolicy::Reject
             && replaced != Some(pair.1)
         {
-            return Err(DownloadError::Conflict(
+            return Err(ImportError::Conflict(
                 "Import policy rejects duplicates",
             ));
         }
@@ -308,7 +306,7 @@ pub(crate) async fn commit(
                     .fetch_one(&mut *tx)
                     .await?;
             if path != source.path {
-                return Err(DownloadError::Conflict(
+                return Err(ImportError::Conflict(
                     "The replacement is already indexed from another storage location",
                 ));
             }
@@ -325,7 +323,7 @@ pub(crate) async fn commit(
             .fetch_one(&mut *tx)
             .await?;
             if exists {
-                return Err(DownloadError::Conflict(
+                return Err(ImportError::Conflict(
                     "Import policy rejects alternative files for this track",
                 ));
             }
@@ -376,7 +374,7 @@ pub(crate) async fn commit(
     .fetch_one(&mut *tx)
     .await?;
     if pending {
-        return Err(DownloadError::Conflict("File removal is pending"));
+        return Err(ImportError::Conflict("File removal is pending"));
     }
     if let Some(mbid) = work
         .target
@@ -388,7 +386,7 @@ pub(crate) async fn commit(
             "SELECT mbid FROM catalog_metadata WHERE entity_type='recording' AND entity_id=?",
         ).bind(recording).fetch_one(&mut *tx).await?;
         if assigned.as_deref() != Some(mbid) {
-            return Err(DownloadError::Conflict(
+            return Err(ImportError::Conflict(
                 "An existing library track matched this import; edit its MusicBrainz ID in the library",
             ));
         }
@@ -436,7 +434,7 @@ pub(crate) async fn commit(
         ).bind(previous).bind(work.user_id).bind(previous)
          .execute(&mut *tx).await?.rows_affected();
         if cancelled != 1 {
-            return Err(DownloadError::Conflict(
+            return Err(ImportError::Conflict(
                 "Original import is no longer ready",
             ));
         }
@@ -475,7 +473,7 @@ async fn replacement_target(
     .fetch_one(tx)
     .await?;
     if !active {
-        return Err(DownloadError::Conflict(
+        return Err(ImportError::Conflict(
             "The audio file is no longer available for replacement",
         ));
     }
@@ -495,7 +493,7 @@ async fn ensure_unused_mbid(
     .fetch_one(c)
     .await?;
     if exists {
-        return Err(DownloadError::Conflict(
+        return Err(ImportError::Conflict(
             "This MusicBrainz ID is already assigned to a library track",
         ));
     }
@@ -518,7 +516,7 @@ async fn resolve(
         return if exists {
             Ok(id)
         } else {
-            Err(DownloadError::NotFound)
+            Err(ImportError::NotFound)
         };
     }
     if let Some(candidate) = target.candidate_id {
@@ -534,7 +532,7 @@ async fn resolve(
         }
     }
     if !policy.create_recordings {
-        return Err(DownloadError::Conflict(
+        return Err(ImportError::Conflict(
             "Import policy requires an explicitly selected existing recording",
         ));
     }
@@ -637,7 +635,7 @@ async fn attach_release(
     ).bind(release).bind(recording).bind(disc).bind(placement.position)
         .execute(c).await?.rows_affected();
     if rows == 0 {
-        return Err(DownloadError::Conflict(
+        return Err(ImportError::Conflict(
             "That release position is already occupied",
         ));
     }
@@ -660,7 +658,7 @@ async fn reconcile(
     .bind(candidate)
     .fetch_optional(&mut *c)
     .await?
-    .ok_or(DownloadError::NotFound)?;
+    .ok_or(ImportError::NotFound)?;
     let current: crate::discovery::CandidateData =
         serde_json::from_str(&current)?;
     if target.candidate.as_ref().is_some_and(|old| {
@@ -673,7 +671,7 @@ async fn reconcile(
                 .map(|a| &a.name)
                 .ne(current.artists.iter().map(|a| &a.name))
     }) {
-        return Err(DownloadError::Conflict(
+        return Err(ImportError::Conflict(
             "Discovery identity changed; search sources again",
         ));
     }
@@ -685,7 +683,7 @@ async fn reconcile(
     .fetch_optional(&mut *c)
     .await?;
     if linked.is_some_and(|id| id != recording) {
-        return Err(DownloadError::Conflict(
+        return Err(ImportError::Conflict(
             "Candidate already has another recording",
         ));
     }
@@ -755,7 +753,7 @@ async fn provenance(
 mod tests {
     //! Source provenance, external feedback and durable explicit-clear
     //! semantics.
-    use crate::jobs::downloads::tests::Fixture;
+    use crate::jobs::imports::tests::Fixture;
 
     /// Linking imports old external likes but respects newer native clears.
     #[tokio::test]
@@ -803,12 +801,12 @@ mod tests {
             .service
             .search(
                 1,
-                crate::downloads::SearchRequest::Candidate { id: candidate },
+                crate::imports::SearchRequest::Candidate { id: candidate },
             )
             .await
             .unwrap();
         f.wait(1, search.id).await;
-        let source = crate::db::downloads::sources(&f.pool, 1, search.id)
+        let source = crate::db::imports::sources(&f.pool, 1, search.id)
             .await
             .unwrap()[0]
             .id;
@@ -874,7 +872,7 @@ mod tests {
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
                 loop {
                     let draft: Option<
-                        sqlx::types::Json<crate::downloads::ImportDraft>,
+                        sqlx::types::Json<crate::imports::ImportDraft>,
                     > = sqlx::query_scalar(
                         "SELECT draft FROM import_drafts WHERE job_id=?",
                     )
@@ -906,14 +904,14 @@ mod tests {
             .execute(&f.pool)
             .await
             .unwrap();
-        let service = crate::jobs::downloads::DownloadService::new(
+        let service = crate::jobs::imports::ImportService::new(
             f.pool.clone(),
             f.config.clone(),
             Some(f.storage.clone()),
         );
         service.recover().await.unwrap();
         assert_eq!(
-            crate::db::downloads::job(&f.pool, 1, job.id)
+            crate::db::imports::job(&f.pool, 1, job.id)
                 .await
                 .unwrap()
                 .status,
@@ -930,8 +928,8 @@ mod policy_tests {
     //! writes.
     use crate::{
         db,
-        downloads::{SearchRequest, policy::DuplicatePolicy},
-        jobs::downloads::{DownloadService, tests::Fixture},
+        imports::{SearchRequest, policy::DuplicatePolicy},
+        jobs::imports::{ImportService, tests::Fixture},
     };
 
     /// Strict catalog creation requires a selected existing Recording.
@@ -942,8 +940,8 @@ mod policy_tests {
         f.service.close().await;
         f.mode("fail");
         let mut config = f.config.clone();
-        config.import.create_recordings = false;
-        let service = DownloadService::new(
+        config.policy.create_recordings = false;
+        let service = ImportService::new(
             f.pool.clone(),
             config,
             Some(f.storage.clone()),
@@ -975,7 +973,7 @@ mod policy_tests {
             .unwrap();
         f.wait_with(&service, 1, search.id).await;
         let source =
-            db::downloads::sources(&f.pool, 1, search.id).await.unwrap()[0].id;
+            db::imports::sources(&f.pool, 1, search.id).await.unwrap()[0].id;
         let job = service.download(1, source, None, false).await.unwrap();
         assert_eq!(
             f.wait_with(&service, 1, job.id).await.recording_id,
@@ -997,8 +995,8 @@ mod policy_tests {
         f.service.close().await;
         f.mode("fail");
         let mut config = f.config.clone();
-        config.import.duplicates = DuplicatePolicy::Reject;
-        let reject = DownloadService::new(
+        config.policy.duplicates = DuplicatePolicy::Reject;
+        let reject = ImportService::new(
             f.pool.clone(),
             config,
             Some(f.storage.clone()),
@@ -1012,8 +1010,8 @@ mod policy_tests {
         );
         reject.close().await;
         let mut config = f.config.clone();
-        config.import.allow_alternate_files = false;
-        let strict = DownloadService::new(
+        config.policy.allow_alternate_files = false;
+        let strict = ImportService::new(
             f.pool.clone(),
             config,
             Some(f.storage.clone()),

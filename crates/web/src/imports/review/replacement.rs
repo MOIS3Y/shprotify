@@ -5,8 +5,8 @@ use dioxus_icons::lucide::{Download, Search, X};
 use dioxus_primitives::dialog::{DialogContent, DialogRoot, DialogTitle};
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    DownloadJob, DownloadSearch, DownloadSource, DownloadStatus, ImportReview,
-    ReplacementAudio,
+    ImportJob, ImportReview, ImportStatus, ReplacementAudio, YoutubeSearch,
+    YoutubeSource,
 };
 
 use crate::{
@@ -99,12 +99,17 @@ pub(super) fn SourceChooser(
         .read()
         .as_ref()
         .map(|connection| connection.capabilities().clone());
-    let youtube = caps.as_ref().is_some_and(|caps| caps.downloads_enabled);
+    let youtube = caps
+        .as_ref()
+        .is_some_and(|caps| caps.youtube_imports_enabled);
     let limit = caps.as_ref().and_then(|caps| caps.upload_limit_bytes);
-    let format = use_signal(|| caps.as_ref().map(|caps| caps.download_format));
+    let links = caps.as_ref().is_some_and(|caps| caps.link_imports_enabled);
+    let format = use_signal(|| caps.as_ref().map(|caps| caps.import_format));
     let mut kind = use_signal(|| {
         if limit.is_some() {
             SourceKind::File
+        } else if links {
+            SourceKind::Link
         } else {
             SourceKind::Youtube
         }
@@ -112,9 +117,9 @@ pub(super) fn SourceChooser(
     let mut link = use_signal(String::new);
     let mut file = use_signal(|| None::<dioxus::html::FileData>);
     let mut failure = use_signal(|| None::<String>);
-    let mut progress = use_signal(|| None::<DownloadJob>);
+    let mut progress = use_signal(|| None::<ImportJob>);
     let mut pending = use_signal(|| "Preparing audio…");
-    let mut sources = use_signal(|| None::<Vec<DownloadSource>>);
+    let mut sources = use_signal(|| None::<Vec<YoutubeSource>>);
     let stage = use_callback(move |audio: ReplacementAudio| {
         if *busy.peek() {
             return;
@@ -141,10 +146,10 @@ pub(super) fn SourceChooser(
                     progress.set(Some(job));
                     TimeoutFuture::new(POLL_MS).await;
                     job = app
-                        .check(revision, connection.download_job(id).await)
+                        .check(revision, connection.import_job(id).await)
                         .map_err(|error| error_message(&error))?;
                 }
-                if job.status != DownloadStatus::Ready {
+                if job.status != ImportStatus::Ready {
                     return Err(job.message.unwrap_or_else(|| {
                         "Audio could not be prepared.".into()
                     }));
@@ -174,7 +179,7 @@ pub(super) fn SourceChooser(
         let Some((revision, connection)) = app.snapshot() else {
             return;
         };
-        let request = DownloadSearch::Query {
+        let request = YoutubeSearch::Query {
             title: title.clone(),
             artists: (!artist.trim().is_empty())
                 .then(|| artist.clone())
@@ -190,21 +195,21 @@ pub(super) fn SourceChooser(
                 let mut job = app
                     .check(
                         revision,
-                        connection.search_download_sources(request).await,
+                        connection.search_youtube_sources(request).await,
                     )
                     .map_err(|error| error_message(&error))?;
                 while job.status.is_active() {
                     TimeoutFuture::new(POLL_MS).await;
                     job = app
-                        .check(revision, connection.download_job(job.id).await)
+                        .check(revision, connection.import_job(job.id).await)
                         .map_err(|error| error_message(&error))?;
                 }
-                if job.status != DownloadStatus::Completed {
+                if job.status != ImportStatus::Completed {
                     return Err(job
                         .message
                         .unwrap_or_else(|| "YouTube search failed.".into()));
                 }
-                app.check(revision, connection.download_sources(job.id).await)
+                app.check(revision, connection.youtube_sources(job.id).await)
                     .map_err(|error| error_message(&error))
             }
             .await;
@@ -223,7 +228,7 @@ pub(super) fn SourceChooser(
     let downloaded = current
         .as_ref()
         .filter(|job| {
-            job.phase == Some(shprotify_core::DownloadPhase::Downloading)
+            job.phase == Some(shprotify_core::ImportPhase::Downloading)
                 && job.downloaded_bytes > 0
         })
         .map(|job| crate::audio_details::file_size(job.downloaded_bytes));
@@ -242,7 +247,7 @@ pub(super) fn SourceChooser(
                 aria_label: "Audio source",
                 for (choice, label, available) in [
                     (SourceKind::File, "File", limit.is_some()),
-                    (SourceKind::Link, "Direct link", limit.is_some()),
+                    (SourceKind::Link, "Direct link", links),
                     (SourceKind::Youtube, "YouTube", youtube),
                 ] {
                     if available {

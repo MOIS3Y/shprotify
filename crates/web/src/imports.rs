@@ -18,8 +18,8 @@ use dioxus_primitives::{
 };
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    DownloadFormat, DownloadJob, DownloadSearch, DownloadSource,
-    DownloadStatus, Error, ImportSource,
+    Error, ImportFormat, ImportJob, ImportSource, ImportStatus, YoutubeSearch,
+    YoutubeSource,
 };
 
 use crate::{
@@ -43,10 +43,10 @@ const RECENT_LIMIT: i64 = 10;
 #[css_module("/src/controls/select/style.css")]
 struct SelectStyles;
 
-const FORMATS: [DownloadFormat; 3] = [
-    DownloadFormat::Original,
-    DownloadFormat::Mp3,
-    DownloadFormat::Flac,
+const FORMATS: [ImportFormat; 3] = [
+    ImportFormat::Original,
+    ImportFormat::Mp3,
+    ImportFormat::Flac,
 ];
 
 /// An optional Wishlist target preserves the desired recording metadata.
@@ -61,15 +61,16 @@ pub(crate) struct WishlistTarget {
 #[component]
 pub(crate) fn YoutubePage(history_only: bool) -> Element {
     let app: AppState = use_context();
-    let (signed_in, enabled, uploads) = app
+    let (signed_in, enabled, uploads, links) = app
         .connection
         .read()
         .as_ref()
         .map(|connection| {
             (
                 connection.account().is_some(),
-                connection.capabilities().downloads_enabled,
+                connection.capabilities().youtube_imports_enabled,
                 connection.capabilities().upload_limit_bytes.is_some(),
+                connection.capabilities().link_imports_enabled,
             )
         })
         .unwrap_or_default();
@@ -82,8 +83,13 @@ pub(crate) fn YoutubePage(history_only: bool) -> Element {
                         ArrowLeft { size: "1rem" }
                         "Upload files"
                     }
+                } else if links {
+                    Link { to: Route::DirectImports {}, class: "for-you-link",
+                        ArrowLeft { size: "1rem" }
+                        "Direct link"
+                    }
                 } else if enabled {
-                    Link { to: Route::YoutubeDownloads {}, class: "for-you-link",
+                    Link { to: Route::YoutubeImports {}, class: "for-you-link",
                         ArrowLeft { size: "1rem" }
                         "YouTube"
                     }
@@ -169,8 +175,8 @@ fn DownloadForm(
             .map(|t| t.artists.join(", "))
             .unwrap_or_default()
     });
-    let format = use_signal(|| None::<DownloadFormat>);
-    let mut sources = use_signal(|| None::<Vec<DownloadSource>>);
+    let format = use_signal(|| None::<ImportFormat>);
+    let mut sources = use_signal(|| None::<Vec<YoutubeSource>>);
     let mut busy = use_signal(|| false);
     let mut failure = use_signal(|| None::<String>);
     let candidate = target.as_ref().map(|item| item.id);
@@ -205,10 +211,10 @@ fn DownloadForm(
                 return Ok(None);
             }
             let request = if let Some(id) = candidate {
-                DownloadSearch::Candidate { id }
+                YoutubeSearch::Candidate { id }
             } else {
                 let artist = artist();
-                DownloadSearch::Query {
+                YoutubeSearch::Query {
                     title: title(),
                     artists: (!artist.trim().is_empty())
                         .then_some(artist)
@@ -220,22 +226,22 @@ fn DownloadForm(
             let mut job = app
                 .check(
                     revision,
-                    connection.search_download_sources(request).await,
+                    connection.search_youtube_sources(request).await,
                 )
                 .map_err(|error| error_message(&error))?;
             while job.status.is_active() {
                 TimeoutFuture::new(POLL_MS).await;
                 job = app
-                    .check(revision, connection.download_job(job.id).await)
+                    .check(revision, connection.import_job(job.id).await)
                     .map_err(|error| error_message(&error))?;
             }
-            if job.status != DownloadStatus::Completed {
+            if job.status != ImportStatus::Completed {
                 return Err(job
                     .message
                     .unwrap_or_else(|| "YouTube lookup failed".into()));
             }
             let results = app
-                .check(revision, connection.download_sources(job.id).await)
+                .check(revision, connection.youtube_sources(job.id).await)
                 .map_err(|error| error_message(&error))?;
             Ok(Some(results))
         }
@@ -435,7 +441,7 @@ fn use_format_dialog_escape() {
 /// Expose the same format picker and configured default for every source.
 #[component]
 fn FormatSelect(
-    mut format: Signal<Option<DownloadFormat>>,
+    mut format: Signal<Option<ImportFormat>>,
     disabled: ReadSignal<bool>,
 ) -> Element {
     let app: AppState = use_context();
@@ -444,14 +450,14 @@ fn FormatSelect(
             app.connection
                 .read()
                 .as_ref()
-                .map_or_else(DownloadFormat::default, |connection| {
-                    connection.capabilities().download_format
+                .map_or_else(ImportFormat::default, |connection| {
+                    connection.capabilities().import_format
                 })
         }))
     });
     let label = format_label(selected().unwrap_or_default());
     rsx! {
-        Select::<DownloadFormat> {
+        Select::<ImportFormat> {
             class: format!("{} download-format-field", SelectStyles::dx_select),
             value: Some(ReadSignal::from(selected)),
             disabled,
@@ -464,7 +470,7 @@ fn FormatSelect(
             }
             SelectList { class: SelectStyles::dx_select_list, aria_label: "Format",
                 for (index, format) in FORMATS.into_iter().enumerate() {
-                    SelectOption::<DownloadFormat> {
+                    SelectOption::<ImportFormat> {
                         index, value: format, text_value: format_label(format),
                         class: SelectStyles::dx_select_option,
                         {format_label(format)}
@@ -478,17 +484,17 @@ fn FormatSelect(
     }
 }
 
-fn format_label(format: DownloadFormat) -> &'static str {
+fn format_label(format: ImportFormat) -> &'static str {
     match format {
-        DownloadFormat::Original => "Original",
-        DownloadFormat::Mp3 => "MP3",
-        DownloadFormat::Flac => "FLAC",
+        ImportFormat::Original => "Original",
+        ImportFormat::Mp3 => "MP3",
+        ImportFormat::Flac => "FLAC",
     }
 }
 
 #[component]
 fn SourceRow(
-    source: DownloadSource,
+    source: YoutubeSource,
     busy: bool,
     on_download: EventHandler<i64>,
     #[props(default = "Download")] action_label: &'static str,
@@ -643,10 +649,15 @@ fn DownloadHistory(
 
 #[component]
 fn HistoryRow(
-    job: DownloadJob,
+    job: ImportJob,
     youtube_enabled: bool,
     on_changed: EventHandler<()>,
 ) -> Element {
+    let app: AppState = use_context();
+    let links_enabled =
+        app.connection.read().as_ref().is_some_and(|connection| {
+            connection.capabilities().link_imports_enabled
+        });
     let mut review_id = use_signal(|| None::<i64>);
     let (local, utc) = displayed_date(job.created_at);
     let id = job.id;
@@ -688,7 +699,7 @@ fn HistoryRow(
                                 r#as: move |attributes: Vec<Attribute>| rsx! {
                                     button { r#type: "button", class: "history-status-trigger",
                                         ..attributes,
-                                        DownloadState { status: job.status, source: job.source }
+                                        ImportState { status: job.status, source: job.source }
                                     }
                                 }
                             }
@@ -697,7 +708,7 @@ fn HistoryRow(
                             }
                         }
                     } else {
-                        DownloadState { status: job.status, source: job.source }
+                        ImportState { status: job.status, source: job.source }
                     }
                 }
             }
@@ -705,7 +716,7 @@ fn HistoryRow(
                 ImportSourceIcon { source: job.source, href }
             }
             td { role: "cell", class: "download-actions-cell",
-                if active || job.status == DownloadStatus::Ready {
+                if active || job.status == ImportStatus::Ready {
                     ImportAction { label: review_label, on_press: move |_| review_id.set(Some(id)),
                         if active {
                             span { class: "picks-spinner", aria_hidden: "true",
@@ -716,9 +727,9 @@ fn HistoryRow(
                         }
                     }
                 } else if (youtube_enabled && job.source == ImportSource::Youtube)
-                    || job.source == ImportSource::Direct
+                    || (links_enabled && job.source == ImportSource::Direct)
                 {
-                    RetryDownload { id, completed: job.status == DownloadStatus::Completed, on_changed }
+                    RetryDownload { id, completed: job.status == ImportStatus::Completed, on_changed }
                 }
                 if review_id().is_some() {
                     review::ReviewFlow { job_id: review_id, on_changed: move |_| {
@@ -845,7 +856,7 @@ pub(crate) fn use_download_retry()
             };
             busy.set(true);
             let result =
-                app.check(revision, connection.retry_download(id).await);
+                app.check(revision, connection.retry_import(id).await);
             if revision != *app.revision.peek() {
                 return;
             }
@@ -863,21 +874,21 @@ pub(crate) fn use_download_retry()
 }
 
 #[component]
-fn DownloadState(status: DownloadStatus, source: ImportSource) -> Element {
+fn ImportState(status: ImportStatus, source: ImportSource) -> Element {
     let (label, state) = match status {
-        DownloadStatus::Queued => ("Queued", "running"),
-        DownloadStatus::Running if source == ImportSource::Upload => {
+        ImportStatus::Queued => ("Queued", "running"),
+        ImportStatus::Running if source == ImportSource::Upload => {
             ("Uploading", "running")
         }
-        DownloadStatus::Running => ("Downloading", "running"),
-        DownloadStatus::Verifying => ("Verifying", "running"),
-        DownloadStatus::Ready => ("Ready to review", "completed"),
-        DownloadStatus::Importing => ("Importing", "running"),
-        DownloadStatus::Completed => ("Completed", "completed"),
-        DownloadStatus::Failed => ("Failed", "failed"),
-        DownloadStatus::Cancelled => ("Cancelled", "interrupted"),
-        DownloadStatus::Expired => ("Expired", "interrupted"),
-        DownloadStatus::Interrupted => ("Interrupted", "interrupted"),
+        ImportStatus::Running => ("Downloading", "running"),
+        ImportStatus::Verifying => ("Verifying", "running"),
+        ImportStatus::Ready => ("Ready to review", "completed"),
+        ImportStatus::Importing => ("Importing", "running"),
+        ImportStatus::Completed => ("Completed", "completed"),
+        ImportStatus::Failed => ("Failed", "failed"),
+        ImportStatus::Cancelled => ("Cancelled", "interrupted"),
+        ImportStatus::Expired => ("Expired", "interrupted"),
+        ImportStatus::Interrupted => ("Interrupted", "interrupted"),
     };
     rsx! { span { class: "scan-state", "data-status": state, "{label}" } }
 }

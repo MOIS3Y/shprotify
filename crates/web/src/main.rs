@@ -11,8 +11,6 @@ mod catalog;
 #[cfg(target_arch = "wasm32")]
 mod controls;
 #[cfg(target_arch = "wasm32")]
-mod downloads;
-#[cfg(target_arch = "wasm32")]
 mod external_discovery;
 #[cfg(target_arch = "wasm32")]
 mod favorites;
@@ -20,6 +18,8 @@ mod favorites;
 mod for_you;
 #[cfg(target_arch = "wasm32")]
 mod history;
+#[cfg(target_arch = "wasm32")]
+mod imports;
 #[cfg(target_arch = "wasm32")]
 mod metadata;
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -83,8 +83,9 @@ enum Route {
     #[redirect("/for-you/wishlist", || Route::Wishlist {})]
     #[route("/wishlist")]
     Wishlist {},
-    #[route("/downloads/youtube")]
-    YoutubeDownloads {},
+    #[redirect("/downloads/youtube", || Route::YoutubeImports {})]
+    #[route("/import/youtube")]
+    YoutubeImports {},
     #[redirect("/downloads/youtube/history", || Route::ImportHistory {})]
     #[route("/import/history")]
     ImportHistory {},
@@ -207,9 +208,13 @@ fn Library() -> Element {
         .read()
         .as_ref()
         .and_then(|connection| connection.account().cloned());
-    let downloads_enabled =
+    let youtube_imports_enabled =
         state.connection.read().as_ref().is_some_and(|connection| {
-            connection.capabilities().downloads_enabled
+            connection.capabilities().youtube_imports_enabled
+        });
+    let links_enabled =
+        state.connection.read().as_ref().is_some_and(|connection| {
+            connection.capabilities().link_imports_enabled
         });
     let uploads_enabled =
         state.connection.read().as_ref().is_some_and(|connection| {
@@ -297,12 +302,12 @@ fn Library() -> Element {
                                 }
                             }
                         }
-                        if name.is_some() && (downloads_enabled || uploads_enabled) {
+                        if name.is_some() && (youtube_imports_enabled || uploads_enabled || links_enabled) {
                             SidebarGroup {
                                 SidebarGroupLabel { "Import" }
                                 SidebarMenu {
-                                    if downloads_enabled {
-                                        SidebarLink { to: Route::YoutubeDownloads {}, label: "YouTube",
+                                    if youtube_imports_enabled {
+                                        SidebarLink { to: Route::YoutubeImports {}, label: "YouTube",
                                             Download { size: "1rem" }
                                             span { "YouTube" }
                                         }
@@ -312,6 +317,8 @@ fn Library() -> Element {
                                             Upload { size: "1rem" }
                                             span { "Upload files" }
                                         }
+                                    }
+                                    if links_enabled {
                                         SidebarLink { to: Route::DirectImports {}, label: "Direct link",
                                             Link2 { size: "1rem" }
                                             span { "Direct link" }
@@ -596,24 +603,24 @@ fn MoodMix(mood: String) -> Element {
 
 #[cfg(target_arch = "wasm32")]
 #[component]
-fn YoutubeDownloads() -> Element {
-    rsx! { downloads::YoutubePage { history_only: false } }
+fn YoutubeImports() -> Element {
+    rsx! { imports::YoutubePage { history_only: false } }
 }
 
 #[cfg(target_arch = "wasm32")]
 #[component]
 fn ImportHistory() -> Element {
-    rsx! { downloads::YoutubePage { history_only: true } }
+    rsx! { imports::YoutubePage { history_only: true } }
 }
 
 #[cfg(target_arch = "wasm32")]
 #[component]
 fn UploadFiles(candidate: Option<i64>) -> Element {
-    rsx! { downloads::uploads::UploadPage { candidate } }
+    rsx! { imports::uploads::UploadPage { candidate } }
 }
 
 #[cfg(target_arch = "wasm32")]
 #[component]
 fn DirectImports() -> Element {
-    rsx! { downloads::uploads::UploadPage { candidate: None, direct: true } }
+    rsx! { imports::uploads::UploadPage { candidate: None, direct: true } }
 }

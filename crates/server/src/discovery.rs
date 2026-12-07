@@ -231,7 +231,7 @@ pub(crate) struct Feedback {
     pub(crate) reaction: Option<Reaction>,
     /// Exclude from generated suggestions until explicitly cleared.
     pub(crate) hidden: bool,
-    /// Retain in the personal acquisition wishlist before downloads exist.
+    /// Retain in the personal acquisition wishlist before imports exist.
     pub(crate) wanted: bool,
 }
 

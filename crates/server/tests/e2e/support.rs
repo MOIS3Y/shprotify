@@ -57,14 +57,14 @@ format = "json"
 enabled = true
 [auth]
 session_ttl_seconds = 3600
-[downloads]
+[imports]
 enabled = {downloads}
 directory = {managed}
+ffmpeg_path = {provider}
+[imports.youtube]
 request_interval_seconds = 1
-[downloads.youtube]
 enabled = {downloads}
 yt_dlp_path = {provider}
-ffmpeg_path = {provider}
 deno_path = {provider}
 "#,
             database = serde_json::to_string(&root.join("catalog.db"))?,

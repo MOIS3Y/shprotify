@@ -3,7 +3,7 @@
 use dioxus::{html::FileData, prelude::*};
 use dioxus_icons::lucide::{ArrowLeft, CloudUpload, Download, Upload, X};
 use dioxus_primitives::dialog::{DialogContent, DialogRoot, DialogTitle};
-use shprotify_core::{DownloadFormat, ImportSource, UploadTarget};
+use shprotify_core::{ImportFormat, ImportSource, UploadTarget};
 
 use crate::{
     Route,
@@ -28,7 +28,7 @@ pub(crate) fn UploadPage(
     #[props(default)] direct: bool,
 ) -> Element {
     let app: AppState = use_context();
-    let (signed_in, limit, youtube_enabled) = app
+    let (signed_in, limit, youtube_enabled, links_enabled) = app
         .connection
         .read()
         .as_ref()
@@ -37,7 +37,8 @@ pub(crate) fn UploadPage(
             (
                 connection.account().is_some(),
                 limits.upload_limit_bytes,
-                limits.downloads_enabled,
+                limits.youtube_imports_enabled,
+                limits.link_imports_enabled,
             )
         })
         .unwrap_or_default();
@@ -52,16 +53,19 @@ pub(crate) fn UploadPage(
             }
             h1 { if direct { "Direct link" } else { "Upload files" } }
             if signed_in {
-                if direct && limit.is_some() {
+                if direct && links_enabled {
                     DirectForm { on_changed: move |_| refresh += 1 }
-                } else if let Some(limit) = limit {
+                } else if !direct && let Some(limit) = limit {
                     UploadForm {
                         limit, target: candidate.map(UploadTarget::Candidate),
                         on_queued: move |_| refresh += 1,
                     }
                 } else {
                     UploadCard { direct, candidate: candidate.is_some(),
-                        p { "Ask your server administrator to enable file uploads." }
+                        p {
+                            if direct { "Ask your server administrator to enable direct links." }
+                            else { "Ask your server administrator to enable file uploads." }
+                        }
                     }
                 }
                 DownloadHistory {
@@ -135,7 +139,7 @@ fn UploadForm(
     let mut review_id = use_signal(|| None::<i64>);
     let mut busy = use_signal(|| false);
     let mut selected = use_signal(|| None::<FileData>);
-    let format = use_signal(|| None::<DownloadFormat>);
+    let format = use_signal(|| None::<ImportFormat>);
 
     let mut input_version = use_signal(|| 0u64);
     let mut failure = use_signal(|| None::<String>);
@@ -262,7 +266,7 @@ fn DirectForm(on_changed: EventHandler<()>) -> Element {
     let app: AppState = use_context();
     let mut url = use_signal(String::new);
     let mut busy = use_signal(|| false);
-    let format = use_signal(|| None::<DownloadFormat>);
+    let format = use_signal(|| None::<ImportFormat>);
     let mut review = use_signal(|| None::<i64>);
     let mut error = use_signal(|| None::<String>);
     rsx! {

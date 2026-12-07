@@ -87,6 +87,7 @@ pub(crate) async fn router(
         "/for-you/genres",
         "/for-you/genres/{id}",
         // Downloads and imports.
+        "/import/youtube",
         "/downloads/youtube",
         "/downloads/youtube/history",
         "/import/uploads",
@@ -221,6 +222,7 @@ mod tests {
             ("/for-you/genres", StatusCode::OK, "text/html"),
             ("/for-you/genres/17", StatusCode::OK, "text/html"),
             // Downloads and imports.
+            ("/import/youtube", StatusCode::OK, "text/html"),
             ("/downloads/youtube", StatusCode::OK, "text/html"),
             ("/downloads/youtube/history", StatusCode::OK, "text/html"),
             ("/import/uploads?candidate=1", StatusCode::OK, "text/html"),

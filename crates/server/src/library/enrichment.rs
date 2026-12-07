@@ -4,7 +4,7 @@ use super::{
     genres::{Genre, GenreEdit, GenreMode},
     releases::ReleaseKind,
 };
-use crate::downloads::{ImportCredit, ImportPlacement};
+use crate::imports::{ImportCredit, ImportPlacement};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 

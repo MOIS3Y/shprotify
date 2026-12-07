@@ -10,12 +10,12 @@ pub(crate) mod audio_files;
 pub(crate) mod automation;
 pub(crate) mod browse;
 pub(crate) mod discovery;
-pub(crate) mod download_import;
-pub(crate) mod downloads;
 pub(crate) mod duplicates;
 pub(crate) mod engagement;
 pub(crate) mod genres;
 pub(crate) mod history;
+pub(crate) mod import_publication;
+pub(crate) mod imports;
 pub(crate) mod indexing;
 pub(crate) mod lyrics;
 mod matching;
@@ -133,24 +133,24 @@ mod tests {
         )
         .await
         .unwrap();
-        let target = downloads::target(
+        let target = imports::target(
             &pool,
             1,
-            crate::downloads::SearchRequest::Query {
+            crate::imports::SearchRequest::Query {
                 title: "Pending".into(),
                 artists: vec![],
             },
         )
         .await
         .unwrap();
-        let job = downloads::enqueue(
+        let job = imports::enqueue(
             &pool,
-            &crate::config::DownloadsConfig::default(),
+            &crate::config::ImportsConfig::default(),
             1,
             &target,
             Some("abcdefghijk"),
             None,
-            crate::downloads::DownloadFormat::Original,
+            crate::imports::ImportFormat::Original,
         )
         .await
         .unwrap();
@@ -175,7 +175,7 @@ mod tests {
             1
         );
         assert_eq!(
-            downloads::job(&pool, 1, job.id).await.unwrap().status,
+            imports::job(&pool, 1, job.id).await.unwrap().status,
             "queued"
         );
         assert!(automation::due(&pool).await.unwrap().is_empty());

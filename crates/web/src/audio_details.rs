@@ -126,7 +126,7 @@ fn ManagedFileActions(
             }
         }
         if open() {
-            crate::downloads::review::ReplaceManagedAudio {
+            crate::imports::review::ReplaceManagedAudio {
                 file, title, artist,
                 on_close: move |_| open.set(false),
                 on_saved: move |_| {

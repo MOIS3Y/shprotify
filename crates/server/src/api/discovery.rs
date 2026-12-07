@@ -1142,9 +1142,9 @@ mod tests {
                         ),
                     metadata,
                     discovery: service.clone(),
-                    downloads: crate::jobs::downloads::DownloadService::new(
+                    imports: crate::jobs::imports::ImportService::new(
                         pool.clone(),
-                        crate::config::DownloadsConfig::default(),
+                        crate::config::ImportsConfig::default(),
                         None,
                     ),
                     automation: crate::config::AutomationConfig::default(),

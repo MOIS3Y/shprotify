@@ -61,7 +61,7 @@ pub enum ReplacementAudio {
 /// Resolve an explicit query, a saved candidate, or one YouTube video.
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum DownloadSearch {
+pub enum YoutubeSearch {
     /// Search with user-provided track metadata.
     Query {
         /// Track title.
@@ -88,7 +88,7 @@ pub enum DownloadSearch {
     Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize,
 )]
 #[serde(rename_all = "snake_case")]
-pub enum DownloadFormat {
+pub enum ImportFormat {
     /// Preserve the source codec.
     #[default]
     Original,
@@ -101,7 +101,7 @@ pub enum DownloadFormat {
 /// Lifecycle of an owned source lookup or download.
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum DownloadStatus {
+pub enum ImportStatus {
     /// Waiting for an available worker.
     Queued,
     /// The provider is running.
@@ -124,7 +124,7 @@ pub enum DownloadStatus {
     Interrupted,
 }
 
-impl DownloadStatus {
+impl ImportStatus {
     /// Whether the operation still has work to do.
     pub fn is_active(self) -> bool {
         matches!(
@@ -218,7 +218,7 @@ pub struct ImportReview {
 /// Active work within the download or verification lifecycle.
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum DownloadPhase {
+pub enum ImportPhase {
     /// Resolve a candidate or verify the source metadata.
     FindingSource,
     /// Fetch audio into staging.
@@ -232,13 +232,13 @@ pub enum DownloadPhase {
 
 /// Persisted progress and result of an account's operation.
 #[derive(Clone, PartialEq, Deserialize)]
-pub struct DownloadJob {
+pub struct ImportJob {
     /// Stable job identifier.
     pub id: i64,
     /// Current lifecycle state.
-    pub status: DownloadStatus,
+    pub status: ImportStatus,
     /// Detailed preparation phase, when reported by the server.
-    pub phase: Option<DownloadPhase>,
+    pub phase: Option<ImportPhase>,
     /// Bytes observed in scratch space, if the server reports them.
     #[serde(default)]
     pub downloaded_bytes: i64,
@@ -246,7 +246,7 @@ pub struct DownloadJob {
     pub source: ImportSource,
     /// Encoding saved with the job and used on retry.
     #[serde(default)]
-    pub format: DownloadFormat,
+    pub format: ImportFormat,
     /// Selected YouTube video ID, when downloading.
     pub video_id: Option<String>,
     /// Original public audio URL for a direct-link import.
@@ -267,9 +267,9 @@ pub struct DownloadJob {
 
 /// One page of persisted download jobs.
 #[derive(Deserialize)]
-pub struct DownloadPage {
+pub struct ImportPage {
     /// Jobs newest first.
-    pub items: Vec<DownloadJob>,
+    pub items: Vec<ImportJob>,
     /// Effective page size.
     pub limit: i64,
     /// Number of newer entries skipped.
@@ -281,7 +281,7 @@ pub struct DownloadPage {
 
 /// One selectable YouTube result from an owned lookup.
 #[derive(Clone, PartialEq, Deserialize)]
-pub struct DownloadSource {
+pub struct YoutubeSource {
     /// Source selection ID.
     pub id: i64,
     /// YouTube video title.
@@ -300,11 +300,11 @@ impl Client {
     /// # Errors
     ///
     /// Returns an error for denied access, invalid intent or a full queue.
-    pub async fn search_download_sources(
+    pub async fn search_youtube_sources(
         &self,
         session: &Credential,
-        search: DownloadSearch,
-    ) -> Result<DownloadJob, Error> {
+        search: YoutubeSearch,
+    ) -> Result<ImportJob, Error> {
         self.download_action(
             session,
             &format!("{IMPORTS}/youtube/searches"),
@@ -323,7 +323,7 @@ impl Client {
         &self,
         session: &Credential,
         source: i64,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.start_download_with_format(session, source, None).await
     }
 
@@ -336,8 +336,8 @@ impl Client {
         &self,
         session: &Credential,
         source: i64,
-        format: Option<DownloadFormat>,
-    ) -> Result<DownloadJob, Error> {
+        format: Option<ImportFormat>,
+    ) -> Result<ImportJob, Error> {
         self.submit_download(
             session,
             serde_json::json!({ "source_id": source }),
@@ -358,7 +358,7 @@ impl Client {
         &self,
         session: &Credential,
         candidate: i64,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.submit_download(
             session,
             serde_json::json!({ "preview_candidate_id": candidate }),
@@ -376,7 +376,7 @@ impl Client {
         &self,
         session: &Credential,
         candidate: i64,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.submit_download(
             session,
             json!({
@@ -396,7 +396,7 @@ impl Client {
         &self,
         session: &Credential,
         candidate: i64,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.submit_download(
             session,
             json!({
@@ -418,7 +418,7 @@ impl Client {
         session: &Credential,
         url: String,
         candidate_id: Option<i64>,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.download_link_with_format(session, url, candidate_id, None)
             .await
     }
@@ -433,8 +433,8 @@ impl Client {
         session: &Credential,
         url: String,
         candidate_id: Option<i64>,
-        format: Option<DownloadFormat>,
-    ) -> Result<DownloadJob, Error> {
+        format: Option<ImportFormat>,
+    ) -> Result<ImportJob, Error> {
         let body =
             serde_json::json!({ "url": url, "candidate_id": candidate_id });
         self.submit_download(session, body, format).await
@@ -444,8 +444,8 @@ impl Client {
         &self,
         session: &Credential,
         mut body: serde_json::Value,
-        format: Option<DownloadFormat>,
-    ) -> Result<DownloadJob, Error> {
+        format: Option<ImportFormat>,
+    ) -> Result<ImportJob, Error> {
         if let Some(format) = format {
             body["format"] = serde_json::json!(format);
         }
@@ -469,7 +469,7 @@ impl Client {
         filename: &str,
         audio: UploadAudio,
         target: Option<UploadTarget>,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.upload_audio_with_format(session, filename, audio, target, None)
             .await
     }
@@ -485,8 +485,8 @@ impl Client {
         filename: &str,
         audio: UploadAudio,
         target: Option<UploadTarget>,
-        format: Option<DownloadFormat>,
-    ) -> Result<DownloadJob, Error> {
+        format: Option<ImportFormat>,
+    ) -> Result<ImportJob, Error> {
         self.submit_upload(session, filename, audio, target, format, false)
             .await
     }
@@ -497,9 +497,9 @@ impl Client {
         filename: &str,
         audio: UploadAudio,
         target: Option<UploadTarget>,
-        format: Option<DownloadFormat>,
+        format: Option<ImportFormat>,
         stage_audio: bool,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         let mut url = self.address.endpoint(&format!("{IMPORTS}/uploads"));
         if stage_audio {
             url.query_pairs_mut().append_pair("stage_audio", "true");
@@ -514,9 +514,9 @@ impl Client {
         }
         if let Some(format) = format {
             let format = match format {
-                DownloadFormat::Original => "original",
-                DownloadFormat::Mp3 => "mp3",
-                DownloadFormat::Flac => "flac",
+                ImportFormat::Original => "original",
+                ImportFormat::Mp3 => "mp3",
+                ImportFormat::Flac => "flac",
             };
             url.query_pairs_mut().append_pair("format", format);
         }
@@ -531,11 +531,11 @@ impl Client {
     /// # Errors
     ///
     /// Returns an error if the job is ineligible or admission fails.
-    pub async fn retry_download(
+    pub async fn retry_import(
         &self,
         session: &Credential,
         id: i64,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.download_action(session, &format!("{IMPORTS}/{id}/retry"), None)
             .await
     }
@@ -545,11 +545,11 @@ impl Client {
     /// # Errors
     ///
     /// Returns an error for a missing job, denied access or transport failure.
-    pub async fn download_job(
+    pub async fn import_job(
         &self,
         session: &Credential,
         id: i64,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.get(&format!("{IMPORTS}/{id}"), Some(session))
             .await?
             .json()
@@ -560,11 +560,11 @@ impl Client {
     /// # Errors
     ///
     /// Returns errors for missing jobs or unavailable cancellation.
-    pub async fn cancel_download(
+    pub async fn cancel_import(
         &self,
         session: &Credential,
         id: i64,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.transport
             .send(
                 Method::POST,
@@ -585,7 +585,7 @@ impl Client {
         &self,
         session: &Credential,
         url: &str,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.import_link_with_format(session, url, None).await
     }
 
@@ -598,8 +598,8 @@ impl Client {
         &self,
         session: &Credential,
         url: &str,
-        format: Option<DownloadFormat>,
-    ) -> Result<DownloadJob, Error> {
+        format: Option<ImportFormat>,
+    ) -> Result<ImportJob, Error> {
         self.download_action(
             session,
             &format!("{IMPORTS}/links"),
@@ -617,8 +617,8 @@ impl Client {
         &self,
         session: &Credential,
         audio: ReplacementAudio,
-        format: Option<DownloadFormat>,
-    ) -> Result<DownloadJob, Error> {
+        format: Option<ImportFormat>,
+    ) -> Result<ImportJob, Error> {
         match audio {
             ReplacementAudio::Upload { filename, audio } => {
                 self.submit_upload(
@@ -706,7 +706,7 @@ impl Client {
         session: &Credential,
         current: i64,
         replacement: i64,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.transport
             .send(
                 Method::PUT,
@@ -730,7 +730,7 @@ impl Client {
         session: &Credential,
         id: i64,
         input: &SaveImport,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.save_import_audio(session, id, input, None, None).await
     }
 
@@ -747,7 +747,7 @@ impl Client {
         input: &SaveImport,
         replace_file: Option<i64>,
         previous: Option<i64>,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         let body =
             serde_json::to_string(input).map_err(|_| Error::EncodeRequest)?;
         let mut endpoint =
@@ -778,11 +778,11 @@ impl Client {
     /// # Errors
     ///
     /// Returns an error for a missing lookup or request failure.
-    pub async fn download_sources(
+    pub async fn youtube_sources(
         &self,
         session: &Credential,
         id: i64,
-    ) -> Result<Vec<DownloadSource>, Error> {
+    ) -> Result<Vec<YoutubeSource>, Error> {
         self.get(&format!("{IMPORTS}/{id}/sources"), Some(session))
             .await?
             .json()
@@ -793,13 +793,13 @@ impl Client {
     /// # Errors
     ///
     /// Returns an error for denied access, invalid paging or request failure.
-    pub async fn downloads(
+    pub async fn import_jobs(
         &self,
         session: &Credential,
         limit: i64,
         offset: i64,
         candidate: Option<i64>,
-    ) -> Result<DownloadPage, Error> {
+    ) -> Result<ImportPage, Error> {
         self.import_history(session, limit, offset, candidate, None)
             .await
     }
@@ -816,12 +816,12 @@ impl Client {
         offset: i64,
         candidate: Option<i64>,
         source: Option<ImportSource>,
-    ) -> Result<DownloadPage, Error> {
+    ) -> Result<ImportPage, Error> {
         let mut url = self.address.endpoint(IMPORTS);
         url.query_pairs_mut()
             .append_pair("limit", &limit.to_string())
             .append_pair("offset", &offset.to_string())
-            .append_pair("downloads_only", "true");
+            .append_pair("transfers_only", "true");
         if let Some(id) = candidate {
             url.query_pairs_mut()
                 .append_pair("candidate_id", &id.to_string());
@@ -845,7 +845,7 @@ impl Client {
         session: &Credential,
         path: &str,
         body: Option<String>,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.transport
             .send(
                 Method::POST,

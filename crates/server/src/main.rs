@@ -9,7 +9,7 @@ mod cli;
 mod config;
 mod db;
 mod discovery;
-mod downloads;
+mod imports;
 mod jobs;
 mod library;
 mod logging;

@@ -139,16 +139,16 @@ enabled = false
 # Metadata jobs have their own settings under [metadata].
 enabled = false
 
-# --- Downloads and imports ---
+# --- Imports ---
 
-[downloads]
+[imports]
 # Experimental acquisition for any authenticated member/admin, off by default.
-# Provider failures affect only their jobs. See docs/guide/downloads.md.
+# Provider failures affect only their jobs.
 enabled = false
 # Exclusive server-owned storage, separate from library.directories.
 # Empty means no managed storage. Set to "dev/imports" for local development.
 # Created with mode 0700; existing directories must already be private.
-# Keep configured to stream existing imports even when downloads are disabled.
+# Keep configured to stream existing imports even when imports are disabled.
 directory = ""
 # Default for file uploads, direct links and YouTube: original, mp3 or flac.
 # Empty selects original.
@@ -167,25 +167,33 @@ max_file_bytes = 268435456
 timeout_seconds = 600
 # Maximum track/source duration: 1..14400 seconds. No live streams.
 max_duration_seconds = 1800
-# Per-account source-search cooldown: 1..300 seconds.
-request_interval_seconds = 5
+# FFmpeg handles audio extraction and conversion for all import sources.
+ffmpeg_path = "ffmpeg"
 
-[downloads.youtube]
+[imports.files]
+# Allow audio uploaded from a device when imports are enabled.
+enabled = true
+
+[imports.links]
+# Allow audio fetched from public direct links when imports are enabled.
+enabled = true
+
+[imports.youtube]
 # Unstable external source: no availability guarantee; explicit source choice.
-# Both downloads.enabled and this switch must be true to accept new jobs.
+# Both imports.enabled and this switch must be true to accept new jobs.
 enabled = false
 # The Nix package/dev shell provides these tools. yt_dlp_path can also point
 # to a trusted executable wrapper that adds flags and forwards arguments.
 # yt-dlp must include yt-dlp-ejs. No runtime self-updates or script downloads.
 yt_dlp_path = "yt-dlp"
-# FFmpeg is also used for conversion of local uploads and direct links.
-ffmpeg_path = "ffmpeg"
 deno_path = "deno"
+# Per-account source-search cooldown: 1..300 seconds.
+request_interval_seconds = 5
 
 # Optional Netscape cookie file. The server can read it from a read-only mount.
 # cookies_file = "/run/secrets/shprotify/youtube.cookies"
 
-[downloads.import]
+[imports.policy]
 # Finite import rules, applied again inside the catalog transaction.
 # "reuse": reuse verified source/content duplicates; "reject": fail the job.
 duplicates = "reuse"

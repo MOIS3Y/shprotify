@@ -2,7 +2,7 @@
 
 mod accounts;
 mod discovery;
-mod downloads;
+mod imports;
 mod library;
 mod media;
 mod personal;

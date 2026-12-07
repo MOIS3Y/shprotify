@@ -469,9 +469,9 @@ impl DiscoveryService {
         sources: Vec<String>,
     ) -> Result<()> {
         let mut ready = false;
-        if let Some(downloads) = &self.downloads {
+        if let Some(imports) = &self.imports {
             match self
-                .prefer_ready_start(downloads, user, job, &mut generated)
+                .prefer_ready_start(imports, user, job, &mut generated)
                 .await
             {
                 Ok(found) => ready = found,
@@ -487,8 +487,8 @@ impl DiscoveryService {
         )
         .await?;
         if !ready
-            && let Some(downloads) = &self.downloads
-            && let Err(error) = self.prewarm_start(downloads, user, job).await
+            && let Some(imports) = &self.imports
+            && let Err(error) = self.prewarm_start(imports, user, job).await
         {
             tracing::debug!(job_id=job.id, %error, "Cannot warm Personal Picks start");
         }
@@ -498,7 +498,7 @@ impl DiscoveryService {
     /// Keep a ready new opener, or carry one eligible previous track forward.
     async fn prefer_ready_start(
         &self,
-        downloads: &crate::jobs::downloads::DownloadService,
+        imports: &crate::jobs::imports::ImportService,
         user: i64,
         job: &DiscoveryJob,
         generated: &mut GeneratedFeed,
@@ -507,7 +507,7 @@ impl DiscoveryService {
             return Ok(false);
         };
         let identity = first.candidate.identity();
-        let mut ready = downloads
+        let mut ready = imports
             .ready_starts(user, job.feed_id, &identity)
             .await
             .map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -529,7 +529,7 @@ impl DiscoveryService {
             db::discovery::contents(&self.pool, user, job.feed_id).await?;
         for audio in ready {
             if audio.identity_key == identity {
-                if downloads.preview(audio.job_id).await.is_ok() {
+                if imports.preview(audio.job_id).await.is_ok() {
                     return Ok(true);
                 }
                 continue;
@@ -542,7 +542,7 @@ impl DiscoveryService {
             }) else {
                 continue;
             };
-            if downloads.preview(audio.job_id).await.is_ok() {
+            if imports.preview(audio.job_id).await.is_ok() {
                 promote_start(
                     &mut generated.items,
                     Suggestion {
@@ -560,7 +560,7 @@ impl DiscoveryService {
     /// Retry a bounded number of openers without delaying the feed refresh.
     async fn prewarm_start(
         &self,
-        downloads: &crate::jobs::downloads::DownloadService,
+        imports: &crate::jobs::imports::ImportService,
         user: i64,
         job: &DiscoveryJob,
     ) -> Result<()> {
@@ -574,11 +574,11 @@ impl DiscoveryService {
             if latest != job.id {
                 break;
             }
-            let Ok(preview) = downloads.prewarm_candidate(user, item.id).await
+            let Ok(preview) = imports.prewarm_candidate(user, item.id).await
             else {
                 continue;
             };
-            let preview = downloads
+            let preview = imports
                 .wait_for_preview(user, preview)
                 .await
                 .map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -828,13 +828,13 @@ mod tests {
      {
         use crate::db::discovery::tests::{generated, suggestion};
         use crate::discovery::FeedRequest;
-        use crate::jobs::downloads::tests::Fixture;
+        use crate::jobs::imports::tests::Fixture;
 
         let f = Fixture::new().await;
         let service =
             DiscoveryService::new(f.pool.clone(), Default::default())
                 .unwrap()
-                .with_preview_downloads(f.service.clone());
+                .with_preview_imports(f.service.clone());
         let request = FeedRequest::PersonalPicks { provider: None };
         let job = db::discovery::admit(&f.pool, 1, &request, 0)
             .await
@@ -863,7 +863,7 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        let hidden = db::downloads::jobs(&f.pool, 1, 10, 0, true, None, None)
+        let hidden = db::imports::jobs(&f.pool, 1, 10, 0, true, None, None)
             .await
             .unwrap();
         assert!(hidden.is_empty());
@@ -891,7 +891,7 @@ mod tests {
             .unwrap();
         assert_eq!(preview.status, "ready");
         assert_eq!(preview.id, audio[0].job_id);
-        let history = db::downloads::jobs(&f.pool, 1, 10, 0, true, None, None)
+        let history = db::imports::jobs(&f.pool, 1, 10, 0, true, None, None)
             .await
             .unwrap();
         assert_eq!(history.len(), 1);

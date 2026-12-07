@@ -32,7 +32,7 @@ use crate::{
         button::{Button, ButtonVariant},
         card::Card,
     },
-    downloads::review::ReviewFlow,
+    imports::review::ReviewFlow,
     player::Player,
     session::AppState,
 };
@@ -239,7 +239,7 @@ fn CollectionHeading(
     let player: Player = use_context();
     let audio_enabled =
         app.connection.read().as_ref().is_some_and(|connection| {
-            connection.capabilities().downloads_enabled
+            connection.capabilities().youtube_imports_enabled
         });
     let playing = player.picks_playing(feed_id);
     let mut pending = use_signal(|| None::<DiscoveryJob>);
@@ -610,7 +610,7 @@ fn CandidateRow(
         && candidate.kind == CandidateKind::Recording
         && in_library.is_none()
         && app.connection.read().as_ref().is_some_and(|connection| {
-            connection.capabilities().downloads_enabled
+            connection.capabilities().youtube_imports_enabled
         });
     let candidate_id = item.id;
     let artists = candidate

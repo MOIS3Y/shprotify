@@ -17,7 +17,7 @@ use dioxus_primitives::{
 };
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    CandidateKind, DownloadStatus, ImportSource, Recommendation, WishlistSave,
+    CandidateKind, ImportSource, ImportStatus, Recommendation, WishlistSave,
 };
 
 use crate::{
@@ -28,7 +28,7 @@ use crate::{
         card::Card,
         input::Input,
     },
-    downloads::{
+    imports::{
         WishlistDownloadDialog, WishlistTarget, review::ReviewFlow,
         uploads::WishlistUploadDialog, use_download_retry,
     },
@@ -450,7 +450,7 @@ fn WishlistActions(
         .filter(|_| can_acquire)
         .map(|connection| {
             let limits = connection.capabilities();
-            (limits.downloads_enabled, limits.upload_limit_bytes)
+            (limits.youtube_imports_enabled, limits.upload_limit_bytes)
         })
         .unwrap_or_default();
 
@@ -458,7 +458,7 @@ fn WishlistActions(
     let mut query = use_catalog(move |connection, _| async move {
         if youtube || upload_limit.is_some() {
             Ok(connection
-                .downloads(1, 0, Some(id))
+                .import_jobs(1, 0, Some(id))
                 .await?
                 .items
                 .into_iter()
@@ -489,10 +489,10 @@ fn WishlistActions(
                 was_active.set(true);
             } else if *was_active.peek() {
                 was_active.set(false);
-                if job.status == DownloadStatus::Completed {
+                if job.status == ImportStatus::Completed {
                     on_imported.call(());
                 } else if job.source == ImportSource::Upload
-                    && job.status != DownloadStatus::Ready
+                    && job.status != ImportStatus::Ready
                 {
                     toast.error(
                         "Could not import audio".into(),
@@ -519,13 +519,13 @@ fn WishlistActions(
     });
 
     let mut actions = Vec::with_capacity(4);
-    if latest.is_some_and(|job| job.status == DownloadStatus::Ready) {
+    if latest.is_some_and(|job| job.status == ImportStatus::Ready) {
         actions.push(WishAction::Review);
     } else if !active {
         if youtube {
             let attempt = latest.filter(|job| {
                 job.source == ImportSource::Youtube
-                    && job.status != DownloadStatus::Completed
+                    && job.status != ImportStatus::Completed
             });
             actions.push(attempt.map_or(WishAction::Download, |job| {
                 WishAction::Retry(job.id)

@@ -40,17 +40,17 @@ pub use shprotify_sdk::{
     WishlistDecision, WishlistSave,
 };
 pub use shprotify_sdk::{
-    DownloadFormat, DownloadJob, DownloadPage, DownloadPhase, DownloadSearch,
-    DownloadSource, DownloadStatus, ImportAudioProperties, ImportCredit,
-    ImportPlacement, ImportReview, ImportSource, ReplacementAudio, SaveImport,
-    UploadAudio, UploadTarget,
-};
-pub use shprotify_sdk::{
     GenreCollection, GenreCollectionsPage, GenreRecordingsPage,
 };
 pub use shprotify_sdk::{
     HistoryPage, PlaybackEvent, PlaybackKind, Playlist, PlaylistPage,
     PlaylistTrack, PlaylistTrackPage, WaveRequest, WaveTrack,
+};
+pub use shprotify_sdk::{
+    ImportAudioProperties, ImportCredit, ImportFormat, ImportJob, ImportPage,
+    ImportPhase, ImportPlacement, ImportReview, ImportSource, ImportStatus,
+    ReplacementAudio, SaveImport, UploadAudio, UploadTarget, YoutubeSearch,
+    YoutubeSource,
 };
 
 pub use shprotify_sdk::{
@@ -1306,7 +1306,7 @@ impl Connection {
     pub async fn radio_candidate(
         &self,
         candidate: i64,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.client
             .radio_candidate(self.require_credential()?, candidate)
             .await
@@ -1320,7 +1320,7 @@ impl Connection {
     pub async fn prefetch_candidate(
         &self,
         candidate: i64,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.client
             .prefetch_candidate(self.require_credential()?, candidate)
             .await
@@ -1346,13 +1346,13 @@ impl Connection {
     ///
     /// # Errors
     ///
-    /// Requires sign-in. See [`Client::search_download_sources`].
-    pub async fn search_download_sources(
+    /// Requires sign-in. See [`Client::search_youtube_sources`].
+    pub async fn search_youtube_sources(
         &self,
-        search: DownloadSearch,
-    ) -> Result<DownloadJob, Error> {
+        search: YoutubeSearch,
+    ) -> Result<ImportJob, Error> {
         self.client
-            .search_download_sources(self.require_credential()?, search)
+            .search_youtube_sources(self.require_credential()?, search)
             .await
     }
 
@@ -1364,7 +1364,7 @@ impl Connection {
     pub async fn start_download(
         &self,
         source: i64,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.client
             .start_download(self.require_credential()?, source)
             .await
@@ -1379,7 +1379,7 @@ impl Connection {
         &self,
         url: String,
         candidate_id: Option<i64>,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.client
             .download_link(self.require_credential()?, url, candidate_id)
             .await
@@ -1393,8 +1393,8 @@ impl Connection {
     pub async fn start_download_with_format(
         &self,
         source: i64,
-        format: Option<DownloadFormat>,
-    ) -> Result<DownloadJob, Error> {
+        format: Option<ImportFormat>,
+    ) -> Result<ImportJob, Error> {
         self.client
             .start_download_with_format(
                 self.require_credential()?,
@@ -1412,7 +1412,7 @@ impl Connection {
     pub async fn preview_candidate(
         &self,
         candidate: i64,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.client
             .preview_candidate(self.require_credential()?, candidate)
             .await
@@ -1427,8 +1427,8 @@ impl Connection {
         &self,
         url: String,
         candidate_id: Option<i64>,
-        format: Option<DownloadFormat>,
-    ) -> Result<DownloadJob, Error> {
+        format: Option<ImportFormat>,
+    ) -> Result<ImportJob, Error> {
         self.client
             .download_link_with_format(
                 self.require_credential()?,
@@ -1443,10 +1443,10 @@ impl Connection {
     ///
     /// # Errors
     ///
-    /// Requires sign-in. See [`Client::retry_download`].
-    pub async fn retry_download(&self, id: i64) -> Result<DownloadJob, Error> {
+    /// Requires sign-in. See [`Client::retry_import`].
+    pub async fn retry_import(&self, id: i64) -> Result<ImportJob, Error> {
         self.client
-            .retry_download(self.require_credential()?, id)
+            .retry_import(self.require_credential()?, id)
             .await
     }
 
@@ -1454,13 +1454,10 @@ impl Connection {
     ///
     /// # Errors
     ///
-    /// See [`Client::cancel_download`] for request errors.
-    pub async fn cancel_download(
-        &self,
-        id: i64,
-    ) -> Result<DownloadJob, Error> {
+    /// See [`Client::cancel_import`] for request errors.
+    pub async fn cancel_import(&self, id: i64) -> Result<ImportJob, Error> {
         self.client
-            .cancel_download(self.require_credential()?, id)
+            .cancel_import(self.require_credential()?, id)
             .await
     }
 
@@ -1469,7 +1466,7 @@ impl Connection {
     /// # Errors
     ///
     /// See [`Client::import_link`] for admission errors.
-    pub async fn import_link(&self, url: &str) -> Result<DownloadJob, Error> {
+    pub async fn import_link(&self, url: &str) -> Result<ImportJob, Error> {
         self.client
             .import_link(self.require_credential()?, url)
             .await
@@ -1483,8 +1480,8 @@ impl Connection {
     pub async fn import_link_with_format(
         &self,
         url: &str,
-        format: Option<DownloadFormat>,
-    ) -> Result<DownloadJob, Error> {
+        format: Option<ImportFormat>,
+    ) -> Result<ImportJob, Error> {
         self.client
             .import_link_with_format(self.require_credential()?, url, format)
             .await
@@ -1510,7 +1507,7 @@ impl Connection {
         &self,
         id: i64,
         input: &SaveImport,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.client
             .save_import(self.require_credential()?, id, input)
             .await
@@ -1524,8 +1521,8 @@ impl Connection {
     pub async fn stage_replacement_audio(
         &self,
         audio: ReplacementAudio,
-        format: Option<DownloadFormat>,
-    ) -> Result<DownloadJob, Error> {
+        format: Option<ImportFormat>,
+    ) -> Result<ImportJob, Error> {
         self.client
             .stage_replacement_audio(self.require_credential()?, audio, format)
             .await
@@ -1554,7 +1551,7 @@ impl Connection {
         &self,
         current: i64,
         replacement: i64,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.client
             .replace_preview_audio(
                 self.require_credential()?,
@@ -1575,7 +1572,7 @@ impl Connection {
         input: &SaveImport,
         file: Option<i64>,
         previous: Option<i64>,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.client
             .save_import_audio(
                 self.require_credential()?,
@@ -1591,24 +1588,22 @@ impl Connection {
     ///
     /// # Errors
     ///
-    /// Requires sign-in. See [`Client::download_job`].
-    pub async fn download_job(&self, id: i64) -> Result<DownloadJob, Error> {
-        self.client
-            .download_job(self.require_credential()?, id)
-            .await
+    /// Requires sign-in. See [`Client::import_job`].
+    pub async fn import_job(&self, id: i64) -> Result<ImportJob, Error> {
+        self.client.import_job(self.require_credential()?, id).await
     }
 
     /// Read selectable results from an owned source lookup.
     ///
     /// # Errors
     ///
-    /// Requires sign-in. See [`Client::download_sources`].
-    pub async fn download_sources(
+    /// Requires sign-in. See [`Client::youtube_sources`].
+    pub async fn youtube_sources(
         &self,
         id: i64,
-    ) -> Result<Vec<DownloadSource>, Error> {
+    ) -> Result<Vec<YoutubeSource>, Error> {
         self.client
-            .download_sources(self.require_credential()?, id)
+            .youtube_sources(self.require_credential()?, id)
             .await
     }
 
@@ -1616,15 +1611,15 @@ impl Connection {
     ///
     /// # Errors
     ///
-    /// Requires sign-in. See [`Client::downloads`].
-    pub async fn downloads(
+    /// Requires sign-in. See [`Client::import_jobs`].
+    pub async fn import_jobs(
         &self,
         limit: i64,
         offset: i64,
         candidate: Option<i64>,
-    ) -> Result<DownloadPage, Error> {
+    ) -> Result<ImportPage, Error> {
         self.client
-            .downloads(self.require_credential()?, limit, offset, candidate)
+            .import_jobs(self.require_credential()?, limit, offset, candidate)
             .await
     }
 
@@ -1638,7 +1633,7 @@ impl Connection {
         filename: &str,
         audio: UploadAudio,
         target: Option<UploadTarget>,
-    ) -> Result<DownloadJob, Error> {
+    ) -> Result<ImportJob, Error> {
         self.client
             .upload_audio(self.require_credential()?, filename, audio, target)
             .await
@@ -1654,8 +1649,8 @@ impl Connection {
         filename: &str,
         audio: UploadAudio,
         target: Option<UploadTarget>,
-        format: Option<DownloadFormat>,
-    ) -> Result<DownloadJob, Error> {
+        format: Option<ImportFormat>,
+    ) -> Result<ImportJob, Error> {
         self.client
             .upload_audio_with_format(
                 self.require_credential()?,
@@ -1677,7 +1672,7 @@ impl Connection {
         limit: i64,
         offset: i64,
         source: Option<ImportSource>,
-    ) -> Result<DownloadPage, Error> {
+    ) -> Result<ImportPage, Error> {
         self.client
             .import_history(
                 self.require_credential()?,

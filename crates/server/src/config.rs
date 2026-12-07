@@ -33,8 +33,8 @@ pub(crate) struct Config {
     pub(crate) playback: PlaybackConfig,
     /// Opt-in recurring work and interval policy.
     pub(crate) automation: AutomationConfig,
-    /// Experimental audio acquisition and managed storage.
-    pub(crate) downloads: DownloadsConfig,
+    /// Audio import sources and managed storage.
+    pub(crate) imports: ImportsConfig,
     /// Recommendation adapters, response caching and refresh admission.
     pub(crate) discovery: DiscoveryConfig,
     /// Selection rules for local recommendations.
@@ -88,14 +88,14 @@ pub(crate) enum LyricsProvider {
 /// Bounded opt-in acquisition; members never supply executable arguments.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DownloadsConfig {
+pub(crate) struct ImportsConfig {
     /// Enable acquisition endpoints and managed storage initialization.
     pub(crate) enabled: bool,
     /// Exclusive managed root; must not overlap external library roots.
     pub(crate) directory: PathBuf,
     /// Default output encoding for all managed imports.
-    #[serde(deserialize_with = "download_format")]
-    pub(crate) format: crate::downloads::DownloadFormat,
+    #[serde(deserialize_with = "import_format")]
+    pub(crate) format: crate::imports::ImportFormat,
     /// Concurrent acquisition workers, including searches; 1–8.
     pub(crate) max_parallel_jobs: usize,
     /// Shared staging budget, normalized to bytes when reading the config.
@@ -113,30 +113,36 @@ pub(crate) struct DownloadsConfig {
     pub(crate) timeout_seconds: u64,
     /// Maximum accepted source/audio duration; 1–14400 seconds.
     pub(crate) max_duration_seconds: u32,
-    /// Minimum interval between source searches per account; 1–300 seconds.
-    pub(crate) request_interval_seconds: u32,
+    /// FFmpeg for conversion and audio extraction across import sources.
+    pub(crate) ffmpeg_path: String,
+    /// Audio files supplied by the user.
+    pub(crate) files: ImportSourceConfig,
+    /// Audio retrieved directly from a public URL.
+    pub(crate) links: ImportSourceConfig,
     /// Experimental YouTube adapter and executable paths.
     pub(crate) youtube: YoutubeConfig,
     /// Finite catalog admission rules, independent of provider selection.
-    pub(crate) import: crate::downloads::policy::ImportPolicy,
+    pub(crate) policy: crate::imports::policy::ImportPolicy,
 }
 
-impl Default for DownloadsConfig {
+impl Default for ImportsConfig {
     /// No process invocation or managed filesystem writes without opt-in.
     fn default() -> Self {
         Self {
             enabled: false,
             directory: PathBuf::new(),
-            format: crate::downloads::DownloadFormat::Original,
+            format: crate::imports::ImportFormat::Original,
             max_parallel_jobs: 4,
             temporary_bytes: 10_000_000_000,
             draft_retention_hours: 24,
             max_file_bytes: 256 * 1024 * 1024,
             timeout_seconds: 600,
             max_duration_seconds: 1800,
-            request_interval_seconds: 5,
+            ffmpeg_path: "ffmpeg".into(),
+            files: ImportSourceConfig::default(),
+            links: ImportSourceConfig::default(),
             youtube: YoutubeConfig::default(),
-            import: crate::downloads::policy::ImportPolicy::default(),
+            policy: crate::imports::policy::ImportPolicy::default(),
         }
     }
 }
@@ -165,21 +171,35 @@ where
 }
 
 /// An empty setting is equivalent to leaving the output format at Original.
-fn download_format<'de, D>(
+fn import_format<'de, D>(
     deserializer: D,
-) -> std::result::Result<crate::downloads::DownloadFormat, D::Error>
+) -> std::result::Result<crate::imports::ImportFormat, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    use crate::downloads::DownloadFormat;
+    use crate::imports::ImportFormat;
     match String::deserialize(deserializer)?.as_str() {
-        "" | "original" => Ok(DownloadFormat::Original),
-        "mp3" => Ok(DownloadFormat::Mp3),
-        "flac" => Ok(DownloadFormat::Flac),
+        "" | "original" => Ok(ImportFormat::Original),
+        "mp3" => Ok(ImportFormat::Mp3),
+        "flac" => Ok(ImportFormat::Flac),
         value => Err(serde::de::Error::unknown_variant(
             value,
             &["original", "mp3", "flac"],
         )),
+    }
+}
+
+/// Switch for an individual import source under the global import policy.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ImportSourceConfig {
+    /// Allow new jobs from this source when imports are enabled.
+    pub(crate) enabled: bool,
+}
+
+impl Default for ImportSourceConfig {
+    fn default() -> Self {
+        Self { enabled: true }
     }
 }
 
@@ -191,8 +211,8 @@ pub(crate) struct YoutubeConfig {
     pub(crate) enabled: bool,
     /// yt-dlp binary or executable wrapper. Bare names use PATH.
     pub(crate) yt_dlp_path: String,
-    /// FFmpeg for YouTube extraction and conversion of all imports.
-    pub(crate) ffmpeg_path: String,
+    /// Minimum interval between source searches per account; 1–300 seconds.
+    pub(crate) request_interval_seconds: u32,
     /// Deno runtime for bundled yt-dlp EJS scripts.
     pub(crate) deno_path: String,
     /// Optional Netscape cookie file owned by the operator.
@@ -205,32 +225,32 @@ impl Default for YoutubeConfig {
         Self {
             enabled: false,
             yt_dlp_path: "yt-dlp".into(),
-            ffmpeg_path: "ffmpeg".into(),
+            request_interval_seconds: 5,
             deno_path: "deno".into(),
             cookies_file: None,
         }
     }
 }
 
-impl DownloadsConfig {
+impl ImportsConfig {
     /// Reject resource limits and paths that cannot be safely represented.
     fn validate(&self) -> Result<()> {
         ensure!(
             !self.enabled || !self.directory.as_os_str().is_empty(),
-            "downloads.directory is required when downloads are enabled"
+            "imports.directory is required when imports are enabled"
         );
         ensure!(
             (1..=8).contains(&self.max_parallel_jobs)
                 && (1_048_576..=1_073_741_824).contains(&self.max_file_bytes)
                 && (30..=1800).contains(&self.timeout_seconds)
-                && (1..=14400).contains(&self.max_duration_seconds)
-                && (1..=300).contains(&self.request_interval_seconds),
-            "Invalid downloads resource limits"
+                && (1..=14400).contains(&self.max_duration_seconds),
+            "Invalid import resource limits"
         );
         ensure!(
             (1..=i64::MAX as u64 / 3600).contains(&self.draft_retention_hours),
-            "downloads.draft_retention_hours must be positive and representable in seconds"
+            "imports.draft_retention_hours must be positive and representable in seconds"
         );
+        validate_import_tool(&self.ffmpeg_path)?;
         self.youtube.validate()
     }
 
@@ -245,20 +265,28 @@ impl DownloadsConfig {
     }
 }
 
+fn validate_import_tool(path: &str) -> Result<()> {
+    ensure!(
+        !path.trim().is_empty() && !path.chars().any(char::is_control),
+        "Import tool paths must be nonblank without controls"
+    );
+    Ok(())
+}
+
 impl YoutubeConfig {
     /// Validate the paths owned by the operator.
     fn validate(&self) -> Result<()> {
-        for path in [&self.yt_dlp_path, &self.ffmpeg_path, &self.deno_path] {
-            ensure!(
-                !path.trim().is_empty() && !path.chars().any(char::is_control),
-                "Download tool paths must be nonblank without controls"
-            );
-        }
+        validate_import_tool(&self.yt_dlp_path)?;
+        validate_import_tool(&self.deno_path)?;
+        ensure!(
+            (1..=300).contains(&self.request_interval_seconds),
+            "imports.youtube.request_interval_seconds must be between 1 and 300"
+        );
         if let Some(path) = &self.cookies_file {
             ensure!(
                 !path.as_os_str().is_empty()
                     && !path.to_string_lossy().chars().any(char::is_control),
-                "downloads.youtube.cookies_file must be a nonempty path"
+                "imports.youtube.cookies_file must be a nonempty path"
             );
         }
         Ok(())
@@ -692,7 +720,7 @@ impl Config {
             );
         }
         config.automation.validate()?;
-        config.downloads.validate()?;
+        config.imports.validate()?;
         Ok(config)
     }
 }
@@ -782,26 +810,26 @@ mod tests {
     #[test]
     fn validates_experimental_download_limits_and_tool_paths() {
         let config = from_toml("").unwrap();
-        assert!(!config.downloads.enabled);
-        assert!(!config.downloads.youtube.enabled);
-        assert!(config.downloads.directory.as_os_str().is_empty());
+        assert!(!config.imports.enabled);
+        assert!(!config.imports.youtube.enabled);
+        assert!(config.imports.directory.as_os_str().is_empty());
         let enabled = from_toml(
-            "[downloads]\nenabled=true\ndirectory='dev/downloads'\n\
-             [downloads.youtube]\nenabled=true",
+            "[imports]\nenabled=true\ndirectory='dev/downloads'\n\
+             [imports.youtube]\nenabled=true",
         )
         .unwrap();
-        assert!(enabled.downloads.enabled);
+        assert!(enabled.imports.enabled);
         let limits = from_toml(
-            "[downloads]\nmax_temporary_gb=0.5\ndraft_retention_hours=48",
+            "[imports]\nmax_temporary_gb=0.5\ndraft_retention_hours=48",
         )
         .unwrap()
-        .downloads;
+        .imports;
         assert_eq!(limits.temporary_bytes(), 500_000_000);
         assert_eq!(limits.draft_retention_seconds(), 172_800);
         assert_eq!(
-            from_toml("[downloads]\nmax_temporary_gb=10")
+            from_toml("[imports]\nmax_temporary_gb=10")
                 .unwrap()
-                .downloads
+                .imports
                 .temporary_bytes(),
             10_000_000_000,
         );
@@ -819,54 +847,70 @@ mod tests {
             "timeout_seconds=1801",
             "max_duration_seconds=0",
             "max_duration_seconds=14401",
-            "request_interval_seconds=0",
-            "request_interval_seconds=301",
+            "youtube={request_interval_seconds=0}",
+            "youtube={request_interval_seconds=301}",
             "unknown=true",
             "youtube={yt_dlp_path=''}",
             "youtube={extra_flags='--exec shell'}",
         ] {
             assert!(
-                from_toml(&format!("[downloads]\n{input}")).is_err(),
+                from_toml(&format!("[imports]\n{input}")).is_err(),
                 "accepted {input}"
             );
         }
     }
 
     #[test]
-    fn configures_default_download_format() {
-        use crate::downloads::DownloadFormat;
+    fn configures_import_sources_independently() {
+        let config = from_toml(
+            "[imports]\nenabled=true\ndirectory='managed'\nffmpeg_path='custom-ffmpeg'\n
+             [imports.files]\nenabled=false\n[imports.links]\nenabled=true\n
+             [imports.youtube]\nrequest_interval_seconds=30",
+        ).unwrap().imports;
+        assert!(config.enabled);
+        assert!(!config.files.enabled);
+        assert!(config.links.enabled);
+        assert!(!config.youtube.enabled);
+        assert_eq!(config.ffmpeg_path, "custom-ffmpeg");
+        assert_eq!(config.youtube.request_interval_seconds, 30);
+        assert!(from_toml("[downloads]\nenabled=false").is_err());
+    }
+
+    #[test]
+    fn configures_default_import_format() {
+        use crate::imports::ImportFormat;
         for (value, expected) in [
-            ("", DownloadFormat::Original),
-            ("original", DownloadFormat::Original),
-            ("mp3", DownloadFormat::Mp3),
-            ("flac", DownloadFormat::Flac),
+            ("", ImportFormat::Original),
+            ("original", ImportFormat::Original),
+            ("mp3", ImportFormat::Mp3),
+            ("flac", ImportFormat::Flac),
         ] {
             let config =
-                from_toml(&format!("[downloads]\nformat='{value}'")).unwrap();
-            assert_eq!(config.downloads.format, expected);
+                from_toml(&format!("[imports]\nformat='{value}'")).unwrap();
+            assert_eq!(config.imports.format, expected);
         }
-        assert!(from_toml("[downloads]\nformat='wav'").is_err());
+        assert!(from_toml("[imports]\nformat='wav'").is_err());
     }
 
     /// The operator may choose a wrapper and a separate cookie source.
     #[test]
     fn configures_youtube_wrapper_and_cookies() {
         let config = from_toml(
-            "[downloads.youtube]\nyt_dlp_path='dev/youtube-wrapper.sh'\n\
+            "[imports.youtube]\nyt_dlp_path='dev/youtube-wrapper.sh'\n\
              cookies_file='dev/youtube.cookies'",
         )
         .unwrap();
         assert_eq!(
-            config.downloads.youtube.yt_dlp_path,
+            config.imports.youtube.yt_dlp_path,
             "dev/youtube-wrapper.sh"
         );
         assert_eq!(
-            config.downloads.youtube.cookies_file.as_deref(),
+            config.imports.youtube.cookies_file.as_deref(),
             Some(std::path::Path::new("dev/youtube.cookies"))
         );
-        assert!(from_toml("[downloads.youtube]\ncookies_file=''").is_err());
+        assert!(from_toml("[imports.youtube]\ncookies_file=''").is_err());
         assert!(
-            from_toml("[downloads.youtube]\nplayer_js_variant='tv'").is_err()
+            from_toml("[imports.youtube]\nplayer_js_variant='tv'").is_err()
         );
     }
 
@@ -877,16 +921,16 @@ mod tests {
         assert!(!defaults.automation.enabled);
         assert!(!defaults.automation.metadata.enabled);
         assert_eq!(defaults.automation.library.scan_interval_seconds, 0);
-        assert!(defaults.downloads.import.create_recordings);
+        assert!(defaults.imports.policy.create_recordings);
         let configured = from_toml(
             "[automation]\nenabled=true\n\
              [automation.library]\nscan_interval_seconds=3600\n\
-             [downloads.import]\nduplicates='reject'\ncreate_recordings=false",
+             [imports.policy]\nduplicates='reject'\ncreate_recordings=false",
         )
         .unwrap();
         assert!(configured.automation.enabled);
-        assert!(!configured.downloads.import.create_recordings);
-        assert!(configured.downloads.import.allow_alternate_files);
+        assert!(!configured.imports.policy.create_recordings);
+        assert!(configured.imports.policy.allow_alternate_files);
         for input in [
             "[automation]\ncron='* * * * *'",
             "[automation.library]\nscan_interval_seconds=1",
@@ -897,9 +941,9 @@ mod tests {
             "[automation.metadata]\ninterval_seconds=3599",
             "[automation.metadata]\nmax_schedules=0",
             "[automation.metadata]\nauto_apply=true",
-            "[downloads.import]\nduplicates='merge'",
-            "[downloads.import]\ncreate_recordings='yes'",
-            "[downloads.import]\ncommand='shell'",
+            "[imports.policy]\nduplicates='merge'",
+            "[imports.policy]\ncreate_recordings='yes'",
+            "[imports.policy]\ncommand='shell'",
         ] {
             assert!(from_toml(input).is_err(), "accepted {input}");
         }

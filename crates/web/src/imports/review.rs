@@ -15,8 +15,8 @@ use dioxus_primitives::{
 };
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    DownloadFormat, DownloadJob, DownloadPhase, DownloadStatus, EntityKind,
-    ImportCredit, ImportPlacement, ImportReview, ImportSource,
+    EntityKind, ImportCredit, ImportFormat, ImportJob, ImportPhase,
+    ImportPlacement, ImportReview, ImportSource, ImportStatus,
 };
 
 use crate::{
@@ -61,7 +61,7 @@ pub(crate) fn ReviewFlow(
                 return;
             };
             let result =
-                app.check(revision, connection.cancel_download(id).await);
+                app.check(revision, connection.cancel_import(id).await);
             if revision != *app.revision.peek() {
                 return;
             }
@@ -178,10 +178,10 @@ fn ReviewJob(
     on_changed: EventHandler<()>,
     on_cancel: Callback<i64>,
 ) -> Element {
-    let mut progress = use_signal(|| None::<DownloadJob>);
+    let mut progress = use_signal(|| None::<ImportJob>);
     let query = use_catalog(move |connection, _| async move {
         loop {
-            let job = connection.download_job(id).await?;
+            let job = connection.import_job(id).await?;
             if !job.status.is_active() {
                 return Ok(job);
             }
@@ -199,7 +199,7 @@ fn ReviewJob(
         let downloaded = current
             .as_ref()
             .filter(|job| {
-                job.phase == Some(DownloadPhase::Downloading)
+                job.phase == Some(ImportPhase::Downloading)
                     && job.downloaded_bytes > 0
             })
             .map(|job| file_size(job.downloaded_bytes));
@@ -214,7 +214,7 @@ fn ReviewJob(
     }
     query_view(query, |job| {
         rsx! {
-            if job.status == DownloadStatus::Ready {
+            if job.status == ImportStatus::Ready {
                 ReviewDraft {
                     id,
                     saving,
@@ -226,7 +226,7 @@ fn ReviewJob(
                     p { role: "status",
                         if let Some(message) = &job.message {
                             "{message}"
-                        } else if job.status == DownloadStatus::Completed {
+                        } else if job.status == ImportStatus::Completed {
                             "Saved to library."
                         } else {
                             "The import did not complete."
@@ -249,23 +249,23 @@ fn ReviewJob(
 }
 
 /// Translate actual worker phases into labels shared by import and previews.
-pub(crate) fn preparation_label(job: &DownloadJob) -> &'static str {
+pub(crate) fn preparation_label(job: &ImportJob) -> &'static str {
     match (job.status, job.phase) {
-        (DownloadStatus::Queued, _) => "Waiting for a download slot…",
-        (DownloadStatus::Importing, _) => "Saving to library…",
-        (_, Some(DownloadPhase::FindingSource)) => {
+        (ImportStatus::Queued, _) => "Waiting for a download slot…",
+        (ImportStatus::Importing, _) => "Saving to library…",
+        (_, Some(ImportPhase::FindingSource)) => {
             "Looking for audio on YouTube…"
         }
-        (_, Some(DownloadPhase::Downloading)) => "Downloading audio…",
-        (_, Some(DownloadPhase::Converting)) => match job.format {
-            DownloadFormat::Mp3 => "Converting to MP3…",
-            DownloadFormat::Flac => "Converting to FLAC…",
-            DownloadFormat::Original => "Converting audio…",
+        (_, Some(ImportPhase::Downloading)) => "Downloading audio…",
+        (_, Some(ImportPhase::Converting)) => match job.format {
+            ImportFormat::Mp3 => "Converting to MP3…",
+            ImportFormat::Flac => "Converting to FLAC…",
+            ImportFormat::Original => "Converting audio…",
         },
-        (DownloadStatus::Running, _) if job.source == ImportSource::Upload => {
+        (ImportStatus::Running, _) if job.source == ImportSource::Upload => {
             "Uploading audio…"
         }
-        (DownloadStatus::Verifying, _) => "Checking audio…",
+        (ImportStatus::Verifying, _) => "Checking audio…",
         _ => "Preparing audio…",
     }
 }
@@ -335,7 +335,9 @@ fn ReviewForm(
     let can_choose =
         app.connection.read().as_ref().is_some_and(|connection| {
             let caps = connection.capabilities();
-            caps.upload_limit_bytes.is_some() || caps.downloads_enabled
+            caps.upload_limit_bytes.is_some()
+                || caps.youtube_imports_enabled
+                || caps.link_imports_enabled
         });
     let credits = metadata.read().artists.clone();
     let releases = metadata.read().releases.clone();
@@ -777,7 +779,7 @@ fn ReviewForm(
 fn discard_staged(app: AppState, id: i64) {
     if let Some((_, connection)) = app.snapshot() {
         wasm_bindgen_futures::spawn_local(async move {
-            let _ = connection.cancel_download(id).await;
+            let _ = connection.cancel_import(id).await;
         });
     }
 }

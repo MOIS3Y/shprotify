@@ -2,10 +2,10 @@
 //! selection.
 
 use crate::{
-    config::DownloadsConfig,
+    config::ImportsConfig,
     discovery::CandidateKind,
-    downloads::{
-        DownloadError, DownloadFormat, DownloadJob, ImportDraft, ImportSource,
+    imports::{
+        ImportDraft, ImportError, ImportFormat, ImportJob, ImportSource,
         Result, SearchRequest, Source, Target,
     },
 };
@@ -21,7 +21,7 @@ const MAX_ACTIVE_JOBS_PER_USER: i64 = 16;
 pub(crate) struct Work {
     /// Public lifecycle information.
     #[sqlx(flatten)]
-    pub(crate) job: DownloadJob,
+    pub(crate) job: ImportJob,
     /// Authenticated owner captured at admission.
     pub(crate) user_id: i64,
     /// Validated desired catalog metadata.
@@ -38,7 +38,7 @@ pub(crate) async fn target(
 ) -> Result<Target> {
     let request = match request {
         SearchRequest::Youtube { url, candidate_id } => {
-            let video = crate::downloads::youtube_link(&url)?;
+            let video = crate::imports::youtube_link(&url)?;
             SearchRequest::Youtube {
                 url: format!("https://www.youtube.com/watch?v={video}"),
                 candidate_id,
@@ -67,7 +67,7 @@ pub(crate) async fn target(
         SearchRequest::Recording { id } => {
             let recording = super::recordings::find(pool, id)
                 .await?
-                .ok_or(DownloadError::NotFound)?;
+                .ok_or(ImportError::NotFound)?;
             value.title = recording.title;
             value.recording_id = Some(id);
             value.artists = sqlx::query_scalar(
@@ -84,14 +84,14 @@ pub(crate) async fn target(
                 .await
                 .map_err(|e| match e {
                     super::discovery::DiscoveryError::NotFound => {
-                        DownloadError::NotFound
+                        ImportError::NotFound
                     }
                     super::discovery::DiscoveryError::Storage(e) => e.into(),
                     super::discovery::DiscoveryError::Json(e) => e.into(),
-                    _ => DownloadError::Invalid("Invalid discovery candidate"),
+                    _ => ImportError::Invalid("Invalid discovery candidate"),
                 })?;
             if item.candidate.kind != CandidateKind::Recording {
-                return Err(DownloadError::Invalid(
+                return Err(ImportError::Invalid(
                     "Choose an individual recording, not a collection",
                 ));
             }
@@ -110,24 +110,22 @@ pub(crate) async fn target(
             ref url,
             candidate_id: None,
         } => {
-            value.title = crate::downloads::youtube_link(url)?;
+            value.title = crate::imports::youtube_link(url)?;
         }
         SearchRequest::Direct { url } => {
             let url = crate::providers::artwork_url::parse(&url)
-                .map_err(DownloadError::Invalid)?;
+                .map_err(ImportError::Invalid)?;
             value.title = url
                 .path_segments()
                 .and_then(Iterator::last)
-                .filter(|name| crate::downloads::text(name).is_ok())
+                .filter(|name| crate::imports::text(name).is_ok())
                 .unwrap_or("Audio import")
                 .into();
             value.request = SearchRequest::Direct { url: url.into() };
         }
         SearchRequest::Query { title, artists } => {
             if artists.len() > 20 {
-                return Err(DownloadError::Invalid(
-                    "At most 20 query credits",
-                ));
+                return Err(ImportError::Invalid("At most 20 query credits"));
             }
             value.title = title.trim().into();
             value.artists = artists.iter().map(|s| s.trim().into()).collect();
@@ -142,7 +140,7 @@ pub(crate) async fn job(
     pool: &SqlitePool,
     user: i64,
     id: i64,
-) -> Result<DownloadJob> {
+) -> Result<ImportJob> {
     let job = sqlx::query_as(
         "SELECT *, EXISTS(SELECT 1 FROM import_drafts d WHERE d.job_id=download_jobs.id) AS review_ready, COALESCE(CASE WHEN json_extract(target,'$.lookup_source') AND \
               json_extract(target,'$.candidate_id') IS NULL THEN \
@@ -157,7 +155,7 @@ pub(crate) async fn job(
     .bind(id)
     .fetch_optional(pool)
     .await?
-    .ok_or(DownloadError::NotFound)?;
+    .ok_or(ImportError::NotFound)?;
     Ok(display_job(job))
 }
 
@@ -167,10 +165,10 @@ pub(crate) async fn jobs(
     user: i64,
     limit: i64,
     offset: i64,
-    downloads_only: bool,
+    transfers_only: bool,
     candidate_id: Option<i64>,
     source: Option<ImportSource>,
-) -> Result<Vec<DownloadJob>> {
+) -> Result<Vec<ImportJob>> {
     let jobs = sqlx::query_as(
         "SELECT *, EXISTS(SELECT 1 FROM import_drafts d WHERE d.job_id=download_jobs.id) AS review_ready, COALESCE(CASE WHEN json_extract(target,'$.lookup_source') AND \
               json_extract(target,'$.candidate_id') IS NULL THEN \
@@ -208,7 +206,7 @@ pub(crate) async fn jobs(
         ORDER BY id DESC LIMIT ? OFFSET ?",
     )
     .bind(user)
-    .bind(downloads_only)
+    .bind(transfers_only)
     .bind(source)
     .bind(source)
     .bind(candidate_id)
@@ -220,7 +218,7 @@ pub(crate) async fn jobs(
     Ok(jobs.into_iter().map(display_job).collect())
 }
 
-fn display_job(mut job: DownloadJob) -> DownloadJob {
+fn display_job(mut job: ImportJob) -> ImportJob {
     if job.draft_expired {
         job.status = "expired".into();
     } else if job.status == "verifying" && job.review_ready {
@@ -237,7 +235,7 @@ pub(crate) async fn active_preview(
     pool: &SqlitePool,
     user: i64,
     candidate: i64,
-    format: DownloadFormat,
+    format: ImportFormat,
 ) -> Result<Option<i64>> {
     Ok(sqlx::query_scalar(
         "SELECT id FROM download_jobs WHERE user_id=?
@@ -278,7 +276,7 @@ pub(crate) async fn replace_preview(
         .fetch_optional(&mut *tx)
         .await?;
     let (key, Json(original), Json(original_draft)) =
-        old.ok_or(DownloadError::Conflict(
+        old.ok_or(ImportError::Conflict(
             "The current preview changed or expired; reopen it",
         ))?;
     let next: Option<(Json<Target>, Json<ImportDraft>)> = sqlx::query_as(
@@ -290,7 +288,7 @@ pub(crate) async fn replace_preview(
            AND d.ready_at>unixepoch()-?",
     ).bind(replacement).bind(user).bind(retention).fetch_optional(&mut *tx).await?;
     let (Json(mut target), Json(mut draft)) = next.ok_or(
-        DownloadError::Conflict("The replacement is no longer available"),
+        ImportError::Conflict("The replacement is no longer available"),
     )?;
     target.pick_preview = true;
     target.title = original.title;
@@ -372,7 +370,7 @@ pub(crate) async fn ready_starts(
     user: i64,
     feed: i64,
     first: &str,
-    format: DownloadFormat,
+    format: ImportFormat,
     retention: i64,
 ) -> Result<Vec<ReadyStart>> {
     Ok(sqlx::query_as(
@@ -426,7 +424,7 @@ pub(crate) async fn save_draft(
     .await?
     .rows_affected();
     if count == 0 {
-        return Err(DownloadError::Conflict("Import was cancelled"));
+        return Err(ImportError::Conflict("Import was cancelled"));
     }
     Ok(())
 }
@@ -475,7 +473,7 @@ pub(crate) async fn review(
           FROM import_drafts d JOIN download_jobs j ON j.id=d.job_id
           WHERE j.id=? AND j.user_id=? AND j.status='verifying' AND j.cancel_requested=0",
     ).bind(id).bind(user).fetch_optional(&mut *tx).await?
-     .ok_or(DownloadError::NotFound)?;
+     .ok_or(ImportError::NotFound)?;
     sqlx::query(
         "DELETE FROM import_preview_tickets WHERE job_id=? AND
         (expires_at<=unixepoch() OR digest IN (
@@ -516,7 +514,7 @@ pub(crate) async fn preview_format(
                          AND user_id=j.user_id AND expires_at>unixepoch()))))",
     )
     .bind(id).bind(user).bind(digest).fetch_optional(pool).await?
-    .ok_or(DownloadError::NotFound)
+    .ok_or(ImportError::NotFound)
 }
 
 /// Load worker-only intent; the caller already owns this service lifecycle.
@@ -560,7 +558,7 @@ pub(crate) async fn save_preview_source(
                 .as_database_error()
                 .is_some_and(|e| e.is_unique_violation())
             {
-                DownloadError::Conflict("This YouTube video is already queued")
+                ImportError::Conflict("This YouTube video is already queued")
             } else {
                 error.into()
             }
@@ -572,13 +570,13 @@ pub(crate) async fn save_preview_source(
 /// atomically.
 pub(crate) async fn enqueue(
     pool: &SqlitePool,
-    config: &DownloadsConfig,
+    config: &ImportsConfig,
     user: i64,
     target: &Target,
     video: Option<&str>,
     retry_of: Option<i64>,
-    format: DownloadFormat,
-) -> Result<DownloadJob> {
+    format: ImportFormat,
+) -> Result<ImportJob> {
     enqueue_job(
         pool,
         config,
@@ -594,11 +592,11 @@ pub(crate) async fn enqueue(
 /// Reserve a job before accepting the request body into managed staging.
 pub(crate) async fn enqueue_upload(
     pool: &SqlitePool,
-    config: &DownloadsConfig,
+    config: &ImportsConfig,
     user: i64,
     target: &Target,
-    format: DownloadFormat,
-) -> Result<DownloadJob> {
+    format: ImportFormat,
+) -> Result<ImportJob> {
     enqueue_job(
         pool,
         config,
@@ -614,12 +612,12 @@ pub(crate) async fn enqueue_upload(
 /// Reserve a direct-link transfer with its durable URL and encoding.
 pub(crate) async fn enqueue_direct(
     pool: &SqlitePool,
-    config: &DownloadsConfig,
+    config: &ImportsConfig,
     user: i64,
     target: &Target,
     retry: Option<i64>,
-    format: DownloadFormat,
-) -> Result<DownloadJob> {
+    format: ImportFormat,
+) -> Result<ImportJob> {
     enqueue_job(
         pool,
         config,
@@ -640,13 +638,13 @@ enum Acquisition<'a> {
 
 async fn enqueue_job(
     pool: &SqlitePool,
-    config: &DownloadsConfig,
+    config: &ImportsConfig,
     user: i64,
     target: &Target,
     source: Acquisition<'_>,
     retry_of: Option<i64>,
-    format: DownloadFormat,
-) -> Result<DownloadJob> {
+    format: ImportFormat,
+) -> Result<ImportJob> {
     let (source, operation, video) = match source {
         Acquisition::Youtube(video) => (
             ImportSource::Youtube,
@@ -673,16 +671,14 @@ async fn enqueue_job(
     )
     .bind(user)
     .bind(user)
-    .bind(config.request_interval_seconds)
+    .bind(config.youtube.request_interval_seconds)
     .fetch_one(&mut *tx)
     .await?;
     if total >= MAX_ACTIVE_JOBS || personal >= MAX_ACTIVE_JOBS_PER_USER {
-        return Err(DownloadError::Conflict(
-            "Download queue capacity reached",
-        ));
+        return Err(ImportError::Conflict("Download queue capacity reached"));
     }
     if recent && operation == "search" {
-        return Err(DownloadError::Conflict(
+        return Err(ImportError::Conflict(
             "Wait before submitting another job",
         ));
     }
@@ -697,7 +693,7 @@ async fn enqueue_job(
         .await?;
         if let Some(known) = known_recording.filter(|_| !target.stage_audio) {
             if target.recording_id.is_some_and(|id| id != known) {
-                return Err(DownloadError::Conflict(
+                return Err(ImportError::Conflict(
                     "Source belongs to another recording; ask an administrator",
                 ));
             }
@@ -713,7 +709,7 @@ async fn enqueue_job(
         .fetch_one(&mut *tx)
         .await?;
         if pending {
-            return Err(DownloadError::Conflict(
+            return Err(ImportError::Conflict(
                 "Import awaits server recovery",
             ));
         }
@@ -748,7 +744,7 @@ async fn enqueue_job(
         if e.as_database_error()
             .is_some_and(|e| e.is_unique_violation())
         {
-            DownloadError::Conflict(
+            ImportError::Conflict(
                 "This source or recording is already queued",
             )
         } else {
@@ -785,7 +781,7 @@ pub(crate) async fn select(
     .bind(user)
     .fetch_optional(pool)
     .await?
-    .ok_or(DownloadError::NotFound)?;
+    .ok_or(ImportError::NotFound)?;
     Ok((selected.target, selected.source))
 }
 
@@ -797,7 +793,7 @@ pub(crate) async fn sources(
 ) -> Result<Vec<Source>> {
     let job = job(pool, user, id).await?;
     if job.operation != "search" {
-        return Err(DownloadError::Invalid("This is not a source search"));
+        return Err(ImportError::Invalid("This is not a source search"));
     }
     Ok(sqlx::query_as(
         "SELECT *, \
@@ -850,9 +846,9 @@ pub(crate) async fn cancel(
     pool: &SqlitePool,
     user: i64,
     id: i64,
-) -> Result<DownloadJob> {
+) -> Result<ImportJob> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let current: DownloadJob = sqlx::query_as(
+    let current: ImportJob = sqlx::query_as(
         "SELECT *, COALESCE(CASE WHEN json_extract(target,'$.lookup_source') AND \
               json_extract(target,'$.candidate_id') IS NULL THEN \
               (SELECT title FROM recordings WHERE id=recording_id) END, \
@@ -864,9 +860,9 @@ pub(crate) async fn cancel(
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?
-    .ok_or(DownloadError::NotFound)?;
+    .ok_or(ImportError::NotFound)?;
     if current.status == "importing" {
-        return Err(DownloadError::Conflict(
+        return Err(ImportError::Conflict(
             "Import has started; wait for completion",
         ));
     }
@@ -985,15 +981,12 @@ mod tests {
     /// Bounded queue admission and global source uniqueness survive races.
     #[tokio::test]
     async fn serializes_duplicates_without_leaking_owned_searches() {
-        let f = crate::jobs::downloads::tests::Fixture::new().await;
+        let f = crate::jobs::imports::tests::Fixture::new().await;
         f.service.close().await;
-        let target = target(
-            &f.pool,
-            1,
-            crate::jobs::downloads::tests::Fixture::query(),
-        )
-        .await
-        .unwrap();
+        let target =
+            target(&f.pool, 1, crate::jobs::imports::tests::Fixture::query())
+                .await
+                .unwrap();
         let (a, b) = tokio::join!(
             enqueue(
                 &f.pool,
@@ -1002,7 +995,7 @@ mod tests {
                 &target,
                 Some("abcdefghijk"),
                 None,
-                DownloadFormat::Original
+                ImportFormat::Original
             ),
             enqueue(
                 &f.pool,
@@ -1011,7 +1004,7 @@ mod tests {
                 &target,
                 Some("abcdefghijk"),
                 None,
-                DownloadFormat::Original
+                ImportFormat::Original
             )
         );
         assert_ne!(a.is_ok(), b.is_ok());
@@ -1023,11 +1016,11 @@ mod tests {
         let other = if owner == 1 { 2 } else { 1 };
         assert!(matches!(
             super::job(&f.pool, other, job.id).await,
-            Err(DownloadError::NotFound)
+            Err(ImportError::NotFound)
         ));
         assert!(matches!(
             cancel(&f.pool, other, job.id).await,
-            Err(DownloadError::NotFound)
+            Err(ImportError::NotFound)
         ));
         let config = f.config.clone();
         assert_eq!(
@@ -1042,7 +1035,7 @@ mod tests {
             &target,
             None,
             None,
-            DownloadFormat::Original,
+            ImportFormat::Original,
         )
         .await
         .unwrap();
@@ -1061,7 +1054,7 @@ mod tests {
         assert!(select(&f.pool, other, source).await.is_ok());
         assert!(matches!(
             select(&f.pool, owner, source).await,
-            Err(DownloadError::NotFound)
+            Err(ImportError::NotFound)
         ));
         sqlx::query(
             "UPDATE download_jobs SET created_at=unixepoch()-3601 WHERE id=?",
@@ -1076,22 +1069,19 @@ mod tests {
 
     #[tokio::test]
     async fn ready_drafts_do_not_consume_active_queue_slots() {
-        let f = crate::jobs::downloads::tests::Fixture::new().await;
+        let f = crate::jobs::imports::tests::Fixture::new().await;
         f.service.close().await;
-        let target = target(
-            &f.pool,
-            1,
-            crate::jobs::downloads::tests::Fixture::query(),
-        )
-        .await
-        .unwrap();
+        let target =
+            target(&f.pool, 1, crate::jobs::imports::tests::Fixture::query())
+                .await
+                .unwrap();
         for _ in 0..=MAX_ACTIVE_JOBS_PER_USER {
             let job = enqueue_upload(
                 &f.pool,
                 &f.config,
                 1,
                 &target,
-                DownloadFormat::Original,
+                ImportFormat::Original,
             )
             .await
             .unwrap();
@@ -1113,7 +1103,7 @@ mod tests {
                 &f.config,
                 1,
                 &target,
-                DownloadFormat::Original,
+                ImportFormat::Original,
             )
             .await
             .unwrap();
@@ -1124,10 +1114,10 @@ mod tests {
                 &f.config,
                 1,
                 &target,
-                DownloadFormat::Original
+                ImportFormat::Original
             )
             .await,
-            Err(DownloadError::Conflict("Download queue capacity reached")),
+            Err(ImportError::Conflict("Download queue capacity reached")),
         ));
         assert!(
             enqueue_upload(
@@ -1135,7 +1125,7 @@ mod tests {
                 &f.config,
                 2,
                 &target,
-                DownloadFormat::Original
+                ImportFormat::Original
             )
             .await
             .is_ok()
@@ -1145,7 +1135,7 @@ mod tests {
     /// A source selection cannot silently follow an updated candidate MBID.
     #[tokio::test]
     async fn rejects_changed_identity_after_source_search() {
-        let f = crate::jobs::downloads::tests::Fixture::new().await;
+        let f = crate::jobs::imports::tests::Fixture::new().await;
         let mut item = crate::db::discovery::tests::suggestion(
             "listenbrainz",
             "identity-change",
@@ -1189,7 +1179,7 @@ mod tests {
         .unwrap();
         assert!(matches!(
             f.service.download(1, source, None, false).await,
-            Err(DownloadError::Conflict(_))
+            Err(ImportError::Conflict(_))
         ));
         f.service.close().await;
         f.pool.close().await;
@@ -1198,15 +1188,12 @@ mod tests {
     /// Verifying work is cancellable, while a journaled import is indivisible.
     #[tokio::test]
     async fn cancellation_races_the_import_boundary_atomically() {
-        let f = crate::jobs::downloads::tests::Fixture::new().await;
+        let f = crate::jobs::imports::tests::Fixture::new().await;
         f.service.close().await;
-        let target = target(
-            &f.pool,
-            1,
-            crate::jobs::downloads::tests::Fixture::query(),
-        )
-        .await
-        .unwrap();
+        let target =
+            target(&f.pool, 1, crate::jobs::imports::tests::Fixture::query())
+                .await
+                .unwrap();
         let job = enqueue(
             &f.pool,
             &f.config,
@@ -1214,7 +1201,7 @@ mod tests {
             &target,
             Some("abcdefghijk"),
             None,
-            DownloadFormat::Original,
+            ImportFormat::Original,
         )
         .await
         .unwrap();
@@ -1226,7 +1213,7 @@ mod tests {
         let hash = "a".repeat(64);
         let (cancelled, journaled) = tokio::join!(
             cancel(&f.pool, 1, job.id),
-            crate::db::download_import::journal(
+            crate::db::import_publication::journal(
                 &f.pool,
                 job.id,
                 &hash,

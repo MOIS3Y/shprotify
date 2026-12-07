@@ -3,7 +3,7 @@
 use dioxus::prelude::*;
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    Connection, DownloadJob, Error, ImportReview, MediaTicket, Recommendation,
+    Connection, Error, ImportJob, ImportReview, MediaTicket, Recommendation,
 };
 
 use super::{Action, MediaSource, Player, audio, unix_seconds};
@@ -193,8 +193,7 @@ impl Player {
                 .set(Some("Preparing recommendation audio…".into()));
             let outcome = prepare(connection, id, |job| {
                 if job.status.is_active() {
-                    let label =
-                        crate::downloads::review::preparation_label(job);
+                    let label = crate::imports::review::preparation_label(job);
                     self.notice.set(Some(label.into()));
                 } else {
                     last_failure.clone_from(&job.message);
@@ -260,13 +259,13 @@ impl Player {
 async fn prepare(
     connection: &Connection,
     id: i64,
-    mut progress: impl FnMut(&DownloadJob),
+    mut progress: impl FnMut(&ImportJob),
 ) -> Result<(i64, ImportReview), Error> {
     let mut job = connection.radio_candidate(id).await?;
     while job.status.is_active() {
         progress(&job);
         TimeoutFuture::new(1_000).await;
-        job = connection.download_job(job.id).await?;
+        job = connection.import_job(job.id).await?;
     }
     progress(&job);
     Ok((job.id, connection.import_review(job.id).await?))

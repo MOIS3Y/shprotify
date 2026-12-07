@@ -24,7 +24,7 @@ pub(crate) struct DiscoveryService {
     /// Read-only provider adapters and normalized response cache.
     providers: DiscoveryProviders,
     /// Existing private audio staging, when acquisition is available.
-    downloads: Option<super::downloads::DownloadService>,
+    imports: Option<super::imports::ImportService>,
     /// Shared admission and shutdown state.
     workers: Arc<Mutex<Workers>>,
     /// Delay after an account successfully refreshes a feed.
@@ -73,7 +73,7 @@ impl DiscoveryService {
         let cooldown = config.refresh_interval_seconds;
         Ok(Self {
             providers: DiscoveryProviders::new(pool.clone(), config)?,
-            downloads: None,
+            imports: None,
             pool,
             workers: Arc::new(Mutex::new(Workers::default())),
             cooldown,
@@ -82,17 +82,17 @@ impl DiscoveryService {
     }
 
     /// Reuse the server's acquisition lifecycle for Personal Picks warm starts.
-    pub(crate) fn with_preview_downloads(
+    pub(crate) fn with_preview_imports(
         mut self,
-        downloads: super::downloads::DownloadService,
+        imports: super::imports::ImportService,
     ) -> Self {
-        self.downloads = downloads.enabled().then_some(downloads);
+        self.imports = imports.youtube_enabled().then_some(imports);
         self
     }
 
     /// Whether this instance can prepare audio for recommendation radio.
     pub(crate) fn radio_enabled(&self) -> bool {
-        self.downloads.is_some()
+        self.imports.is_some()
     }
 
     /// Persist ownership/cooldown before scheduling a bounded refresh worker.

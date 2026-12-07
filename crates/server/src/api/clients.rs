@@ -14,7 +14,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::error::{ApiError, ErrorResponse};
 use crate::{
-    auth::CurrentUser, config::ClientSettings, db, downloads::DownloadFormat,
+    auth::CurrentUser, config::ClientSettings, db, imports::ImportFormat,
 };
 
 /// Immutable subset of server policy useful before a client signs in.
@@ -34,12 +34,14 @@ struct Capabilities {
     collection_limit: usize,
     /// Lifetime of a newly issued media URL; parent expiry may shorten it.
     playback_ticket_ttl_seconds: u32,
-    /// Whether the experimental acquisition provider is enabled.
-    downloads_enabled: bool,
+    /// Whether YouTube imports and recommendation playback are enabled.
+    youtube_imports_enabled: bool,
+    /// Whether direct audio links can be imported.
+    link_imports_enabled: bool,
     /// Maximum bytes for local import, or null when disabled.
     upload_limit_bytes: Option<u64>,
-    /// Configured default encoding for download requests.
-    download_format: DownloadFormat,
+    /// Configured default encoding for imports.
+    import_format: ImportFormat,
     /// Whether interval automation is enabled.
     automation_enabled: bool,
     /// Local audio analysis and similarity are available.
@@ -58,8 +60,9 @@ struct PageLimits {
 /// Register public policy discovery separately from protected catalog reads.
 pub(super) fn router(
     settings: &ClientSettings,
-    downloads_enabled: bool,
-    download_format: DownloadFormat,
+    youtube_imports_enabled: bool,
+    link_imports_enabled: bool,
+    import_format: ImportFormat,
     upload_limit_bytes: Option<u64>,
     automation_enabled: bool,
     audio_analysis_enabled: bool,
@@ -77,9 +80,10 @@ pub(super) fn router(
             collection_limit: crate::playlists::MAX_TRACKS,
             batch_limit: 100,
             playback_ticket_ttl_seconds: settings.ticket_ttl_seconds,
-            downloads_enabled,
+            youtube_imports_enabled,
+            link_imports_enabled,
             upload_limit_bytes,
-            download_format,
+            import_format,
             automation_enabled,
             audio_analysis_enabled,
         })

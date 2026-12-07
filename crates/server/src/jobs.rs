@@ -8,7 +8,7 @@
 pub(crate) mod audio_analysis;
 pub(crate) mod automation;
 pub(crate) mod discovery;
-pub(crate) mod downloads;
+pub(crate) mod imports;
 pub(crate) mod metadata;
 pub(crate) mod removals;
 

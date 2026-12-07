@@ -7,11 +7,11 @@ use super::{
 use crate::{
     auth::{Admin, CurrentCredential, CurrentUser, Role},
     db,
-    downloads::{
-        DownloadError, DownloadFormat, DownloadJob, ImportReview,
-        ImportSource, SaveImport, SearchRequest, Source,
+    imports::{
+        ImportError, ImportFormat, ImportJob, ImportReview, ImportSource,
+        SaveImport, SearchRequest, Source,
     },
-    jobs::downloads::DownloadService,
+    jobs::imports::ImportService,
 };
 use axum::{
     Json,
@@ -31,15 +31,15 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 /// Authentication storage and the application-owned bounded worker lifecycle.
 #[derive(Clone)]
-struct DownloadState {
+struct ImportState {
     /// Same pool used for credentials, ownership and queue admission.
     pool: SqlitePool,
     /// Provider admission, cancellation supervision and managed imports.
-    service: DownloadService,
+    service: ImportService,
 }
-impl axum::extract::FromRef<DownloadState> for SqlitePool {
+impl axum::extract::FromRef<ImportState> for SqlitePool {
     /// Authenticate against this instance's persisted accounts.
-    fn from_ref(state: &DownloadState) -> Self {
+    fn from_ref(state: &ImportState) -> Self {
         state.pool.clone()
     }
 }
@@ -47,7 +47,7 @@ impl axum::extract::FromRef<DownloadState> for SqlitePool {
 /// Register stable routes even when acquisition is disabled at startup.
 pub(super) fn router(
     pool: SqlitePool,
-    service: DownloadService,
+    service: ImportService,
 ) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(providers))
@@ -65,20 +65,20 @@ pub(super) fn router(
         .routes(routes!(replace_preview))
         .routes(routes!(preview))
         .layer(DefaultBodyLimit::max(16 * 1024))
-        .with_state(DownloadState { pool, service })
+        .with_state(ImportState { pool, service })
 }
 
 /// Select an owned source, provide a link or stage a Discovery preview.
 #[derive(Deserialize, ToSchema)]
 #[serde(untagged, deny_unknown_fields)]
-enum DownloadRequest {
+enum YoutubeRequest {
     Selection {
         /// Owned source ID from a completed lookup.
         source_id: i64,
         #[serde(default)]
         stage_audio: bool,
         /// Output encoding, or the configured default when omitted.
-        format: Option<DownloadFormat>,
+        format: Option<ImportFormat>,
     },
     Preview {
         /// Owned Discovery recording to resolve automatically.
@@ -90,7 +90,7 @@ enum DownloadRequest {
         #[serde(default)]
         radio: bool,
         /// Output encoding, or the configured default when omitted.
-        format: Option<DownloadFormat>,
+        format: Option<ImportFormat>,
     },
     Youtube {
         /// Single-video watch or share URL.
@@ -100,7 +100,7 @@ enum DownloadRequest {
         /// Optional Discovery target visible to the current account.
         candidate_id: Option<i64>,
         /// Output encoding, or the configured default when omitted.
-        format: Option<DownloadFormat>,
+        format: Option<ImportFormat>,
     },
 }
 
@@ -123,7 +123,7 @@ struct Provider {
 #[derive(Serialize, ToSchema)]
 struct JobPage {
     /// Terminal and active jobs belonging to the current account.
-    items: Vec<DownloadJob>,
+    items: Vec<ImportJob>,
     /// Requested page size.
     limit: i64,
     /// Number of jobs skipped.
@@ -145,7 +145,7 @@ struct JobFilter {
     offset: Option<i64>,
     /// Omit search jobs from the history.
     #[serde(default)]
-    downloads_only: bool,
+    transfers_only: bool,
     /// Limit results to jobs that target this Discovery item.
     #[param(minimum = 1)]
     candidate_id: Option<i64>,
@@ -167,18 +167,18 @@ struct UploadQuery {
     /// Visible Wishlist/Discovery recording to associate with the file.
     candidate_id: Option<i64>,
     /// Encoding override. Omit to use the server's import default.
-    format: Option<DownloadFormat>,
+    format: Option<ImportFormat>,
 }
 
 /// Keep domain errors safe and never expose subprocess output or filesystem
 /// paths.
-impl From<DownloadError> for ApiError {
-    fn from(error: DownloadError) -> Self {
+impl From<ImportError> for ApiError {
+    fn from(error: ImportError) -> Self {
         match error {
-            DownloadError::NotFound => Self::NotFound,
-            DownloadError::TooLarge => Self::PayloadTooLarge,
-            DownloadError::Invalid(message) => Self::Validation(message),
-            DownloadError::Conflict(message) => Self::Conflict(message),
+            ImportError::NotFound => Self::NotFound,
+            ImportError::TooLarge => Self::PayloadTooLarge,
+            ImportError::Invalid(message) => Self::Validation(message),
+            ImportError::Conflict(message) => Self::Conflict(message),
             error => Self::Internal(error.into()),
         }
     }
@@ -195,7 +195,7 @@ fn private(value: impl IntoResponse) -> Response {
 }
 
 /// Advertise the polling resource after its durable admission and supervision.
-fn accepted(job: DownloadJob) -> Response {
+fn accepted(job: ImportJob) -> Response {
     let location = format!("/api/v1/me/imports/{}", job.id);
     private((
         StatusCode::ACCEPTED,
@@ -219,7 +219,7 @@ fn identifier(
 /// List configured acquisition capabilities; experimental availability may
 /// change.
 #[utoipa::path(get, path = "/imports/providers", tag = "Imports",
-    operation_id = "downloads_providers", security(("personal_key" = [])),
+    operation_id = "imports_providers", security(("personal_key" = [])),
     responses((status = 200, description = "Owned acquisition result",
             body = Vec<Provider>),
         (status = 400, response = ErrorResponse),
@@ -232,13 +232,13 @@ fn identifier(
         (status = 500, response = ErrorResponse)))]
 async fn providers(
     CurrentUser(_user): CurrentUser,
-    State(state): State<DownloadState>,
+    State(state): State<ImportState>,
 ) -> Result<Response, ApiError> {
     Ok(private(Json(vec![Provider {
         id: "youtube",
         name: "YouTube",
         experimental: true,
-        enabled: state.service.enabled(),
+        enabled: state.service.youtube_enabled(),
         capabilities: ["search", "download"],
     }])))
 }
@@ -246,10 +246,10 @@ async fn providers(
 /// Queue a bounded YouTube search for a recording, Discovery candidate or
 /// explicit query.
 #[utoipa::path(post, path = "/me/imports/youtube/searches", tag = "Imports",
-    operation_id = "downloads_search", security(("personal_key" = [])),
+    operation_id = "imports_search", security(("personal_key" = [])),
     request_body = SearchRequest,
     responses((status = 202, description = "Owned acquisition result",
-            body = DownloadJob),
+            body = ImportJob),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
         (status = 404, response = ErrorResponse),
@@ -260,7 +260,7 @@ async fn providers(
         (status = 500, response = ErrorResponse)))]
 async fn search(
     CurrentUser(user): CurrentUser,
-    State(state): State<DownloadState>,
+    State(state): State<ImportState>,
     body: Result<Json<SearchRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(request) = body?;
@@ -269,7 +269,7 @@ async fn search(
 
 /// List only this account’s persisted acquisition history, newest first.
 #[utoipa::path(get, path = "/me/imports", tag = "Imports",
-    operation_id = "downloads_list_jobs", security(("personal_key" = [])),
+    operation_id = "imports_list_jobs", security(("personal_key" = [])),
     params(JobFilter),
     responses((status = 200, description = "Owned acquisition result",
             body = JobPage),
@@ -283,7 +283,7 @@ async fn search(
         (status = 500, response = ErrorResponse)))]
 async fn list_jobs(
     CurrentUser(user): CurrentUser,
-    State(state): State<DownloadState>,
+    State(state): State<ImportState>,
     query: Result<Query<JobFilter>, QueryRejection>,
 ) -> Result<Response, ApiError> {
     let Query(filter) =
@@ -297,12 +297,12 @@ async fn list_jobs(
     if filter.candidate_id.is_some_and(|id| id <= 0) {
         return Err(ApiError::BadRequest("Invalid candidate ID"));
     }
-    let mut items = db::downloads::jobs(
+    let mut items = db::imports::jobs(
         &state.pool,
         user.id,
         page.limit + 1,
         page.offset,
-        filter.downloads_only,
+        filter.transfers_only,
         filter.candidate_id,
         filter.source,
     )
@@ -319,10 +319,10 @@ async fn list_jobs(
 
 /// Queue a YouTube import or resolve audio for a private Discovery preview.
 #[utoipa::path(post, path = "/me/imports/youtube", tag = "Imports",
-    operation_id = "downloads_download", security(("personal_key" = [])),
-    request_body = DownloadRequest,
+    operation_id = "imports_download", security(("personal_key" = [])),
+    request_body = YoutubeRequest,
     responses((status = 202, description = "Owned acquisition result",
-            body = DownloadJob),
+            body = ImportJob),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
         (status = 404, response = ErrorResponse),
@@ -333,12 +333,12 @@ async fn list_jobs(
         (status = 500, response = ErrorResponse)))]
 async fn download(
     CurrentUser(user): CurrentUser,
-    State(state): State<DownloadState>,
-    body: Result<Json<DownloadRequest>, JsonRejection>,
+    State(state): State<ImportState>,
+    body: Result<Json<YoutubeRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(request) = body?;
     let job = match request {
-        DownloadRequest::Selection {
+        YoutubeRequest::Selection {
             source_id,
             format,
             stage_audio,
@@ -348,10 +348,10 @@ async fn download(
                 .download(user.id, source_id, format, stage_audio)
                 .await?
         }
-        DownloadRequest::Selection { .. } => {
+        YoutubeRequest::Selection { .. } => {
             return Err(ApiError::Validation("Invalid source ID"));
         }
-        DownloadRequest::Preview {
+        YoutubeRequest::Preview {
             preview_candidate_id,
             format,
             background,
@@ -384,7 +384,7 @@ async fn download(
                     .await?
             }
         }
-        DownloadRequest::Youtube {
+        YoutubeRequest::Youtube {
             url,
             candidate_id,
             format,
@@ -406,7 +406,7 @@ async fn download(
     request_body(content = super::streaming::AudioBytes,
         content_type = "application/octet-stream"),
     responses(
-        (status = 202, body = DownloadJob, description = "Accepted import"),
+        (status = 202, body = ImportJob, description = "Accepted import"),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
         (status = 404, response = ErrorResponse),
@@ -418,7 +418,7 @@ async fn download(
     ))]
 async fn upload(
     CurrentUser(user): CurrentUser,
-    State(state): State<DownloadState>,
+    State(state): State<ImportState>,
     query: Result<Query<UploadQuery>, QueryRejection>,
     headers: HeaderMap,
     body: Body,
@@ -481,10 +481,10 @@ async fn upload(
 
 /// Read an owned job, progress, safe failure or final catalog IDs.
 #[utoipa::path(get, path = "/me/imports/{id}", tag = "Imports",
-    operation_id = "downloads_get_job", security(("personal_key" = [])),
+    operation_id = "imports_get_job", security(("personal_key" = [])),
     params(("id" = i64, Path, minimum = 1)),
     responses((status = 200, description = "Owned acquisition result",
-            body = DownloadJob),
+            body = ImportJob),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
         (status = 404, response = ErrorResponse),
@@ -495,18 +495,18 @@ async fn upload(
         (status = 500, response = ErrorResponse)))]
 async fn get_job(
     CurrentUser(user): CurrentUser,
-    State(state): State<DownloadState>,
+    State(state): State<ImportState>,
     path: Result<Path<i64>, PathRejection>,
 ) -> Result<Response, ApiError> {
     let id = identifier(path)?;
     Ok(private(Json(
-        db::downloads::job(&state.pool, user.id, id).await?,
+        db::imports::job(&state.pool, user.id, id).await?,
     )))
 }
 
 /// Read at most five stable source results of an owned search job.
 #[utoipa::path(get, path = "/me/imports/{id}/sources", tag = "Imports",
-    operation_id = "downloads_sources", security(("personal_key" = [])),
+    operation_id = "imports_sources", security(("personal_key" = [])),
     params(("id" = i64, Path, minimum = 1)),
     responses((status = 200, description = "Owned acquisition result",
             body = Vec<Source>),
@@ -520,22 +520,22 @@ async fn get_job(
         (status = 500, response = ErrorResponse)))]
 async fn sources(
     CurrentUser(user): CurrentUser,
-    State(state): State<DownloadState>,
+    State(state): State<ImportState>,
     path: Result<Path<i64>, PathRejection>,
 ) -> Result<Response, ApiError> {
     let id = identifier(path)?;
     Ok(private(Json(
-        db::downloads::sources(&state.pool, user.id, id).await?,
+        db::imports::sources(&state.pool, user.id, id).await?,
     )))
 }
 
 /// Cancel queued or provider work; importing is too late to cancel. Terminal
 /// requests are idempotent.
 #[utoipa::path(post, path = "/me/imports/{id}/cancel", tag = "Imports",
-    operation_id = "downloads_cancel", security(("personal_key" = [])),
+    operation_id = "imports_cancel", security(("personal_key" = [])),
     params(("id" = i64, Path, minimum = 1)),
     responses((status = 200, description = "Owned acquisition result",
-            body = DownloadJob),
+            body = ImportJob),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
         (status = 404, response = ErrorResponse),
@@ -546,7 +546,7 @@ async fn sources(
         (status = 500, response = ErrorResponse)))]
 async fn cancel(
     CurrentUser(user): CurrentUser,
-    State(state): State<DownloadState>,
+    State(state): State<ImportState>,
     path: Result<Path<i64>, PathRejection>,
 ) -> Result<Response, ApiError> {
     let id = identifier(path)?;
@@ -555,10 +555,10 @@ async fn cancel(
 
 /// Repeat a terminal download or retry an unsuccessful search.
 #[utoipa::path(post, path = "/me/imports/{id}/retry", tag = "Imports",
-    operation_id = "downloads_retry", security(("personal_key" = [])),
+    operation_id = "imports_retry", security(("personal_key" = [])),
     params(("id" = i64, Path, minimum = 1)),
     responses((status = 202, description = "Owned acquisition result",
-            body = DownloadJob),
+            body = ImportJob),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
         (status = 404, response = ErrorResponse),
@@ -569,7 +569,7 @@ async fn cancel(
         (status = 500, response = ErrorResponse)))]
 async fn retry(
     CurrentUser(user): CurrentUser,
-    State(state): State<DownloadState>,
+    State(state): State<ImportState>,
     path: Result<Path<i64>, PathRejection>,
 ) -> Result<Response, ApiError> {
     let id = identifier(path)?;
@@ -584,16 +584,16 @@ struct DirectRequest {
     /// Public HTTP(S) URL returning the original audio.
     url: String,
     /// Encoding override. Omit to use the server's import default.
-    format: Option<DownloadFormat>,
+    format: Option<ImportFormat>,
 }
 
 #[utoipa::path(post,path="/me/imports/links",tag="Imports",request_body=DirectRequest,
     security(("personal_key"=[])),
-    responses((status=202,body=DownloadJob),(status=401,response=ErrorResponse),
+    responses((status=202,body=ImportJob),(status=401,response=ErrorResponse),
         (status=409,response=ErrorResponse),(status=422,response=ErrorResponse)))]
 async fn direct(
     CurrentUser(user): CurrentUser,
-    State(state): State<DownloadState>,
+    State(state): State<ImportState>,
     input: Result<Json<DirectRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(input) = input?;
@@ -611,13 +611,13 @@ async fn direct(
         (status=404,response=ErrorResponse)))]
 async fn review(
     credential: CurrentCredential,
-    State(state): State<DownloadState>,
+    State(state): State<ImportState>,
     path: Result<Path<i64>, PathRejection>,
 ) -> Result<Response, ApiError> {
     let id = identifier(path)?;
     let token = crate::auth::media_token()?;
     let (draft, format, replaceable_preview, suggested_mbid) =
-        db::downloads::review(
+        db::imports::review(
             &state.pool,
             credential.user.id,
             id,
@@ -625,10 +625,10 @@ async fn review(
             &crate::auth::digest(&token),
         )
         .await?;
-    let job = db::downloads::job(&state.pool, credential.user.id, id).await?;
+    let job = db::imports::job(&state.pool, credential.user.id, id).await?;
     let source_url = job.source_url.or_else(|| {
         job.video_id
-            .filter(|video| crate::downloads::video_id(video))
+            .filter(|video| crate::imports::video_id(video))
             .map(|video| format!("https://www.youtube.com/watch?v={video}"))
     });
     Ok(private(Json(ImportReview {
@@ -657,24 +657,26 @@ struct ConfirmQuery {
         (status=403,response=ErrorResponse)))]
 async fn replaceable(
     _admin: Admin,
-    State(state): State<DownloadState>,
+    State(state): State<ImportState>,
     path: Result<Path<i64>, PathRejection>,
 ) -> Result<Response, ApiError> {
     let id = identifier(path)?;
     Ok(private(Json(
-        state.service.upload_limit().is_some()
+        (state.service.upload_limit().is_some()
+            || state.service.links_enabled()
+            || state.service.youtube_enabled())
             && state.service.managed_recording(id).await?.is_some(),
     )))
 }
 
 #[utoipa::path(post,path="/me/imports/{id}/review",tag="Imports",request_body=SaveImport,
     params(("id"=i64,Path),ConfirmQuery), security(("personal_key"=[])),
-    responses((status=200,body=DownloadJob),(status=401,response=ErrorResponse),
+    responses((status=200,body=ImportJob),(status=401,response=ErrorResponse),
         (status=403,response=ErrorResponse),(status=404,response=ErrorResponse),(status=409,response=ErrorResponse),
         (status=422,response=ErrorResponse)))]
 async fn confirm(
     CurrentUser(user): CurrentUser,
-    State(state): State<DownloadState>,
+    State(state): State<ImportState>,
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<ConfirmQuery>, QueryRejection>,
     input: Result<Json<SaveImport>, JsonRejection>,
@@ -710,11 +712,11 @@ struct ReplacePreview {
 
 #[utoipa::path(put,path="/me/imports/{id}/preview/replacement",tag="Imports",
     params(("id"=i64,Path)),security(("personal_key"=[])),request_body=ReplacePreview,
-    responses((status=200,body=DownloadJob),(status=401,response=ErrorResponse),
+    responses((status=200,body=ImportJob),(status=401,response=ErrorResponse),
         (status=404,response=ErrorResponse),(status=409,response=ErrorResponse)))]
 async fn replace_preview(
     CurrentUser(user): CurrentUser,
-    State(state): State<DownloadState>,
+    State(state): State<ImportState>,
     path: Result<Path<i64>, PathRejection>,
     input: Result<Json<ReplacePreview>, JsonRejection>,
 ) -> Result<Response, ApiError> {
@@ -739,7 +741,7 @@ struct PreviewQuery {
     responses((status=200),(status=206),(status=401,response=ErrorResponse),
         (status=404,response=ErrorResponse),(status=416,response=ErrorResponse)))]
 async fn preview(
-    State(state): State<DownloadState>,
+    State(state): State<ImportState>,
     method: Method,
     headers: HeaderMap,
     path: Result<Path<i64>, PathRejection>,
@@ -761,13 +763,9 @@ async fn preview(
             .ok_or(ApiError::Unauthorized)?;
         (None, Some(crate::auth::digest(&ticket)))
     };
-    let format = db::downloads::preview_format(
-        &state.pool,
-        id,
-        user,
-        digest.as_deref(),
-    )
-    .await?;
+    let format =
+        db::imports::preview_format(&state.pool, id, user, digest.as_deref())
+            .await?;
     let opened = state.service.preview(id).await?;
     super::streaming::serve_opened(opened, &format, method, headers).await
 }
@@ -777,7 +775,7 @@ mod tests {
     //! Real member credentials exercise acquisition and authenticated
     //! streaming.
     use super::*;
-    use crate::jobs::downloads::tests::Fixture;
+    use crate::jobs::imports::tests::Fixture;
     use axum::{
         Router,
         body::{Body, to_bytes},
@@ -809,7 +807,7 @@ mod tests {
             crate::config::DiscoveryConfig::default(),
         )
         .unwrap()
-        .with_preview_downloads(f.service.clone());
+        .with_preview_imports(f.service.clone());
         let app = crate::api::router_with_services(
             &crate::config::AuthConfig::default(),
             &crate::config::DocsConfig { enabled: true },
@@ -823,7 +821,7 @@ mod tests {
                     ),
                 metadata,
                 discovery,
-                downloads: f.service.clone(),
+                imports: f.service.clone(),
                 automation: crate::config::AutomationConfig::default(),
                 clients: crate::config::ClientSettings::default(),
                 removals: crate::jobs::removals::RemovalService::new(
@@ -872,7 +870,7 @@ mod tests {
         f: &Fixture,
         mut bytes: Vec<u8>,
         sample: u8,
-    ) -> DownloadJob {
+    ) -> ImportJob {
         *bytes.last_mut().unwrap() = sample;
         let job = f
             .service
@@ -882,7 +880,7 @@ mod tests {
                     title: "Alternative".into(),
                     artists: vec![],
                 },
-                Some(DownloadFormat::Original),
+                Some(ImportFormat::Original),
                 true,
                 std::io::Cursor::new(bytes),
             )
@@ -1042,10 +1040,10 @@ mod tests {
         );
         assert!(std::path::Path::new(&old_path).is_file());
         assert_eq!(call(&app, "GET", old_stream, "", None).await.0, 401);
-        let source = db::download_import::existing(
+        let source = db::import_publication::existing(
             &f.pool,
             Some("abcdefghijk"),
-            DownloadFormat::Original,
+            ImportFormat::Original,
             None,
         )
         .await
@@ -1078,6 +1076,62 @@ mod tests {
         );
         f.service.close().await;
         f.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn enforces_import_source_switches_independently() {
+        let mut f = Fixture::new().await;
+        f.config.files.enabled = false;
+        f.config.youtube.enabled = false;
+        f.service = ImportService::new(
+            f.pool.clone(),
+            f.config.clone(),
+            Some(f.storage.clone()),
+        );
+        let (app, alice, _) = app(&f).await;
+        let (_, _, capabilities) =
+            call(&app, "GET", "/api/v1/capabilities", "", None).await;
+        assert_eq!(capabilities["youtube_imports_enabled"], false);
+        assert!(capabilities["upload_limit_bytes"].is_null());
+        assert_eq!(capabilities["link_imports_enabled"], true);
+        let upload =
+            Request::post("/api/v1/me/imports/uploads?filename=test.wav")
+                .header(header::AUTHORIZATION, format!("Bearer {alice}"))
+                .header(header::CONTENT_TYPE, "application/octet-stream")
+                .body(Body::empty())
+                .unwrap();
+        assert_eq!(app.clone().oneshot(upload).await.unwrap().status(), 422);
+        let result = call(
+            &app,
+            "POST",
+            "/api/v1/me/imports/youtube",
+            &alice,
+            Some(json!({"url":"https://www.youtube.com/watch?v=abcdefghijk"})),
+        )
+        .await;
+        assert_eq!(result.0, 422);
+        f.config.files.enabled = true;
+        f.config.links.enabled = false;
+        let uploads = ImportService::new(
+            f.pool.clone(),
+            f.config.clone(),
+            Some(f.storage.clone()),
+        );
+        assert!(uploads.upload_limit().is_some());
+        assert!(matches!(
+            uploads
+                .direct(
+                    1,
+                    "https://example.com/song.mp3".into(),
+                    None,
+                    None,
+                    false
+                )
+                .await,
+            Err(ImportError::Invalid("Direct link imports are disabled"))
+        ));
+        f.service.close().await;
+        uploads.close().await;
     }
 
     #[tokio::test]
@@ -1238,7 +1292,7 @@ mod tests {
             f.service.preview_candidate(
                 1,
                 candidate,
-                Some(DownloadFormat::Original),
+                Some(ImportFormat::Original),
             )
         };
         assert_eq!(reopen().await.unwrap().id, original.id);
@@ -1283,7 +1337,7 @@ mod tests {
         );
         for old in [original.id, second.id] {
             assert_eq!(
-                db::downloads::job(&f.pool, 1, old).await.unwrap().status,
+                db::imports::job(&f.pool, 1, old).await.unwrap().status,
                 "cancelled"
             );
             assert!(
@@ -1321,7 +1375,7 @@ mod tests {
         .id;
         let job = f
             .service
-            .preview_candidate(1, candidate, Some(DownloadFormat::Original))
+            .preview_candidate(1, candidate, Some(ImportFormat::Original))
             .await
             .unwrap();
         let original = tokio::time::timeout(
@@ -1362,16 +1416,16 @@ mod tests {
             std::time::Duration::from_secs(5),
             f.service.wait_for_preview(
                 1,
-                db::downloads::job(&f.pool, 1, id).await.unwrap(),
+                db::imports::job(&f.pool, 1, id).await.unwrap(),
             ),
         )
         .await
         .unwrap()
         .unwrap();
         assert_eq!(alternative.status, "ready", "{:?}", alternative.message);
-        assert_eq!(alternative.format, DownloadFormat::Flac);
+        assert_eq!(alternative.format, ImportFormat::Flac);
         assert_eq!(
-            db::downloads::job(&f.pool, 1, original.id)
+            db::imports::job(&f.pool, 1, original.id)
                 .await
                 .unwrap()
                 .status,
@@ -1394,7 +1448,7 @@ mod tests {
         ).bind(candidate).fetch_one(&f.pool).await.unwrap();
         assert_eq!(done["recording_id"], associated);
         assert_eq!(
-            db::downloads::job(&f.pool, 1, original.id)
+            db::imports::job(&f.pool, 1, original.id)
                 .await
                 .unwrap()
                 .status,
@@ -1490,7 +1544,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            db::downloads::expire_drafts(&f.pool, 3600).await.unwrap(),
+            db::imports::expire_drafts(&f.pool, 3600).await.unwrap(),
             vec![id]
         );
         assert_eq!(call(&app, "GET", &path, &alice, None).await.0, 404);
@@ -1551,7 +1605,7 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            db::downloads::expire_drafts(&f.pool, 3600)
+            db::imports::expire_drafts(&f.pool, 3600)
                 .await
                 .unwrap()
                 .is_empty()
@@ -1753,8 +1807,8 @@ mod tests {
     async fn uploads_use_shared_default_and_accept_format_override() {
         let mut f = Fixture::new().await;
         f.service.close().await;
-        f.config.format = DownloadFormat::Flac;
-        f.service = DownloadService::new(
+        f.config.format = ImportFormat::Flac;
+        f.service = ImportService::new(
             f.pool.clone(),
             f.config.clone(),
             Some(f.storage.clone()),
@@ -1850,30 +1904,24 @@ mod tests {
     async fn youtube_link_history_and_completed_retry() {
         let f = Fixture::new().await;
         let (app, alice, bob) = app(&f).await;
-        let history = "/api/v1/me/imports?downloads_only=true&limit=1";
-        let downloads = "/api/v1/me/imports/youtube";
+        let history = "/api/v1/me/imports?transfers_only=true&limit=1";
+        let imports = "/api/v1/me/imports/youtube";
         for url in [
             "https://youtube.com.example.org/watch?v=abcdefghijk",
             "https://www.youtube.com/playlist?list=PLabcdefgh",
             "http://youtu.be/abcdefghijk",
         ] {
             assert_eq!(
-                call(
-                    &app,
-                    "POST",
-                    downloads,
-                    &alice,
-                    Some(json!({"url":url}))
-                )
-                .await
-                .0,
+                call(&app, "POST", imports, &alice, Some(json!({"url":url})))
+                    .await
+                    .0,
                 StatusCode::UNPROCESSABLE_ENTITY
             );
         }
         let (status, _, download) = call(
             &app,
             "POST",
-            downloads,
+            imports,
             &alice,
             Some(json!({
                 "url":"https://youtu.be/abcdefghijk?list=PLabc&t=4"
@@ -2186,7 +2234,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
         assert!(
-            db::downloads::jobs(&f.pool, 1, 50, 0, false, None, None)
+            db::imports::jobs(&f.pool, 1, 50, 0, false, None, None)
                 .await
                 .unwrap()
                 .is_empty()

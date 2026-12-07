@@ -100,14 +100,14 @@ pub(crate) async fn run() -> Result<()> {
                 .context("Failed to initialize discovery adapters");
         }
     };
-    let storage = if config.downloads.directory.as_os_str().is_empty() {
+    let storage = if config.imports.directory.as_os_str().is_empty() {
         None
     } else {
-        let path = config.downloads.directory.clone();
+        let path = config.imports.directory.clone();
         let external = scans.roots();
         Some(
             tokio::task::spawn_blocking(move || {
-                crate::downloads::storage::Storage::prepare(&path, &external)
+                crate::imports::storage::Storage::prepare(&path, &external)
             })
             .await
             .context("Managed storage worker failed")??,
@@ -135,17 +135,17 @@ pub(crate) async fn run() -> Result<()> {
         .recover()
         .await
         .context("Failed to recover file removals")?;
-    let downloads = crate::jobs::downloads::DownloadService::new(
+    let imports = crate::jobs::imports::ImportService::new(
         database.clone(),
-        config.downloads.clone(),
+        config.imports.clone(),
         storage,
     );
-    if let Err(error) = downloads.recover().await {
+    if let Err(error) = imports.recover().await {
         database.close().await;
         return Err(error).context("Failed to recover acquisition jobs");
     }
-    downloads.start_draft_cleanup().await;
-    let discovery = discovery.with_preview_downloads(downloads.clone());
+    imports.start_draft_cleanup().await;
+    let discovery = discovery.with_preview_imports(imports.clone());
     let audio_analysis = crate::jobs::audio_analysis::AnalysisService::new(
         database.clone(),
         config.library.audio_analysis.clone(),
@@ -166,7 +166,7 @@ pub(crate) async fn run() -> Result<()> {
     let automation = match automation {
         Ok(worker) => worker,
         Err(error) => {
-            downloads.close().await;
+            imports.close().await;
             discovery.close().await;
             metadata.close().await;
             scans.close().await;
@@ -189,7 +189,7 @@ pub(crate) async fn run() -> Result<()> {
             audio_analysis: audio_analysis.clone(),
             metadata: metadata.clone(),
             discovery: discovery.clone(),
-            downloads: downloads.clone(),
+            imports: imports.clone(),
             automation: config.automation.clone(),
             clients: config.client_settings(),
             removals: removals.clone(),
@@ -201,7 +201,7 @@ pub(crate) async fn run() -> Result<()> {
     automation.close().await;
     audio_analysis.close().await;
     removals.close().await;
-    downloads.close().await;
+    imports.close().await;
     discovery.close().await;
     metadata.close().await;
     scans.close().await;

@@ -7,12 +7,12 @@ mod automation;
 mod clients;
 mod discovery;
 mod docs;
-mod downloads;
 mod duplicates;
 mod engagement;
 pub(crate) mod error;
 mod genres;
 mod history;
+mod imports;
 mod lyrics;
 mod metadata;
 mod pagination;
@@ -65,9 +65,9 @@ pub(crate) fn router(
         crate::config::DiscoveryConfig::default(),
     )
     .expect("Disabled discovery adapters need no configuration");
-    let downloads = crate::jobs::downloads::DownloadService::new(
+    let imports = crate::jobs::imports::ImportService::new(
         pool.clone(),
-        crate::config::DownloadsConfig::default(),
+        crate::config::ImportsConfig::default(),
         None,
     );
     router_with_services(
@@ -81,7 +81,7 @@ pub(crate) fn router(
                 crate::jobs::audio_analysis::AnalysisService::disabled(pool),
             metadata,
             discovery,
-            downloads,
+            imports,
             automation: crate::config::AutomationConfig::default(),
             clients: crate::config::ClientSettings::default(),
             removals: crate::jobs::removals::RemovalService::new(
@@ -105,7 +105,7 @@ pub(crate) struct Services {
     /// Existing private recommendation executor.
     pub(crate) discovery: crate::jobs::discovery::DiscoveryService,
     /// Acquisition executor and read-only import policy.
-    pub(crate) downloads: crate::jobs::downloads::DownloadService,
+    pub(crate) imports: crate::jobs::imports::ImportService,
     /// Supervised file unregistering and managed-object removal.
     pub(crate) removals: crate::jobs::removals::RemovalService,
     /// Catalog privacy, browser origins and media credential policy.
@@ -128,14 +128,14 @@ pub(crate) fn router_with_services(
         audio_analysis,
         metadata: metadata_service,
         discovery: discovery_service,
-        downloads: downloads_service,
+        imports: imports_service,
         automation: automation_config,
         clients: client_settings,
         removals: removal_service,
     } = services;
-    let import_policy = downloads_service.import_policy().clone();
+    let import_policy = imports_service.import_policy().clone();
     let mut media_roots = scans.roots().as_ref().clone();
-    if let Some(root) = downloads_service.media_root() {
+    if let Some(root) = imports_service.media_root() {
         media_roots.push(root);
     }
     let catalog = OpenApiRouter::new()
@@ -160,9 +160,10 @@ pub(crate) fn router_with_services(
     let v1 = OpenApiRouter::new()
         .merge(clients::router(
             &client_settings,
-            downloads_service.enabled(),
-            downloads_service.format(),
-            downloads_service.upload_limit(),
+            imports_service.youtube_enabled(),
+            imports_service.links_enabled(),
+            imports_service.format(),
+            imports_service.upload_limit(),
             automation_config.enabled,
             audio_analysis.enabled(),
         ))
@@ -181,7 +182,7 @@ pub(crate) fn router_with_services(
             automation_config,
             import_policy,
         ))
-        .merge(downloads::router(pool.clone(), downloads_service))
+        .merge(imports::router(pool.clone(), imports_service))
         .merge(discovery::router(pool.clone(), discovery_service))
         .merge(metadata::router(
             pool.clone(),

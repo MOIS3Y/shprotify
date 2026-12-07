@@ -22,7 +22,7 @@ async fn failed_acquisition_is_isolated_and_retry_publishes_shared_audio()
     let original = server.indexed_recording().await?;
     let original_stream = string(&original["files"][0], "stream_url")?;
     let capabilities = server.get("/api/v1/capabilities", "").await?;
-    assert_eq!(capabilities["downloads_enabled"], true);
+    assert_eq!(capabilities["youtube_imports_enabled"], true);
     let search = server
         .json(
             Method::POST,

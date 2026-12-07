@@ -42,10 +42,10 @@ mod catalog;
 mod discovery;
 mod engagement;
 pub use engagement::Engagement;
-mod downloads;
 mod error;
 mod favorites;
 mod history;
+mod imports;
 mod lyrics;
 mod metadata;
 mod playback;
@@ -72,17 +72,17 @@ pub use discovery::{
     Recommendation, RecommendationPage, WeeklyTop, WishlistDecision,
     WishlistSave,
 };
-pub use downloads::{
-    DownloadFormat, DownloadJob, DownloadPage, DownloadPhase, DownloadSearch,
-    DownloadSource, DownloadStatus, ImportAudioProperties, ImportCredit,
-    ImportPlacement, ImportReview, ImportSource, ReplacementAudio, SaveImport,
-    UploadAudio, UploadTarget,
-};
 pub use error::{ApiError, Error, RetryAfter};
 pub use favorites::{
     Favorite, FavoritePage, Reaction, ReactionBatch, ReactionState,
 };
 pub use history::{HistoryPage, PlaybackEvent, PlaybackKind};
+pub use imports::{
+    ImportAudioProperties, ImportCredit, ImportFormat, ImportJob, ImportPage,
+    ImportPhase, ImportPlacement, ImportReview, ImportSource, ImportStatus,
+    ReplacementAudio, SaveImport, UploadAudio, UploadTarget, YoutubeSearch,
+    YoutubeSource,
+};
 pub use lyrics::{LyricLine, Lyrics, LyricsSource};
 pub use metadata::{
     ARTWORK_LIMIT_BYTES, ApplyMetadata, CatalogMetadata, GenreEdit, GenreMode,
@@ -128,13 +128,15 @@ pub struct Capabilities {
     pub collection_limit: usize,
     /// Lifetime of a newly issued media URL in seconds.
     pub playback_ticket_ttl_seconds: u32,
-    /// Whether the acquisition provider is enabled.
-    pub downloads_enabled: bool,
+    /// Whether YouTube imports and recommendation playback are enabled.
+    pub youtube_imports_enabled: bool,
+    /// Whether direct audio links can be imported.
+    pub link_imports_enabled: bool,
     /// Maximum bytes accepted per local audio upload, when enabled.
     pub upload_limit_bytes: Option<u64>,
     /// Encoding used for downloads without an explicit request.
     #[serde(default)]
-    pub download_format: DownloadFormat,
+    pub import_format: ImportFormat,
     /// Whether interval automation is enabled.
     pub automation_enabled: bool,
     /// Whether local audio analysis is enabled.

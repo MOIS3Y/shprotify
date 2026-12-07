@@ -7,8 +7,8 @@
 //! including FFmpeg/JavaScript descendants. This is not an OS sandbox.
 
 use crate::{
-    config::DownloadsConfig,
-    downloads::{DownloadError, Result, Source, Target, text, video_id},
+    config::ImportsConfig,
+    imports::{ImportError, Result, Source, Target, text, video_id},
 };
 use serde_json::Value;
 use std::{path::Path, process::Stdio};
@@ -36,7 +36,7 @@ fn tool(value: &str) -> Result<std::path::PathBuf> {
         return Ok(path.to_owned());
     }
     if path.components().count() > 1 {
-        return std::path::absolute(path).map_err(DownloadError::from);
+        return std::path::absolute(path).map_err(ImportError::from);
     }
     let found = std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)
@@ -44,13 +44,13 @@ fn tool(value: &str) -> Result<std::path::PathBuf> {
             .find(|candidate| candidate.is_file())
     });
     match found {
-        Some(path) => std::path::absolute(path).map_err(DownloadError::from),
+        Some(path) => std::path::absolute(path).map_err(ImportError::from),
         None => Ok(path.to_owned()),
     }
 }
 
 /// Build the fixed command for the bundled executable or operator wrapper.
-fn command(config: &DownloadsConfig) -> Result<Command> {
+fn command(config: &ImportsConfig) -> Result<Command> {
     let youtube = &config.youtube;
     let mut command = Command::new(tool(&youtube.yt_dlp_path)?);
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -88,7 +88,7 @@ fn command(config: &DownloadsConfig) -> Result<Command> {
 
 /// Give yt-dlp a disposable jar because it writes cookies back on exit.
 async fn set_cookies(
-    config: &DownloadsConfig,
+    config: &ImportsConfig,
     command: &mut Command,
 ) -> Result<Option<NamedTempFile>> {
     let Some(source) = config.youtube.cookies_file.clone() else {
@@ -107,11 +107,9 @@ async fn set_cookies(
         Ok::<_, io::Error>(jar)
     })
     .await
-    .map_err(|_| DownloadError::Failed("Cannot prepare YouTube cookies"))?
+    .map_err(|_| ImportError::Failed("Cannot prepare YouTube cookies"))?
     .map_err(|_| {
-        DownloadError::Failed(
-            "Cannot read the configured YouTube cookies file",
-        )
+        ImportError::Failed("Cannot read the configured YouTube cookies file")
     })?;
     let path = std::path::absolute(jar.path())?;
     command.arg("--cookies").arg(path);
@@ -123,7 +121,7 @@ fn spawn(
     command: &mut Command,
 ) -> Result<(tokio::process::Child, ProcessGroup)> {
     let mut child = command.spawn().map_err(|_| {
-        DownloadError::Failed("Cannot start yt-dlp; check server tool paths")
+        ImportError::Failed("Cannot start yt-dlp; check server tool paths")
     })?;
     let pid = child
         .id()
@@ -131,7 +129,7 @@ fn spawn(
         .and_then(rustix::process::Pid::from_raw);
     let Some(pid) = pid else {
         let _ = child.start_kill();
-        return Err(DownloadError::Failed("Cannot supervise yt-dlp"));
+        return Err(ImportError::Failed("Cannot supervise yt-dlp"));
     };
     Ok((child, ProcessGroup(pid)))
 }
@@ -150,7 +148,7 @@ async fn diagnostics(
 }
 
 /// Translate known failures without disclosing raw provider output.
-fn provider_failure(bytes: &[u8], fallback: &'static str) -> DownloadError {
+fn provider_failure(bytes: &[u8], fallback: &'static str) -> ImportError {
     let diagnostic = String::from_utf8_lossy(bytes).to_ascii_lowercase();
     let message = if diagnostic
         .contains("youtube account cookies are no longer valid")
@@ -174,19 +172,19 @@ fn provider_failure(bytes: &[u8], fallback: &'static str) -> DownloadError {
     } else {
         fallback
     };
-    DownloadError::Failed(message)
+    ImportError::Failed(message)
 }
 
 /// Resolve at most five results; flat search avoids resolving every CDN URL.
 /// The worker applies a separate 60-second search deadline.
 pub(crate) async fn search(
-    config: &DownloadsConfig,
+    config: &ImportsConfig,
     target: &Target,
 ) -> Result<Vec<Source>> {
     let query = format!("{} {}", target.artists.join(" "), target.title);
     let video = match &target.request {
-        crate::downloads::SearchRequest::Youtube { url, .. } => {
-            Some(crate::downloads::youtube_link(url)?)
+        crate::imports::SearchRequest::Youtube { url, .. } => {
+            Some(crate::imports::youtube_link(url)?)
         }
         _ => None,
     };
@@ -205,11 +203,11 @@ pub(crate) async fn search(
     let stdout = child
         .stdout
         .take()
-        .ok_or(DownloadError::Failed("Cannot read yt-dlp search result"))?;
+        .ok_or(ImportError::Failed("Cannot read yt-dlp search result"))?;
     let stderr = child
         .stderr
         .take()
-        .ok_or(DownloadError::Failed("Cannot read yt-dlp diagnostics"))?;
+        .ok_or(ImportError::Failed("Cannot read yt-dlp diagnostics"))?;
     let read = async move {
         let mut bytes = Vec::new();
         stdout
@@ -217,14 +215,12 @@ pub(crate) async fn search(
             .read_to_end(&mut bytes)
             .await?;
         if bytes.len() > 2 * 1024 * 1024 {
-            return Err(DownloadError::Failed(
-                "Provider response is too large",
-            ));
+            return Err(ImportError::Failed("Provider response is too large"));
         }
-        Ok::<_, DownloadError>(bytes)
+        Ok::<_, ImportError>(bytes)
     };
     let (status, bytes, diagnostic) = tokio::try_join!(
-        async { child.wait().await.map_err(DownloadError::from) },
+        async { child.wait().await.map_err(ImportError::from) },
         read,
         diagnostics(stderr),
     )?;
@@ -235,13 +231,11 @@ pub(crate) async fn search(
         ));
     }
     let data: Value = serde_json::from_slice(&bytes).map_err(|_| {
-        DownloadError::Failed("YouTube returned invalid search metadata")
+        ImportError::Failed("YouTube returned invalid search metadata")
     })?;
     if let Some(id) = video {
         if data["id"].as_str() != Some(&id) || data.get("entries").is_some() {
-            return Err(DownloadError::Failed(
-                "Invalid YouTube video identity",
-            ));
+            return Err(ImportError::Failed("Invalid YouTube video identity"));
         }
         return parse_entries(&[data], config.max_duration_seconds);
     }
@@ -251,12 +245,12 @@ pub(crate) async fn search(
 /// Select a search result with both title and artist evidence. Prefer
 /// results closest to the advertised recording duration.
 pub(crate) async fn preview_source(
-    config: &DownloadsConfig,
+    config: &ImportsConfig,
     target: &Target,
 ) -> Result<Source> {
     let sources = search(config, target).await?;
     select_preview(target, sources)
-        .ok_or(DownloadError::Failed("No close YouTube match was found"))
+        .ok_or(ImportError::Failed("No close YouTube match was found"))
 }
 
 fn select_preview(target: &Target, sources: Vec<Source>) -> Option<Source> {
@@ -305,7 +299,7 @@ fn parse_search(data: &Value, max_duration: u32) -> Result<Vec<Source>> {
         .get("entries")
         .and_then(Value::as_array)
         .filter(|e| e.len() <= 5)
-        .ok_or(DownloadError::Failed("YouTube search format changed"))?;
+        .ok_or(ImportError::Failed("YouTube search format changed"))?;
     parse_entries(entries, max_duration)
 }
 
@@ -319,11 +313,11 @@ fn parse_entries(entries: &[Value], max_duration: u32) -> Result<Vec<Source>> {
         let id = entry["id"]
             .as_str()
             .filter(|id| video_id(id))
-            .ok_or(DownloadError::Failed("Invalid YouTube video identity"))?;
+            .ok_or(ImportError::Failed("Invalid YouTube video identity"))?;
         let title = entry["title"]
             .as_str()
             .filter(|v| text(v).is_ok())
-            .ok_or(DownloadError::Failed("Invalid YouTube display title"))?;
+            .ok_or(ImportError::Failed("Invalid YouTube display title"))?;
         if entry["is_live"].as_bool() == Some(true)
             || matches!(
                 entry["live_status"].as_str(),
@@ -362,16 +356,16 @@ fn parse_entries(entries: &[Value], max_duration: u32) -> Result<Vec<Source>> {
 
 /// Extract one audio stream while preserving the original codec.
 pub(crate) async fn download(
-    config: &DownloadsConfig,
+    config: &ImportsConfig,
     id: &str,
     stage: &Path,
 ) -> Result<()> {
     if !video_id(id) {
-        return Err(DownloadError::Invalid("Invalid YouTube video ID"));
+        return Err(ImportError::Invalid("Invalid YouTube video ID"));
     }
     let mut command = command(config)?;
     let _cookies = set_cookies(config, &mut command).await?;
-    let ffmpeg = tool(&config.youtube.ffmpeg_path)?;
+    let ffmpeg = tool(&config.ffmpeg_path)?;
     command
         .current_dir(stage)
         .stdout(Stdio::null())
@@ -409,9 +403,9 @@ pub(crate) async fn download(
     let stderr = child
         .stderr
         .take()
-        .ok_or(DownloadError::Failed("Cannot read yt-dlp diagnostics"))?;
+        .ok_or(ImportError::Failed("Cannot read yt-dlp diagnostics"))?;
     let (status, diagnostic) = tokio::try_join!(
-        async { child.wait().await.map_err(DownloadError::from) },
+        async { child.wait().await.map_err(ImportError::from) },
         diagnostics(stderr),
     )?;
     if !status.success() {
@@ -434,14 +428,14 @@ mod tests {
             b"ERROR: unable to download video data: HTTP Error 403: Forbidden";
         assert!(matches!(
             provider_failure(forbidden, "fallback"),
-            DownloadError::Failed(
+            ImportError::Failed(
                 "YouTube refused the audio request (HTTP 403); check provider access"
             ),
         ));
         let rotated = b"WARNING: [youtube] The provided YouTube account cookies are no longer valid.\nERROR: HTTP Error 403: Forbidden";
         assert!(matches!(
             provider_failure(rotated, "fallback"),
-            DownloadError::Failed(
+            ImportError::Failed(
                 "YouTube rejected the configured cookies; refresh the server cookie file"
             ),
         ));
@@ -458,7 +452,7 @@ mod tests {
         fs::write(&source, cookie_data).unwrap();
         fs::set_permissions(&source, fs::Permissions::from_mode(0o400))
             .unwrap();
-        let mut config = DownloadsConfig::default();
+        let mut config = ImportsConfig::default();
         config.youtube.cookies_file = Some(source.clone());
         let mut command = command(&config).unwrap();
         let jar = set_cookies(&config, &mut command).await.unwrap().unwrap();
