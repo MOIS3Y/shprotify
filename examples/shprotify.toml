@@ -152,11 +152,13 @@ directory = ""
 # Default for file uploads, direct links and YouTube: original, mp3 or flac.
 # Empty selects original.
 format = "original"
-# Concurrent searches/downloads/verifications/imports: 1..4.
-max_parallel_jobs = 2
-# Global queued + active jobs: 1..100; per account: 1..10.
-max_pending_jobs = 20
-max_user_jobs = 3
+# Concurrent searches/downloads/verifications/imports: 1..8.
+max_parallel_jobs = 4
+# Shared temporary storage. Decimal GB (1 GB = 1,000,000,000 bytes).
+# Fractional values are accepted. Available filesystem space may be lower.
+max_temporary_gb = 10
+# Keep unconfirmed drafts for this many hours after they are ready.
+draft_retention_hours = 24
 # Maximum encoded audio size: 1 MiB..1 GiB. Remuxing can use twice this space.
 max_file_bytes = 268435456
 # Download and conversion timeout per stage: 30..1800 seconds.

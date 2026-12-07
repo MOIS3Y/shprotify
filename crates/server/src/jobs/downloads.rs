@@ -353,7 +353,11 @@ impl DownloadService {
                 .await?;
             }
         }
-        db::downloads::expire_drafts(&self.0.pool).await?;
+        db::downloads::expire_drafts(
+            &self.0.pool,
+            self.0.config.draft_retention_seconds(),
+        )
+        .await?;
         let queued = db::downloads::recover(&self.0.pool).await?;
         if let Some(storage) = &self.0.storage {
             let ended: Vec<i64> = sqlx::query_scalar(
@@ -389,6 +393,7 @@ impl DownloadService {
             return;
         };
         let pool = self.0.pool.clone();
+        let retention = self.0.config.draft_retention_seconds();
         let mut shutdown = self.0.shutdown.subscribe();
         let mut workers = self.0.workers.lock().await;
         workers.tasks.spawn(async move {
@@ -397,26 +402,71 @@ impl DownloadService {
                     _ = shutdown.wait_for(|stopping| *stopping) => return,
                     _ = tokio::time::sleep(Duration::from_secs(60)) => {}
                 }
-                match db::downloads::expire_drafts(&pool).await {
-                    Ok(ids) if !ids.is_empty() => {
-                        let storage = storage.clone();
-                        let result = tokio::task::spawn_blocking(move || {
-                            for id in ids {
-                                if let Err(error) = storage.cleanup(id) {
-                                    tracing::warn!(job_id=id, %error,
-                                        "Cannot remove expired import audio");
-                                }
-                            }
-                        }).await;
-                        if let Err(error) = result {
-                            tracing::warn!(%error, "Draft cleanup worker stopped");
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(error) => tracing::warn!(%error, "Cannot expire import drafts"),
+                if let Err(error) =
+                    Self::cleanup_expired(&pool, &storage, retention).await
+                {
+                    tracing::warn!(%error, "Cannot expire import drafts");
                 }
             }
         });
+    }
+
+    /// Retire expired rows before removing their files, using the same
+    /// publication boundary as the normal cleanup task.
+    async fn cleanup_expired(
+        pool: &SqlitePool,
+        storage: &Storage,
+        retention: i64,
+    ) -> Result<()> {
+        let ids = db::downloads::expire_drafts(pool, retention).await?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let storage = storage.clone();
+        tokio::task::spawn_blocking(move || {
+            for id in ids {
+                if let Err(error) = storage.cleanup(id) {
+                    tracing::warn!(job_id=id, %error, "Cannot remove expired import audio");
+                }
+            }
+        })
+        .await
+        .map_err(|_| DownloadError::Failed("Draft cleanup worker stopped"))
+    }
+
+    /// Check real staging usage. External tools can write between samples,
+    /// so recheck completed audio before keeping a draft.
+    async fn check_staging_space(&self, additional: u64) -> Result<()> {
+        let storage = self.storage()?;
+        let budget = self.0.config.temporary_bytes();
+        let check = || {
+            let storage = storage.clone();
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    storage.has_temporary_space(budget, additional)
+                })
+                .await
+                .map_err(|_| DownloadError::Failed("Disk monitor failed"))?
+                .map_err(|error| {
+                    tracing::warn!(%error, "Cannot measure import staging");
+                    DownloadError::Failed("Cannot check temporary storage")
+                })
+            }
+        };
+        if !check().await? {
+            Self::cleanup_expired(
+                &self.0.pool,
+                storage,
+                self.0.config.draft_retention_seconds(),
+            )
+            .await?;
+            if !check().await? {
+                return Err(DownloadError::Conflict(
+                    "Temporary import storage is full",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Remove only a generated object unreferenced by catalog or other
@@ -969,6 +1019,7 @@ impl DownloadService {
             }
         }
         let stage = if work.job.operation == "download" {
+            self.check_staging_space(1).await?;
             Some(self.storage()?.stage(id).map_err(|_| {
                 DownloadError::Failed("Cannot prepare download scratch space")
             })?)
@@ -1146,6 +1197,7 @@ impl DownloadService {
         let limit = self.0.config.max_file_bytes;
         let path = stage.join("audio.upload");
         let transfer = async {
+            self.check_staging_space(1).await?;
             let mut file = tokio::fs::OpenOptions::new()
                 .create_new(true)
                 .write(true)
@@ -1172,7 +1224,10 @@ impl DownloadService {
                 return db::downloads::finish(&self.0.pool, id, "interrupted",
                     Some("Server stopped; select the local file again")).await;
             }
-            result = self.monitor(id, Some(&stage)) => return result,
+            result = self.monitor(id, Some(&stage)) => match result {
+                Ok(()) => return Ok(()),
+                Err(error) => Err(error),
+            },
             result = tokio::time::timeout(Duration::from_secs(seconds), transfer) =>
                 result.unwrap_or(Err(DownloadError::Invalid("Upload timed out"))),
         };
@@ -1201,6 +1256,9 @@ impl DownloadService {
                     DownloadError::Invalid(message) => {
                         DownloadError::Invalid(message)
                     }
+                    DownloadError::Conflict(message) => {
+                        DownloadError::Conflict(message)
+                    }
                     _ => DownloadError::Invalid(
                         "Could not receive the complete audio file",
                     ),
@@ -1215,6 +1273,7 @@ impl DownloadService {
     /// Poll persisted cancellation and enforce disk bounds independent of
     /// yt-dlp.
     async fn monitor(&self, id: i64, stage: Option<&Path>) -> Result<()> {
+        let mut next_space_check = tokio::time::Instant::now();
         loop {
             tokio::time::sleep(Duration::from_millis(250)).await;
             let size = if let Some(stage) = stage {
@@ -1236,6 +1295,13 @@ impl DownloadService {
                     "Download exceeds disk size limit",
                 ));
             }
+            if stage.is_some()
+                && tokio::time::Instant::now() >= next_space_check
+            {
+                self.check_staging_space(0).await?;
+                next_space_check =
+                    tokio::time::Instant::now() + Duration::from_secs(1);
+            }
             if db::downloads::progress(&self.0.pool, id, size).await? {
                 db::downloads::finish(&self.0.pool, id, "cancelled", None)
                     .await?;
@@ -1247,6 +1313,7 @@ impl DownloadService {
     /// Verify, journal, publish and register one artifact without touching
     /// originals.
     async fn import(&self, work: &mut Work, stage: &Path) -> Result<()> {
+        self.check_staging_space(0).await?;
         let id = work.job.id;
         let mut path = Storage::artifact(stage).map_err(|_| {
             DownloadError::Failed(
@@ -1394,6 +1461,7 @@ impl DownloadService {
         if let Some(parent) = stage.parent() {
             tokio::fs::File::open(parent).await?.sync_all().await?;
         }
+        self.check_staging_space(0).await?;
         db::downloads::save_draft(
             &self.0.pool,
             id,
@@ -1586,14 +1654,11 @@ pub(crate) mod tests {
             .execute(&pool)
             .await
             .unwrap();
-            let config = DownloadsConfig {
-                enabled: true,
-                directory: root.join("managed"),
-                request_interval_seconds: 1,
-                max_parallel_jobs: 1,
-                ..DownloadsConfig::default()
-            };
-            let mut config = config;
+            let mut config = DownloadsConfig::default();
+            config.enabled = true;
+            config.directory = root.join("managed");
+            config.request_interval_seconds = 1;
+            config.max_parallel_jobs = 1;
             config.youtube.enabled = true;
             config.youtube.yt_dlp_path = script.to_str().unwrap().into();
             config.youtube.ffmpeg_path = script.to_str().unwrap().into();

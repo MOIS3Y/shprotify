@@ -96,12 +96,17 @@ pub(crate) struct DownloadsConfig {
     /// Default output encoding for all managed imports.
     #[serde(deserialize_with = "download_format")]
     pub(crate) format: crate::downloads::DownloadFormat,
-    /// Concurrent provider processes, including searches; 1–4.
+    /// Concurrent acquisition workers, including searches; 1–8.
     pub(crate) max_parallel_jobs: usize,
-    /// Total queued/active jobs across all users; 1–100.
-    pub(crate) max_pending_jobs: i64,
-    /// Queued/active jobs for one member or admin; 1–10.
-    pub(crate) max_user_jobs: i64,
+    /// Shared staging budget, normalized to bytes when reading the config.
+    #[serde(
+        rename = "max_temporary_gb",
+        deserialize_with = "temporary_gb",
+        serialize_with = "serialize_temporary_gb"
+    )]
+    temporary_bytes: u64,
+    /// Time to keep unconfirmed audio after it is ready.
+    draft_retention_hours: u64,
     /// Maximum encoded audio bytes per job; 1 MiB–1 GiB.
     pub(crate) max_file_bytes: u64,
     /// Deadline per transfer or conversion stage; 30–1800 seconds.
@@ -123,9 +128,9 @@ impl Default for DownloadsConfig {
             enabled: false,
             directory: PathBuf::new(),
             format: crate::downloads::DownloadFormat::Original,
-            max_parallel_jobs: 2,
-            max_pending_jobs: 20,
-            max_user_jobs: 3,
+            max_parallel_jobs: 4,
+            temporary_bytes: 10_000_000_000,
+            draft_retention_hours: 24,
             max_file_bytes: 256 * 1024 * 1024,
             timeout_seconds: 600,
             max_duration_seconds: 1800,
@@ -134,6 +139,29 @@ impl Default for DownloadsConfig {
             import: crate::downloads::policy::ImportPolicy::default(),
         }
     }
+}
+
+fn temporary_gb<'de, D>(deserializer: D) -> Result<u64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let bytes = f64::deserialize(deserializer)? * 1_000_000_000.0;
+    if !(1.0..u64::MAX as f64).contains(&bytes) {
+        return Err(serde::de::Error::custom(
+            "max_temporary_gb must be a positive size representable in bytes",
+        ));
+    }
+    Ok(bytes.round() as u64)
+}
+
+fn serialize_temporary_gb<S>(
+    bytes: &u64,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    serializer.serialize_f64(*bytes as f64 / 1_000_000_000.0)
 }
 
 /// An empty setting is equivalent to leaving the output format at Original.
@@ -192,16 +220,28 @@ impl DownloadsConfig {
             "downloads.directory is required when downloads are enabled"
         );
         ensure!(
-            (1..=4).contains(&self.max_parallel_jobs)
-                && (1..=100).contains(&self.max_pending_jobs)
-                && (1..=10).contains(&self.max_user_jobs)
+            (1..=8).contains(&self.max_parallel_jobs)
                 && (1_048_576..=1_073_741_824).contains(&self.max_file_bytes)
                 && (30..=1800).contains(&self.timeout_seconds)
                 && (1..=14400).contains(&self.max_duration_seconds)
                 && (1..=300).contains(&self.request_interval_seconds),
             "Invalid downloads resource limits"
         );
+        ensure!(
+            (1..=i64::MAX as u64 / 3600).contains(&self.draft_retention_hours),
+            "downloads.draft_retention_hours must be positive and representable in seconds"
+        );
         self.youtube.validate()
+    }
+
+    /// Validated decimal gigabytes converted to the filesystem byte unit.
+    pub(crate) fn temporary_bytes(&self) -> u64 {
+        self.temporary_bytes
+    }
+
+    /// Retention in seconds for the persisted draft timestamps.
+    pub(crate) fn draft_retention_seconds(&self) -> i64 {
+        (self.draft_retention_hours * 3600) as i64
     }
 }
 
@@ -751,13 +791,28 @@ mod tests {
         )
         .unwrap();
         assert!(enabled.downloads.enabled);
+        let limits = from_toml(
+            "[downloads]\nmax_temporary_gb=0.5\ndraft_retention_hours=48",
+        )
+        .unwrap()
+        .downloads;
+        assert_eq!(limits.temporary_bytes(), 500_000_000);
+        assert_eq!(limits.draft_retention_seconds(), 172_800);
+        assert_eq!(
+            from_toml("[downloads]\nmax_temporary_gb=10")
+                .unwrap()
+                .downloads
+                .temporary_bytes(),
+            10_000_000_000,
+        );
         for input in [
             "enabled=true",
             "max_parallel_jobs=0",
-            "max_parallel_jobs=5",
-            "max_pending_jobs=101",
-            "max_user_jobs=0",
-            "max_user_jobs=11",
+            "max_parallel_jobs=9",
+            "max_temporary_gb=0",
+            "max_temporary_gb=inf",
+            "max_temporary_gb=nan",
+            "draft_retention_hours=0",
             "max_file_bytes=1048575",
             "max_file_bytes=1073741825",
             "timeout_seconds=29",

@@ -210,12 +210,51 @@ impl Storage {
         }
     }
 
+    /// Measure only staging files and retain a little free filesystem space.
+    pub(crate) fn has_temporary_space(
+        &self,
+        budget: u64,
+        additional: u64,
+    ) -> Result<bool> {
+        let staging = self.root.join(".staging");
+        let fs = rustix::fs::statvfs(&staging)?;
+        let available = fs.f_bavail.saturating_mul(fs.f_frsize);
+        let capacity = fs.f_blocks.saturating_mul(fs.f_frsize);
+        let reserve = (capacity / 20).min(256 * 1024 * 1024);
+        if available < reserve.saturating_add(additional) {
+            return Ok(false);
+        }
+        let mut used = 0u64;
+        for entry in fs::read_dir(staging)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            match Self::stage_size(&entry.path()) {
+                Ok(size) => used = used.saturating_add(size),
+                Err(error) if missing(&error) => continue,
+                Err(error) => return Err(error),
+            }
+            if used.saturating_add(additional) > budget {
+                return Ok(false);
+            }
+        }
+        Ok(used.saturating_add(additional) <= budget)
+    }
+
     /// Disk progress and hard encoded-size bound, including partial files.
     pub(crate) fn stage_size(path: &Path) -> Result<u64> {
         let mut size = 0_u64;
         for entry in fs::read_dir(path)? {
             let entry = entry?;
-            let m = fs::symlink_metadata(entry.path())?;
+            let m = match fs::symlink_metadata(entry.path()) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    // Providers rename partial files during transfer.
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
             ensure!(m.is_file(), "Unexpected staging entry");
             size =
                 size.checked_add(m.len()).context("Staging size overflow")?;
@@ -245,11 +284,34 @@ impl Storage {
     }
 }
 
+fn missing(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
 #[cfg(test)]
 mod tests {
     //! Filesystem ownership boundaries and non-replacing publication.
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn temporary_budget_counts_all_stages_and_excludes_objects() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage =
+            Storage::prepare(&dir.path().join("managed"), &[]).unwrap();
+        fs::write(storage.stage(1).unwrap().join("audio.wav"), [0; 8])
+            .unwrap();
+        fs::write(storage.stage(2).unwrap().join("audio.part"), [0; 4])
+            .unwrap();
+        fs::write(storage.root.join("objects/published.wav"), [0; 64])
+            .unwrap();
+        assert!(storage.has_temporary_space(12, 0).unwrap());
+        assert!(!storage.has_temporary_space(12, 1).unwrap());
+        storage.cleanup(1).unwrap();
+        assert!(storage.has_temporary_space(12, 1).unwrap());
+    }
 
     /// No external-root overlap, traversal or symlink can become managed
     /// storage.

@@ -11,6 +11,10 @@ use crate::{
 };
 use sqlx::{SqlitePool, types::Json};
 
+// Bound outstanding requests independently of completed staging artifacts.
+const MAX_ACTIVE_JOBS: i64 = 128;
+const MAX_ACTIVE_JOBS_PER_USER: i64 = 16;
+
 /// Internal work item; sensitive intent is never returned with public job
 /// state.
 #[derive(Debug, sqlx::FromRow)]
@@ -283,17 +287,21 @@ pub(crate) async fn save_draft(
 
 /// Expire abandoned import drafts. The write transaction
 /// competes with the normal import confirmation boundary.
-pub(crate) async fn expire_drafts(pool: &SqlitePool) -> Result<Vec<i64>> {
+pub(crate) async fn expire_drafts(
+    pool: &SqlitePool,
+    retention_seconds: i64,
+) -> Result<Vec<i64>> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let ids = sqlx::query_scalar(
         "UPDATE download_jobs SET status='cancelled',cancel_requested=1,
             finished_at=unixepoch(),message='Import draft expired',
             draft_expired=1,phase=NULL
          WHERE id IN (SELECT job_id FROM import_drafts
-                      WHERE ready_at<=unixepoch()-3600)
+                      WHERE ready_at<=unixepoch()-?)
             AND status='verifying'
          RETURNING id",
     )
+    .bind(retention_seconds)
     .fetch_all(&mut *tx)
     .await?;
     for id in &ids {
@@ -489,20 +497,21 @@ async fn enqueue_job(
     };
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let (total, personal, recent): (i64, i64, bool) = sqlx::query_as(
-        "SELECT COALESCE(sum(status IN \
-            ('queued','running','verifying','importing')),0), \
-        COALESCE(sum(user_id=? AND status IN \
-            ('queued','running','verifying','importing')),0), \
-        EXISTS(SELECT 1 FROM download_jobs WHERE user_id=? \
-            AND operation='search' AND created_at > unixepoch()-?) \
-        FROM download_jobs",
+        "SELECT count(*), count(*) FILTER (WHERE user_id=?),
+        EXISTS(SELECT 1 FROM download_jobs WHERE user_id=?
+            AND operation='search' AND created_at > unixepoch()-?)
+        FROM download_jobs j
+        WHERE status IN ('queued','running','verifying','importing')
+          AND NOT (status='verifying' AND EXISTS (
+            SELECT 1 FROM import_drafts WHERE job_id=j.id
+          ))",
     )
     .bind(user)
     .bind(user)
     .bind(config.request_interval_seconds)
     .fetch_one(&mut *tx)
     .await?;
-    if total >= config.max_pending_jobs || personal >= config.max_user_jobs {
+    if total >= MAX_ACTIVE_JOBS || personal >= MAX_ACTIVE_JOBS_PER_USER {
         return Err(DownloadError::Conflict(
             "Download queue capacity reached",
         ));
@@ -804,8 +813,7 @@ mod tests {
 
     /// Bounded queue admission and global source uniqueness survive races.
     #[tokio::test]
-    async fn serializes_duplicates_and_limits_without_leaking_owned_searches()
-    {
+    async fn serializes_duplicates_without_leaking_owned_searches() {
         let f = crate::jobs::downloads::tests::Fixture::new().await;
         f.service.close().await;
         let target = target(
@@ -850,21 +858,7 @@ mod tests {
             cancel(&f.pool, other, job.id).await,
             Err(DownloadError::NotFound)
         ));
-        let mut config = f.config.clone();
-        config.max_pending_jobs = 1;
-        assert!(
-            enqueue(
-                &f.pool,
-                &config,
-                other,
-                &target,
-                None,
-                None,
-                DownloadFormat::Original
-            )
-            .await
-            .is_err()
-        );
+        let config = f.config.clone();
         assert_eq!(
             cancel(&f.pool, owner, job.id).await.unwrap().status,
             "cancelled"
@@ -907,6 +901,74 @@ mod tests {
         .unwrap();
         assert!(select(&f.pool, other, source).await.is_err());
         f.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn ready_drafts_do_not_consume_active_queue_slots() {
+        let f = crate::jobs::downloads::tests::Fixture::new().await;
+        f.service.close().await;
+        let target = target(
+            &f.pool,
+            1,
+            crate::jobs::downloads::tests::Fixture::query(),
+        )
+        .await
+        .unwrap();
+        for _ in 0..=MAX_ACTIVE_JOBS_PER_USER {
+            let job = enqueue_upload(
+                &f.pool,
+                &f.config,
+                1,
+                &target,
+                DownloadFormat::Original,
+            )
+            .await
+            .unwrap();
+            sqlx::query(
+                "UPDATE download_jobs SET status='verifying' WHERE id=?",
+            )
+            .bind(job.id)
+            .execute(&f.pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO import_drafts(job_id,sha256,format,draft,ready_at)
+                 VALUES (?,'test','wav','{}',unixepoch())",
+            ).bind(job.id).execute(&f.pool).await.unwrap();
+        }
+        for _ in 0..MAX_ACTIVE_JOBS_PER_USER {
+            enqueue_upload(
+                &f.pool,
+                &f.config,
+                1,
+                &target,
+                DownloadFormat::Original,
+            )
+            .await
+            .unwrap();
+        }
+        assert!(matches!(
+            enqueue_upload(
+                &f.pool,
+                &f.config,
+                1,
+                &target,
+                DownloadFormat::Original
+            )
+            .await,
+            Err(DownloadError::Conflict("Download queue capacity reached")),
+        ));
+        assert!(
+            enqueue_upload(
+                &f.pool,
+                &f.config,
+                2,
+                &target,
+                DownloadFormat::Original
+            )
+            .await
+            .is_ok()
+        );
     }
 
     /// A source selection cannot silently follow an updated candidate MBID.

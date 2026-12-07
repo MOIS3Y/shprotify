@@ -825,7 +825,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            db::downloads::expire_drafts(&f.pool).await.unwrap(),
+            db::downloads::expire_drafts(&f.pool, 3600).await.unwrap(),
             vec![id]
         );
         assert_eq!(call(&app, "GET", &path, &alice, None).await.0, 404);
@@ -886,7 +886,7 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            db::downloads::expire_drafts(&f.pool)
+            db::downloads::expire_drafts(&f.pool, 3600)
                 .await
                 .unwrap()
                 .is_empty()
