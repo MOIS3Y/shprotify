@@ -11,6 +11,7 @@ use crate::{
         discovery::{DiscoveryJob, DiscoveryProgress},
     },
     discovery::{GeneratedFeed, Profile, Suggestion},
+    library::reactions::Reaction,
     providers::discovery::DiscoveryResponseError,
 };
 
@@ -459,6 +460,135 @@ impl DiscoveryService {
         Ok((generated, used))
     }
 
+    /// Commit the visible order before preparing audio for a cold start.
+    pub(super) async fn publish_picks(
+        &self,
+        user: i64,
+        job: &DiscoveryJob,
+        mut generated: GeneratedFeed,
+        sources: Vec<String>,
+    ) -> Result<()> {
+        let mut ready = false;
+        if let Some(downloads) = &self.downloads {
+            match self
+                .prefer_ready_start(downloads, user, job, &mut generated)
+                .await
+            {
+                Ok(found) => ready = found,
+                Err(error) => tracing::debug!(job_id=job.id, %error,
+                    "Cannot reuse a Personal Picks start"),
+            }
+        }
+        db::discovery::complete_with_sources(
+            &self.pool,
+            job,
+            generated,
+            Some(sources),
+        )
+        .await?;
+        if !ready
+            && let Some(downloads) = &self.downloads
+            && let Err(error) = self.prewarm_start(downloads, user, job).await
+        {
+            tracing::debug!(job_id=job.id, %error, "Cannot warm Personal Picks start");
+        }
+        Ok(())
+    }
+
+    /// Keep a ready new opener, or carry one eligible previous track forward.
+    async fn prefer_ready_start(
+        &self,
+        downloads: &crate::jobs::downloads::DownloadService,
+        user: i64,
+        job: &DiscoveryJob,
+        generated: &mut GeneratedFeed,
+    ) -> Result<bool> {
+        let Some(first) = generated.items.first() else {
+            return Ok(false);
+        };
+        let identity = first.candidate.identity();
+        let mut ready = downloads
+            .ready_starts(user, job.feed_id, &identity)
+            .await
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        if ready.is_empty() {
+            return Ok(false);
+        }
+        // Prefer a ready new first track, then rotate away from the old opener.
+        ready.sort_by_cached_key(|audio| {
+            (
+                audio.identity_key != identity,
+                audio.position == Some(1),
+                crate::discovery::digest(&format!(
+                    "{}:{}",
+                    job.id, audio.candidate_id
+                )),
+            )
+        });
+        let (_, previous) =
+            db::discovery::contents(&self.pool, user, job.feed_id).await?;
+        for audio in ready {
+            if audio.identity_key == identity {
+                if downloads.preview(audio.job_id).await.is_ok() {
+                    return Ok(true);
+                }
+                continue;
+            }
+            let Some(item) = previous.iter().find(|item| {
+                item.id == audio.candidate_id
+                    && !item.feedback.hidden
+                    && item.feedback.reaction != Some(Reaction::Dislike)
+                    && item.reaction != Some(Reaction::Dislike)
+            }) else {
+                continue;
+            };
+            if downloads.preview(audio.job_id).await.is_ok() {
+                promote_start(
+                    &mut generated.items,
+                    Suggestion {
+                        candidate: item.candidate.clone(),
+                        weight: 0.1,
+                        reasons: item.reasons.clone(),
+                    },
+                );
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Retry a bounded number of openers without delaying the feed refresh.
+    async fn prewarm_start(
+        &self,
+        downloads: &crate::jobs::downloads::DownloadService,
+        user: i64,
+        job: &DiscoveryJob,
+    ) -> Result<()> {
+        let (_, items) =
+            db::discovery::contents(&self.pool, user, job.feed_id).await?;
+        for item in items.iter().take(3) {
+            let latest: i64 = sqlx::query_scalar(
+                "SELECT id FROM discovery_jobs WHERE feed_id=? ORDER BY id DESC LIMIT 1",
+            )
+            .bind(job.feed_id).fetch_one(&self.pool).await?;
+            if latest != job.id {
+                break;
+            }
+            let Ok(preview) = downloads.prewarm_candidate(user, item.id).await
+            else {
+                continue;
+            };
+            let preview = downloads
+                .wait_for_preview(user, preview)
+                .await
+                .map_err(|error| anyhow::anyhow!("{error}"))?;
+            if preview.status == "ready" {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     async fn picks_progress(&self, id: i64, progress: DiscoveryProgress) {
         if let Err(error) =
             db::discovery::update_progress(&self.pool, id, progress).await
@@ -466,6 +596,37 @@ impl DiscoveryService {
             tracing::warn!(job_id = id, %error, "Could not report discovery progress");
         }
     }
+}
+
+/// Preserve size, uniqueness and the artist ceiling when carrying a
+/// previously prepared recording into a new edition.
+fn promote_start(items: &mut Vec<Suggestion>, reserve: Suggestion) {
+    let identity = reserve.candidate.identity();
+    if let Some(index) = items
+        .iter()
+        .position(|item| item.candidate.identity() == identity)
+    {
+        let existing = items.remove(index);
+        items.insert(0, existing);
+        return;
+    }
+    if let Some(artist) = reserve.candidate.artists.first() {
+        let name = artist.name.to_lowercase();
+        let mut matches =
+            items.iter().enumerate().rev().filter(|(_, item)| {
+                item.candidate
+                    .artists
+                    .first()
+                    .is_some_and(|artist| artist.name.to_lowercase() == name)
+            });
+        if let Some((index, _)) = matches.next()
+            && matches.take(3).count() == 3
+        {
+            items.remove(index);
+        }
+    }
+    items.insert(0, reserve);
+    items.truncate(PICK_LIMIT);
 }
 
 /// Radio, genre and exploration share the feed; earlier picks only fill gaps.
@@ -660,6 +821,105 @@ mod tests {
             weight,
             explore: false,
         }
+    }
+
+    #[tokio::test]
+    async fn prewarms_first_track_and_carries_it_forward_without_downloading_again()
+     {
+        use crate::db::discovery::tests::{generated, suggestion};
+        use crate::discovery::FeedRequest;
+        use crate::jobs::downloads::tests::Fixture;
+
+        let f = Fixture::new().await;
+        let service =
+            DiscoveryService::new(f.pool.clone(), Default::default())
+                .unwrap()
+                .with_preview_downloads(f.service.clone());
+        let request = FeedRequest::PersonalPicks { provider: None };
+        let job = db::discovery::admit(&f.pool, 1, &request, 0)
+            .await
+            .unwrap()
+            .job;
+
+        let mut original =
+            suggestion("listenbrainz", "first", "Video title", None);
+        original.candidate.artists[0].name = "Artist".into();
+        let identity = original.candidate.identity();
+        service
+            .publish_picks(1, &job, generated(vec![original]), vec![])
+            .await
+            .unwrap();
+        let audio = f
+            .service
+            .ready_starts(1, job.feed_id, &identity)
+            .await
+            .unwrap();
+        assert_eq!(audio.len(), 1);
+        assert!(f.service.preview(audio[0].job_id).await.is_ok());
+        assert!(
+            f.service
+                .ready_starts(2, job.feed_id, &identity)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let hidden = db::downloads::jobs(&f.pool, 1, 10, 0, true, None, None)
+            .await
+            .unwrap();
+        assert!(hidden.is_empty());
+
+        let refreshed = db::discovery::admit(&f.pool, 1, &request, 0)
+            .await
+            .unwrap()
+            .job;
+        let next =
+            suggestion("listenbrainz", "second", "A different track", None);
+        service
+            .publish_picks(1, &refreshed, generated(vec![next]), vec![])
+            .await
+            .unwrap();
+        let (_, tracks) = db::discovery::contents(&f.pool, 1, job.feed_id)
+            .await
+            .unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].candidate.identity(), identity);
+        assert_eq!(tracks[1].candidate.title, "A different track");
+        let preview = f
+            .service
+            .preview_candidate(1, tracks[0].id, None)
+            .await
+            .unwrap();
+        assert_eq!(preview.status, "ready");
+        assert_eq!(preview.id, audio[0].job_id);
+        let history = db::downloads::jobs(&f.pool, 1, 10, 0, true, None, None)
+            .await
+            .unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].id, preview.id);
+        let total: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM download_jobs")
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
+        assert_eq!(total, 1);
+        f.service.close().await;
+        service.close().await;
+    }
+
+    #[test]
+    fn promotes_a_reserved_track_without_duplicates_or_extra_artist_slots() {
+        use crate::db::discovery::tests::suggestion;
+
+        let make = |id| suggestion("listenbrainz", id, id, None);
+        let mut picks =
+            vec![make("one"), make("two"), make("three"), make("four")];
+        let reserve = make("two");
+        promote_start(&mut picks, reserve);
+        assert_eq!(picks.len(), 4);
+        assert_eq!(picks[0].candidate.title, "two");
+        promote_start(&mut picks, make("reserve"));
+        assert_eq!(picks.len(), 4);
+        assert_eq!(picks[0].candidate.title, "reserve");
     }
 
     #[test]

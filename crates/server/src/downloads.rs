@@ -106,6 +106,9 @@ pub(crate) struct Target {
     /// Resolve and stage a recommendation for private listening.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) pick_preview: bool,
+    /// Admission priority, persisted separately from import metadata.
+    #[serde(skip)]
+    pub(crate) prewarm: bool,
     /// Approximate source duration selected by the user, if known.
     #[serde(default)]
     pub(crate) source_duration_seconds: Option<i64>,
@@ -298,6 +301,10 @@ pub(crate) struct DownloadJob {
     #[serde(skip)]
     #[sqlx(default)]
     pub(crate) review_ready: bool,
+    /// True until the owner explicitly opens this background preview.
+    #[serde(skip)]
+    #[sqlx(default)]
+    pub(crate) prewarmed: bool,
     #[serde(skip)]
     #[sqlx(default)]
     pub(crate) draft_expired: bool,

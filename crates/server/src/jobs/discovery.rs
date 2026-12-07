@@ -23,6 +23,8 @@ pub(crate) struct DiscoveryService {
     pool: SqlitePool,
     /// Read-only provider adapters and normalized response cache.
     providers: DiscoveryProviders,
+    /// Existing private audio staging, when acquisition is available.
+    downloads: Option<super::downloads::DownloadService>,
     /// Shared admission and shutdown state.
     workers: Arc<Mutex<Workers>>,
     /// Delay after an account successfully refreshes a feed.
@@ -71,11 +73,21 @@ impl DiscoveryService {
         let cooldown = config.refresh_interval_seconds;
         Ok(Self {
             providers: DiscoveryProviders::new(pool.clone(), config)?,
+            downloads: None,
             pool,
             workers: Arc::new(Mutex::new(Workers::default())),
             cooldown,
             priority: Arc::new(super::ManualPriority::default()),
         })
+    }
+
+    /// Reuse the server's acquisition lifecycle for Personal Picks warm starts.
+    pub(crate) fn with_preview_downloads(
+        mut self,
+        downloads: super::downloads::DownloadService,
+    ) -> Self {
+        self.downloads = downloads.enabled().then_some(downloads);
+        self
     }
 
     /// Persist ownership/cooldown before scheduling a bounded refresh worker.
@@ -163,15 +175,12 @@ impl DiscoveryService {
                 .await;
             let failure = match result {
                 Ok(Ok((generated, Some(sources)))) => {
-                    db::discovery::complete_with_sources(
-                        &service.pool,
-                        &job,
-                        generated,
-                        Some(sources),
-                    )
-                    .await
-                    .err()
-                    .map(|_| "Could not save discovery results")
+                    service.publish_picks(user, &job, generated, sources).await
+                        .err()
+                        .map(|error| {
+                            tracing::warn!(job_id=job.id, %error, "Cannot publish Personal Picks");
+                            "Could not save discovery results"
+                        })
                 }
                 Ok(Ok((generated, None))) => {
                     db::discovery::complete(&service.pool, &job, generated)

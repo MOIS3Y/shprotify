@@ -56,6 +56,7 @@ pub(crate) async fn target(
         source_duration_seconds: None,
         lookup_source: false,
         pick_preview: false,
+        prewarm: false,
         review: None,
     };
     match request {
@@ -194,6 +195,7 @@ pub(crate) async fn jobs(
             json_extract(target,'$.candidate.release_title')
         ) AS release_title
         FROM download_jobs WHERE user_id=? \
+        AND (prewarmed=0 OR status='completed') \
         AND (NOT ? OR operation='download') \
         AND (? IS NULL OR source=?) \
         AND (? IS NULL OR json_extract(target,'$.candidate_id')=?) \
@@ -233,7 +235,7 @@ pub(crate) async fn active_preview(
 ) -> Result<Option<i64>> {
     Ok(sqlx::query_scalar(
         "SELECT id FROM download_jobs WHERE user_id=? AND format=?
-         AND target_key='candidate:'||? AND cancel_requested=0
+         AND target_key='preview:'||user_id||':'||? AND cancel_requested=0
          AND status IN ('queued','running','verifying','importing')
          AND json_extract(target,'$.pick_preview')=1
          ORDER BY id DESC LIMIT 1",
@@ -243,6 +245,56 @@ pub(crate) async fn active_preview(
     .bind(candidate)
     .fetch_optional(pool)
     .await?)
+}
+
+/// Keep explicitly opened previews in normal import history and let them
+/// bypass the background worker limit while queued.
+pub(crate) async fn promote_preview(
+    pool: &SqlitePool,
+    user: i64,
+    id: i64,
+) -> Result<()> {
+    sqlx::query("UPDATE download_jobs SET prewarmed=0 WHERE user_id=? AND id=? AND prewarmed=1")
+        .bind(user).bind(id).execute(pool).await?;
+    Ok(())
+}
+
+/// A private staged artifact considered for the next feed's opening track.
+#[derive(sqlx::FromRow)]
+pub(crate) struct ReadyStart {
+    /// Acquisition job owning the staged file.
+    pub(crate) job_id: i64,
+    /// Discovery candidate represented by the file.
+    pub(crate) candidate_id: i64,
+    /// Identity used to compare against the new set before publication.
+    pub(crate) identity_key: String,
+    /// Position in the preceding feed, when present.
+    pub(crate) position: Option<i64>,
+}
+
+/// Ready, unexpired audio matching either the incoming first track or an
+/// entry from the current version of this account's feed.
+pub(crate) async fn ready_starts(
+    pool: &SqlitePool,
+    user: i64,
+    feed: i64,
+    first: &str,
+    format: DownloadFormat,
+    retention: i64,
+) -> Result<Vec<ReadyStart>> {
+    Ok(sqlx::query_as(
+        "SELECT j.id AS job_id,c.id AS candidate_id,c.identity_key,i.position
+         FROM download_jobs j JOIN import_drafts d ON d.job_id=j.id
+         JOIN discovery_candidates c ON c.id=json_extract(j.target,'$.candidate_id')
+         LEFT JOIN discovery_feed_items i ON i.feed_id=? AND i.candidate_id=c.id
+         WHERE j.user_id=? AND j.format=? AND j.status='verifying'
+           AND j.cancel_requested=0 AND d.ready_at>unixepoch()-?
+           AND json_extract(j.target,'$.pick_preview')=1
+           AND (c.identity_key=? OR i.position IS NOT NULL)
+         ORDER BY j.id DESC",
+    )
+    .bind(feed).bind(user).bind(format).bind(retention).bind(first)
+    .fetch_all(pool).await?)
 }
 
 /// Persist the current provider or conversion phase for other clients.
@@ -555,8 +607,8 @@ async fn enqueue_job(
     }
     let row = sqlx::query_as(
         "INSERT INTO download_jobs \
-        (user_id, operation, target, target_key, video_id, retry_of, format, source) \
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *, \
+        (user_id, operation, target, target_key, video_id, retry_of, format, source, prewarmed) \
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *, \
         json_extract(target,'$.title') AS title, \
         json_extract(target,'$.candidate_id') AS candidate_id,
         CASE WHEN source='direct'
@@ -565,12 +617,16 @@ async fn enqueue_job(
     .bind(user)
     .bind(operation)
     .bind(Json(&target))
-    .bind((operation == "download" && (video.is_some() || target.pick_preview))
-        .then(|| target.key()))
+    .bind(if target.pick_preview {
+        target.candidate_id.map(|id| format!("preview:{user}:{id}"))
+    } else {
+        video.map(|_| target.key())
+    })
     .bind(video)
     .bind(retry_of)
     .bind(format)
     .bind(source)
+    .bind(target.prewarm)
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| {

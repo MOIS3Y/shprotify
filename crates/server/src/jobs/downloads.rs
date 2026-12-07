@@ -26,7 +26,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
-    sync::{Mutex, Semaphore, oneshot, watch},
+    sync::{Mutex, OwnedSemaphorePermit, Semaphore, oneshot, watch},
     task::JoinSet,
 };
 
@@ -58,6 +58,9 @@ struct Inner {
     storage: Option<Storage>,
     /// Includes source searches, downloads, verification and import.
     limit: Arc<Semaphore>,
+    /// Leave one acquisition worker available for explicit requests when
+    /// the configured worker pool has room for background work.
+    prewarm_limit: Arc<Semaphore>,
     /// Admission and task spawning cannot race graceful shutdown.
     workers: Mutex<Workers>,
     /// Cancellation signal for provider work; queued intent stays durable.
@@ -85,6 +88,9 @@ impl DownloadService {
         Self(Arc::new(Inner {
             pool,
             limit: Arc::new(Semaphore::new(config.max_parallel_jobs)),
+            prewarm_limit: Arc::new(Semaphore::new(
+                config.max_parallel_jobs.saturating_sub(1).max(1),
+            )),
             config,
             storage,
             workers: Mutex::new(Workers::default()),
@@ -673,6 +679,25 @@ impl DownloadService {
         id: i64,
         format: Option<DownloadFormat>,
     ) -> Result<DownloadJob> {
+        self.prepare_preview(user, id, format, false).await
+    }
+
+    /// Prepare a candidate using the background share of the acquisition pool.
+    pub(crate) async fn prewarm_candidate(
+        &self,
+        user: i64,
+        id: i64,
+    ) -> Result<DownloadJob> {
+        self.prepare_preview(user, id, None, true).await
+    }
+
+    async fn prepare_preview(
+        &self,
+        user: i64,
+        id: i64,
+        format: Option<DownloadFormat>,
+        prewarm: bool,
+    ) -> Result<DownloadJob> {
         self.available()?;
         let mut target = db::downloads::target(
             &self.0.pool,
@@ -686,6 +711,7 @@ impl DownloadService {
             ));
         }
         target.pick_preview = true;
+        target.prewarm = prewarm;
         self.admit(
             user,
             &target,
@@ -694,6 +720,43 @@ impl DownloadService {
             format.unwrap_or_else(|| self.format()),
         )
         .await
+    }
+
+    /// Look up the current feed's reusable audio without admitting any work.
+    pub(crate) async fn ready_starts(
+        &self,
+        user: i64,
+        feed: i64,
+        first: &str,
+    ) -> Result<Vec<db::downloads::ReadyStart>> {
+        db::downloads::ready_starts(
+            &self.0.pool,
+            user,
+            feed,
+            first,
+            self.format(),
+            self.0.config.draft_retention_seconds(),
+        )
+        .await
+    }
+
+    /// Wait for staging to finish, or stop promptly when acquisition shuts down.
+    pub(crate) async fn wait_for_preview(
+        &self,
+        user: i64,
+        mut job: DownloadJob,
+    ) -> Result<DownloadJob> {
+        let mut shutdown = self.0.shutdown.subscribe();
+        while matches!(job.status.as_str(), "queued" | "running" | "verifying")
+        {
+            tokio::select! {
+                _ = shutdown.wait_for(|stopping| *stopping) =>
+                    return Err(DownloadError::Conflict("Server is stopping")),
+                _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+            }
+            job = db::downloads::job(&self.0.pool, user, job.id).await?;
+        }
+        Ok(job)
     }
 
     /// Queue a direct link as a single download that survives client exit.
@@ -904,7 +967,16 @@ impl DownloadService {
             )
             .await?
         {
-            return db::downloads::job(&self.0.pool, user, id).await;
+            let existing = db::downloads::job(&self.0.pool, user, id).await?;
+            if existing.status == "ready" && self.preview(id).await.is_err() {
+                self.cancel(user, id).await?;
+            } else {
+                if !target.prewarm && existing.prewarmed {
+                    db::downloads::promote_preview(&self.0.pool, user, id)
+                        .await?;
+                }
+                return Ok(existing);
+            }
         }
         let job = db::downloads::enqueue(
             &self.0.pool,
@@ -970,30 +1042,52 @@ impl DownloadService {
         });
     }
 
-    /// Wait fairly for a slot while cancelled queued tasks can still
-    /// terminate.
+    /// Wait fairly for a slot while allowing cancellation or promotion.
+    async fn wait_slot(
+        &self,
+        id: i64,
+        shutdown: &mut watch::Receiver<bool>,
+        limit: &Arc<Semaphore>,
+        prewarm: bool,
+    ) -> Result<Option<OwnedSemaphorePermit>> {
+        let acquire = limit.clone().acquire_owned();
+        tokio::pin!(acquire);
+        loop {
+            let job = db::downloads::work(&self.0.pool, id).await?.job;
+            if *shutdown.borrow()
+                || job.status != "queued"
+                || (prewarm && !job.prewarmed)
+            {
+                return Ok(None);
+            }
+            tokio::select! {
+                biased;
+                _ = shutdown.changed() => return Ok(None),
+                permit = &mut acquire => return permit.map(Some).map_err(|_|
+                    DownloadError::Conflict("Server is stopping")),
+                _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+            }
+        }
+    }
+
     async fn run(
         &self,
         id: i64,
         upload: Option<IncomingUpload>,
     ) -> Result<()> {
         let mut shutdown = self.0.shutdown.subscribe();
-        let acquire = self.0.limit.clone().acquire_owned();
-        tokio::pin!(acquire);
-        let _permit = loop {
-            if *shutdown.borrow() {
-                return Ok(());
-            }
-            tokio::select! {
-                biased;
-                _ = shutdown.changed() => return Ok(()),
-                permit = &mut acquire => break permit.map_err(|_|
-                    DownloadError::Conflict("Server is stopping"))?,
-                _ = tokio::time::sleep(Duration::from_millis(250)) => {
-                    let work = db::downloads::work(&self.0.pool, id).await?;
-                    if work.job.status != "queued" { return Ok(()); }
-                }
-            }
+        let _background =
+            if db::downloads::work(&self.0.pool, id).await?.job.prewarmed {
+                self.wait_slot(id, &mut shutdown, &self.0.prewarm_limit, true)
+                    .await?
+            } else {
+                None
+            };
+        let Some(_permit) = self
+            .wait_slot(id, &mut shutdown, &self.0.limit, false)
+            .await?
+        else {
+            return Ok(());
         };
         if !db::downloads::claim(&self.0.pool, id).await? {
             return Ok(());

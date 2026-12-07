@@ -145,6 +145,7 @@ pub(crate) async fn run() -> Result<()> {
         return Err(error).context("Failed to recover acquisition jobs");
     }
     downloads.start_draft_cleanup().await;
+    let discovery = discovery.with_preview_downloads(downloads.clone());
     let audio_analysis = crate::jobs::audio_analysis::AnalysisService::new(
         database.clone(),
         config.library.audio_analysis.clone(),
