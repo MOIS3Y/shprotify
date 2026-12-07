@@ -6,8 +6,8 @@ pub(crate) use wishlist::WishlistPage;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, ArrowRight, Bookmark, BookmarkCheck, ChartNoAxesColumn,
-    CircleAlert, Compass, Copy, EllipsisVertical, ExternalLink, Headphones,
-    Heart, HeartOff, LoaderCircle, RefreshCw,
+    CircleAlert, Compass, Copy, Download, EllipsisVertical, ExternalLink,
+    Headphones, Heart, HeartOff, LoaderCircle, Pause, Play, RefreshCw,
 };
 use dioxus_primitives::{
     dropdown_menu::{
@@ -33,6 +33,7 @@ use crate::{
         card::Card,
     },
     downloads::review::ReviewFlow,
+    player::Player,
     session::AppState,
 };
 
@@ -235,6 +236,12 @@ fn CollectionHeading(
     on_finish: EventHandler<()>,
 ) -> Element {
     let app: AppState = use_context();
+    let player: Player = use_context();
+    let audio_enabled =
+        app.connection.read().as_ref().is_some_and(|connection| {
+            connection.capabilities().downloads_enabled
+        });
+    let playing = player.picks_playing(feed_id);
     let mut pending = use_signal(|| None::<DiscoveryJob>);
     let mut submitting = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
@@ -343,6 +350,13 @@ fn CollectionHeading(
                         p { "Discover music beyond your library, based on the tracks and genres you enjoy." }
                     }
                     div { class: "picks-refresh-actions",
+                        if audio_enabled && generated && let Some(feed) = feed_id {
+                            Button { disabled: player.busy(),
+                                onclick: move |_| player.play_picks(app, feed),
+                                if playing { Pause { size: "1rem" } "Pause picks" }
+                                else { Play { size: "1rem" } "Play picks" }
+                            }
+                        }
                         {refresh}
                         if !warnings.is_empty() {
                             Tooltip {
@@ -518,8 +532,10 @@ fn RefreshStatus(
 
 #[component]
 fn Recommendations(feed_id: i64, collection: ExternalCollection) -> Element {
+    let app: AppState = use_context();
     let offset = use_signal(|| 0);
     let mut query = use_catalog(move |connection, limit| {
+        (app.discovery_revision)();
         let start = offset();
         async move {
             match collection {
@@ -819,20 +835,38 @@ impl PickAction {
 
 /// Present a single preview using the private import player and review flow.
 #[component]
-fn PickPreview(candidate_id: i64, on_changed: EventHandler<()>) -> Element {
+pub(crate) fn PickPreview(
+    candidate_id: i64,
+    on_changed: EventHandler<()>,
+    #[props(default)] save: bool,
+) -> Element {
     let app: AppState = use_context();
+    let player: Player = use_context();
     let mut job_id = use_signal(|| None::<i64>);
     let mut open = use_signal(|| false);
     let toast = use_toast();
+    let label = if save {
+        "Save to library"
+    } else {
+        "Preview track"
+    };
+    let dialog_title = if save {
+        "Save recommendation"
+    } else {
+        "Preview recommendation"
+    };
     rsx! {
         Button {
             variant: ButtonVariant::Ghost, "data-size": "icon",
             class: "external-preview-action",
-            aria_label: "Preview track", title: "Preview track",
+            aria_label: label, title: label,
             disabled: open(),
             onclick: move |_| async move {
                 if *open.peek() { return; }
                 let Some((revision, connection)) = app.snapshot() else { return };
+                if save {
+                    player.pause_radio_for_review();
+                }
                 open.set(true);
                 let result = app.check(
                     revision, connection.preview_candidate(candidate_id).await,
@@ -847,17 +881,72 @@ fn PickPreview(candidate_id: i64, on_changed: EventHandler<()>) -> Element {
                     }
                 }
             },
-            Headphones { size: "1rem" }
+            if save { Download { size: "1rem" } } else { Headphones { size: "1rem" } }
         }
         if open() {
             ReviewFlow {
-                title: "Preview recommendation", job_id,
+                title: dialog_title, job_id, preserve_preview: save,
                 pending_label: "Finding audio on YouTube…",
                 on_changed: move |_| {
                     open.set(false);
                     job_id.set(None);
                     on_changed.call(());
                 }
+            }
+        }
+    }
+}
+
+/// Keep radio reactions on the same personal candidate as the feed.
+#[component]
+pub(crate) fn RadioFeedback(candidate_id: i64, dislike: bool) -> Element {
+    let app: AppState = use_context();
+    let query = use_catalog(move |connection, _| {
+        (app.discovery_revision)();
+        async move { connection.discovery_candidate(candidate_id).await }
+    });
+    let item = query
+        .read()
+        .as_ref()
+        .and_then(|result| result.as_ref()?.as_ref().ok())
+        .cloned();
+    rsx! {
+        if let Some(item) = item {
+            RadioReaction { item, dislike, on_changed: move |_| {} }
+        }
+    }
+}
+
+#[component]
+fn RadioReaction(
+    item: Recommendation,
+    dislike: bool,
+    on_changed: EventHandler<()>,
+) -> Element {
+    let (saving, _, update) = use_candidate_feedback(&item, on_changed);
+    let action = if dislike {
+        PickAction::Dislike
+    } else {
+        PickAction::Like
+    };
+    let reaction = action.reaction();
+    let pressed = item.feedback.reaction == reaction;
+    let label = if item.feedback.wanted {
+        "Remove from wishlist"
+    } else {
+        "Add to wishlist"
+    };
+    rsx! {
+        button { class: "icon-button", aria_label: action.label(), title: action.label(),
+            aria_pressed: pressed, disabled: saving() || (dislike && pressed),
+            onclick: move |_| update.call(CandidateAction::React(if pressed { None } else { reaction })),
+            {action.icon()}
+        }
+        if !dislike {
+            button { class: "icon-button", aria_label: label, title: label, aria_pressed: item.feedback.wanted,
+                disabled: saving(), onclick: move |_| update.call(CandidateAction::Wishlist),
+                if item.feedback.wanted { BookmarkCheck { size: "1rem" } }
+                else { Bookmark { size: "1rem" } }
             }
         }
     }
@@ -936,7 +1025,7 @@ fn use_candidate_feedback(
     Signal<Option<String>>,
     Callback<CandidateAction>,
 ) {
-    let app: AppState = use_context();
+    let mut app: AppState = use_context();
     let mut saving = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let id = item.id;
@@ -969,10 +1058,12 @@ fn use_candidate_feedback(
                 return;
             }
             saving.set(false);
-            match result {
-                Ok(_) => on_changed.call(()),
-                Err(err) if err.is_conflict() => on_changed.call(()),
-                Err(err) => error.set(Some(message(&err))),
+            if result.is_ok() || result.as_ref().is_err_and(Error::is_conflict)
+            {
+                *app.discovery_revision.write() += 1;
+                on_changed.call(());
+            } else if let Err(err) = result {
+                error.set(Some(message(&err)));
             }
         });
     });

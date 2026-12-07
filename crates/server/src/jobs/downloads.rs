@@ -796,7 +796,7 @@ impl DownloadService {
         id: i64,
         format: Option<DownloadFormat>,
     ) -> Result<DownloadJob> {
-        self.prepare_preview(user, id, format, false).await
+        self.prepare_preview(user, id, format, false, false).await
     }
 
     /// Prepare a candidate using the background share of the acquisition pool.
@@ -805,7 +805,17 @@ impl DownloadService {
         user: i64,
         id: i64,
     ) -> Result<DownloadJob> {
-        self.prepare_preview(user, id, None, true).await
+        self.prepare_preview(user, id, None, true, true).await
+    }
+
+    /// Prepare foreground radio audio without registering a manual import.
+    pub(crate) async fn radio_candidate(
+        &self,
+        user: i64,
+        id: i64,
+        format: Option<DownloadFormat>,
+    ) -> Result<DownloadJob> {
+        self.prepare_preview(user, id, format, false, true).await
     }
 
     async fn prepare_preview(
@@ -814,6 +824,7 @@ impl DownloadService {
         id: i64,
         format: Option<DownloadFormat>,
         prewarm: bool,
+        radio: bool,
     ) -> Result<DownloadJob> {
         self.available()?;
         let mut target = db::downloads::target(
@@ -829,6 +840,7 @@ impl DownloadService {
         }
         target.pick_preview = true;
         target.prewarm = prewarm;
+        target.radio = radio;
         self.admit(
             user,
             &target,
@@ -942,6 +954,7 @@ impl DownloadService {
         target.source_duration_seconds = old.source_duration_seconds;
         target.lookup_source = old.lookup_source;
         target.pick_preview = old.pick_preview;
+        target.radio = old.radio;
         Ok(target)
     }
 
@@ -1097,9 +1110,14 @@ impl DownloadService {
             if existing.status == "ready" && self.preview(id).await.is_err() {
                 self.cancel(user, id).await?;
             } else {
-                if !target.prewarm && existing.prewarmed {
-                    db::downloads::promote_preview(&self.0.pool, user, id)
-                        .await?;
+                if !target.prewarm {
+                    db::downloads::promote_preview(
+                        &self.0.pool,
+                        user,
+                        id,
+                        target.radio,
+                    )
+                    .await?;
                 }
                 return Ok(existing);
             }

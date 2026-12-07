@@ -608,6 +608,43 @@ impl Client {
         .await
     }
 
+    /// Read the current feedback and metadata for a visible candidate.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for inaccessible candidates or request failures.
+    pub async fn discovery_candidate(
+        &self,
+        session: &Credential,
+        id: i64,
+    ) -> Result<Recommendation, Error> {
+        self.get(&format!("me/discovery/candidates/{id}"), Some(session))
+            .await?
+            .json()
+    }
+
+    /// Start a private queue snapshot for Personal Picks radio.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for disabled playback or an inaccessible feed.
+    pub async fn start_picks_radio(
+        &self,
+        session: &Credential,
+        feed: i64,
+    ) -> Result<Vec<Recommendation>, Error> {
+        self.transport
+            .send(
+                http::Method::POST,
+                self.address
+                    .endpoint(&format!("me/discovery/feeds/{feed}/radio")),
+                Some(&session.access_token),
+                None,
+            )
+            .await?
+            .json()
+    }
+
     /// Read saved feed items, including tracks already in the library.
     ///
     /// # Errors

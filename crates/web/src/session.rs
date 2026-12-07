@@ -33,6 +33,8 @@ pub(crate) struct AppState {
     pub(crate) revision: Signal<u64>,
     /// Changes after artwork edits so the player can refresh in place.
     pub(crate) artwork_revision: Signal<u64>,
+    /// Changes after edits to recommendation reactions or wishlist state.
+    pub(crate) discovery_revision: Signal<u64>,
     /// Whether the previous credential expired or was rejected.
     pub(crate) expired: Signal<bool>,
 }
@@ -44,6 +46,7 @@ impl AppState {
             connection: Signal::new(None),
             revision: Signal::new(0),
             artwork_revision: Signal::new(0),
+            discovery_revision: Signal::new(0),
             expired: Signal::new(false),
         }
     }

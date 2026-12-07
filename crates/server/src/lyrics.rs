@@ -141,17 +141,51 @@ impl LyricsService {
             album_name: metadata.album.as_deref(),
             duration,
         };
-        self.online(file.id, &signature, lrclib::lookup(&request))
+        self.online(Some(file.id), &signature, lrclib::lookup(&request))
+            .await
+    }
+
+    /// Look up provider lyrics using the recommendation and staged version.
+    pub(crate) async fn lookup_preview(
+        &self,
+        candidate: crate::discovery::CandidateData,
+        hash: &str,
+        duration_ms: Option<i64>,
+    ) -> anyhow::Result<Lyrics> {
+        if !self.policy.providers.contains(&LyricsProvider::Lrclib) {
+            return Ok(Lyrics::NotFound);
+        }
+        let Some(artist) = candidate.artists.first() else {
+            return Ok(Lyrics::NotFound);
+        };
+        let duration = duration_ms
+            .map(|value| value.saturating_add(500) / 1000)
+            .filter(|seconds| (1..=3600).contains(seconds));
+        let request = lrclib::Request {
+            track_name: &candidate.title,
+            artist_name: &artist.name,
+            album_name: candidate.release_title.as_deref(),
+            duration,
+        };
+        let signature = Sha256::digest(serde_json::to_vec(&(
+            "lrclib-preview-v1",
+            &candidate.title,
+            &artist.name,
+            &candidate.release_title,
+            duration,
+            hash,
+        ))?);
+        self.online(None, &signature, lrclib::lookup(&request))
             .await
     }
 
     async fn online(
         &self,
-        file: i64,
+        file: Option<i64>,
         signature: &[u8],
         fetch: impl Future<Output = anyhow::Result<lrclib::Response>>,
     ) -> anyhow::Result<Lyrics> {
-        let cached = db::lyrics::cached(&self.pool, file, signature).await?;
+        let cached = self.cached(file, signature).await?;
         if let Some((result, true)) = cached {
             return Ok(result);
         }
@@ -165,7 +199,7 @@ impl LyricsService {
         else {
             return Ok(stale(cached));
         };
-        let cached = db::lyrics::cached(&self.pool, file, signature).await?;
+        let cached = self.cached(file, signature).await?;
         if let Some((result, true)) = cached {
             return Ok(result);
         }
@@ -202,8 +236,26 @@ impl LyricsService {
         } else {
             MATCH_TTL
         };
-        db::lyrics::store(&self.pool, file, signature, &result, ttl).await?;
+        if let Some(file) = file {
+            db::lyrics::store(&self.pool, file, signature, &result, ttl)
+                .await?;
+        } else {
+            db::lyrics::store_preview(&self.pool, signature, &result, ttl)
+                .await?;
+        }
         Ok(result)
+    }
+    async fn cached(
+        &self,
+        file: Option<i64>,
+        signature: &[u8],
+    ) -> Result<Option<(Lyrics, bool)>, sqlx::Error> {
+        match file {
+            Some(file) => {
+                db::lyrics::cached(&self.pool, file, signature).await
+            }
+            None => db::lyrics::cached_preview(&self.pool, signature).await,
+        }
     }
 }
 
@@ -301,8 +353,8 @@ mod tests {
         };
         let key = [1; 32];
         let (first, second) = tokio::join!(
-            service.online(1, &key, fetch()),
-            service.online(1, &key, fetch()),
+            service.online(Some(1), &key, fetch()),
+            service.online(Some(1), &key, fetch()),
         );
         for result in [first.unwrap(), second.unwrap()] {
             assert!(matches!(result, Lyrics::Synced { lines, .. }
@@ -337,7 +389,7 @@ mod tests {
         .unwrap();
         assert!(matches!(
             service
-                .online(1, &other, ready(Ok(lrclib::Response::Missing)))
+                .online(Some(1), &other, ready(Ok(lrclib::Response::Missing)))
                 .await
                 .unwrap(),
             Lyrics::NotFound
@@ -349,12 +401,14 @@ mod tests {
         let limited =
             ready(Ok(lrclib::Response::RetryAfter(Duration::from_secs(20))));
         assert!(matches!(
-            service.online(1, &key, limited).await.unwrap(),
+            service.online(Some(1), &key, limited).await.unwrap(),
             Lyrics::Plain { text, .. } if text == "Saved"
         ));
         assert!(matches!(
             service
-                .online(1, &[3; 32], async { panic!("Retry-After ignored") })
+                .online(Some(1), &[3; 32], async {
+                    panic!("Retry-After ignored")
+                })
                 .await
                 .unwrap(),
             Lyrics::Unavailable

@@ -83,6 +83,12 @@ enum DownloadRequest {
     Preview {
         /// Owned Discovery recording to resolve automatically.
         preview_candidate_id: i64,
+        /// Queue preparation with background priority.
+        #[serde(default)]
+        background: bool,
+        /// Foreground radio preparation stays out of manual import history.
+        #[serde(default)]
+        radio: bool,
         /// Output encoding, or the configured default when omitted.
         format: Option<DownloadFormat>,
     },
@@ -348,14 +354,35 @@ async fn download(
         DownloadRequest::Preview {
             preview_candidate_id,
             format,
+            background,
+            radio,
         } => {
             if preview_candidate_id <= 0 {
                 return Err(ApiError::Validation("Invalid candidate ID"));
             }
-            state
-                .service
-                .preview_candidate(user.id, preview_candidate_id, format)
-                .await?
+            if background {
+                state
+                    .service
+                    .prewarm_candidate(user.id, preview_candidate_id)
+                    .await?
+            } else {
+                if radio {
+                    return Ok(accepted(
+                        state
+                            .service
+                            .radio_candidate(
+                                user.id,
+                                preview_candidate_id,
+                                format,
+                            )
+                            .await?,
+                    ));
+                }
+                state
+                    .service
+                    .preview_candidate(user.id, preview_candidate_id, format)
+                    .await?
+            }
         }
         DownloadRequest::Youtube {
             url,
@@ -779,7 +806,8 @@ mod tests {
             f.pool.clone(),
             crate::config::DiscoveryConfig::default(),
         )
-        .unwrap();
+        .unwrap()
+        .with_preview_downloads(f.service.clone());
         let app = crate::api::router_with_services(
             &crate::config::AuthConfig::default(),
             &crate::config::DocsConfig { enabled: true },
@@ -1048,6 +1076,125 @@ mod tests {
         );
         f.service.close().await;
         f.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn radio_reuses_warm_audio_and_keeps_its_queue_after_refresh() {
+        use crate::db::discovery::tests::{generated, suggestion};
+        use crate::discovery::FeedRequest;
+        let f = Fixture::new().await;
+        let (app, alice, bob) = app(&f).await;
+        let request = FeedRequest::PersonalPicks { provider: None };
+        let job = db::discovery::admit(&f.pool, 1, &request, 0)
+            .await
+            .unwrap()
+            .job;
+        let mut first = suggestion("listenbrainz", "one", "Video title", None);
+        first.candidate.artists[0].name = "Artist".into();
+        let mut second =
+            suggestion("listenbrainz", "two", "Second track", None);
+        second.candidate.artists[0].name = "Artist".into();
+        db::discovery::complete_with_sources(
+            &f.pool,
+            &job,
+            generated(vec![first, second]),
+            None,
+        )
+        .await
+        .unwrap();
+        let (_, items) = db::discovery::contents(&f.pool, 1, job.feed_id)
+            .await
+            .unwrap();
+        let warm = f.service.prewarm_candidate(1, items[0].id).await.unwrap();
+        let warm = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            f.service.wait_for_preview(1, warm),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(warm.status, "ready", "{:?}", warm.message);
+
+        let path = format!("/api/v1/me/discovery/feeds/{}/radio", job.feed_id);
+        assert_eq!(call(&app, "POST", &path, &bob, None).await.0, 404);
+        let (status, _, snapshot) =
+            call(&app, "POST", &path, &alice, None).await;
+        assert_eq!(status, 200, "{snapshot}");
+        assert_eq!(snapshot[0]["id"], items[0].id);
+        assert_eq!(snapshot[1]["id"], items[1].id);
+        let refresh = db::discovery::admit(&f.pool, 1, &request, 0)
+            .await
+            .unwrap()
+            .job;
+        db::discovery::complete_with_sources(
+            &f.pool,
+            &refresh,
+            generated(vec![suggestion(
+                "listenbrainz",
+                "fresh",
+                "New track",
+                None,
+            )]),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            f.service
+                .radio_candidate(1, items[0].id, None)
+                .await
+                .unwrap()
+                .id,
+            warm.id
+        );
+        assert!(
+            db::discovery::candidate(&f.pool, 2, items[1].id)
+                .await
+                .is_err()
+        );
+        let next = f.service.prewarm_candidate(1, items[1].id).await.unwrap();
+        assert_eq!(
+            f.service
+                .radio_candidate(1, items[1].id, None)
+                .await
+                .unwrap()
+                .id,
+            next.id
+        );
+
+        let (_, _, history) =
+            call(&app, "GET", "/api/v1/me/imports", &alice, None).await;
+        assert_eq!(history["items"], json!([]));
+        let review = format!("/api/v1/me/imports/{}/review", warm.id);
+        let (_, _, one) = call(&app, "GET", &review, &alice, None).await;
+        let (_, _, two) = call(&app, "GET", &review, &alice, None).await;
+        assert_ne!(one["stream_url"], two["stream_url"]);
+        for ticket in [one, two] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::get(ticket["stream_url"].as_str().unwrap())
+                        .header(header::RANGE, "bytes=0-7")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        }
+        let lyrics = format!("/api/v1/me/imports/{}/preview/lyrics", warm.id);
+        assert_eq!(call(&app, "GET", &lyrics, &bob, None).await.0, 404);
+        let (status, _, result) =
+            call(&app, "GET", &lyrics, &alice, None).await;
+        assert_eq!(status, 200);
+        assert_eq!(result["status"], "not_found");
+        let events: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM playback_events")
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
+        assert_eq!(events, 0);
+        f.service.close().await;
     }
 
     #[tokio::test]

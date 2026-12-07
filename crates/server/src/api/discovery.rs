@@ -62,6 +62,7 @@ pub(super) fn router(
         .routes(routes!(create_feed, list_feeds))
         .routes(routes!(get_feed))
         .routes(routes!(get_items))
+        .routes(routes!(start_radio))
         .routes(routes!(refresh_feed))
         .routes(routes!(get_candidate))
         .routes(routes!(set_feedback))
@@ -73,6 +74,28 @@ pub(super) fn router(
         .routes(routes!(export_playlist))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .with_state(DiscoveryState { pool, service })
+}
+
+/// Snapshot the account's current Personal Picks in playback order.
+#[utoipa::path(post,path="/me/discovery/feeds/{id}/radio",tag="Discovery",
+    params(("id"=i64,Path)),security(("personal_key"=[])),
+    responses((status=200,body=Vec<Recommendation>),
+        (status=401,response=ErrorResponse),(status=404,response=ErrorResponse),
+        (status=422,response=ErrorResponse)))]
+async fn start_radio(
+    CurrentUser(user): CurrentUser,
+    State(state): State<DiscoveryState>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<Response, ApiError> {
+    let Path(id) = id.map_err(|_| ApiError::BadRequest("Invalid feed ID"))?;
+    if !state.service.radio_enabled() {
+        return Err(ApiError::Validation(
+            "Recommendation playback is disabled",
+        ));
+    }
+    Ok(private(Json(
+        db::discovery::radio(&state.pool, user.id, id).await?,
+    )))
 }
 
 /// Live Rediscover mix from the signed-in account's catalog.
@@ -1919,7 +1942,19 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 26);
+        assert_eq!(count, 27);
+        assert_eq!(
+            request(
+                &f.app,
+                "POST",
+                &format!("{root}/feeds/1/radio"),
+                Some(&f.alice),
+                None
+            )
+            .await
+            .0,
+            422
+        );
         assert_eq!(
             request(
                 &f.app,

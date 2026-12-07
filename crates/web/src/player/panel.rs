@@ -338,6 +338,8 @@ pub(crate) fn PlayerBar() -> Element {
     let playing = (player.playing)();
     let busy = player.busy();
     let wave = player.wave_active();
+    let radio = player.radio_item();
+    let in_radio = radio.is_some();
     let show_queue = (player.show_queue)();
     rsx! {
         footer { class: "player-bar", aria_label: "Playback",
@@ -397,7 +399,9 @@ pub(crate) fn PlayerBar() -> Element {
                     }
                 }
             }
-            if let Some(item) = current {
+            if let Some(item) = radio.clone() {
+                RadioNowPlaying { item, playing }
+            } else if let Some(item) = current {
                 NowPlaying {
                     key: "{item.recording_id}-{release_id:?}",
                     id: item.recording_id,
@@ -412,20 +416,31 @@ pub(crate) fn PlayerBar() -> Element {
                 }
             }
             div { class: "player-center",
-                Transport { id: current.map(|item| item.recording_id), reactions: true }
+                Transport { id: current.filter(|_| !in_radio).map(|item| item.recording_id), reactions: true }
                 PlaybackPosition { scrub }
             }
             div { class: "player-extra",
-                if wave {
+                if in_radio {
+                    Link { class: "icon-button wave-indicator", to: Route::ListenBrainzPicks {},
+                        aria_label: "Personal Picks radio", title: "Personal Picks radio",
+                        Radio { size: "1rem" }
+                    }
+                } else if wave {
                     Link { class: "icon-button wave-indicator", to: Route::ForYou {},
                         aria_label: "My Wave is active", title: "My Wave is active",
                         Radio { size: "1rem" }
                     }
                 }
+                if let Some(item) = radio.as_ref() {
+                    crate::external_discovery::PickPreview {
+                        key: "save-{item.id}", candidate_id: item.id, save: true,
+                        on_changed: move |_| {},
+                    }
+                }
                 VolumeControl { volume }
                 button {
                     class: "icon-button", aria_label: "Expand player", title: "Expand player",
-                    disabled: current.is_none(),
+                    disabled: current.is_none() && !in_radio,
                     onclick: move |_| {
                         player.show_queue.set(false);
                         expanded.set(true);
@@ -441,7 +456,7 @@ pub(crate) fn PlayerBar() -> Element {
         }
         if expanded() {
             super::expanded::ExpandedPlayer {
-                id: current.map(|item| item.recording_id),
+                id: current.filter(|_| !in_radio).map(|item| item.recording_id),
                 title: current.map(|item| item.title.clone()).unwrap_or_default(),
                 release_id, scrub, volume,
                 on_close: move |_| expanded.set(false),
@@ -462,11 +477,14 @@ pub(super) fn Transport(id: Option<i64>, reactions: bool) -> Element {
     let playing = (player.playing)();
     let busy = player.busy();
     let wave = player.wave_active();
-    let has_items = player
-        .queue
-        .read()
-        .as_ref()
-        .is_some_and(|queue| !queue.items.is_empty());
+    let radio_item = player.radio_item();
+    let radio = radio_item.is_some();
+    let has_items = radio
+        || player
+            .queue
+            .read()
+            .as_ref()
+            .is_some_and(|queue| !queue.items.is_empty());
     let reaction_pending =
         wave && id.is_some_and(|id| favorites.is_pending(id));
     let repeat_label = match repeat {
@@ -476,18 +494,22 @@ pub(super) fn Transport(id: Option<i64>, reactions: bool) -> Element {
     };
     rsx! {
         div { class: "transport",
-            if reactions && let Some(id) = id {
-                DislikeButton { key: "dislike-{id}", id }
+            if reactions {
+                if let Some(item) = radio_item.as_ref() {
+                    crate::external_discovery::RadioFeedback { key: "dislike-{item.id}", candidate_id: item.id, dislike: true }
+                } else if let Some(id) = id {
+                    DislikeButton { key: "dislike-{id}", id }
+                }
             }
             button {
                 class: "icon-button", aria_label: "Shuffle", aria_pressed: shuffle, title: "Shuffle",
-                disabled: wave,
+                disabled: wave || radio,
                 onclick: move |_| player.order.write().set_shuffle(!shuffle),
                 Shuffle { size: "1rem" }
             }
             button {
                 class: "icon-button", aria_label: "Previous track", title: "Previous track",
-                disabled: busy || reaction_pending || id.is_none(),
+                disabled: busy || reaction_pending || (id.is_none() && !radio),
                 onclick: move |_| player.dispatch(app, Action::Move { previous: true, ended: false }),
                 SkipBack { size: "1.05rem" }
             }
@@ -501,14 +523,14 @@ pub(super) fn Transport(id: Option<i64>, reactions: bool) -> Element {
             }
             button {
                 class: "icon-button", aria_label: "Next track", title: "Next track",
-                disabled: busy || reaction_pending || id.is_none(),
+                disabled: busy || reaction_pending || (id.is_none() && !radio),
                 onclick: move |_| player.dispatch(app, Action::Move { previous: false, ended: false }),
                 SkipForward { size: "1.05rem" }
             }
             button {
                 class: "icon-button", aria_label: repeat_label, title: repeat_label,
                 aria_pressed: repeat != Repeat::Off,
-                disabled: wave,
+                disabled: wave || radio,
                 onclick: move |_| player.order.write().repeat = match repeat {
                     Repeat::Off => Repeat::All,
                     Repeat::All => Repeat::One,
@@ -517,8 +539,12 @@ pub(super) fn Transport(id: Option<i64>, reactions: bool) -> Element {
                 if repeat == Repeat::One { Repeat1 { size: "1rem" } }
                 else { RepeatIcon { size: "1rem" } }
             }
-            if reactions && let Some(id) = id {
-                FavoriteButton { key: "{id}", id, show_dislike: false }
+            if reactions {
+                if let Some(item) = radio_item {
+                    crate::external_discovery::RadioFeedback { key: "like-{item.id}", candidate_id: item.id, dislike: false }
+                } else if let Some(id) = id {
+                    FavoriteButton { key: "{id}", id, show_dislike: false }
+                }
             }
         }
     }
@@ -552,6 +578,44 @@ pub(super) fn PlaybackPosition(mut scrub: Signal<Option<i64>>) -> Element {
 }
 
 /// Display the selected recording and its known release context.
+/// Render metadata for external audio without querying the catalog.
+#[component]
+pub(super) fn RadioNowPlaying(
+    item: shprotify_core::Recommendation,
+    playing: bool,
+    #[props(default)] expanded: bool,
+    #[props(default)] artwork_controls: Option<Element>,
+) -> Element {
+    let title = item.candidate.title;
+    let artist = item
+        .candidate
+        .artists
+        .iter()
+        .map(|artist| artist.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let album = item.candidate.release_title.unwrap_or_default();
+    rsx! {
+        if !expanded {
+            PublishMediaSession { title: title.clone(), artist: artist.clone(), album }
+        }
+        div { class: if expanded { "expanded-track" } else { "player-track" },
+            div {
+                class: if expanded { "expanded-artwork" } else { "player-artwork" },
+                "data-playing": playing,
+                span { class: "player-mark", aria_hidden: "true",
+                    AudioLines { size: if expanded { "28%" } else { "1.1rem" } }
+                }
+                if let Some(controls) = artwork_controls { {controls} }
+            }
+            div { class: if expanded { "expanded-track-copy" } else { "player-track-copy" },
+                if expanded { h2 { "{title}" } } else { strong { "{title}" } }
+                span { class: if expanded { "muted" } else { "player-track-meta" }, "{artist}" }
+            }
+        }
+    }
+}
+
 #[component]
 pub(super) fn NowPlaying(
     id: i64,
@@ -700,12 +764,13 @@ pub(super) fn QueuePanel(
     let player: Player = use_context();
     let app: AppState = use_context();
     let queue = player.queue.read();
+    let radio = player.radio.read();
     let busy = player.busy();
     rsx! {
         section { class: if expanded { "queue-panel queue-panel-expanded" } else { "queue-panel" }, aria_label: "Playback queue",
             header {
                 h2 { "Queue" }
-                if queue.as_ref().is_some_and(|queue| !queue.items.is_empty()) {
+                if radio.is_some() || queue.as_ref().is_some_and(|queue| !queue.items.is_empty()) {
                     Button { variant: ButtonVariant::Ghost, disabled: busy,
                         title: "Clear queue",
                         onclick: move |_| player.dispatch(app, Action::Clear),
@@ -719,7 +784,20 @@ pub(super) fn QueuePanel(
                     X { size: "1rem" }
                 }
             }
-            if let Some(queue) = queue.as_ref().filter(|queue| !queue.items.is_empty()) {
+            if let Some(radio) = radio.as_ref() {
+                ol { class: "queue-items",
+                    for (index, item) in radio.items.iter().enumerate() {
+                        li { key: "{item.id}",
+                            button { class: "queue-item", disabled: busy,
+                                aria_current: (radio.index == index).then_some("true"),
+                                onclick: move |_| player.dispatch(app, Action::Select(index as i64 + 1)),
+                                span { class: "muted", "{index + 1}" }
+                                strong { "{item.candidate.title}" }
+                            }
+                        }
+                    }
+                }
+            } else if let Some(queue) = queue.as_ref().filter(|queue| !queue.items.is_empty()) {
                 ol { class: "queue-items",
                     for item in &queue.items {
                         li { key: "{item.position}",

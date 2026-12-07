@@ -90,6 +90,11 @@ impl DiscoveryService {
         self
     }
 
+    /// Whether this instance can prepare audio for recommendation radio.
+    pub(crate) fn radio_enabled(&self) -> bool {
+        self.downloads.is_some()
+    }
+
     /// Persist ownership/cooldown before scheduling a bounded refresh worker.
     pub(crate) async fn start(
         &self,

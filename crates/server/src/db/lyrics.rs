@@ -90,3 +90,47 @@ pub(crate) async fn store(
     .await?;
     transaction.commit().await
 }
+
+/// Resolve lyrics metadata only from an owned, ready recommendation draft.
+pub(crate) async fn preview_match(
+    pool: &SqlitePool,
+    user: i64,
+    job: i64,
+) -> Result<
+    Option<(Json<crate::discovery::CandidateData>, String, Option<i64>)>,
+    sqlx::Error,
+> {
+    sqlx::query_as(
+        "SELECT json_extract(j.target,'$.candidate'),d.sha256,
+             json_extract(d.draft,'$.audio_properties.duration_ms')
+         FROM import_drafts d JOIN download_jobs j ON j.id=d.job_id
+         WHERE j.id=? AND j.user_id=? AND j.status='verifying'
+           AND j.cancel_requested=0 AND json_extract(j.target,'$.pick_preview')=1",
+    ).bind(job).bind(user).fetch_optional(pool).await
+}
+
+/// Cache external lyrics independently of short-lived draft and catalog IDs.
+pub(crate) async fn cached_preview(
+    pool: &SqlitePool,
+    signature: &[u8],
+) -> Result<Option<(Lyrics, bool)>, sqlx::Error> {
+    let entry: Option<(Json<Lyrics>, bool)> = sqlx::query_as(
+        "SELECT result,expires_at>unixepoch() FROM preview_lyrics_cache WHERE signature=?",
+    ).bind(signature).fetch_optional(pool).await?;
+    Ok(entry.map(|(Json(result), fresh)| (result, fresh)))
+}
+
+pub(crate) async fn store_preview(
+    pool: &SqlitePool,
+    signature: &[u8],
+    result: &Lyrics,
+    ttl: i64,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM preview_lyrics_cache WHERE expires_at<unixepoch()-7776000")
+        .execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO preview_lyrics_cache VALUES (?,?,unixepoch()+?)
+        ON CONFLICT(signature) DO UPDATE SET result=excluded.result,expires_at=excluded.expires_at")
+        .bind(signature).bind(Json(result)).bind(ttl).execute(&mut *tx).await?;
+    tx.commit().await
+}

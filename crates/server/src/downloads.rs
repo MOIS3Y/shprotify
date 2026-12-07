@@ -109,6 +109,9 @@ pub(crate) struct Target {
     /// Admission priority, persisted separately from import metadata.
     #[serde(skip)]
     pub(crate) prewarm: bool,
+    /// Keep automatic radio preparation out of manual import history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) radio: bool,
     /// Approximate source duration selected by the user, if known.
     #[serde(default)]
     pub(crate) source_duration_seconds: Option<i64>,

@@ -807,6 +807,46 @@ pub(crate) async fn contents(
     Ok((feed, items))
 }
 
+/// Retain a bounded playback snapshot across subsequent feed refreshes.
+pub(crate) async fn radio(
+    pool: &SqlitePool,
+    user: i64,
+    feed: i64,
+) -> Result<Vec<Recommendation>, DiscoveryError> {
+    let (feed, mut items) = contents(pool, user, feed).await?;
+    if !matches!(feed.request, FeedRequest::PersonalPicks { .. }) {
+        return Err(DiscoveryError::Invalid(
+            "This feed does not support radio",
+        ));
+    }
+    items.retain(|item| {
+        item.candidate.kind == CandidateKind::Recording
+            && !item.has_registered_audio
+            && !item.feedback.hidden
+            && item.reaction != Some(Reaction::Dislike)
+    });
+    items.truncate(40);
+    if items.is_empty() {
+        return Ok(items);
+    }
+    let ids: Vec<_> = items.iter().map(|item| item.id).collect();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query(
+        "DELETE FROM discovery_radio_sessions WHERE expires_at<=unixepoch()
+        OR (user_id=?1 AND id NOT IN (
+           SELECT id FROM discovery_radio_sessions WHERE user_id=?1
+           ORDER BY id DESC LIMIT 7))",
+    )
+    .bind(user)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO discovery_radio_sessions(user_id,candidate_ids,expires_at)
+        VALUES (?,?,unixepoch()+86400)")
+        .bind(user).bind(Json(ids)).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(items)
+}
+
 /// Verify visibility through owned feed membership or retained feedback.
 async fn visible(
     c: &mut SqliteConnection,
@@ -818,8 +858,12 @@ async fn visible(
         SELECT 1 FROM discovery_feed_items i JOIN discovery_feeds f \
           ON f.id=i.feed_id WHERE f.user_id=? AND i.candidate_id=? \
         UNION ALL SELECT 1 FROM discovery_feedback \
-          WHERE user_id=? AND candidate_id=?)",
+          WHERE user_id=? AND candidate_id=?
+        UNION ALL SELECT 1 FROM discovery_radio_sessions r, json_each(r.candidate_ids) i
+          WHERE r.user_id=? AND r.expires_at>unixepoch() AND i.value=?)",
     )
+    .bind(user)
+    .bind(id)
     .bind(user)
     .bind(id)
     .bind(user)

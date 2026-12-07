@@ -89,12 +89,29 @@ pub(super) fn ExpandedPlayer(
         panel.set((active_panel != Some(selected)).then_some(selected));
     };
     let playing = (player.playing)();
-    let file = player
-        .loaded
-        .read()
-        .as_ref()
-        .filter(|file| Some(file.recording) == id)
-        .map(|file| (file.recording, file.file));
+    let radio = player.radio_item();
+    let file =
+        player
+            .loaded
+            .read()
+            .as_ref()
+            .and_then(|loaded| match loaded.source {
+                super::MediaSource::Library { recording, file }
+                    if Some(recording) == id =>
+                {
+                    Some((recording, file))
+                }
+                _ => None,
+            });
+    let preview_job =
+        player
+            .loaded
+            .read()
+            .as_ref()
+            .and_then(|loaded| match loaded.source {
+                super::MediaSource::Preview { job } => Some(job),
+                _ => None,
+            });
     rsx! {
         dialog {
             id: DIALOG_ID, class: "expanded-player",
@@ -131,7 +148,16 @@ pub(super) fn ExpandedPlayer(
             }
             div { class: "expanded-layout", "data-panel": active_panel.is_some(),
                 div { class: "expanded-playback",
-                    if let Some(id) = id {
+                    if let Some(item) = radio.clone() {
+                        super::panel::RadioNowPlaying {
+                            item, playing, expanded: true,
+                            artwork_controls: rsx! {
+                                div { class: "expanded-artwork-controls",
+                                    Transport { id: None, reactions: false }
+                                }
+                            },
+                        }
+                    } else if let Some(id) = id {
                         NowPlaying {
                             key: "{id}-{release_id:?}",
                             id, title, release_id, playing, expanded: true,
@@ -155,11 +181,13 @@ pub(super) fn ExpandedPlayer(
                     }
                     PlaybackPosition { scrub }
                     div { class: "expanded-actions",
-                        if let Some(id) = id {
+                        if let Some(item) = radio.as_ref() {
+                            crate::external_discovery::RadioFeedback { key: "{item.id}", candidate_id: item.id, dislike: false }
+                        } else if let Some(id) = id {
                             FavoriteButton { key: "{id}", id, show_dislike: false }
                         }
                         button { class: "icon-button", aria_label: "Lyrics", title: "Lyrics",
-                            disabled: id.is_none() && !lyrics_open,
+                            disabled: id.is_none() && preview_job.is_none() && !lyrics_open,
                             aria_pressed: lyrics_open, aria_controls: "expanded-details",
                             onclick: move |_| toggle(Panel::Lyrics),
                             TextAlignStart { size: "1.2rem" }
@@ -190,8 +218,10 @@ pub(super) fn ExpandedPlayer(
                                     if let Some((id, file)) = file {
                                         LyricsPanel {
                                             key: "{id}-{file}-{release_id:?}",
-                                            id, file, release_id,
+                                            source: LyricsTarget::Library { id, file, release_id },
                                         }
+                                    } else if let Some(job) = preview_job {
+                                        LyricsPanel { key: "preview-{job}", source: LyricsTarget::Preview(job) }
                                     } else {
                                         p { class: "lyrics-message", "Lyrics will appear when a track loads." }
                                     }
@@ -208,14 +238,31 @@ pub(super) fn ExpandedPlayer(
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum LyricsTarget {
+    Library {
+        id: i64,
+        file: i64,
+        release_id: Option<i64>,
+    },
+    Preview(i64),
+}
+
 #[component]
-fn LyricsPanel(id: i64, file: i64, release_id: Option<i64>) -> Element {
+fn LyricsPanel(source: LyricsTarget) -> Element {
     let app: AppState = use_context();
     let mut lyrics = use_resource(move || async move {
         let Some((revision, connection)) = app.snapshot() else {
             return Lyrics::Unavailable;
         };
-        let response = connection.lyrics(id, file, release_id).await;
+        let response = match source {
+            LyricsTarget::Library {
+                id,
+                file,
+                release_id,
+            } => connection.lyrics(id, file, release_id).await,
+            LyricsTarget::Preview(job) => connection.preview_lyrics(job).await,
+        };
         app.check(revision, response).unwrap_or(Lyrics::Unavailable)
     });
     let result = lyrics.read();

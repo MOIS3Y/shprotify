@@ -646,6 +646,17 @@ impl Connection {
             .await
     }
 
+    /// Read lyrics for a private recommendation preview.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::preview_lyrics`].
+    pub async fn preview_lyrics(&self, job: i64) -> Result<Lyrics, Error> {
+        self.client
+            .preview_lyrics(self.require_credential()?, job)
+            .await
+    }
+
     /// Read the absolute server path of a recording's audio file.
     ///
     /// # Errors
@@ -1256,6 +1267,62 @@ impl Connection {
     ) -> Result<RecommendationPage, Error> {
         self.client
             .discovery_items(self.require_credential()?, feed, limit, offset)
+            .await
+    }
+
+    /// Read a recommendation with its latest feedback.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::discovery_candidate`].
+    pub async fn discovery_candidate(
+        &self,
+        id: i64,
+    ) -> Result<Recommendation, Error> {
+        self.client
+            .discovery_candidate(self.require_credential()?, id)
+            .await
+    }
+
+    /// Start a Personal Picks playback snapshot.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::start_picks_radio`].
+    pub async fn start_picks_radio(
+        &self,
+        feed: i64,
+    ) -> Result<Vec<Recommendation>, Error> {
+        self.client
+            .start_picks_radio(self.require_credential()?, feed)
+            .await
+    }
+
+    /// Prepare the selected radio track.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::radio_candidate`].
+    pub async fn radio_candidate(
+        &self,
+        candidate: i64,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .radio_candidate(self.require_credential()?, candidate)
+            .await
+    }
+
+    /// Prepare the next recommendation without taking foreground priority.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::prefetch_candidate`].
+    pub async fn prefetch_candidate(
+        &self,
+        candidate: i64,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .prefetch_candidate(self.require_credential()?, candidate)
             .await
     }
 

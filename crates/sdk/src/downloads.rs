@@ -362,6 +362,46 @@ impl Client {
         .await
     }
 
+    /// Prepare the selected radio track at foreground priority.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for inaccessible candidates or failed admission.
+    pub async fn radio_candidate(
+        &self,
+        session: &Credential,
+        candidate: i64,
+    ) -> Result<DownloadJob, Error> {
+        self.submit_download(
+            session,
+            json!({
+                "preview_candidate_id":candidate, "radio":true
+            }),
+            None,
+        )
+        .await
+    }
+
+    /// Prepare a single upcoming recommendation using background priority.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for inaccessible candidates or failed admission.
+    pub async fn prefetch_candidate(
+        &self,
+        session: &Credential,
+        candidate: i64,
+    ) -> Result<DownloadJob, Error> {
+        self.submit_download(
+            session,
+            json!({
+                "preview_candidate_id":candidate, "background":true
+            }),
+            None,
+        )
+        .await
+    }
+
     /// Queue one public YouTube link as a server-owned download.
     ///
     /// # Errors

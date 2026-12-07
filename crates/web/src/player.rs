@@ -19,6 +19,7 @@ use crate::{catalog::CatalogGroup, session::AppState};
 mod expanded;
 mod media_session;
 mod panel;
+mod radio;
 mod volume;
 mod wave;
 pub(crate) use panel::{
@@ -37,6 +38,7 @@ pub(crate) struct Player {
     owner: ScopeId,
     queue: Signal<Option<Queue>>,
     wave: Signal<Option<Wave>>,
+    radio: Signal<Option<radio::Radio>>,
     source: Signal<Option<QueueSource>>,
     /// Release chosen in this tab for each one-based queue occurrence.
     release_sources: Signal<Vec<Option<i64>>>,
@@ -78,9 +80,14 @@ enum QueueSource {
     Catalog(CatalogGroup),
 }
 
+#[derive(Clone, Copy)]
+enum MediaSource {
+    Library { recording: i64, file: i64 },
+    Preview { job: i64 },
+}
+
 struct Loaded {
-    recording: i64,
-    file: i64,
+    source: MediaSource,
     expires_at: i64,
     seek_on_load: Option<i64>,
     play_on_load: bool,
@@ -101,6 +108,7 @@ pub(crate) struct PlaylistPosition {
 enum Action<'a> {
     Load,
     ToggleWave,
+    TogglePicks(i64),
     ToggleMix(Mix, &'a [i64]),
     ToggleFavorites,
     Play {
@@ -149,6 +157,7 @@ impl Player {
             owner: current_scope_id(),
             queue: Signal::new(None),
             wave: Signal::new(None),
+            radio: Signal::new(None),
             source: Signal::new(None),
             release_sources: Signal::new(Vec::new()),
             order: Signal::new(PlaybackOrder::default()),
@@ -174,6 +183,9 @@ impl Player {
 
     /// The selected recording, including when playback is paused.
     pub(crate) fn current_recording(self) -> Option<i64> {
+        if self.radio_active() {
+            return None;
+        }
         let queue = self.queue.read();
         let queue = queue.as_ref()?;
         let position = queue.current_position?;
@@ -283,6 +295,7 @@ impl Player {
                 ));
                 if let Ok(queue) = connection.queue().await {
                     self.wave.set(None);
+                    self.radio.set(None);
                     self.source.set(None);
                     self.stop();
                     self.release_sources.write().clear();
@@ -316,12 +329,46 @@ impl Player {
         connection: &Connection,
         action: Action<'_>,
     ) -> Result<(), Error> {
+        if let Action::TogglePicks(feed) = action {
+            return self.toggle_picks(connection, feed).await;
+        }
+        if self.radio.peek().is_some() {
+            match action {
+                Action::Toggle => {
+                    return self.toggle_radio_audio(connection).await;
+                }
+                Action::Select(position) => {
+                    if let Ok(index) = usize::try_from(position - 1) {
+                        return self.play_radio_at(connection, index, 1).await;
+                    }
+                    return Ok(());
+                }
+                Action::Move { previous, .. } => {
+                    return self.move_radio(connection, previous).await;
+                }
+                Action::Seek(offset) => {
+                    return self.seek_radio(connection, offset).await;
+                }
+                Action::Retry => {
+                    return self
+                        .renew(connection, *self.position.peek(), true)
+                        .await;
+                }
+                Action::Checkpoint | Action::Load => return Ok(()),
+                Action::Clear | Action::SignOut => {
+                    self.leave_radio();
+                    return Ok(());
+                }
+                Action::Enqueue { .. } | Action::EnqueueCatalog(_) => {}
+                _ => self.leave_radio(),
+            }
+        }
         if self.queue.peek().is_none() || matches!(action, Action::Load) {
             self.adopt(connection.queue().await?);
         }
         let queue = self.queue.peek().clone().unwrap_or_default();
         match action {
-            Action::Load => Ok(()),
+            Action::Load | Action::TogglePicks(_) => Ok(()),
             Action::ToggleMix(mix, _)
                 if *self.source.peek() == Some(QueueSource::Mix(mix)) =>
             {
@@ -788,7 +835,15 @@ impl Player {
             wave.selected(recording.id);
         }
         self.duration.set(recording.duration_ms);
-        self.install(recording.id, file, ticket, offset, true);
+        self.install(
+            MediaSource::Library {
+                recording: recording.id,
+                file,
+            },
+            ticket,
+            offset,
+            true,
+        );
         Ok(())
     }
 
@@ -908,13 +963,39 @@ impl Player {
         offset: i64,
         play: bool,
     ) -> Result<(), Error> {
-        let Some((recording, file)) = self
-            .loaded
-            .peek()
-            .as_ref()
-            .map(|loaded| (loaded.recording, loaded.file))
-        else {
-            return Ok(());
+        let source = self.loaded.peek().as_ref().map(|loaded| loaded.source);
+        let (recording, file) = match source {
+            Some(MediaSource::Library { recording, file }) => {
+                (recording, file)
+            }
+            Some(MediaSource::Preview { job }) => {
+                match connection.import_review(job).await {
+                    Ok(review) => {
+                        self.install_preview(job, review, offset, play)
+                    }
+                    Err(Error::Http(error))
+                        if error.status().as_u16() == 404 =>
+                    {
+                        // This draft may have been replaced, expired, or saved.
+                        let index = self
+                            .radio
+                            .peek()
+                            .as_ref()
+                            .map(|radio| radio.index);
+                        if let Some(index) = index {
+                            if play {
+                                return self
+                                    .play_radio_at(connection, index, 1)
+                                    .await;
+                            }
+                            self.stop();
+                        }
+                    }
+                    Err(error) => return Err(error),
+                }
+                return Ok(());
+            }
+            None => return Ok(()),
         };
         let (file, ticket) =
             match connection.media_ticket(recording, file).await {
@@ -934,14 +1015,18 @@ impl Player {
                 Err(error) => return Err(error),
             };
         self.interrupt();
-        self.install(recording, file, ticket, offset, play);
+        self.install(
+            MediaSource::Library { recording, file },
+            ticket,
+            offset,
+            play,
+        );
         Ok(())
     }
 
     fn install(
         mut self,
-        recording: i64,
-        file: i64,
+        source: MediaSource,
         ticket: MediaTicket,
         offset: i64,
         play: bool,
@@ -949,8 +1034,7 @@ impl Player {
         let Some(audio) = audio() else { return };
         self.position.set(offset);
         self.loaded.set(Some(Loaded {
-            recording,
-            file,
+            source,
             expires_at: ticket.expires_at,
             seek_on_load: Some(offset),
             play_on_load: play,
@@ -992,8 +1076,9 @@ impl Player {
     }
 
     fn playing(mut self) {
-        let Some(recording) =
-            self.loaded.peek().as_ref().map(|loaded| loaded.recording)
+        self.playing.set(self.loaded.peek().is_some());
+        let Some(MediaSource::Library { recording, .. }) =
+            self.loaded.peek().as_ref().map(|loaded| loaded.source)
         else {
             return;
         };
@@ -1017,7 +1102,6 @@ impl Player {
                     .with_release(release),
             ));
         }
-        self.playing.set(true);
         self.sample();
     }
 
@@ -1083,6 +1167,9 @@ impl Player {
     }
 
     fn current_offset(self, queue: &Queue) -> i64 {
+        if self.radio.peek().is_some() {
+            return queue.position_ms;
+        }
         if queue.current_position.is_some() {
             *self.position.peek()
         } else {

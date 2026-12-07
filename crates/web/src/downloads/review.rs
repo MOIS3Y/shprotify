@@ -39,6 +39,7 @@ pub(crate) fn ReviewFlow(
     job_id: ReadSignal<Option<i64>>,
     #[props(default = "Review import")] title: &'static str,
     #[props(default = "Starting import…")] pending_label: &'static str,
+    #[props(default)] preserve_preview: bool,
     on_changed: EventHandler<()>,
 ) -> Element {
     let app: AppState = use_context();
@@ -75,8 +76,12 @@ pub(crate) fn ReviewFlow(
     });
     let request_cancel = move |id: i64| {
         if !*saving.peek() && cancel_id.peek().is_none() {
-            failure.set(None);
-            cancel_id.set(Some(id));
+            if preserve_preview {
+                on_changed.call(());
+            } else {
+                failure.set(None);
+                cancel_id.set(Some(id));
+            }
         }
     };
     let cancel = use_callback(request_cancel);
@@ -244,7 +249,7 @@ fn ReviewJob(
 }
 
 /// Translate actual worker phases into labels shared by import and previews.
-fn preparation_label(job: &DownloadJob) -> &'static str {
+pub(crate) fn preparation_label(job: &DownloadJob) -> &'static str {
     match (job.status, job.phase) {
         (DownloadStatus::Queued, _) => "Waiting for a download slot…",
         (DownloadStatus::Importing, _) => "Saving to library…",

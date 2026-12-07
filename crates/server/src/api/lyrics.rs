@@ -39,6 +39,7 @@ pub(super) fn router(
 ) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(get_lyrics))
+        .routes(routes!(get_preview_lyrics))
         .with_state(LyricsState {
             service: LyricsService::new(pool.clone(), roots, config),
             pool,
@@ -88,6 +89,29 @@ async fn get_lyrics(
         .ok_or(ApiError::NotFound)?;
     let lyrics = state.service.lookup(file, context.release_id).await?;
     Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(lyrics)))
+}
+
+/// Return lyrics for a ready, account-owned recommendation audio version.
+#[utoipa::path(get,path="/me/imports/{id}/preview/lyrics",tag="Playback",
+    params(("id"=i64,Path)),security(("personal_key"=[])),
+    responses((status=200,body=Lyrics),(status=401,response=ErrorResponse),
+        (status=404,response=ErrorResponse)))]
+async fn get_preview_lyrics(
+    credential: CurrentCredential,
+    State(state): State<LyricsState>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<impl IntoResponse, ApiError> {
+    let Path(id) =
+        id.map_err(|_| ApiError::BadRequest("Invalid preview ID"))?;
+    let (sqlx::types::Json(candidate), hash, duration) =
+        db::lyrics::preview_match(&state.pool, credential.user.id, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+    let result = state
+        .service
+        .lookup_preview(candidate, &hash, duration)
+        .await?;
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(result)))
 }
 
 #[cfg(test)]

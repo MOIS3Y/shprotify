@@ -89,4 +89,18 @@ impl Client {
             .await?
             .json()
     }
+    /// Read lyrics for a ready, owned recommendation audio version.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for denied access, missing audio, or request failures.
+    pub async fn preview_lyrics(
+        &self,
+        session: &Credential,
+        job: i64,
+    ) -> Result<Lyrics, Error> {
+        self.get(&format!("me/imports/{job}/preview/lyrics"), Some(session))
+            .await?
+            .json()
+    }
 }

@@ -57,6 +57,7 @@ pub(crate) async fn target(
         lookup_source: false,
         pick_preview: false,
         prewarm: false,
+        radio: false,
         review: None,
         stage_audio: false,
         replace_file: None,
@@ -198,7 +199,7 @@ pub(crate) async fn jobs(
             json_extract(target,'$.candidate.release_title')
         ) AS release_title
         FROM download_jobs WHERE user_id=? \
-        AND (prewarmed=0 OR status='completed') \
+        AND ((prewarmed=0 AND json_extract(target,'$.radio') IS NOT 1) OR status='completed') \
         AND (json_extract(target,'$.stage_audio') IS NOT 1 OR status='completed' \
              OR json_extract(target,'$.pick_preview')=1) \
         AND (NOT ? OR operation='download') \
@@ -327,15 +328,27 @@ pub(crate) async fn replace_preview(
     Ok(())
 }
 
-/// Keep explicitly opened previews in normal import history and let them
-/// bypass the background worker limit while queued.
+/// Prioritize foreground preview work; only manual opening shows it in history.
 pub(crate) async fn promote_preview(
     pool: &SqlitePool,
     user: i64,
     id: i64,
+    radio: bool,
 ) -> Result<()> {
-    sqlx::query("UPDATE download_jobs SET prewarmed=0 WHERE user_id=? AND id=? AND prewarmed=1")
-        .bind(user).bind(id).execute(pool).await?;
+    sqlx::query(
+        "UPDATE download_jobs SET target=CASE
+             WHEN NOT ?1 THEN json_remove(target,'$.radio')
+             WHEN prewarmed=1 THEN json_set(target,'$.radio',json('true'))
+             ELSE target END,
+             prewarmed=0
+         WHERE user_id=?2 AND id=?3
+         AND (prewarmed=1 OR (NOT ?1 AND json_extract(target,'$.radio')=1))",
+    )
+    .bind(radio)
+    .bind(user)
+    .bind(id)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -455,16 +468,32 @@ pub(crate) async fn review(
     parent: &str,
     digest: &str,
 ) -> Result<(ImportDraft, String, bool)> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let (Json(draft), format, replaceable) = sqlx::query_as(
-        "UPDATE import_drafts SET ticket_digest=?,parent_digest=?,
-           expires_at=unixepoch()+900
-         WHERE job_id=? AND EXISTS(SELECT 1 FROM download_jobs
-          WHERE id=job_id AND user_id=? AND status='verifying' AND cancel_requested=0)
-         RETURNING draft, format, coalesce((SELECT json_extract(target,'$.pick_preview')
-           FROM download_jobs WHERE id=job_id),0)",
+        "SELECT d.draft,d.format,coalesce(json_extract(j.target,'$.pick_preview'),0)
+          FROM import_drafts d JOIN download_jobs j ON j.id=d.job_id
+          WHERE j.id=? AND j.user_id=? AND j.status='verifying' AND j.cancel_requested=0",
+    ).bind(id).bind(user).fetch_optional(&mut *tx).await?
+     .ok_or(DownloadError::NotFound)?;
+    sqlx::query(
+        "DELETE FROM import_preview_tickets WHERE job_id=? AND
+        (expires_at<=unixepoch() OR digest IN (
+            SELECT digest FROM import_preview_tickets WHERE job_id=?
+            ORDER BY expires_at DESC,rowid DESC LIMIT -1 OFFSET 15))",
     )
-    .bind(digest).bind(parent).bind(id).bind(user)
-    .fetch_optional(pool).await?.ok_or(DownloadError::NotFound)?;
+    .bind(id)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO import_preview_tickets VALUES (?,?,?,unixepoch()+900)",
+    )
+    .bind(digest)
+    .bind(id)
+    .bind(parent)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok((draft, format, replaceable))
 }
 
@@ -479,9 +508,10 @@ pub(crate) async fn preview_format(
         "SELECT d.format FROM import_drafts d
          JOIN download_jobs j ON j.id=d.job_id
          WHERE j.id=?1 AND j.status='verifying' AND j.cancel_requested=0
-         AND (j.user_id=?2 OR (d.ticket_digest=?3 AND d.expires_at>unixepoch()
-             AND (EXISTS(SELECT 1 FROM user_keys WHERE digest=d.parent_digest AND user_id=j.user_id)
-               OR EXISTS(SELECT 1 FROM user_sessions WHERE digest=d.parent_digest
+         AND (j.user_id=?2 OR EXISTS(SELECT 1 FROM import_preview_tickets t
+          WHERE t.job_id=j.id AND t.digest=?3 AND t.expires_at>unixepoch()
+             AND (EXISTS(SELECT 1 FROM user_keys WHERE digest=t.parent_digest AND user_id=j.user_id)
+               OR EXISTS(SELECT 1 FROM user_sessions WHERE digest=t.parent_digest
                          AND user_id=j.user_id AND expires_at>unixepoch()))))",
     )
     .bind(id).bind(user).bind(digest).fetch_optional(pool).await?
