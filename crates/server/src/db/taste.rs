@@ -654,7 +654,8 @@ mod tests {
             0,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .job;
         let mut item =
             suggestion("listenbrainz", "external", "New track", None);
         item.candidate.artists[0].name = "New artist".into();

@@ -477,7 +477,7 @@ async fn set_preferences(
     operation_id = "create_feed",
     request_body = FeedRequest,
     security(("personal_key" = [])), responses(
-        (status = 202, description = "Personal discovery result",
+        (status = 202, description = "New or already running refresh for this feed",
             body = DiscoveryJob),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
@@ -494,7 +494,9 @@ async fn create_feed(
     input: Result<Json<FeedRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(input) = input?;
-    Ok(accepted(state.service.start(user.id, input).await?))
+    Ok(accepted(
+        state.service.start(user.id, input, user.role).await?,
+    ))
 }
 
 /// Display metadata and optional information link for a manually saved track.
@@ -676,7 +678,7 @@ async fn get_items(
     operation_id = "refresh_feed",
     params(("id" = i64, Path, minimum = 1)),
     security(("personal_key" = [])), responses(
-        (status = 202, description = "Personal discovery result",
+        (status = 202, description = "New or already running refresh for this feed",
             body = DiscoveryJob),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
@@ -693,7 +695,9 @@ async fn refresh_feed(
     path: Result<Path<i64>, PathRejection>,
 ) -> Result<Response, ApiError> {
     let id = identifier(path)?;
-    Ok(accepted(state.service.refresh(user.id, id).await?))
+    Ok(accepted(
+        state.service.refresh(user.id, id, user.role).await?,
+    ))
 }
 
 /// Read a previously seen candidate, including a hidden retained decision.

@@ -59,7 +59,17 @@ pub(crate) enum DiscoveryProgress {
     /// Radio requests processed, including empty or failed responses.
     Sources { checked: usize, total: usize },
     /// Recording metadata is being fetched.
-    Metadata,
+    Metadata {
+        /// Recordings whose metadata lookup has finished.
+        #[serde(default)]
+        checked: usize,
+        /// Unique recording IDs selected for lookup.
+        #[serde(default)]
+        total: usize,
+        /// An earlier timed-out batch is being retried in smaller batches.
+        #[serde(default)]
+        retrying: bool,
+    },
     /// Filter and order the candidates for the new feed.
     Ranking,
 }
@@ -324,34 +334,55 @@ pub(crate) async fn set_wanted(
     })
 }
 
-/// Start a job with a per-account cooldown and globally unique running worker.
-/// Definitions are deduplicated by normalized request, never by display title.
+/// Start or join an owned refresh. Only newly admitted jobs need a worker.
+pub(crate) struct Admission {
+    /// New or already-running refresh visible to the caller.
+    pub(crate) job: DiscoveryJob,
+    /// Whether this caller owns responsibility for spawning the worker.
+    pub(crate) created: bool,
+}
+
+/// Serialize refreshes of one feed and enforce the account cooldown only
+/// after a successful refresh. Feed identity is the normalized request.
 pub(crate) async fn admit(
     pool: &SqlitePool,
     user: i64,
     request: &FeedRequest,
     cooldown: u32,
-) -> Result<DiscoveryJob, DiscoveryError> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let busy: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 \
-        FROM discovery_jobs WHERE status='running')",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    let cooling: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 \
-        FROM discovery_jobs WHERE user_id=? AND created_at>unixepoch()-?)",
-    )
-    .bind(user)
-    .bind(cooldown)
-    .fetch_one(&mut *tx)
-    .await?;
-    if busy || cooling {
-        return Err(DiscoveryError::Conflict);
-    }
+) -> Result<Admission, DiscoveryError> {
     let json = serde_json::to_string(request)?;
     let key = crate::discovery::digest(&json);
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    if let Some(job) = sqlx::query_as(
+        "SELECT j.id,j.feed_id,j.status,j.created_at,j.finished_at,
+                j.message,j.progress
+         FROM discovery_feeds f JOIN discovery_jobs j ON j.feed_id=f.id
+         WHERE f.user_id=? AND f.request_key=? AND j.status='running'",
+    )
+    .bind(user)
+    .bind(&key)
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        tx.commit().await?;
+        return Ok(Admission {
+            job,
+            created: false,
+        });
+    }
+    if cooldown > 0 {
+        let cooling: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM discovery_jobs
+             WHERE user_id=? AND status='completed' AND finished_at>unixepoch()-?)",
+        )
+        .bind(user)
+        .bind(cooldown)
+        .fetch_one(&mut *tx)
+        .await?;
+        if cooling {
+            return Err(DiscoveryError::Conflict);
+        }
+    }
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO discovery_feeds \
         (user_id,request_key,request,title) VALUES (?,?,?,'Discovery') \
@@ -377,7 +408,7 @@ pub(crate) async fn admit(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(job)
+    Ok(Admission { job, created: true })
 }
 
 /// Load an owned job without revealing that another user's ID exists.
@@ -1473,7 +1504,7 @@ pub(crate) mod tests {
     async fn reports_progress_only_while_personal_picks_are_running() {
         let (_dir, pool) = setup().await;
         let request = FeedRequest::PersonalPicks { provider: None };
-        let accepted = admit(&pool, 1, &request, 0).await.unwrap();
+        let accepted = admit(&pool, 1, &request, 0).await.unwrap().job;
         assert!(matches!(
             accepted.progress,
             Some(DiscoveryProgress::Profile)
@@ -1494,6 +1525,25 @@ pub(crate) mod tests {
             Some(DiscoveryProgress::Sources {
                 checked: 1,
                 total: 3
+            })
+        ));
+        update_progress(
+            &pool,
+            accepted.id,
+            DiscoveryProgress::Metadata {
+                checked: 30,
+                total: 60,
+                retrying: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            job(&pool, 1, accepted.id).await.unwrap().progress,
+            Some(DiscoveryProgress::Metadata {
+                checked: 30,
+                total: 60,
+                retrying: true
             })
         ));
         assert!(job(&pool, 2, accepted.id).await.is_err());
@@ -1520,7 +1570,7 @@ pub(crate) mod tests {
                 "https://listenbrainz.org/track/alternative/",
             ),
         ] {
-            let job = admit(&pool, 1, &request, 0).await.unwrap();
+            let job = admit(&pool, 1, &request, 0).await.unwrap().job;
             let mut item =
                 suggestion("listenbrainz", url, "A new track", Some(MBID));
             item.candidate.url = Some(url.into());
@@ -1546,7 +1596,7 @@ pub(crate) mod tests {
         let request = FeedRequest::PersonalPicks {
             provider: Some(PicksProvider::ListenBrainz),
         };
-        let picks = admit(&pool, 1, &request, 0).await.unwrap();
+        let picks = admit(&pool, 1, &request, 0).await.unwrap().job;
         let mut recording = suggestion(
             "listenbrainz",
             "recording:example",
@@ -1563,7 +1613,8 @@ pub(crate) mod tests {
         for release in ["First edition", "Second edition"] {
             let chart = admit(&pool, 1, &FeedRequest::WeeklyTop {}, 0)
                 .await
-                .unwrap();
+                .unwrap()
+                .job;
             let mut item = suggestion(
                 "listenbrainz",
                 "chart:example",
@@ -1602,7 +1653,8 @@ pub(crate) mod tests {
             0,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .job;
         complete(
             &pool,
             &job,
@@ -1663,7 +1715,8 @@ pub(crate) mod tests {
             0,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .job;
         assert_eq!(refresh.feed_id, first.id);
         complete(&pool, &refresh, generated(vec![])).await.unwrap();
         for offset in [0, 1, 2] {
@@ -1703,7 +1756,8 @@ pub(crate) mod tests {
             0,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .job;
         complete(
             &pool,
             &job,
@@ -1745,7 +1799,8 @@ pub(crate) mod tests {
             0,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .job;
         let invalid = suggestion("listenbrainz", "bad", "", None);
         assert!(
             complete(&pool, &refresh, generated(vec![invalid]))
@@ -1774,7 +1829,8 @@ pub(crate) mod tests {
             0,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .job;
         complete(
             &pool,
             &job,
@@ -1877,27 +1933,75 @@ pub(crate) mod tests {
         pool.close().await;
     }
 
-    /// Refresh admission is persisted, rate limited and recovered after
-    /// crashes.
+    /// One feed is coalesced even under concurrency; other owned feeds
+    /// can run independently.
     #[tokio::test]
-    async fn serializes_admission_recovers_and_exports_only_local_recordings()
-    {
+    async fn serializes_same_feed_and_recovers_independent_refreshes() {
         let (_dir, pool) = setup().await;
         let request = FeedRequest::PlaylistSearch {
             query: "Test music".into(),
         };
-        let (a, b) = tokio::join!(
+        let (first, duplicate, other) = tokio::join!(
+            admit(&pool, 1, &request, 60),
             admit(&pool, 1, &request, 60),
             admit(&pool, 2, &request, 60),
         );
-        assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()), 1);
+        let (first, duplicate, other) =
+            (first.unwrap(), duplicate.unwrap(), other.unwrap());
+        assert_ne!(first.created, duplicate.created);
+        assert!(other.created);
+        assert_eq!(first.job.id, duplicate.job.id);
+        assert_ne!(first.job.id, other.job.id);
+        assert_ne!(first.job.feed_id, other.job.feed_id);
+        let another =
+            admit(&pool, 1, &FeedRequest::Personal {}, 0).await.unwrap();
+        assert!(another.created);
+        assert_ne!(another.job.feed_id, first.job.feed_id);
         recover(&pool).await.unwrap();
-        let user = if a.is_ok() { 1 } else { 2 };
+        assert_eq!(
+            job(&pool, 1, first.job.id).await.unwrap().status,
+            "interrupted"
+        );
+        assert_eq!(
+            job(&pool, 2, other.job.id).await.unwrap().status,
+            "interrupted"
+        );
+        let retry = admit(&pool, 1, &request, 60).await.unwrap();
+        assert!(retry.created);
+        assert_ne!(retry.job.id, first.job.id);
+
+        sqlx::query(
+            "UPDATE discovery_jobs SET created_at=unixepoch()-120 WHERE id=?",
+        )
+        .bind(retry.job.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        complete(&pool, &retry.job, generated(vec![]))
+            .await
+            .unwrap();
         assert!(matches!(
-            admit(&pool, user, &FeedRequest::Personal {}, 60).await,
+            admit(&pool, 1, &request, 60).await,
             Err(DiscoveryError::Conflict)
         ));
-        let job = admit(&pool, user, &request, 0).await.unwrap();
+        sqlx::query(
+            "UPDATE discovery_jobs SET finished_at=unixepoch()-61 WHERE id=?",
+        )
+        .bind(retry.job.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(admit(&pool, 1, &request, 60).await.unwrap().created);
+    }
+
+    #[tokio::test]
+    async fn exports_only_local_recordings() {
+        let (_dir, pool) = setup().await;
+        let request = FeedRequest::PlaylistSearch {
+            query: "Test music".into(),
+        };
+        let user = 1;
+        let job = admit(&pool, user, &request, 0).await.unwrap().job;
         complete(
             &pool,
             &job,

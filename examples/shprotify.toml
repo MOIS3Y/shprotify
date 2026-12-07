@@ -126,7 +126,8 @@ enabled = false
 user_agent = ""
 # Public normalized response cache: 60..86400 seconds. Keys are never cached.
 cache_ttl_seconds = 3600
-# Per-account accepted-refresh interval: 1..3600 seconds; global worker limit 1.
+# Account cooldown after success: 1..3600 seconds.
+# Manual administrators bypass this cooldown.
 refresh_interval_seconds = 60
 
 [discovery.listenbrainz]

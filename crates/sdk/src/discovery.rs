@@ -230,7 +230,17 @@ pub enum DiscoveryProgress {
         total: usize,
     },
     /// Resolving recording metadata.
-    Metadata,
+    Metadata {
+        /// Recordings whose metadata lookup has finished.
+        #[serde(default)]
+        checked: usize,
+        /// Unique recording IDs selected for lookup.
+        #[serde(default)]
+        total: usize,
+        /// An earlier timed-out batch is being retried in smaller batches.
+        #[serde(default)]
+        retrying: bool,
+    },
     /// Filtering and ordering the new picks.
     Ranking,
 }

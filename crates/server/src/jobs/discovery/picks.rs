@@ -11,11 +11,14 @@ use crate::{
         discovery::{DiscoveryJob, DiscoveryProgress},
     },
     discovery::{GeneratedFeed, Profile, Suggestion},
+    providers::discovery::DiscoveryResponseError,
 };
 
 use super::DiscoveryService;
 
-const PICK_LIMIT: usize = 30;
+const PICK_LIMIT: usize = 40;
+const METADATA_LIMIT: usize = 120;
+const EXPLORE_LIMIT: usize = 8;
 
 #[derive(Clone, Debug)]
 struct Seed {
@@ -151,36 +154,55 @@ fn select_seeds(
             .total_cmp(&score(a))
             .then_with(|| a.key.cmp(&b.key))
     });
-    if let Some(index) = seeds.iter().position(|seed| seed.weight > 0.0) {
-        chosen.push(seeds.remove(index));
+    for (artist, slots) in [(true, 3), (false, 3)] {
+        chosen.extend(
+            seeds
+                .iter()
+                .filter(|seed| {
+                    seed.artist == artist && (!personal || seed.weight > 0.0)
+                })
+                .take(slots)
+                .cloned(),
+        );
     }
-    let slots = [false, true, false];
-    for artist in slots {
-        let used_artists = chosen.iter().filter(|seed| seed.artist).count();
-        let index = seeds
-            .iter()
-            .position(|seed| {
-                seed.artist == artist && (!seed.artist || used_artists < 3)
-            })
-            .or_else(|| {
-                seeds
-                    .iter()
-                    .position(|seed| !seed.artist || used_artists < 3)
-            });
-        if let Some(index) = index {
-            let mut seed = seeds.remove(index);
-            seed.explore = personal && seed.weight == 0.0;
-            if seed.explore {
-                seed.reason =
-                    format!("Explore another library genre: {}", seed.value);
-                if seed.artist {
-                    seed.reason = "Explore an artist from your library".into();
-                }
-            }
+    if personal {
+        let mut unused = seeds.into_iter().filter(|seed| seed.weight == 0.0);
+        if let Some(mut seed) = unused.next() {
+            seed.explore = true;
+            seed.reason = if seed.artist {
+                "Explore an artist from your library".into()
+            } else {
+                format!("Explore another library genre: {}", seed.value)
+            };
             chosen.push(seed);
         }
+        let genres = chosen
+            .iter()
+            .filter(|seed| !seed.artist && !seed.explore)
+            .count();
+        chosen.extend(unused.filter(|seed| !seed.artist).take(3 - genres));
     }
     chosen
+}
+
+/// Spend the metadata budget evenly across ordered radio responses before
+/// sorting IDs into stable cache batches.
+fn metadata_ids(radio: &[Vec<String>]) -> Vec<String> {
+    let mut unique = HashSet::new();
+    let mut ids = Vec::new();
+    let positions = radio.iter().map(Vec::len).max().unwrap_or_default();
+    'positions: for position in 0..positions {
+        for id in radio.iter().filter_map(|ids| ids.get(position)) {
+            if unique.insert(id) {
+                ids.push(id.clone());
+                if ids.len() == METADATA_LIMIT {
+                    break 'positions;
+                }
+            }
+        }
+    }
+    ids.sort_unstable();
+    ids
 }
 
 impl DiscoveryService {
@@ -216,6 +238,7 @@ impl DiscoveryService {
         }
 
         let mut origins: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+        let mut radio = Vec::new();
         let mut used = Vec::new();
         let mut failure = None;
         let total = seeds.len();
@@ -224,17 +247,35 @@ impl DiscoveryService {
             DiscoveryProgress::Sources { checked: 0, total },
         )
         .await;
+        // A slow radio source must leave time for metadata and publication
+        // inside the refresh deadline, even when all seven slots are used.
+        let radio_deadline =
+            tokio::time::Instant::now() + std::time::Duration::from_secs(45);
         for (index, seed) in seeds.iter().enumerate() {
-            match self
-                .providers
-                .picks_radio_ids(seed.artist, &seed.value)
-                .await
-            {
+            let response = tokio::time::timeout_at(
+                radio_deadline,
+                self.providers.picks_radio_ids(seed.artist, &seed.value),
+            )
+            .await;
+            let response = match response {
+                Ok(response) => response,
+                Err(error) => {
+                    let error = error.into();
+                    log_picks_failure(job.id, "radio", &error);
+                    failure = Some(("Radio", error));
+                    break;
+                }
+            };
+            match response {
                 Ok(ids) if !ids.is_empty() => {
                     used.push(seed.key.clone());
-                    for (position, id) in ids.into_iter().enumerate() {
-                        origins.entry(id).or_default().push((index, position));
+                    for (position, id) in ids.iter().enumerate() {
+                        origins
+                            .entry(id.clone())
+                            .or_default()
+                            .push((index, position));
                     }
+                    radio.push(ids);
                 }
                 Ok(_) => {}
                 Err(error) => {
@@ -251,23 +292,39 @@ impl DiscoveryService {
             )
             .await;
         }
-        let mut ids: Vec<_> = origins.keys().cloned().collect();
-        ids.sort_unstable();
+        let ids = metadata_ids(&radio);
         let mut ranked = Vec::new();
-        if !ids.is_empty() {
-            self.picks_progress(job.id, DiscoveryProgress::Metadata)
-                .await;
-        }
+        let total = ids.len();
+        let mut checked = 0;
         // A slow metadata server must leave time to save the batches we have.
+        let metadata_started = tokio::time::Instant::now();
         let metadata_deadline =
-            tokio::time::Instant::now() + std::time::Duration::from_secs(65);
-        let mut batches: VecDeque<_> = ids.chunks(30).collect();
-        while let Some(batch) = batches.pop_front() {
+            metadata_started + std::time::Duration::from_secs(65);
+        let mut batches: VecDeque<_> =
+            ids.chunks(30).map(|batch| (batch, false)).collect();
+        while let Some((batch, retrying)) = batches.pop_front() {
+            self.picks_progress(
+                job.id,
+                DiscoveryProgress::Metadata {
+                    checked,
+                    total,
+                    retrying,
+                },
+            )
+            .await;
+            let started = tokio::time::Instant::now();
             let result = tokio::time::timeout_at(
                 metadata_deadline,
                 self.providers.picks_metadata(batch),
             )
             .await;
+            tracing::debug!(
+                job_id = job.id,
+                records = batch.len(),
+                retrying,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "ListenBrainz metadata batch finished"
+            );
             let response = match result {
                 Ok(response) => response,
                 Err(error) => {
@@ -317,23 +374,36 @@ impl DiscoveryService {
                     }
                 }
                 Err(error)
-                    if batch.len() > 15 && is_request_timeout(&error) =>
+                    if !retrying
+                        && batch.len() > 15
+                        && is_request_timeout(&error) =>
                 {
                     let (first, second) = batch.split_at(batch.len() / 2);
-                    batches.push_front(second);
-                    batches.push_front(first);
+                    // Give every initial batch a chance before retrying.
+                    batches.push_back((first, true));
+                    batches.push_back((second, true));
                     tracing::debug!(
                         job_id = job.id,
                         size = batch.len(),
-                        "Retrying timed-out ListenBrainz metadata in smaller batches"
+                        "Deferred timed-out ListenBrainz metadata for retry"
                     );
+                    continue;
                 }
                 Err(error) => {
                     log_picks_failure(job.id, "metadata", &error);
                     failure = Some(("Track metadata", error));
                 }
             }
+            checked += batch.len();
         }
+        tracing::debug!(
+            job_id = job.id,
+            checked,
+            total,
+            resolved = ranked.len(),
+            elapsed_ms = metadata_started.elapsed().as_millis() as u64,
+            "ListenBrainz metadata phase finished"
+        );
         if ranked.is_empty()
             && let Some((_, error)) = failure
         {
@@ -346,9 +416,6 @@ impl DiscoveryService {
                 a.candidate.identity().cmp(&b.candidate.identity())
             })
         });
-        let mut source_counts = HashMap::new();
-        let mut artist_counts = HashMap::new();
-        let mut explore_count = 0;
         let partial = failure.is_some();
         let mut by_identity = HashMap::new();
         for (source, item) in ranked {
@@ -370,43 +437,19 @@ impl DiscoveryService {
         let eligible =
             db::discovery::eligible_picks(&self.pool, user, &generated.items)
                 .await?;
-        let mut unique = HashSet::new();
-        let source_cap = if used.len() > 1 { 15 } else { PICK_LIMIT };
-        generated.items.retain(|item| {
-            let identity = item.candidate.identity();
-            if !eligible.contains(&identity)
-                || !unique.insert(identity.clone())
-            {
-                return false;
-            }
-            let source = by_identity.get(&identity);
-            let count = source_counts.entry(source).or_insert(0);
-            let explore = source.is_some_and(|&index| seeds[index].explore);
-            let artist = item
-                .candidate
-                .artists
-                .first()
-                .map_or_else(|| identity, |artist| artist.name.to_lowercase());
-            let artist_count = artist_counts.entry(artist).or_insert(0);
-            if *count >= source_cap
-                || *artist_count >= 4
-                || (explore && explore_count >= 6)
-            {
-                return false;
-            }
-            *count += 1;
-            *artist_count += 1;
-            explore_count += usize::from(explore);
-            true
-        });
-        generated.items =
-            crate::discovery::ranking::diversify(generated.items, |item| {
-                item.candidate.artists.first().map_or_else(
-                    || item.candidate.identity(),
-                    |artist| artist.name.to_lowercase(),
-                )
-            });
-        generated.items.truncate(PICK_LIMIT);
+        let source_cap = if used.len() > 1 {
+            PICK_LIMIT / 2
+        } else {
+            PICK_LIMIT
+        };
+        generated.items = balanced_picks(
+            generated.items,
+            &eligible,
+            &by_identity,
+            &seeds,
+            source_cap,
+            job.id,
+        );
         if let Some((stage, error)) = failure {
             generated.warnings.push(format!(
                 "Picks were partially updated. {stage}: {}.",
@@ -425,6 +468,159 @@ impl DiscoveryService {
     }
 }
 
+/// Radio, genre and exploration share the feed; earlier picks only fill gaps.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PickGroup {
+    ArtistRadio,
+    Genre,
+    Explore,
+    Previous,
+}
+
+struct PickChoice {
+    item: Suggestion,
+    source: Option<usize>,
+    group: PickGroup,
+    artist: String,
+}
+
+/// Reserve room for each source type before filling by rank. All passes
+/// share the same artist and source limits.
+fn balanced_picks(
+    ranked: Vec<Suggestion>,
+    eligible: &HashSet<String>,
+    sources: &HashMap<String, usize>,
+    seeds: &[Seed],
+    source_cap: usize,
+    refresh_id: i64,
+) -> Vec<Suggestion> {
+    let mut unique = HashSet::new();
+    let choices: Vec<_> = ranked
+        .into_iter()
+        .filter_map(|item| {
+            let identity = item.candidate.identity();
+            if !eligible.contains(&identity)
+                || !unique.insert(identity.clone())
+            {
+                return None;
+            }
+            let source = sources.get(&identity).copied();
+            let group = match source.map(|index| &seeds[index]) {
+                Some(seed) if seed.explore => PickGroup::Explore,
+                Some(seed) if seed.artist => PickGroup::ArtistRadio,
+                Some(_) => PickGroup::Genre,
+                None => PickGroup::Previous,
+            };
+            let artist = item
+                .candidate
+                .artists
+                .first()
+                .map_or_else(|| identity, |artist| artist.name.to_lowercase());
+            Some(PickChoice {
+                item,
+                source,
+                group,
+                artist,
+            })
+        })
+        .collect();
+    let mut sources_used = HashMap::new();
+    let mut artists_used = HashMap::new();
+    let mut explored = 0;
+    let mut accept = |choice: &PickChoice| {
+        let source_count = sources_used.entry(choice.source).or_insert(0);
+        let artist_count =
+            artists_used.entry(choice.artist.clone()).or_insert(0);
+        let explore = choice.group == PickGroup::Explore;
+        if *source_count >= source_cap
+            || *artist_count >= 4
+            || (explore && explored >= EXPLORE_LIMIT)
+        {
+            return false;
+        }
+        *source_count += 1;
+        *artist_count += 1;
+        explored += usize::from(explore);
+        true
+    };
+    let mut selected = vec![false; choices.len()];
+    let mut count = 0;
+    let mut queues = vec![VecDeque::new(); seeds.len()];
+    for (index, choice) in choices.iter().enumerate() {
+        if let Some(source) = choice.source {
+            queues[source].push_back(index);
+        }
+    }
+    for (group, target) in [
+        (PickGroup::ArtistRadio, 16),
+        (PickGroup::Genre, 16),
+        (PickGroup::Explore, EXPLORE_LIMIT),
+    ] {
+        let mut added = 0;
+        while added < target {
+            let before = added;
+            for queue in &mut queues {
+                if added == target {
+                    break;
+                }
+                while let Some(index) = queue
+                    .front()
+                    .copied()
+                    .filter(|&i| choices[i].group == group)
+                {
+                    queue.pop_front();
+                    if accept(&choices[index]) {
+                        selected[index] = true;
+                        added += 1;
+                        count += 1;
+                        break;
+                    }
+                }
+            }
+            if added == before {
+                break;
+            }
+        }
+    }
+    for (choice, selected) in choices.iter().zip(&mut selected) {
+        if count == PICK_LIMIT {
+            break;
+        }
+        if !*selected && accept(choice) {
+            *selected = true;
+            count += 1;
+        }
+    }
+
+    let mut remaining: Vec<_> = choices
+        .into_iter()
+        .zip(selected)
+        .filter_map(|(choice, selected)| selected.then_some(choice))
+        .collect();
+    // Refresh-specific shuffle. The resulting order is saved with the feed
+    // and remains stable across page loads and playback.
+    remaining.sort_by_cached_key(|choice| {
+        crate::discovery::digest(&format!(
+            "{refresh_id}:{}",
+            choice.item.candidate.identity()
+        ))
+    });
+    let mut ordered = Vec::with_capacity(remaining.len());
+    let mut last_artist = None;
+    while !remaining.is_empty() {
+        let index = last_artist.as_ref().map_or(0, |artist| {
+            remaining
+                .iter()
+                .position(|choice| choice.artist != *artist)
+                .unwrap_or(0)
+        });
+        let choice = remaining.remove(index);
+        last_artist = Some(choice.artist);
+        ordered.push(choice.item);
+    }
+    ordered
+}
+
 fn is_request_timeout(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<reqwest::Error>()
@@ -434,8 +630,13 @@ fn is_request_timeout(error: &anyhow::Error) -> bool {
 /// Keep provider diagnostics in the server log without recording request URLs.
 fn log_picks_failure(job_id: i64, phase: &'static str, error: &anyhow::Error) {
     let status = error
-        .downcast_ref::<reqwest::Error>()
-        .and_then(reqwest::Error::status)
+        .downcast_ref::<DiscoveryResponseError>()
+        .and_then(DiscoveryResponseError::status)
+        .or_else(|| {
+            error
+                .downcast_ref::<reqwest::Error>()
+                .and_then(reqwest::Error::status)
+        })
         .map(|status| status.as_u16());
     tracing::warn!(
         job_id,
@@ -459,6 +660,226 @@ mod tests {
             weight,
             explore: false,
         }
+    }
+
+    #[test]
+    fn balances_source_types_even_when_genres_rank_above_artist_radio() {
+        let mut seeds = [
+            seed("alternative", false, 40.0),
+            seed("indie", false, 30.0),
+            seed("synthpop", false, 20.0),
+            seed("favorite", true, 12.0),
+            seed("another", true, 10.0),
+            seed("third", true, 8.0),
+            seed("ambient", false, 0.0),
+        ];
+        seeds[6].explore = true;
+        let mut ranked = Vec::new();
+        let mut sources = HashMap::new();
+        for (source, count) in
+            [25, 25, 25, 20, 20, 20, 10].into_iter().enumerate()
+        {
+            for index in 0..count {
+                let id = format!("{source}:{index}");
+                let mut suggestion = db::discovery::tests::suggestion(
+                    "listenbrainz",
+                    &id,
+                    &id,
+                    None,
+                );
+                suggestion.candidate.artists[0].name = format!("Artist {id}");
+                sources.insert(suggestion.candidate.identity(), source);
+                ranked.push(suggestion);
+            }
+        }
+        let eligible = sources.keys().cloned().collect();
+        let selected =
+            balanced_picks(ranked, &eligible, &sources, &seeds, 20, 1);
+        let counts = selected.iter().fold([0; 7], |mut counts, item| {
+            counts[sources[&item.candidate.identity()]] += 1;
+            counts
+        });
+        assert_eq!(selected.len(), 40);
+        assert_eq!(counts, [6, 5, 5, 6, 5, 5, 8]);
+    }
+
+    #[test]
+    fn fills_unused_places_without_reintroducing_filtered_tracks_or_artists() {
+        let seeds = [
+            seed("favorite", true, 12.0),
+            seed("alternative", false, 40.0),
+            seed("indie", false, 30.0),
+        ];
+        let mut ranked = Vec::new();
+        let mut sources = HashMap::new();
+        let mut eligible = HashSet::new();
+        for (source, count) in [8, 25, 25].into_iter().enumerate() {
+            for index in 0..count {
+                let id = format!("{source}:{index}");
+                let mut suggestion = db::discovery::tests::suggestion(
+                    "listenbrainz",
+                    &id,
+                    &id,
+                    None,
+                );
+                suggestion.candidate.artists[0].name =
+                    if source == 0 || index == 0 {
+                        "One artist".into()
+                    } else {
+                        format!("Artist {id}")
+                    };
+                let identity = suggestion.candidate.identity();
+                sources.insert(identity.clone(), source);
+                if index != 1 {
+                    eligible.insert(identity);
+                }
+                ranked.push(suggestion);
+            }
+        }
+        let selected =
+            balanced_picks(ranked, &eligible, &sources, &seeds, 20, 1);
+        assert_eq!(selected.len(), 40);
+        assert!(
+            selected
+                .iter()
+                .all(|item| eligible.contains(&item.candidate.identity()))
+        );
+        assert_eq!(
+            selected
+                .iter()
+                .filter(|item| item.candidate.artists[0].name == "One artist")
+                .count(),
+            4
+        );
+        assert_eq!(
+            selected
+                .iter()
+                .filter(|item| sources[&item.candidate.identity()] == 0)
+                .count(),
+            4
+        );
+        assert!(
+            selected
+                .windows(2)
+                .all(|pair| pair[0].candidate.artists[0].name
+                    != pair[1].candidate.artists[0].name)
+        );
+    }
+
+    #[test]
+    fn budgets_metadata_evenly_across_seven_radio_sources() {
+        let radio: Vec<Vec<String>> = (0..7)
+            .map(|source| {
+                (0..30)
+                    .map(|index| format!("{source}:{index:02}"))
+                    .collect()
+            })
+            .collect();
+        let ids = metadata_ids(&radio);
+        assert_eq!(ids.len(), METADATA_LIMIT);
+        for source in 0..7 {
+            assert_eq!(
+                ids.iter()
+                    .filter(|id| id.starts_with(&format!("{source}:")))
+                    .count(),
+                if source == 0 { 18 } else { 17 }
+            );
+        }
+        let repeated = vec![radio[0].clone(); 7];
+        assert_eq!(metadata_ids(&repeated), radio[0]);
+    }
+
+    #[test]
+    fn selects_three_rotating_artists_three_genres_and_an_exploration_source()
+    {
+        let seeds = vec![
+            seed("favorite", true, 64.0),
+            seed("one", true, 16.0),
+            seed("two", true, 16.0),
+            seed("three", true, 16.0),
+            seed("rock", false, 12.0),
+            seed("indie", false, 10.0),
+            seed("pop", false, 8.0),
+            seed("ambient", false, 0.0),
+        ];
+        let chosen =
+            select_seeds(seeds, &HashMap::from([("favorite".into(), 0)]));
+        assert_eq!(
+            chosen
+                .iter()
+                .map(|seed| seed.key.as_str())
+                .collect::<Vec<_>>(),
+            ["one", "three", "two", "rock", "indie", "pop", "ambient"],
+        );
+        assert!(chosen[6].explore);
+    }
+
+    #[test]
+    fn uses_library_genres_when_only_one_has_personal_signals() {
+        let chosen = select_seeds(
+            vec![
+                seed("artist:explore", true, 0.0),
+                seed("tag:ambient", false, 0.0),
+                seed("tag:indie", false, 0.0),
+                seed("tag:pop", false, 0.0),
+                seed("tag:rock", false, 9.0),
+            ],
+            &HashMap::new(),
+        );
+        let genres: Vec<_> = chosen
+            .iter()
+            .filter(|seed| !seed.artist && !seed.explore)
+            .map(|seed| seed.key.as_str())
+            .collect();
+        assert_eq!(genres, ["tag:rock", "tag:ambient", "tag:indie"]);
+        assert_eq!(
+            chosen.iter().find(|seed| seed.explore).unwrap().key,
+            "artist:explore",
+        );
+    }
+
+    #[test]
+    fn shuffle_changes_with_refresh_but_preserves_the_selected_tracks() {
+        let make_candidates = || {
+            (0..20)
+                .map(|id| {
+                    let id = id.to_string();
+                    let mut item = db::discovery::tests::suggestion(
+                        "listenbrainz",
+                        &id,
+                        &id,
+                        None,
+                    );
+                    item.candidate.artists[0].name = format!("Artist {id}");
+                    item
+                })
+                .collect::<Vec<_>>()
+        };
+        let eligible: HashSet<_> = make_candidates()
+            .iter()
+            .map(|item| item.candidate.identity())
+            .collect();
+        let sources = eligible.iter().cloned().map(|id| (id, 0)).collect();
+        let seeds = [seed("rock", false, 1.0)];
+        let order = |refresh| {
+            balanced_picks(
+                make_candidates(),
+                &eligible,
+                &sources,
+                &seeds,
+                20,
+                refresh,
+            )
+            .into_iter()
+            .map(|item| item.candidate.identity())
+            .collect::<Vec<_>>()
+        };
+        let first = order(1);
+        let second = order(2);
+        assert_eq!(first, order(1));
+        assert_ne!(first, second);
+        assert_eq!(first.into_iter().collect::<HashSet<_>>(), eligible);
+        assert_eq!(second.into_iter().collect::<HashSet<_>>(), eligible);
     }
 
     #[test]

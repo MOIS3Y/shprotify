@@ -25,7 +25,7 @@ pub(crate) struct DiscoveryService {
     providers: DiscoveryProviders,
     /// Shared admission and shutdown state.
     workers: Arc<Mutex<Workers>>,
-    /// Minimum persisted interval between one account's accepted refreshes.
+    /// Delay after an account successfully refreshes a feed.
     cooldown: u32,
     /// Explicit refreshes precede future automatic admissions.
     priority: Arc<super::ManualPriority>,
@@ -36,7 +36,7 @@ pub(crate) struct DiscoveryService {
 struct Workers {
     /// Reject new work after graceful shutdown starts.
     stopping: bool,
-    /// Globally bounded by the persisted one-running-job constraint.
+    /// At most one supervised refresh per persisted feed.
     tasks: JoinSet<()>,
 }
 
@@ -83,9 +83,15 @@ impl DiscoveryService {
         &self,
         user: i64,
         request: FeedRequest,
+        role: crate::auth::Role,
     ) -> Result<DiscoveryJob, DiscoveryError> {
         self.priority.manual();
-        self.start_inner(user, request, false).await
+        let cooldown = if role == crate::auth::Role::Admin {
+            0
+        } else {
+            self.cooldown
+        };
+        self.start_inner(user, request, false, cooldown).await
     }
 
     /// Refresh an owned feed without suppressing pending manual requests.
@@ -95,7 +101,8 @@ impl DiscoveryService {
         id: i64,
     ) -> Result<DiscoveryJob, DiscoveryError> {
         let feed = db::discovery::feed(&self.pool, user, id).await?;
-        self.start_inner(user, feed.request, true).await
+        self.start_inner(user, feed.request, true, self.cooldown)
+            .await
     }
 
     /// Both triggers reuse durable ownership, cooldown and bounded admission.
@@ -104,6 +111,7 @@ impl DiscoveryService {
         user: i64,
         mut request: FeedRequest,
         automatic: bool,
+        cooldown: u32,
     ) -> Result<DiscoveryJob, DiscoveryError> {
         request.validate().map_err(DiscoveryError::Invalid)?;
         self.providers
@@ -121,9 +129,12 @@ impl DiscoveryService {
                 tracing::error!(%error,"Discovery supervisor failed");
             }
         }
-        let job =
-            db::discovery::admit(&self.pool, user, &request, self.cooldown)
-                .await?;
+        let admission =
+            db::discovery::admit(&self.pool, user, &request, cooldown).await?;
+        let job = admission.job;
+        if !admission.created {
+            return Ok(job);
+        }
         let response = DiscoveryJob {
             id: job.id,
             feed_id: job.feed_id,
@@ -193,9 +204,10 @@ impl DiscoveryService {
         &self,
         user: i64,
         id: i64,
+        role: crate::auth::Role,
     ) -> Result<DiscoveryJob, DiscoveryError> {
         let feed = db::discovery::feed(&self.pool, user, id).await?;
-        self.start(user, feed.request).await
+        self.start(user, feed.request, role).await
     }
 
     /// Assemble bounded candidates and keep external failures out of local
@@ -320,6 +332,11 @@ impl DiscoveryService {
 
 /// Give clients a stable explanation without exposing URLs or upstream data.
 fn refresh_error(error: &anyhow::Error) -> &'static str {
+    if let Some(error) = error
+        .downcast_ref::<crate::providers::discovery::DiscoveryResponseError>(
+    ) {
+        return error.reason();
+    }
     if error.is::<tokio::time::error::Elapsed>() {
         return "Recommendation source timed out";
     }
@@ -341,6 +358,194 @@ mod tests {
     //! Persisted offline generation and supervised refresh lifecycle.
     use super::*;
 
+    #[tokio::test]
+    async fn manual_admin_retry_bypasses_only_the_account_cooldown() {
+        use crate::auth::Role;
+
+        let (_dir, pool) = db::discovery::tests::setup().await;
+        let service =
+            DiscoveryService::new(pool.clone(), DiscoveryConfig::default())
+                .unwrap();
+        let request = FeedRequest::Personal {};
+        let running = db::discovery::admit(&pool, 1, &request, 0)
+            .await
+            .unwrap()
+            .job;
+        let joined = service
+            .start(1, request.clone(), Role::Member)
+            .await
+            .unwrap();
+        assert_eq!(joined.id, running.id);
+        let joined = service
+            .start(1, request.clone(), Role::Admin)
+            .await
+            .unwrap();
+        assert_eq!(joined.id, running.id);
+        db::discovery::fail(&pool, running.id, "offline")
+            .await
+            .unwrap();
+        let member_retry = service
+            .start(1, request.clone(), Role::Member)
+            .await
+            .unwrap();
+        assert_ne!(member_retry.id, running.id);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let job = db::discovery::job(&pool, 1, member_retry.id)
+                    .await
+                    .unwrap();
+                if job.status != "running" {
+                    assert_eq!(job.status, "completed");
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            service.start(1, request, Role::Member).await,
+            Err(DiscoveryError::Conflict)
+        ));
+        let retry = service
+            .refresh(1, running.feed_id, Role::Admin)
+            .await
+            .unwrap();
+        assert_ne!(retry.id, member_retry.id);
+        service.close().await;
+        assert_eq!(
+            db::discovery::job(&pool, 1, retry.id).await.unwrap().status,
+            "completed"
+        );
+        assert_eq!(
+            db::discovery::feed(&pool, 1, running.feed_id)
+                .await
+                .unwrap()
+                .version,
+            2
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_picks_share_request_pacing_and_rate_limit_backoff() {
+        use crate::auth::Role;
+        use axum::{
+            Json, Router, extract::Query, http::StatusCode,
+            response::IntoResponse, routing::get,
+        };
+        use serde_json::json;
+        use std::{collections::HashMap, sync::Mutex};
+        use tokio::{net::TcpListener, sync::Notify, time::Instant};
+
+        let (_dir, pool) = db::discovery::tests::setup().await;
+        sqlx::query(
+            r#"INSERT INTO discovery_preferences(user_id,version,artist_ids,tags)
+             VALUES (1,1,'[]','["rock"]'),(2,1,'[]','["soul"]')"#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let first_radio = Arc::new(Notify::new());
+        let release_first = Arc::new(Notify::new());
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let radio = {
+            let first_radio = first_radio.clone();
+            let release_first = release_first.clone();
+            let calls = calls.clone();
+            move |Query(query): Query<HashMap<String, String>>| {
+                let first_radio = first_radio.clone();
+                let release_first = release_first.clone();
+                let calls = calls.clone();
+                async move {
+                    let tag = query["tag"].clone();
+                    calls.lock().unwrap().push((tag.clone(), Instant::now()));
+                    if tag == "rock" {
+                        first_radio.notify_one();
+                        release_first.notified().await;
+                        Json(json!([{"recording_mbid":db::discovery::tests::MBID}]))
+                            .into_response()
+                    } else {
+                        release_first.notify_one();
+                        (
+                            StatusCode::TOO_MANY_REQUESTS,
+                            [("retry-after", "30")],
+                        )
+                            .into_response()
+                    }
+                }
+            }
+        };
+        let metadata_calls = calls.clone();
+        let app = Router::new().route("/lb-radio/tags", get(radio)).route(
+            "/metadata/recording/",
+            get(move || {
+                let calls = metadata_calls.clone();
+                async move {
+                    calls
+                        .lock()
+                        .unwrap()
+                        .push(("metadata".into(), Instant::now()));
+                    StatusCode::SERVICE_UNAVAILABLE
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let provider = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let mut config = DiscoveryConfig {
+            enabled: true,
+            user_agent: "Shprotify tests (test@example.org)".into(),
+            ..DiscoveryConfig::default()
+        };
+        config.listenbrainz.enabled = true;
+        let mut service = DiscoveryService::new(pool.clone(), config).unwrap();
+        service.providers.set_test_listenbrainz_base(base);
+
+        let picks = FeedRequest::PersonalPicks { provider: None };
+        let first =
+            service.start(1, picks.clone(), Role::Member).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(20), first_radio.notified())
+            .await
+            .expect("first refresh should reach the radio endpoint");
+        let second = service.start(2, picks, Role::Member).await.unwrap();
+        assert_ne!(first.id, second.id);
+        assert_eq!(
+            db::discovery::job(&pool, 1, first.id).await.unwrap().status,
+            "running"
+        );
+        assert_eq!(second.status, "running");
+
+        tokio::time::timeout(Duration::from_secs(20), service.close())
+            .await
+            .expect(
+                "both refreshes should finish within the rate-limit window",
+            );
+        provider.abort();
+
+        {
+            let calls = calls.lock().unwrap();
+            assert_eq!(calls.len(), 2, "{calls:?}");
+            assert_eq!(calls[0].0, "rock");
+            assert_eq!(calls[1].0, "soul");
+            // Request arrivals can vary slightly from the client's paced starts.
+            assert!(calls[1].1 - calls[0].1 >= Duration::from_millis(950));
+        }
+        for (user, id) in [(1, first.id), (2, second.id)] {
+            let job = db::discovery::job(&pool, user, id).await.unwrap();
+            assert_eq!(job.status, "failed");
+            assert_eq!(
+                job.message.as_deref(),
+                Some(
+                    "ListenBrainz rate limit reached; wait before refreshing"
+                ),
+            );
+        }
+    }
+
     /// Work continues after admission, drains on shutdown and preserves IDs.
     #[tokio::test]
     async fn completes_offline_refresh_and_rejects_work_after_shutdown() {
@@ -348,7 +553,10 @@ mod tests {
         let service =
             DiscoveryService::new(pool.clone(), DiscoveryConfig::default())
                 .unwrap();
-        let job = service.start(1, FeedRequest::Personal {}).await.unwrap();
+        let job = service
+            .start(1, FeedRequest::Personal {}, crate::auth::Role::Member)
+            .await
+            .unwrap();
         service.close().await;
         assert_eq!(
             db::discovery::job(&pool, 1, job.id).await.unwrap().status,
@@ -360,7 +568,9 @@ mod tests {
         assert_eq!(first.0.version, 1);
         assert_eq!(first.1.len(), 3);
         assert!(matches!(
-            service.start(1, FeedRequest::Personal {}).await,
+            service
+                .start(1, FeedRequest::Personal {}, crate::auth::Role::Member)
+                .await,
             Err(DiscoveryError::Conflict)
         ));
         pool.close().await;

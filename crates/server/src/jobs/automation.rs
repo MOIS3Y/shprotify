@@ -434,7 +434,11 @@ mod tests {
         )
         .await
         .unwrap();
-        let manual = service.discovery.refresh(1, id).await.unwrap();
+        let manual = service
+            .discovery
+            .refresh(1, id, crate::auth::Role::Member)
+            .await
+            .unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while db::discovery::job(&pool, 1, manual.id)
                 .await
@@ -515,7 +519,8 @@ mod tests {
         let native =
             db::discovery::admit(&pool, 1, &FeedRequest::Personal {}, 0)
                 .await
-                .unwrap();
+                .unwrap()
+                .job;
         db::automation::attach(&pool, schedule, native.id)
             .await
             .unwrap();

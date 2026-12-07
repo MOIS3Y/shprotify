@@ -12,14 +12,80 @@ use crate::{
     library::enrichment::mbid,
 };
 use anyhow::{Context, Result, ensure};
+use reqwest::{StatusCode, header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
+use tokio::{sync::Mutex, time::Instant};
 
 /// Metadata sections requested for each radio recording and used in its
 /// cache key so changes to the requested sections invalidate old entries.
 const RADIO_METADATA_SECTIONS: &str = "artist release";
+
+/// Protocol failures safe to report without upstream bodies or query URLs.
+#[derive(Debug)]
+pub(crate) enum DiscoveryResponseError {
+    BrowserVerification(Option<StatusCode>),
+    UnexpectedHtml(StatusCode),
+    InvalidJson(StatusCode),
+    MissingRecordingMetadata,
+    RateLimited(Option<StatusCode>),
+}
+
+impl DiscoveryResponseError {
+    /// Return the actual HTTP status, if a response was received.
+    pub(crate) fn status(&self) -> Option<StatusCode> {
+        match *self {
+            Self::BrowserVerification(status) | Self::RateLimited(status) => {
+                status
+            }
+            Self::UnexpectedHtml(status) | Self::InvalidJson(status) => {
+                Some(status)
+            }
+            Self::MissingRecordingMetadata => None,
+        }
+    }
+
+    /// Keep a stable user-facing reason for each kind of provider failure.
+    pub(crate) fn reason(&self) -> &'static str {
+        match self {
+            Self::BrowserVerification(_) => {
+                "ListenBrainz returned a browser verification page instead of data"
+            }
+            Self::UnexpectedHtml(_) => {
+                "The recommendation source returned HTML instead of JSON"
+            }
+            Self::InvalidJson(_) => {
+                "The recommendation source returned invalid JSON"
+            }
+            Self::MissingRecordingMetadata => {
+                "ListenBrainz returned no usable recording metadata"
+            }
+            Self::RateLimited(_) => {
+                "ListenBrainz rate limit reached; wait before refreshing"
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for DiscoveryResponseError {
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter.write_str(self.reason())
+    }
+}
+
+impl std::error::Error for DiscoveryResponseError {}
+
+/// A temporary pause for uncached ListenBrainz requests.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListenBrainzPause {
+    RateLimit,
+    BrowserVerification,
+}
 
 /// Normalized provider collection; no credentials or arbitrary response
 /// fields.
@@ -47,6 +113,8 @@ pub(crate) struct DiscoveryProviders {
     http: Option<Transport>,
     /// Public ListenBrainz API base.
     listenbrainz: String,
+    /// Shared by refreshes and checked only when the response is uncached.
+    listenbrainz_pause: Arc<Mutex<Option<(Instant, ListenBrainzPause)>>>,
     /// MusicBrainz metadata search base.
     musicbrainz: String,
 }
@@ -67,8 +135,14 @@ impl DiscoveryProviders {
             config,
             http,
             listenbrainz: "https://api.listenbrainz.org/1".into(),
+            listenbrainz_pause: Arc::new(Mutex::new(None)),
             musicbrainz: "https://musicbrainz.org/ws/2".into(),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_listenbrainz_base(&mut self, base: String) {
+        self.listenbrainz = base;
     }
 
     /// Public ListenBrainz endpoints are available without an account.
@@ -159,6 +233,10 @@ impl DiscoveryProviders {
             db::discovery::cached(&self.pool, "picks-metadata-v1", &key, ttl)
                 .await?
         {
+            tracing::debug!(
+                records = ids.len(),
+                "ListenBrainz metadata cache hit"
+            );
             return Ok(serde_json::from_value(value)?);
         }
         let value = self
@@ -175,7 +253,10 @@ impl DiscoveryProviders {
             .iter()
             .filter_map(|id| radio_candidate(id, &value[id]))
             .collect();
-        ensure!(!items.is_empty(), "Missing ListenBrainz recording metadata");
+        ensure!(
+            !items.is_empty(),
+            DiscoveryResponseError::MissingRecordingMetadata
+        );
         db::discovery::cache(
             &self.pool,
             "picks-metadata-v1",
@@ -483,16 +564,68 @@ impl DiscoveryProviders {
         timeout: Option<Duration>,
     ) -> Result<Value> {
         let http = self.http.as_ref().context("Discovery disabled")?;
+        let listenbrainz = url
+            .strip_prefix(&self.listenbrainz)
+            .is_some_and(|path| path.starts_with('/'));
+        if listenbrainz {
+            self.check_listenbrainz_pause().await?;
+        }
         http.pace().await;
-        let mut request = http.client.get(url).query(query);
+        if listenbrainz {
+            self.check_listenbrainz_pause().await?;
+        }
+        let mut request = http
+            .client
+            .get(url)
+            .query(query)
+            .header(header::ACCEPT, "application/json");
         if let Some(timeout) = timeout {
             request = request.timeout(timeout);
         }
-        let response = request
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
+        let response =
+            request.send().await.map_err(reqwest::Error::without_url)?;
+        let status = response.status();
+        if listenbrainz {
+            let headers = response.headers();
+            tracing::debug!(
+                status = status.as_u16(),
+                version = ?response.version(),
+                "ListenBrainz response headers received"
+            );
+            let remaining = numeric_header(headers, "x-ratelimit-remaining");
+            let reset_in = numeric_header(headers, "x-ratelimit-reset-in");
+            if status == StatusCode::TOO_MANY_REQUESTS || remaining == Some(0)
+            {
+                let retry_after = numeric_header(headers, "retry-after");
+                let seconds = reset_in.max(retry_after).unwrap_or(30).max(1);
+                self.pause_listenbrainz(seconds, ListenBrainzPause::RateLimit)
+                    .await;
+                tracing::debug!(
+                    status = status.as_u16(),
+                    remaining,
+                    retry_after_seconds = seconds,
+                    "Pausing ListenBrainz requests"
+                );
+                if status == StatusCode::TOO_MANY_REQUESTS {
+                    return Err(DiscoveryResponseError::RateLimited(Some(
+                        status,
+                    ))
+                    .into());
+                }
+            }
+        }
+        let response = response
+            .error_for_status()
             .map_err(reqwest::Error::without_url)?;
+        let html_header = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| {
+                value.split(';').next().is_some_and(|media| {
+                    media.trim().eq_ignore_ascii_case("text/html")
+                })
+            });
         let bytes = Transport::bytes(response, 2 * 1024 * 1024)
             .await
             .map_err(|error| {
@@ -501,8 +634,70 @@ impl DiscoveryProviders {
                     |error| error.without_url().into(),
                 )
             })?;
-        Ok(serde_json::from_slice(&bytes)?)
+        if let Ok(value) = serde_json::from_slice(&bytes) {
+            return Ok(value);
+        }
+        let prefix = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
+        if html_header || prefix.trim_start().starts_with('<') {
+            if listenbrainz
+                && prefix
+                    .to_ascii_lowercase()
+                    .contains("verifying your browser")
+            {
+                self.pause_listenbrainz(
+                    15,
+                    ListenBrainzPause::BrowserVerification,
+                )
+                .await;
+                return Err(DiscoveryResponseError::BrowserVerification(
+                    Some(status),
+                )
+                .into());
+            }
+            return Err(DiscoveryResponseError::UnexpectedHtml(status).into());
+        }
+        Err(DiscoveryResponseError::InvalidJson(status).into())
     }
+
+    async fn check_listenbrainz_pause(&self) -> Result<()> {
+        let pause = *self.listenbrainz_pause.lock().await;
+        if let Some((until, reason)) = pause
+            && until > Instant::now()
+        {
+            return Err(match reason {
+                ListenBrainzPause::RateLimit => {
+                    DiscoveryResponseError::RateLimited(None)
+                }
+                ListenBrainzPause::BrowserVerification => {
+                    DiscoveryResponseError::BrowserVerification(None)
+                }
+            }
+            .into());
+        }
+        Ok(())
+    }
+
+    async fn pause_listenbrainz(
+        &self,
+        seconds: u64,
+        reason: ListenBrainzPause,
+    ) {
+        let now = Instant::now();
+        let until = now
+            .checked_add(Duration::from_secs(seconds))
+            .unwrap_or_else(|| now + Duration::from_secs(86_400));
+        let mut pause = self.listenbrainz_pause.lock().await;
+        if pause.is_none_or(|(current, _)| until > current) {
+            *pause = Some((until, reason));
+        }
+    }
+}
+
+fn numeric_header(
+    headers: &header::HeaderMap,
+    name: &'static str,
+) -> Option<u64> {
+    headers.get(name)?.to_str().ok()?.parse().ok()
 }
 
 fn radio_ids(tracks: Vec<&Value>) -> impl Iterator<Item = String> {
@@ -748,6 +943,23 @@ mod tests {
             })).route("/lb/playlist/search",get(|uri: OriginalUri|async move {
                 use axum::response::IntoResponse;
                 let query = uri.0.query().unwrap_or_default();
+                if query.contains("browser-check") {
+                    return axum::response::Html(
+                        "<html><title>Verifying your browser</title></html>"
+                    ).into_response();
+                }
+                if query.contains("quota-empty") {
+                    return (
+                        [("x-ratelimit-remaining", "0"), ("x-ratelimit-reset-in", "5")],
+                        Json(json!({})),
+                    ).into_response();
+                }
+                if query.contains("quota-rejected") {
+                    return (
+                        axum::http::StatusCode::TOO_MANY_REQUESTS,
+                        [("retry-after", "5")],
+                    ).into_response();
+                }
                 if query.contains("offline") {
                     return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
                 }
@@ -773,6 +985,9 @@ mod tests {
                 Json(json!([{"recording_mbid":db::discovery::tests::MBID}]))
             })).route("/lb/metadata/recording/",get(|uri: OriginalUri, headers: axum::http::HeaderMap|async move {
                 let id = db::discovery::tests::MBID;
+                assert_eq!(headers[axum::http::header::ACCEPT], "application/json");
+                assert_eq!(headers[axum::http::header::USER_AGENT],
+                    "shprotify/test (test@example.org)");
                 assert_eq!(headers[axum::http::header::ACCEPT_ENCODING], "gzip");
                 assert_eq!(
                     uri.0.query().unwrap(),
@@ -939,6 +1154,61 @@ mod tests {
         assert!(error.url().is_none());
         f.task.abort();
         f.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn identifies_browser_verification_even_when_http_status_is_ok() {
+        let f = Fixture::new().await;
+        let endpoint = format!("{}/playlist/search", f.client.listenbrainz);
+        let err = f
+            .client
+            .get_json(&endpoint, &[("query", "browser-check")], None)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<DiscoveryResponseError>(),
+            Some(DiscoveryResponseError::BrowserVerification(Some(
+                StatusCode::OK
+            )))
+        ));
+        f.task.abort();
+        let err = f.client.get_json(&endpoint, &[], None).await.unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<DiscoveryResponseError>(),
+            Some(DiscoveryResponseError::BrowserVerification(None))
+        ));
+    }
+
+    #[tokio::test]
+    async fn respects_listenbrainz_rate_limit_headers_and_429() {
+        for query in ["quota-empty", "quota-rejected"] {
+            let f = Fixture::new().await;
+            let endpoint =
+                format!("{}/playlist/search", f.client.listenbrainz);
+            let result = f
+                .client
+                .get_json(&endpoint, &[("query", query)], None)
+                .await;
+            if query == "quota-empty" {
+                assert!(result.is_ok());
+            } else {
+                assert!(matches!(
+                    result
+                        .unwrap_err()
+                        .downcast_ref::<DiscoveryResponseError>(),
+                    Some(DiscoveryResponseError::RateLimited(Some(
+                        StatusCode::TOO_MANY_REQUESTS
+                    )))
+                ));
+            }
+            f.task.abort();
+            let err =
+                f.client.get_json(&endpoint, &[], None).await.unwrap_err();
+            assert!(matches!(
+                err.downcast_ref::<DiscoveryResponseError>(),
+                Some(DiscoveryResponseError::RateLimited(None))
+            ));
+        }
     }
 
     /// Large curated lists have an explicit bounded prefix, not silent loss.

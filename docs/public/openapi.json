@@ -1469,11 +1469,25 @@
           {
             "description": "Recording metadata is being fetched.",
             "properties": {
+              "checked": {
+                "description": "Recordings whose metadata lookup has finished.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "retrying": {
+                "description": "An earlier timed-out batch is being retried in smaller batches.",
+                "type": "boolean"
+              },
               "stage": {
                 "enum": [
                   "metadata"
                 ],
                 "type": "string"
+              },
+              "total": {
+                "description": "Unique recording IDs selected for lookup.",
+                "minimum": 0,
+                "type": "integer"
               }
             },
             "required": [
@@ -8428,7 +8442,7 @@
                 }
               }
             },
-            "description": "Personal discovery result"
+            "description": "New or already running refresh for this feed"
           },
           "400": {
             "$ref": "#/components/responses/ErrorResponse"
@@ -8714,7 +8728,7 @@
                 }
               }
             },
-            "description": "Personal discovery result"
+            "description": "New or already running refresh for this feed"
           },
           "400": {
             "$ref": "#/components/responses/ErrorResponse"

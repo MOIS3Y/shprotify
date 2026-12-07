@@ -397,6 +397,8 @@ fn PicksSpinner(label: String) -> Element {
 fn PicksProgressPanel(
     label: String,
     #[props(default)] counts: Option<(usize, usize)>,
+    #[props(default = "ListenBrainz sources checked")]
+    progress_label: &'static str,
 ) -> Element {
     rsx! {
         div { class: "scan-live picks-progress-panel",
@@ -406,7 +408,7 @@ fn PicksProgressPanel(
             }
             PicksSpinner { label }
             if let Some((checked, total)) = counts {
-                progress { class: "analysis-progress", aria_label: "ListenBrainz sources checked",
+                progress { class: "analysis-progress", aria_label: progress_label,
                     max: "{total}", value: "{checked}"
                 }
             }
@@ -455,14 +457,27 @@ fn RefreshStatus(
         }
     });
 
-    let label = match progress() {
+    let phase = progress();
+    let label = match phase {
         Some(DiscoveryProgress::Profile) => {
             "Getting to know your music taste…".into()
         }
         Some(DiscoveryProgress::Sources { checked, total }) => format!(
             "Looking for tracks on ListenBrainz · {checked} of {total} sources checked"
         ),
-        Some(DiscoveryProgress::Metadata) => {
+        Some(DiscoveryProgress::Metadata {
+            checked,
+            total,
+            retrying,
+        }) if total > 0 => {
+            let action = if retrying {
+                "Retrying missing track details"
+            } else {
+                "Getting the track details"
+            };
+            format!("{action} · {checked} of {total} recordings checked")
+        }
+        Some(DiscoveryProgress::Metadata { .. }) => {
             "Getting the track details…".into()
         }
         Some(DiscoveryProgress::Ranking) => {
@@ -470,6 +485,12 @@ fn RefreshStatus(
         }
         None => fallback.into(),
     };
+    let progress_label =
+        if matches!(phase, Some(DiscoveryProgress::Metadata { .. })) {
+            "Recording details checked"
+        } else {
+            "ListenBrainz sources checked"
+        };
     rsx! {
         if let Some(text) = error() {
             p { role: "alert", class: "error", "{text}" }
@@ -479,10 +500,15 @@ fn RefreshStatus(
             }
         } else {
             if panel {
-                PicksProgressPanel { label, counts: match progress() {
-                    Some(DiscoveryProgress::Sources { checked, total }) => Some((checked, total)),
-                    _ => None,
-                } }
+                PicksProgressPanel {
+                    label,
+                    progress_label,
+                    counts: match phase {
+                        Some(DiscoveryProgress::Sources { checked, total }) => Some((checked, total)),
+                        Some(DiscoveryProgress::Metadata { checked, total, .. }) if total > 0 => Some((checked, total)),
+                        _ => None,
+                    },
+                }
             } else {
                 PicksSpinner { label }
             }

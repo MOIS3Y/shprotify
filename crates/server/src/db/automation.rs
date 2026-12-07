@@ -576,7 +576,8 @@ pub(crate) mod tests {
     ) -> i64 {
         let job = crate::db::discovery::admit(pool, user, &request, 0)
             .await
-            .unwrap();
+            .unwrap()
+            .job;
         crate::db::discovery::complete(
             pool,
             &job,
@@ -589,11 +590,13 @@ pub(crate) mod tests {
         )
         .await
         .unwrap();
-        sqlx::query("UPDATE discovery_jobs SET created_at=0 WHERE id=?")
-            .bind(job.id)
-            .execute(pool)
-            .await
-            .unwrap();
+        sqlx::query(
+            "UPDATE discovery_jobs SET created_at=0, finished_at=0 WHERE id=?",
+        )
+        .bind(job.id)
+        .execute(pool)
+        .await
+        .unwrap();
         job.feed_id
     }
 

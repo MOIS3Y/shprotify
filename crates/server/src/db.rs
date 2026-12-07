@@ -120,7 +120,7 @@ mod tests {
             .await
             .unwrap();
         let request = crate::discovery::FeedRequest::Personal {};
-        let feed = discovery::admit(&pool, 1, &request, 0).await.unwrap();
+        let feed = discovery::admit(&pool, 1, &request, 0).await.unwrap().job;
         discovery::complete(
             &pool,
             &feed,

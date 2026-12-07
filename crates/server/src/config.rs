@@ -279,7 +279,7 @@ pub(crate) struct DiscoveryConfig {
     pub(crate) musicbrainz: DiscoveryProviderConfig,
     /// Normalized public response lifetime, 60–86400 seconds.
     pub(crate) cache_ttl_seconds: u32,
-    /// Minimum interval between accepted refreshes for one account, 1–3600.
+    /// Account cooldown after a successful refresh, 1–3600 seconds.
     pub(crate) refresh_interval_seconds: u32,
 }
 
