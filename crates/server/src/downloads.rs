@@ -298,6 +298,12 @@ pub(crate) struct DownloadJob {
     #[serde(skip)]
     #[sqlx(default)]
     pub(crate) review_ready: bool,
+    #[serde(skip)]
+    #[sqlx(default)]
+    pub(crate) draft_expired: bool,
+    /// Current preparation phase, if the worker has one to report.
+    #[sqlx(default)]
+    pub(crate) phase: Option<String>,
     /// Encoding selected at download admission and retained for retries.
     pub(crate) format: DownloadFormat,
     /// YouTube ID selected for a download; null for searches.
@@ -308,6 +314,12 @@ pub(crate) struct DownloadJob {
     /// Display title captured when the job was queued.
     #[sqlx(default)]
     pub(crate) title: Option<String>,
+    /// Display credits when included in import history.
+    #[sqlx(default)]
+    pub(crate) artist_names: Option<String>,
+    /// Release title when known in import history.
+    #[sqlx(default)]
+    pub(crate) release_title: Option<String>,
     /// Wishlist or Discovery item that started the job.
     #[sqlx(default)]
     pub(crate) candidate_id: Option<i64>,

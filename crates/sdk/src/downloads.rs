@@ -101,6 +101,8 @@ pub enum DownloadStatus {
     Failed,
     /// The operation was cancelled by its owner.
     Cancelled,
+    /// The unconfirmed draft exceeded its retention period.
+    Expired,
     /// A shutdown interrupted the operation.
     Interrupted,
 }
@@ -185,6 +187,21 @@ pub struct ImportReview {
     pub stream_url: String,
 }
 
+/// Active work within the download or verification lifecycle.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadPhase {
+    /// Resolve a candidate or verify the source metadata.
+    FindingSource,
+    /// Fetch audio into staging.
+    Downloading,
+    /// Encode audio in the requested format.
+    Converting,
+    /// A phase introduced by a newer server.
+    #[serde(other)]
+    Unknown,
+}
+
 /// Persisted progress and result of an account's operation.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct DownloadJob {
@@ -192,6 +209,11 @@ pub struct DownloadJob {
     pub id: i64,
     /// Current lifecycle state.
     pub status: DownloadStatus,
+    /// Detailed preparation phase, when reported by the server.
+    pub phase: Option<DownloadPhase>,
+    /// Bytes observed in scratch space, if the server reports them.
+    #[serde(default)]
+    pub downloaded_bytes: i64,
     /// Source channel that supplied this job.
     pub source: ImportSource,
     /// Encoding saved with the job and used on retry.
@@ -203,6 +225,10 @@ pub struct DownloadJob {
     pub source_url: Option<String>,
     /// Display title captured by the server.
     pub title: Option<String>,
+    /// Display credits when included in import history.
+    pub artist_names: Option<String>,
+    /// Release title when known in import history.
+    pub release_title: Option<String>,
     /// Catalog recording after successful import or reuse.
     pub recording_id: Option<i64>,
     /// Creation time in Unix seconds.

@@ -767,7 +767,7 @@ mod tests {
             404
         );
         let (status, headers, job) =
-            call(&app, "POST", endpoint, &alice, Some(body)).await;
+            call(&app, "POST", endpoint, &alice, Some(body.clone())).await;
         assert_eq!(status, 202, "{job}");
         let location = headers[header::LOCATION].to_str().unwrap();
         let path = format!("{location}/review");
@@ -789,6 +789,14 @@ mod tests {
         let (_, _, ready) = call(&app, "GET", location, &alice, None).await;
         assert_eq!(ready["status"], "ready");
         assert_eq!(ready["video_id"], "abcdefghijk");
+        let (_, _, history) =
+            call(&app, "GET", "/api/v1/me/imports", &alice, None).await;
+        assert_eq!(history["items"][0]["artist_names"], "Artist");
+        assert_eq!(history["items"][0]["release_title"], "Album");
+        let (_, _, reopened) =
+            call(&app, "POST", endpoint, &alice, Some(body)).await;
+        assert_eq!(reopened["id"], job["id"]);
+        assert_eq!(reopened["status"], "ready");
         let preview = draft["stream_url"].as_str().unwrap();
         let response = app
             .clone()
@@ -810,17 +818,19 @@ mod tests {
         assert_eq!(count, 0);
         let id = job["id"].as_i64().unwrap();
         sqlx::query(
-            "UPDATE download_jobs SET created_at=unixepoch()-3601 WHERE id=?",
+            "UPDATE import_drafts SET ready_at=unixepoch()-3601 WHERE job_id=?",
         )
         .bind(id)
         .execute(&f.pool)
         .await
         .unwrap();
         assert_eq!(
-            db::downloads::expire_pick_previews(&f.pool).await.unwrap(),
+            db::downloads::expire_drafts(&f.pool).await.unwrap(),
             vec![id]
         );
         assert_eq!(call(&app, "GET", &path, &alice, None).await.0, 404);
+        let (_, _, expired) = call(&app, "GET", location, &alice, None).await;
+        assert_eq!(expired["status"], "expired");
         f.service.close().await;
     }
 
@@ -871,6 +881,16 @@ mod tests {
             "ready"
         );
         assert_eq!(call(&app, "GET", &path, &bob, None).await.0, 404);
+        sqlx::query("UPDATE download_jobs SET created_at=unixepoch()-7200")
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        assert!(
+            db::downloads::expire_drafts(&f.pool)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(draft["format"], "wav");
         assert_eq!(draft["audio_properties"]["bitrate_bps"], 128_000);
         assert_eq!(draft["audio_properties"]["sample_rate_hz"], 8000);
@@ -909,6 +929,10 @@ mod tests {
             result,
             call(&app, "POST", &path, &alice, Some(input)).await.2
         );
+        let (_, _, history) =
+            call(&app, "GET", "/api/v1/me/imports", &alice, None).await;
+        assert_eq!(history["items"][0]["artist_names"], "The XX");
+        assert_eq!(history["items"][0]["release_title"], "XX");
         let recording: (String, bool, i64, i64) = sqlx::query_as(
             "SELECT r.title,r.confirmed,a.artist_id,t.release_id FROM recordings r
              JOIN recording_artists a ON a.recording_id=r.id

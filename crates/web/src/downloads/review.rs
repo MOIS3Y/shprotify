@@ -7,12 +7,13 @@ use dioxus_icons::lucide::{Headphones, Plus, Search, X};
 use dioxus_primitives::dialog::{DialogContent, DialogRoot, DialogTitle};
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    DownloadStatus, EntityKind, ImportCredit, ImportPlacement, ImportReview,
+    DownloadFormat, DownloadJob, DownloadPhase, DownloadStatus, EntityKind,
+    ImportCredit, ImportPlacement, ImportReview, ImportSource,
 };
 
 use crate::{
     Route,
-    audio_details::audio_quality_badge,
+    audio_details::{audio_quality_badge, file_size},
     catalog::{query_view, use_catalog},
     controls::{
         button::{Button, ButtonVariant},
@@ -24,7 +25,7 @@ use crate::{
 
 use super::{DownloadSpinner, POLL_MS, error_message};
 
-/// Keep preparation, preview and publication inside a cancellable dialog.
+/// Close the window independently of the durable import job.
 #[component]
 pub(crate) fn ReviewFlow(
     job_id: ReadSignal<Option<i64>>,
@@ -34,6 +35,12 @@ pub(crate) fn ReviewFlow(
 ) -> Element {
     let app: AppState = use_context();
     let saving = use_signal(|| false);
+    let mut dismissed = use_signal(|| false);
+    use_effect(move || {
+        if dismissed() && job_id().is_some() {
+            on_changed.call(());
+        }
+    });
     let mut cancelling = use_signal(|| false);
     let mut failure = use_signal(|| None::<String>);
     use_effect(move || {
@@ -68,12 +75,26 @@ pub(crate) fn ReviewFlow(
     };
     let cancel = use_callback(request_cancel);
     let locked = saving() || cancelling();
+    let close = use_callback(move |()| {
+        if locked {
+            return;
+        }
+        if job_id.peek().is_some() {
+            on_changed.call(());
+        } else {
+            // Keep the submission alive until its durable ID is available.
+            dismissed.set(true);
+        }
+    });
+    if dismissed() {
+        return rsx! {};
+    }
     rsx! {
         DialogRoot {
             class: "metadata-overlay",
             open: true,
             on_open_change: move |visible: bool| {
-                if !visible { cancel.call(()); }
+                if !visible { close.call(()); }
             },
             DialogContent { class: "metadata-dialog import-review-dialog", tabindex: "-1",
                 header {
@@ -81,7 +102,7 @@ pub(crate) fn ReviewFlow(
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
                         aria_label: "Close import", disabled: locked,
-                        onclick: move |_| cancel.call(()),
+                        onclick: move |_| close.call(()),
                         X { size: "1rem" }
                     }
                 }
@@ -98,9 +119,6 @@ pub(crate) fn ReviewFlow(
                                 ReviewJob { key: "{id}", id, saving, on_changed, on_cancel: cancel }
                             } else {
                                 ImportLoading { label: pending_label }
-                                Button { variant: ButtonVariant::Ghost,
-                                    onclick: move |_| cancel.call(()), "Cancel import"
-                                }
                             }
                         }
                     }
@@ -111,10 +129,16 @@ pub(crate) fn ReviewFlow(
 }
 
 #[component]
-fn ImportLoading(label: &'static str) -> Element {
+fn ImportLoading(
+    label: &'static str,
+    #[props(default)] downloaded: Option<String>,
+) -> Element {
     rsx! {
         div { class: "import-loading",
             DownloadSpinner { label }
+            if let Some(size) = downloaded {
+                span { class: "muted", "{size} downloaded" }
+            }
             div { class: "import-placeholder", aria_hidden: "true",
                 Skeleton { class: "import-placeholder-preview" }
                 Skeleton { class: "import-placeholder-label" }
@@ -133,20 +157,35 @@ fn ReviewJob(
     on_changed: EventHandler<()>,
     on_cancel: Callback<()>,
 ) -> Element {
+    let mut progress = use_signal(|| None::<DownloadJob>);
     let query = use_catalog(move |connection, _| async move {
         loop {
             let job = connection.download_job(id).await?;
             if !job.status.is_active() {
                 return Ok(job);
             }
+            if progress.peek().as_ref() != Some(&job) {
+                progress.set(Some(job));
+            }
             TimeoutFuture::new(POLL_MS).await;
         }
     });
     if query.state()() != dioxus::hooks::UseResourceState::Ready {
+        let current = progress.read();
+        let label = current
+            .as_ref()
+            .map_or("Preparing audio…", preparation_label);
+        let downloaded = current
+            .as_ref()
+            .filter(|job| {
+                job.phase == Some(DownloadPhase::Downloading)
+                    && job.downloaded_bytes > 0
+            })
+            .map(|job| file_size(job.downloaded_bytes));
         return rsx! {
-            ImportLoading { label: "Preparing audio…" }
+            ImportLoading { label, downloaded }
             Button { variant: ButtonVariant::Ghost,
-                onclick: move |_| on_cancel.call(()), "Cancel import"
+                onclick: move |_| on_cancel.call(()), "Discard import"
             }
         };
     }
@@ -171,6 +210,28 @@ fn ReviewJob(
             }
         }
     })
+}
+
+/// Translate actual worker phases into labels shared by import and previews.
+fn preparation_label(job: &DownloadJob) -> &'static str {
+    match (job.status, job.phase) {
+        (DownloadStatus::Queued, _) => "Waiting for a download slot…",
+        (DownloadStatus::Importing, _) => "Saving to library…",
+        (_, Some(DownloadPhase::FindingSource)) => {
+            "Looking for audio on YouTube…"
+        }
+        (_, Some(DownloadPhase::Downloading)) => "Downloading audio…",
+        (_, Some(DownloadPhase::Converting)) => match job.format {
+            DownloadFormat::Mp3 => "Converting to MP3…",
+            DownloadFormat::Flac => "Converting to FLAC…",
+            DownloadFormat::Original => "Converting audio…",
+        },
+        (DownloadStatus::Running, _) if job.source == ImportSource::Upload => {
+            "Uploading audio…"
+        }
+        (DownloadStatus::Verifying, _) => "Checking audio…",
+        _ => "Preparing audio…",
+    }
 }
 
 #[component]
@@ -360,7 +421,7 @@ fn ReviewForm(
                 div { class: "import-review-actions",
                     Button {
                         r#type: "button", variant: ButtonVariant::Ghost,
-                        disabled, onclick: move |_| on_cancel.call(()), "Cancel import"
+                        disabled, onclick: move |_| on_cancel.call(()), "Discard import"
                     }
                     Button {
                         r#type: "submit",

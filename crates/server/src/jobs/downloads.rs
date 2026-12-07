@@ -353,7 +353,7 @@ impl DownloadService {
                 .await?;
             }
         }
-        db::downloads::expire_pick_previews(&self.0.pool).await?;
+        db::downloads::expire_drafts(&self.0.pool).await?;
         let queued = db::downloads::recover(&self.0.pool).await?;
         if let Some(storage) = &self.0.storage {
             let ended: Vec<i64> = sqlx::query_scalar(
@@ -383,8 +383,8 @@ impl DownloadService {
         Ok(())
     }
 
-    /// Reclaim abandoned previews while the server is running.
-    pub(crate) async fn start_preview_cleanup(&self) {
+    /// Reclaim abandoned import drafts while the server is running.
+    pub(crate) async fn start_draft_cleanup(&self) {
         let Some(storage) = self.0.storage.clone() else {
             return;
         };
@@ -397,23 +397,23 @@ impl DownloadService {
                     _ = shutdown.wait_for(|stopping| *stopping) => return,
                     _ = tokio::time::sleep(Duration::from_secs(60)) => {}
                 }
-                match db::downloads::expire_pick_previews(&pool).await {
+                match db::downloads::expire_drafts(&pool).await {
                     Ok(ids) if !ids.is_empty() => {
                         let storage = storage.clone();
                         let result = tokio::task::spawn_blocking(move || {
                             for id in ids {
                                 if let Err(error) = storage.cleanup(id) {
                                     tracing::warn!(job_id=id, %error,
-                                        "Cannot remove expired preview audio");
+                                        "Cannot remove expired import audio");
                                 }
                             }
                         }).await;
                         if let Err(error) = result {
-                            tracing::warn!(%error, "Preview cleanup worker stopped");
+                            tracing::warn!(%error, "Draft cleanup worker stopped");
                         }
                     }
                     Ok(_) => {}
-                    Err(error) => tracing::warn!(%error, "Cannot expire audio previews"),
+                    Err(error) => tracing::warn!(%error, "Cannot expire import drafts"),
                 }
             }
         });
@@ -729,7 +729,7 @@ impl DownloadService {
         if !completed
             && !matches!(
                 job.status.as_str(),
-                "failed" | "cancelled" | "interrupted"
+                "failed" | "cancelled" | "interrupted" | "expired"
             )
         {
             return Err(DownloadError::Conflict(
@@ -842,6 +842,19 @@ impl DownloadService {
             if let Err(error) = result {
                 tracing::error!(%error, "Download worker failed unexpectedly");
             }
+        }
+        if retry.is_none()
+            && target.pick_preview
+            && let Some(candidate) = target.candidate_id
+            && let Some(id) = db::downloads::active_preview(
+                &self.0.pool,
+                user,
+                candidate,
+                format,
+            )
+            .await?
+        {
+            return db::downloads::job(&self.0.pool, user, id).await;
         }
         let job = db::downloads::enqueue(
             &self.0.pool,
@@ -970,8 +983,25 @@ impl DownloadService {
         let operation = async {
             if let Some(stage) = &stage {
                 if let SearchRequest::Direct { url } = &work.target.request {
+                    db::downloads::set_phase(
+                        &self.0.pool,
+                        id,
+                        Some("downloading"),
+                    )
+                    .await?;
                     self.fetch_audio(url, stage).await?;
                     return Ok(None);
+                }
+                if work.target.lookup_source
+                    || (work.target.pick_preview
+                        && work.job.video_id.is_none())
+                {
+                    db::downloads::set_phase(
+                        &self.0.pool,
+                        id,
+                        Some("finding_source"),
+                    )
+                    .await?;
                 }
                 if work.target.pick_preview && work.job.video_id.is_none() {
                     let source =
@@ -1007,6 +1037,12 @@ impl DownloadService {
                     db::downloads::save_target(&self.0.pool, id, &work.target)
                         .await?;
                 }
+                db::downloads::set_phase(
+                    &self.0.pool,
+                    id,
+                    Some("downloading"),
+                )
+                .await?;
                 youtube::download(
                     &self.0.config,
                     work.job.video_id.as_deref().ok_or(
@@ -1041,7 +1077,7 @@ impl DownloadService {
             return Ok(());
         }
         sqlx::query(
-            "UPDATE download_jobs SET status='verifying' \
+            "UPDATE download_jobs SET status='verifying',phase=NULL \
             WHERE id=? AND status='running'",
         )
         .bind(id)
@@ -1219,6 +1255,8 @@ impl DownloadService {
         })?;
         let mut source = self.probe(path.clone()).await?;
         if !work.job.format.accepts(&source.format) {
+            db::downloads::set_phase(&self.0.pool, id, Some("converting"))
+                .await?;
             let output = stage.join(format!(
                 "audio.converted.{}",
                 work.job.format.audio_format()
@@ -1243,6 +1281,7 @@ impl DownloadService {
                     result.map_err(|_| DownloadError::Failed("Audio conversion timed out"))??;
                 }
             }
+            db::downloads::set_phase(&self.0.pool, id, None).await?;
             source = self.probe(output.clone()).await?;
             tokio::fs::remove_file(&path).await?;
             path = output;

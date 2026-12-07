@@ -1510,6 +1510,13 @@
       "DownloadJob": {
         "description": "Persisted, owned search/download state; paths and subprocess logs stay\nprivate.",
         "properties": {
+          "artist_names": {
+            "description": "Display credits when included in import history.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "cancel_requested": {
             "description": "Whether the owner requested cancellation before the import boundary.",
             "type": "boolean"
@@ -1568,11 +1575,25 @@
             "description": "`search` or `download`.",
             "type": "string"
           },
+          "phase": {
+            "description": "Current preparation phase, if the worker has one to report.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "recording_id": {
             "description": "Imported or reused catalog recording after completion.",
             "format": "int64",
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "release_title": {
+            "description": "Release title when known in import history.",
+            "type": [
+              "string",
               "null"
             ]
           },

@@ -40,9 +40,10 @@ pub use shprotify_sdk::{
     WishlistDecision, WishlistSave,
 };
 pub use shprotify_sdk::{
-    DownloadFormat, DownloadJob, DownloadPage, DownloadSearch, DownloadSource,
-    DownloadStatus, ImportAudioProperties, ImportCredit, ImportPlacement,
-    ImportReview, ImportSource, SaveImport, UploadAudio, UploadTarget,
+    DownloadFormat, DownloadJob, DownloadPage, DownloadPhase, DownloadSearch,
+    DownloadSource, DownloadStatus, ImportAudioProperties, ImportCredit,
+    ImportPlacement, ImportReview, ImportSource, SaveImport, UploadAudio,
+    UploadTarget,
 };
 pub use shprotify_sdk::{
     GenreCollection, GenreCollectionsPage, GenreRecordingsPage,

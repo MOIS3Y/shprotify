@@ -169,10 +169,27 @@ pub(crate) async fn jobs(
               json_extract(target,'$.title')) AS title, \
         json_extract(target,'$.candidate_id') AS candidate_id,
         CASE WHEN source='direct'
-             THEN json_extract(target,'$.request.url') END AS source_url
+             THEN json_extract(target,'$.request.url') END AS source_url,
+        COALESCE(
+            (SELECT group_concat(a.name, ', ' ORDER BY ra.position)
+             FROM recording_artists ra JOIN artists a ON a.id=ra.artist_id
+             WHERE ra.recording_id=download_jobs.recording_id),
+            (SELECT group_concat(value, ', ')
+             FROM json_each(download_jobs.target, '$.artists'))
+        ) AS artist_names,
+        COALESCE(
+            (SELECT title FROM releases WHERE id=
+             json_extract(download_jobs.target,'$.review.release.release.id')),
+            json_extract(target,'$.review.release.release.name'),
+            (SELECT r.title FROM release_tracks rt
+             JOIN releases r ON r.id=rt.release_id
+             WHERE rt.recording_id=download_jobs.recording_id
+             ORDER BY rt.id LIMIT 1),
+            (SELECT json_extract(draft,'$.metadata.release.release.name')
+             FROM import_drafts WHERE job_id=download_jobs.id),
+            json_extract(target,'$.candidate.release_title')
+        ) AS release_title
         FROM download_jobs WHERE user_id=? \
-        AND (COALESCE(json_extract(target,'$.pick_preview'),0)=0
-            OR status='completed') \
         AND (NOT ? OR operation='download') \
         AND (? IS NULL OR source=?) \
         AND (? IS NULL OR json_extract(target,'$.candidate_id')=?) \
@@ -192,10 +209,50 @@ pub(crate) async fn jobs(
 }
 
 fn display_job(mut job: DownloadJob) -> DownloadJob {
-    if job.status == "verifying" && job.review_ready {
+    if job.draft_expired {
+        job.status = "expired".into();
+    } else if job.status == "verifying" && job.review_ready {
         job.status = "ready".into();
     }
+    if !matches!(job.status.as_str(), "running" | "verifying") {
+        job.phase = None;
+    }
     job
+}
+
+/// Reopen an owned live preview with the same candidate and encoding.
+pub(crate) async fn active_preview(
+    pool: &SqlitePool,
+    user: i64,
+    candidate: i64,
+    format: DownloadFormat,
+) -> Result<Option<i64>> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM download_jobs WHERE user_id=? AND format=?
+         AND target_key='candidate:'||? AND cancel_requested=0
+         AND status IN ('queued','running','verifying','importing')
+         AND json_extract(target,'$.pick_preview')=1
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(user)
+    .bind(format)
+    .bind(candidate)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// Persist the current provider or conversion phase for other clients.
+pub(crate) async fn set_phase(
+    pool: &SqlitePool,
+    id: i64,
+    phase: Option<&str>,
+) -> Result<()> {
+    sqlx::query("UPDATE download_jobs SET phase=? WHERE id=?")
+        .bind(phase)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 /// Keep the verified temporary artifact available until its owner confirms.
@@ -207,8 +264,8 @@ pub(crate) async fn save_draft(
     draft: ImportDraft,
 ) -> Result<()> {
     let count = sqlx::query(
-        "INSERT INTO import_drafts(job_id,sha256,format,draft)
-         SELECT id,?,?,? FROM download_jobs
+        "INSERT INTO import_drafts(job_id,sha256,format,draft,ready_at)
+         SELECT id,?,?,?,unixepoch() FROM download_jobs
          WHERE id=? AND status='verifying' AND cancel_requested=0",
     )
     .bind(hash)
@@ -224,18 +281,17 @@ pub(crate) async fn save_draft(
     Ok(())
 }
 
-/// Expire only abandoned recommendation drafts. The write transaction
+/// Expire abandoned import drafts. The write transaction
 /// competes with the normal import confirmation boundary.
-pub(crate) async fn expire_pick_previews(
-    pool: &SqlitePool,
-) -> Result<Vec<i64>> {
+pub(crate) async fn expire_drafts(pool: &SqlitePool) -> Result<Vec<i64>> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let ids = sqlx::query_scalar(
         "UPDATE download_jobs SET status='cancelled',cancel_requested=1,
-            finished_at=unixepoch(),message='Audio preview expired'
-         WHERE id IN (SELECT job_id FROM import_drafts)
-            AND status='verifying' AND created_at<=unixepoch()-3600
-            AND json_extract(target,'$.pick_preview')=1
+            finished_at=unixepoch(),message='Import draft expired',
+            draft_expired=1,phase=NULL
+         WHERE id IN (SELECT job_id FROM import_drafts
+                      WHERE ready_at<=unixepoch()-3600)
+            AND status='verifying'
          RETURNING id",
     )
     .fetch_all(&mut *tx)

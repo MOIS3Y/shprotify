@@ -2,8 +2,9 @@
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
-    ArrowLeft, Check, ChevronDown, ChevronRight, CloudDownload, Download,
-    ExternalLink, History, LoaderCircle, RotateCw, Search, X,
+    ArrowLeft, Check, ChevronDown, ChevronRight, ClipboardCheck,
+    CloudDownload, Download, FileMusic, History, Link2, LoaderCircle,
+    RotateCw, Search, SquarePlay, X,
 };
 use dioxus_primitives::{
     dialog::{DialogContent, DialogRoot, DialogTitle},
@@ -13,6 +14,7 @@ use dioxus_primitives::{
     },
     tabs::{TabContent, TabList, TabTrigger, Tabs},
     toast::{ToastOptions, use_toast},
+    tooltip::{Tooltip, TooltipContent, TooltipTrigger},
 };
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
@@ -500,19 +502,17 @@ fn SourceRow(
         .join(" · ");
     rsx! {
         li { class: "download-source",
-            div {
+            div { class: "download-source-copy",
                 strong { "{source.title}" }
-                if !details.is_empty() { div { class: "muted", "{details}" } }
+                if !details.is_empty() {
+                    div { class: "download-source-details muted", "{details}" }
+                }
             }
             div { class: "download-actions",
-                a { class: "for-you-link", href: source.url,
-                    target: "_blank", rel: "noopener noreferrer",
-                    "Open on YouTube" ExternalLink { size: ".85rem" }
-                }
-                Button {
-                    variant: ButtonVariant::Outline, disabled: busy,
-                    onclick: move |_| on_download.call(source.id),
-                    Download { size: "1rem" } "Download"
+                ImportSourceIcon { source: ImportSource::Youtube, href: Some(source.url) }
+                ImportAction { label: "Download", disabled: busy,
+                    on_press: move |_| on_download.call(source.id),
+                    Download { size: "1rem" }
                 }
             }
         }
@@ -605,7 +605,7 @@ fn DownloadHistory(
                         }
                     }
                 } else {
-                    div { class: "table-frame", tabindex: "0", role: "region",
+                    div { class: "table-frame download-history-frame", tabindex: "0", role: "region",
                         aria_label: "Import history",
                         table { class: "catalog-table download-history-table", role: "table",
                             thead { role: "rowgroup", tr { role: "row",
@@ -649,57 +649,70 @@ fn HistoryRow(
     let mut review_id = use_signal(|| None::<i64>);
     let (local, utc) = displayed_date(job.created_at);
     let id = job.id;
-    let format = format_label(job.format);
+    let credits = [job.artist_names.as_deref(), job.release_title.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
     let title = job.title.as_deref().unwrap_or("Audio import");
-    let source = job
+    let href = job
         .video_id
         .as_ref()
-        .map(|id| (format!("https://www.youtube.com/watch?v={id}"), "YouTube"))
-        .or_else(|| {
-            let url = job.source_url.as_ref().filter(|url| {
-                url.starts_with("https://") || url.starts_with("http://")
-            })?;
-            Some((url.clone(), "Direct link"))
-        });
+        .map(|id| format!("https://www.youtube.com/watch?v={id}"))
+        .or_else(|| job.source_url.clone());
+    let active = job.status.is_active();
+    let review_label = if active {
+        "View progress"
+    } else {
+        "Continue review"
+    };
     rsx! {
         tr { role: "row",
             th { scope: "row", role: "rowheader", class: "download-title-cell",
                 if let Some(id) = job.recording_id {
                     Link { class: "for-you-link", to: Route::RecordingDetail { id }, "{title}" }
                 } else { "{title}" }
-                span { class: "scan-message muted", "{format}" }
+                if !credits.is_empty() {
+                    span { class: "download-history-credits muted", "{credits}" }
+                }
             }
             td { role: "cell", class: "download-date-cell muted", time { datetime: "{utc}", "{local}" } }
             td { role: "cell", class: "download-status-cell",
-                DownloadState { status: job.status, source: job.source }
-                if let Some(message) = &job.message {
-                    span { class: "scan-message muted", "{message}" }
+                div { class: "download-history-status",
+                    time { class: "download-mobile-date muted", datetime: "{utc}", "{local}" }
+                    if let Some(message) = &job.message {
+                        Tooltip { class: "history-tooltip-anchor",
+                            TooltipTrigger {
+                                r#as: move |attributes: Vec<Attribute>| rsx! {
+                                    button { r#type: "button", class: "history-status-trigger",
+                                        ..attributes,
+                                        DownloadState { status: job.status, source: job.source }
+                                    }
+                                }
+                            }
+                            TooltipContent { class: "history-tooltip history-status-tooltip",
+                                "{message}"
+                            }
+                        }
+                    } else {
+                        DownloadState { status: job.status, source: job.source }
+                    }
                 }
             }
             td { role: "cell", class: "download-source-cell",
-                if let Some((url, label)) = source {
-                    a { class: "for-you-link", href: url, target: "_blank",
-                        rel: "noopener noreferrer", "{label}"
-                        ExternalLink { size: ".85rem" }
-                    }
-                } else if job.source == ImportSource::Upload {
-                    "File upload"
-                } else if job.source == ImportSource::Direct {
-                    "Direct link"
-                }
+                ImportSourceIcon { source: job.source, href }
             }
             td { role: "cell", class: "download-actions-cell",
-                if job.status.is_active() {
-                    span { class: "download-row-progress", role: "status",
-                        aria_label: "Import in progress",
-                        span { class: "picks-spinner", aria_hidden: "true",
-                            LoaderCircle { size: "1rem" }
+                if active || job.status == DownloadStatus::Ready {
+                    ImportAction { label: review_label, on_press: move |_| review_id.set(Some(id)),
+                        if active {
+                            span { class: "picks-spinner", aria_hidden: "true",
+                                LoaderCircle { size: "1rem" }
+                            }
+                        } else {
+                            ClipboardCheck { size: "1rem" }
                         }
-                    }
-                } else if job.status == DownloadStatus::Ready {
-                    Button { variant: ButtonVariant::Outline,
-                        onclick: move |_| review_id.set(Some(id)),
-                        "Review"
                     }
                 } else if (youtube_enabled && job.source == ImportSource::Youtube)
                     || job.source == ImportSource::Direct
@@ -735,12 +748,81 @@ pub(crate) fn RetryDownload(
         };
     }
     rsx! {
-        Button {
-            variant: ButtonVariant::Ghost,
-            disabled: busy(),
-            onclick: move |_| retry.call(id),
-            RotateCw { size: "1rem" }
-            "{label}"
+        ImportAction { label, on_press: move |_| retry.call(id),
+            if completed { Download { size: "1rem" } }
+            else { RotateCw { size: "1rem" } }
+        }
+    }
+}
+
+/// An import action has one focus target and a contextual label.
+#[component]
+fn ImportAction(
+    label: &'static str,
+    #[props(default)] disabled: bool,
+    on_press: EventHandler<MouseEvent>,
+    children: Element,
+) -> Element {
+    rsx! {
+        Tooltip { class: "history-tooltip-anchor",
+            TooltipTrigger {
+                r#as: move |attributes: Vec<Attribute>| rsx! {
+                    button { r#type: "button", class: "history-action",
+                        aria_label: label, disabled,
+                        onclick: move |event| on_press.call(event),
+                        ..attributes,
+                        {children.clone()}
+                    }
+                }
+            }
+            TooltipContent { class: "history-tooltip", "{label}" }
+        }
+    }
+}
+
+/// Identify each acquisition channel and link only to its public source.
+#[component]
+fn ImportSourceIcon(source: ImportSource, href: Option<String>) -> Element {
+    let href = href.filter(|url| {
+        url.starts_with("https://") || url.starts_with("http://")
+    });
+    let (name, action, icon) = match source {
+        ImportSource::Youtube => (
+            "YouTube",
+            "Open on YouTube",
+            rsx! { SquarePlay { size: "1rem" } },
+        ),
+        ImportSource::Direct => (
+            "Direct link",
+            "Open source link",
+            rsx! { Link2 { size: "1rem" } },
+        ),
+        _ => (
+            "File upload",
+            "File upload",
+            rsx! { FileMusic { size: "1rem" } },
+        ),
+    };
+    let label = if href.is_some() { action } else { name };
+    rsx! {
+        Tooltip { class: "history-tooltip-anchor",
+            TooltipTrigger {
+                r#as: move |attributes: Vec<Attribute>| {
+                    if let Some(href) = &href {
+                        rsx! {
+                            a { href, target: "_blank", rel: "noopener noreferrer",
+                                class: "history-source-link", aria_label: label,
+                                ..attributes, {icon.clone()} }
+                        }
+                    } else {
+                        rsx! {
+                            span { class: "history-source-icon", aria_label: label,
+                                ..attributes, {icon.clone()} }
+                        }
+                    }
+                }
+            }
+            TooltipContent { class: "history-tooltip", "{label}" }
         }
     }
 }
@@ -793,6 +875,7 @@ fn DownloadState(status: DownloadStatus, source: ImportSource) -> Element {
         DownloadStatus::Completed => ("Completed", "completed"),
         DownloadStatus::Failed => ("Failed", "failed"),
         DownloadStatus::Cancelled => ("Cancelled", "interrupted"),
+        DownloadStatus::Expired => ("Expired", "interrupted"),
         DownloadStatus::Interrupted => ("Interrupted", "interrupted"),
     };
     rsx! { span { class: "scan-state", "data-status": state, "{label}" } }

@@ -6,10 +6,14 @@ pub(crate) use wishlist::WishlistPage;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, ArrowRight, Bookmark, BookmarkCheck, ChartNoAxesColumn,
-    CircleAlert, Compass, Copy, ExternalLink, Headphones, Heart, HeartOff,
-    LoaderCircle, RefreshCw,
+    CircleAlert, Compass, Copy, EllipsisVertical, ExternalLink, Headphones,
+    Heart, HeartOff, LoaderCircle, RefreshCw,
 };
 use dioxus_primitives::{
+    dropdown_menu::{
+        DropdownMenu, DropdownMenuContent, DropdownMenuItem,
+        DropdownMenuTrigger,
+    },
     toast::{ToastOptions, use_toast},
     tooltip::{Tooltip, TooltipContent, TooltipTrigger},
 };
@@ -514,11 +518,25 @@ fn Recommendations(feed_id: i64, collection: ExternalCollection) -> Element {
                         }
                     }
                 } else {
-                    ul { class: "external-list",
-                        for item in &page.items {
-                            CandidateRow { key: "{item.id}", item: item.clone(),
-                                show_reason: collection == ExternalCollection::Personal,
-                                on_changed: move |_| query.restart(),
+                    div { class: "table-frame recommendation-frame", tabindex: "0",
+                        role: "region", aria_label: "Recommendations",
+                        table { class: "catalog-table recommendation-table", role: "table",
+                            thead { role: "rowgroup", tr { role: "row",
+                                for label in ["Track", "Artist", "Release", "Duration"] {
+                                    th { scope: "col", "{label}" }
+                                }
+                                if collection == ExternalCollection::Personal {
+                                    th { scope: "col", "Why this track" }
+                                }
+                                th { scope: "col", "Actions" }
+                            } }
+                            tbody { role: "rowgroup",
+                                for item in &page.items {
+                                    CandidateRow { key: "{item.id}", item: item.clone(),
+                                        show_reason: collection == ExternalCollection::Personal,
+                                        on_changed: move |_| query.restart(),
+                                    }
+                                }
                             }
                         }
                     }
@@ -536,7 +554,7 @@ fn CandidateRow(
     on_changed: EventHandler<()>,
 ) -> Element {
     let (saving, error, update) = use_candidate_feedback(&item, on_changed);
-    let liked = item.feedback.reaction == Some(Reaction::Like);
+    let reaction = item.feedback.reaction;
     let wanted = item.feedback.wanted;
     let label = if wanted {
         "Remove from wishlist"
@@ -561,84 +579,215 @@ fn CandidateRow(
         .join(", ");
     let copy = use_copy_track(&artists, &candidate.title);
     let provider = provider_label(&candidate.provider);
-    let source = candidate.url.as_deref().filter(|url| is_source_link(url));
+    let source = candidate.url.filter(|url| is_source_link(url));
+    let actions = [
+        show_reason.then_some(PickAction::Like),
+        show_reason.then_some(PickAction::Dislike),
+        (candidate.kind == CandidateKind::Recording)
+            .then_some(PickAction::Copy),
+    ];
+    let select = use_callback(move |action: PickAction| {
+        if action == PickAction::Copy {
+            copy.call(());
+        } else {
+            let selected = action.reaction();
+            update.call(CandidateAction::React(
+                if action == PickAction::Like && selected == reaction {
+                    None
+                } else {
+                    selected
+                },
+            ));
+        }
+    });
     let length = duration(candidate.duration_ms);
-    let details = [
+    let release = [
         candidate.release_title.as_deref(),
         candidate.release_date.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
+    let details = [
+        (!release.is_empty()).then_some(release.as_str()),
         length.as_deref(),
     ]
     .into_iter()
     .flatten()
     .collect::<Vec<_>>()
     .join(" · ");
+    let reason = show_reason.then(|| item.reasons.first()).flatten();
 
     rsx! {
-        li { class: if show_reason { "external-row external-pick-row" } else { "external-row" },
-            div { class: "external-row-title",
+        tr { role: "row",
+            th { scope: "row", role: "rowheader", class: "recommendation-track",
                 strong { "{candidate.title}" }
-                if !artists.is_empty() { span { class: "muted", "{artists}" } }
-                if !details.is_empty() {
-                    span { class: "external-row-details muted", "{details}" }
+                if let Some(reason) = reason {
+                    RecommendationReason { reason: reason.clone() }
                 }
-                if show_reason && let Some(reason) = item.reasons.first() {
-                    span { class: "external-pick-reason", "{reason}" }
+                div { class: "recommendation-summary muted",
+                    if !artists.is_empty() { span { "{artists}" } }
+                    if !details.is_empty() { span { "{details}" } }
+                }
+                if let Some(route) = in_library {
+                    Link { class: "for-you-link external-library-link",
+                        to: route, "In your library"
+                    }
                 }
                 if let Some(text) = error() {
                     p { role: "alert", class: "error", "{text}" }
                 }
             }
-            div { class: "external-row-links",
-                if let Some(route) = in_library {
-                    Link { class: "for-you-link", to: route, "In your library" }
-                }
-                div {
-                    if let Some(url) = source {
-                        a { class: "for-you-link", href: url, target: "_blank",
-                            rel: "noopener noreferrer",
-                            "{provider}"
-                            ExternalLink { size: ".85rem" }
-                        }
-                    } else if candidate.provider != "manual" {
-                        span { class: "muted", "{provider}" }
-                    }
+            td { class: "recommendation-detail", "{artists}" }
+            td { class: "recommendation-detail muted", "{release}" }
+            td { class: "recommendation-detail muted", "{length.as_deref().unwrap_or_default()}" }
+            if show_reason {
+                td { class: "recommendation-detail recommendation-reason muted",
+                    if let Some(reason) = reason { "{reason}" }
                 }
             }
-            div { class: "external-row-actions",
-                if can_preview {
-                    PickPreview { candidate_id, on_changed }
-                }
-                if show_reason {
-                    Button { class: "favorite-toggle", variant: ButtonVariant::Ghost, "data-size": "icon",
-                        aria_label: "Like recommendation", title: "Like recommendation",
-                        aria_pressed: liked.to_string(), disabled: saving(),
-                        onclick: move |_| update.call(CandidateAction::React(if liked { None } else { Some(Reaction::Like) })),
-                        Heart { size: "1rem" }
+            td { role: "cell", class: "recommendation-actions",
+                div { class: "external-row-actions",
+                    if can_preview {
+                        PickPreview { candidate_id, on_changed }
                     }
-                    Button { variant: ButtonVariant::Ghost, "data-size": "icon",
-                        aria_label: "Dislike recommendation", title: "Dislike recommendation",
-                        disabled: saving(),
-                        onclick: move |_| update.call(CandidateAction::React(Some(Reaction::Dislike))),
-                        HeartOff { size: "1rem" }
+                    div { class: "external-row-secondary",
+                        if let Some(url) = source.clone() {
+                            Tooltip { class: "external-link-tooltip",
+                                TooltipTrigger {
+                                    r#as: move |attributes: Vec<Attribute>| rsx! {
+                                        a { class: "external-provider-link", href: url.clone(),
+                                            target: "_blank", rel: "noopener noreferrer",
+                                            aria_label: "Open on {provider}", ..attributes,
+                                            ExternalLink { size: "1rem" }
+                                        }
+                                    }
+                                }
+                                TooltipContent { class: "history-tooltip", "Open on {provider}" }
+                            }
+                        }
+                        for action in actions.into_iter().flatten() {
+                            Button {
+                                key: "{action.label()}",
+                                variant: ButtonVariant::Ghost, "data-size": "icon",
+                                aria_label: action.label(), title: action.label(),
+                                aria_pressed: action.pressed(reaction),
+                                disabled: saving() && action != PickAction::Copy,
+                                onclick: move |_| select.call(action),
+                                {action.icon()}
+                            }
+                        }
                     }
-                }
-                if candidate.kind == CandidateKind::Recording {
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon",
-                        aria_label: "Copy artist and title", title: "Copy artist and title",
-                        onclick: move |_| copy.call(()),
-                        Copy { size: "1rem" }
+                        aria_label: label, title: label, aria_pressed: wanted,
+                        disabled: saving(), onclick: move |_| update.call(CandidateAction::Wishlist),
+                        if wanted { BookmarkCheck { size: "1rem" } }
+                        else { Bookmark { size: "1rem" } }
                     }
-                }
-                Button {
-                    variant: ButtonVariant::Ghost, "data-size": "icon",
-                    aria_label: label, title: label, aria_pressed: wanted,
-                    disabled: saving(), onclick: move |_| update.call(CandidateAction::Wishlist),
-                    if wanted { BookmarkCheck { size: "1rem" } }
-                    else { Bookmark { size: "1rem" } }
+                    if source.is_some() || actions.iter().any(Option::is_some) {
+                        DropdownMenu { class: "track-menu external-row-menu",
+                            DropdownMenuTrigger {
+                                class: "icon-button track-menu-trigger",
+                                aria_label: "More track actions",
+                                EllipsisVertical { size: "1rem" }
+                            }
+                            DropdownMenuContent { class: "track-menu-popup",
+                                for (index, action) in actions.into_iter().flatten().enumerate() {
+                                    DropdownMenuItem::<()> {
+                                        key: "{action.label()}", class: "track-menu-item", index, value: (),
+                                        aria_pressed: action.pressed(reaction),
+                                        disabled: saving() && action != PickAction::Copy,
+                                        on_select: move |()| select.call(action),
+                                        {action.icon()}
+                                        {action.label()}
+                                    }
+                                }
+                                if let Some(url) = source.clone() {
+                                    DropdownMenuItem::<()> {
+                                        index: actions.iter().flatten().count(), value: (),
+                                        class: "track-menu-item",
+                                        on_select: move |()| {
+                                            if let Some(window) = web_sys::window() {
+                                                let _ = window.open_with_url_and_target_and_features(
+                                                    &url, "_blank", "noopener,noreferrer",
+                                                );
+                                            }
+                                        },
+                                        ExternalLink { size: "1rem" }
+                                        "Open on {provider}"
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+/// Keep long reasons out of compact rows while retaining keyboard access.
+#[component]
+fn RecommendationReason(reason: String) -> Element {
+    let mut visible = use_signal(|| Some(false));
+    rsx! {
+        Tooltip { class: "recommendation-reason-hint", open: visible,
+            on_open_change: move |open| visible.set(Some(open)),
+            TooltipTrigger {
+                r#as: move |attributes: Vec<Attribute>| rsx! {
+                    button { r#type: "button", class: "recommendation-reason-trigger",
+                        aria_label: "Why this track",
+                        onclick: move |_| visible.set(Some(true)),
+                        ..attributes,
+                        CircleAlert { size: ".875rem" }
+                    }
+                }
+            }
+            TooltipContent { class: "history-tooltip recommendation-reason-tooltip",
+                "{reason}"
+            }
+        }
+    }
+}
+
+/// Secondary actions appear inline on desktop and in the mobile menu.
+#[derive(Clone, Copy, PartialEq)]
+enum PickAction {
+    Like,
+    Dislike,
+    Copy,
+}
+
+impl PickAction {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Like => "Like recommendation",
+            Self::Dislike => "Dislike recommendation",
+            Self::Copy => "Copy artist and title",
+        }
+    }
+
+    fn icon(self) -> Element {
+        match self {
+            Self::Like => rsx! { Heart { size: "1rem" } },
+            Self::Dislike => rsx! { HeartOff { size: "1rem" } },
+            Self::Copy => rsx! { Copy { size: "1rem" } },
+        }
+    }
+
+    fn reaction(self) -> Option<Reaction> {
+        match self {
+            Self::Like => Some(Reaction::Like),
+            Self::Dislike => Some(Reaction::Dislike),
+            Self::Copy => None,
+        }
+    }
+
+    fn pressed(self, current: Option<Reaction>) -> Option<String> {
+        self.reaction()
+            .map(|value| (Some(value) == current).to_string())
     }
 }
 
@@ -648,16 +797,16 @@ fn PickPreview(candidate_id: i64, on_changed: EventHandler<()>) -> Element {
     let app: AppState = use_context();
     let mut job_id = use_signal(|| None::<i64>);
     let mut open = use_signal(|| false);
-    let mut failure = use_signal(|| None::<String>);
+    let toast = use_toast();
     rsx! {
         Button {
             variant: ButtonVariant::Ghost, "data-size": "icon",
+            class: "external-preview-action",
             aria_label: "Preview track", title: "Preview track",
             disabled: open(),
             onclick: move |_| async move {
                 if *open.peek() { return; }
                 let Some((revision, connection)) = app.snapshot() else { return };
-                failure.set(None);
                 open.set(true);
                 let result = app.check(
                     revision, connection.preview_candidate(candidate_id).await,
@@ -666,15 +815,13 @@ fn PickPreview(candidate_id: i64, on_changed: EventHandler<()>) -> Element {
                 match result {
                     Ok(job) => job_id.set(Some(job.id)),
                     Err(error) => {
-                        failure.set(Some(message(&error)));
                         open.set(false);
+                        toast.error("Could not prepare preview".into(),
+                            ToastOptions::new().description(message(&error)));
                     }
                 }
             },
             Headphones { size: "1rem" }
-        }
-        if let Some(error) = failure() {
-            span { class: "error", role: "alert", "{error}" }
         }
         if open() {
             ReviewFlow {

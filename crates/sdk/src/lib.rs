@@ -73,9 +73,10 @@ pub use discovery::{
     WishlistSave,
 };
 pub use downloads::{
-    DownloadFormat, DownloadJob, DownloadPage, DownloadSearch, DownloadSource,
-    DownloadStatus, ImportAudioProperties, ImportCredit, ImportPlacement,
-    ImportReview, ImportSource, SaveImport, UploadAudio, UploadTarget,
+    DownloadFormat, DownloadJob, DownloadPage, DownloadPhase, DownloadSearch,
+    DownloadSource, DownloadStatus, ImportAudioProperties, ImportCredit,
+    ImportPlacement, ImportReview, ImportSource, SaveImport, UploadAudio,
+    UploadTarget,
 };
 pub use error::{ApiError, Error, RetryAfter};
 pub use favorites::{

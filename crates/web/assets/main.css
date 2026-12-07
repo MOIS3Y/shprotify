@@ -3271,68 +3271,60 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   background: var(--color-surface);
   list-style: none;
 }
-.external-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) max-content auto;
-  align-items: center;
-  gap: .65rem 1rem;
-  padding: .65rem .85rem;
-}
-.external-row + .external-row {
-  border-block-start: 1px solid var(--color-border);
-}
-.external-row-title {
-  display: grid;
-  min-width: 0;
-  gap: .15rem;
+.recommendation-table tbody .recommendation-track {
+  background: transparent;
+  color: var(--color-text);
+  font-size: .875rem;
   overflow-wrap: anywhere;
 }
-.external-row-title p { margin: 0; }
-.external-row-details { font-size: .8125rem; }
 
-.external-pick-reason {
-  justify-self: start;
-  margin-block-start: .2rem;
-  padding: .15rem .5rem;
-  border-radius: .4rem;
-  background: var(--color-info-surface);
-  color: var(--color-text);
-  font-size: .75rem;
+.recommendation-track p { margin: .2rem 0 0; }
+.recommendation-table tbody tr:last-child th { border-block-end: 0; }
+
+.recommendation-table :is(th, td):last-child {
+  inline-size: 1%;
+  text-align: end;
 }
 
-.external-row-links {
+.recommendation-reason { max-inline-size: 16rem; }
+.recommendation-reason-hint, .recommendation-summary { display: none; }
+.external-library-link { display: block; font-size: .75rem; }
+
+.recommendation-frame:has([role="tooltip"]),
+.recommendation-frame:has(.track-menu-popup) { overflow: visible; }
+
+.external-row-actions,
+.external-row-secondary {
   display: flex;
-  gap: .75rem;
   align-items: center;
+  gap: .125rem;
 }
-.external-row-actions {
-  display: flex;
-  align-items: center;
-}
-.external-row-actions button[aria-pressed="true"] {
+
+.external-row-actions button[aria-pressed="true"],
+.external-row-menu [aria-pressed="true"] {
   color: var(--color-accent);
 }
-@media (max-width: 515px) {
-  .external-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: .15rem .75rem;
-  }
-  .external-row-links {
-    grid-row: 2;
-    grid-column: 1;
-    flex-wrap: wrap;
-  }
-  .external-row-actions {
-    grid-row: 1 / span 2;
-    grid-column: 2;
-  }
-  .external-pick-row .external-row-title { grid-column: 1 / -1; }
-  .external-pick-row .external-row-actions { grid-row: 2; }
-  .external-row-actions button {
-    min-width: 44px;
-    min-height: 44px;
-  }
+
+.external-link-tooltip { position: relative; }
+
+.external-provider-link {
+  display: inline-grid;
+  min-inline-size: 2rem;
+  min-block-size: 2rem;
+  place-items: center;
+  border-radius: .4rem;
+  color: var(--color-link);
 }
+
+.external-provider-link:hover {
+  background: var(--color-hover-surface);
+}
+
+.external-row-actions .external-preview-action[data-style="ghost"] {
+  color: var(--color-accent);
+}
+
+.external-row-menu { display: none; }
 
 /* Wishlist */
 
@@ -3622,22 +3614,29 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 .download-format-field [role="listbox"][data-state="open"] { opacity: 1; }
 .download-format-field [role="option"] { gap: .5rem; }
 
-.download-actions,
 .download-source {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  flex-wrap: wrap;
-  gap: .5rem;
-}
-
-.download-source {
-  justify-content: space-between;
-  padding: .75rem 1rem;
+  gap: .25rem .75rem;
+  padding: .55rem .75rem;
   overflow-wrap: anywhere;
 }
 
+.download-source-copy { font-size: .875rem; }
+
+.download-source-details {
+  margin-block-start: .2rem;
+  font-size: .75rem;
+}
+
+.download-actions {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+}
+
 .download-dialog-body .download-source {
-  display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -3645,11 +3644,125 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   border-top: 1px solid var(--color-border);
 }
 
+.download-source:first-child .history-tooltip {
+  inset-block: calc(100% + .25rem) auto;
+}
+
+@media (max-width: 28rem) {
+  .download-actions :is(.history-action, .history-source-link) {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+}
+
 /* Job history and empty state. */
 
-.download-history-table td:last-child {
-  width: 9.5rem;
+.download-history-table :is(th, td):last-child {
+  inline-size: 1%;
+  text-align: end;
   white-space: nowrap;
+}
+
+.download-history-credits {
+  display: block;
+  margin-block-start: .2rem;
+  font-size: .75rem;
+  font-weight: 400;
+}
+
+.download-history-frame:has(.history-tooltip-anchor[data-state="open"]) {
+  overflow: visible;
+}
+
+.download-history-table th:nth-child(4),
+.download-history-table .download-source-cell {
+  inline-size: 1%;
+  text-align: center;
+}
+
+.download-history-table tbody tr:first-child .history-tooltip {
+  inset-block: calc(100% + .25rem) auto;
+}
+
+.history-action,
+.history-source-link,
+.history-source-icon {
+  display: inline-grid;
+  min-inline-size: 2rem;
+  min-block-size: 2rem;
+  place-items: center;
+  border-radius: .4rem;
+}
+
+.history-action {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-control-text);
+  cursor: pointer;
+}
+
+.history-action:disabled {
+  color: var(--color-disabled-text);
+  cursor: default;
+}
+
+.history-source-link { color: var(--color-link); }
+
+.history-action:not(:disabled):hover,
+.history-source-link:hover {
+  background: var(--color-hover-surface);
+}
+
+.history-action:focus-visible,
+.history-source-icon:focus-visible {
+  outline: 2px solid var(--color-accent-focus);
+  outline-offset: -2px;
+}
+
+.history-source-icon { color: var(--color-muted-text); }
+
+.history-tooltip-anchor {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+.history-tooltip {
+  position: absolute;
+  z-index: 20;
+  inset-block-end: calc(100% + .25rem);
+  inset-inline-end: 0;
+  inline-size: max-content;
+  padding: .35rem .55rem;
+  border: 1px solid var(--color-border);
+  border-radius: .4rem;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: .75rem;
+  white-space: nowrap;
+}
+
+.download-mobile-date { display: none; }
+
+.history-status-trigger {
+  padding: 0;
+  border: 0;
+  border-radius: .45rem;
+  background: transparent;
+  cursor: pointer;
+}
+
+.history-status-trigger:focus-visible {
+  outline: 2px solid var(--color-accent-focus);
+  outline-offset: 2px;
+}
+
+.history-status-tooltip {
+  inset-inline: 0 auto;
+  max-inline-size: min(16rem, 55vw);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .import-history-empty[data-slot="card"] {
@@ -3941,6 +4054,76 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   }
   .wishlist-track-meta:empty { display: none; }
 
+  /* Recommendations share the catalog's compact row layout. */
+  .recommendation-table,
+  .recommendation-table tbody { display: block; }
+
+  .recommendation-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .25rem;
+    padding: .55rem .65rem;
+    border-block-end: 1px solid var(--color-border);
+  }
+
+  .recommendation-table tbody tr:last-child { border-block-end: 0; }
+
+  .recommendation-table tbody :is(.recommendation-track,
+    .recommendation-actions) {
+    padding: 0;
+    border: 0;
+    inline-size: auto;
+  }
+
+  .recommendation-track { position: relative; }
+  .recommendation-table .recommendation-detail { display: none; }
+  .recommendation-summary {
+    display: grid;
+    gap: .1rem;
+    margin-block-start: .15rem;
+    font-size: .75rem;
+    font-weight: 400;
+  }
+
+  .recommendation-reason-hint {
+    display: inline-flex;
+    margin-inline-start: .2rem;
+    vertical-align: middle;
+  }
+
+  .recommendation-reason-trigger {
+    display: inline-grid;
+    min-inline-size: 1.5rem;
+    min-block-size: 1.5rem;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: .35rem;
+    background: transparent;
+    color: var(--color-accent);
+    cursor: pointer;
+  }
+
+  .recommendation-reason-trigger:focus-visible {
+    outline: 2px solid var(--color-accent-focus);
+  }
+
+  .recommendation-reason-tooltip {
+    inset-block: calc(100% + .25rem) auto;
+    inset-inline: 0 auto;
+    inline-size: min(14rem, 100%);
+    white-space: normal;
+    text-align: start;
+  }
+
+  .external-row-secondary { display: none; }
+  .external-row-menu { display: block; }
+  .external-row-actions :is(button, .track-menu-trigger) {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+
   /* Administrative and import rows put labels beside their data. */
   :is(.scan-history-table, .download-history-table, .user-table),
   :is(.scan-history-table, .download-history-table, .user-table) tbody {
@@ -3988,19 +4171,50 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
     width: auto;
     text-align: start;
   }
-  .download-history-table tbody .download-date-cell,
-  .download-history-table tbody .download-source-cell { grid-column: span 3; }
-  .download-history-table tbody .download-title-cell {
-    font-size: .875rem;
-    color: var(--color-text);
+  .download-history-table tbody tr {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: .25rem .35rem;
   }
-  .download-history-table tbody .download-date-cell { font-size: .75rem; }
-  .download-history-table tbody .download-status-cell { grid-column: span 3; }
+  .download-history-table tbody .download-title-cell {
+    grid-area: 1 / 1;
+    color: var(--color-text);
+    font-size: .875rem;
+    overflow-wrap: anywhere;
+  }
+  .download-history-table .download-history-credits {
+    line-height: 1.35;
+  }
+  .download-history-table tbody .download-date-cell { display: none; }
+  .download-history-table tbody .download-source-cell {
+    grid-area: 1 / 2 / span 2;
+    inline-size: auto;
+  }
   .download-history-table tbody .download-actions-cell {
-    grid-column: span 3;
-    width: auto;
-    justify-self: end;
-    white-space: normal;
+    grid-area: 1 / 3 / span 2;
+    inline-size: auto;
+  }
+  .download-history-table tbody .download-status-cell {
+    grid-area: 2 / 1;
+  }
+  .download-history-status {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .4rem;
+  }
+  .download-mobile-date {
+    display: inline;
+    font-size: .75rem;
+  }
+  .download-history-status .history-tooltip-anchor {
+    position: static;
+  }
+  .download-history-table :is(.history-action,
+    .history-source-link, .history-source-icon) {
+    min-inline-size: 44px;
+    min-block-size: 44px;
   }
   .user-table tbody .user-name-cell { grid-column: 1 / span 4; }
   .user-table tbody .user-actions-col {
