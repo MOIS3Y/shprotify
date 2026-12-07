@@ -467,10 +467,11 @@ pub(crate) async fn review(
     id: i64,
     parent: &str,
     digest: &str,
-) -> Result<(ImportDraft, String, bool)> {
+) -> Result<(ImportDraft, String, bool, Option<String>)> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let (Json(draft), format, replaceable) = sqlx::query_as(
-        "SELECT d.draft,d.format,coalesce(json_extract(j.target,'$.pick_preview'),0)
+    let (Json(draft), format, replaceable, suggested_mbid) = sqlx::query_as(
+        "SELECT d.draft,d.format,coalesce(json_extract(j.target,'$.pick_preview'),0),
+           json_extract(j.target,'$.candidate.mbid')
           FROM import_drafts d JOIN download_jobs j ON j.id=d.job_id
           WHERE j.id=? AND j.user_id=? AND j.status='verifying' AND j.cancel_requested=0",
     ).bind(id).bind(user).fetch_optional(&mut *tx).await?
@@ -494,7 +495,7 @@ pub(crate) async fn review(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok((draft, format, replaceable))
+    Ok((draft, format, replaceable, suggested_mbid))
 }
 
 /// A preview grant can read only one ready job and dies with its credential.

@@ -171,6 +171,9 @@ pub struct SaveImport {
     /// Release placements selected during review.
     #[serde(default)]
     pub releases: Vec<ImportPlacement>,
+    /// MusicBrainz recording ID explicitly chosen for a new catalog track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mbid: Option<String>,
 }
 
 /// Measured properties of the file that will be published.
@@ -208,6 +211,8 @@ pub struct ImportReview {
     /// Whether this draft is the current audio of a recommendation.
     #[serde(default)]
     pub replaceable_preview: bool,
+    /// Recording ID supplied by the recommendation, pending user confirmation.
+    pub suggested_mbid: Option<String>,
 }
 
 /// Active work within the download or verification lifecycle.

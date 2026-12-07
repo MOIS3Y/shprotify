@@ -1698,6 +1698,7 @@ impl DownloadService {
                     .map(|name| ImportCredit::Named { name: name.clone() })
                     .collect(),
                 releases: release.into_iter().collect(),
+                mbid: None,
             },
         };
         tokio::fs::File::open(&path).await?.sync_all().await?;

@@ -309,7 +309,13 @@ fn ReviewForm(
 ) -> Element {
     let app: AppState = use_context();
     let toast = dioxus_primitives::toast::use_toast();
-    let mut metadata = use_signal(|| review.metadata.clone());
+    let mut metadata = use_signal(|| {
+        let mut metadata = review.metadata.clone();
+        if metadata.mbid.is_none() {
+            metadata.mbid = review.suggested_mbid.clone();
+        }
+        metadata
+    });
     let mut artist_keys =
         use_signal(|| (0..review.metadata.artists.len()).collect::<Vec<_>>());
     let mut next_artist_key = use_signal(|| review.metadata.artists.len());
@@ -340,6 +346,10 @@ fn ReviewForm(
     let original_stream = original.stream_url.clone();
     let cancel_stream = original_stream.clone();
     let show_replace = can_choose && replace_file.is_none();
+    let mbid_index = if show_replace { 3usize } else { 2usize };
+    let mbid = metadata.read().mbid.clone().unwrap_or_default();
+    let musicbrainz_url =
+        crate::metadata::musicbrainz_url(EntityKind::Recording, mbid.trim());
     let reviewing = tab.read().as_deref() == Some("review");
     let save = use_callback(move |()| {
         spawn(async move {
@@ -377,6 +387,10 @@ fn ReviewForm(
                 return;
             }
             let mut values = metadata();
+            values.mbid = values.mbid.and_then(|value| {
+                let value = value.trim();
+                (!value.is_empty()).then(|| value.to_owned())
+            });
             values.releases.retain(|placement| {
                 !matches!(&placement.release, ImportCredit::Named { name }
                 if name.trim().is_empty())
@@ -507,6 +521,29 @@ fn ReviewForm(
                 TabTrigger { value: "properties", index: 1usize, "Audio properties" }
                 if show_replace {
                     TabTrigger { value: "replace", index: 2usize, "Replace audio" }
+                }
+                if !locked {
+                    TabTrigger { value: "musicbrainz", index: mbid_index, "MusicBrainz" }
+                }
+            }
+            if !locked {
+                TabContent { value: "musicbrainz", index: mbid_index, class: "import-review-panel",
+                    div { class: "import-review-form",
+                        label { class: "import-field", "MusicBrainz recording ID"
+                            Input { value: mbid, maxlength: "36", autocomplete: "off",
+                                "spellcheck": "false", disabled,
+                                placeholder: "Recording MBID",
+                                oninput: move |event: FormEvent| metadata.write().mbid = Some(event.value()),
+                            }
+                        }
+                        if let Some(url) = musicbrainz_url {
+                            a { href: url, target: "_blank", rel: "noopener noreferrer",
+                                class: "for-you-link",
+                                ExternalLink { size: ".875rem" }
+                                "View on MusicBrainz"
+                            }
+                        }
+                    }
                 }
             }
             TabContent {

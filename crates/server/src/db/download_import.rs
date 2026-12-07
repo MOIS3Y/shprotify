@@ -59,6 +59,9 @@ pub(crate) async fn journal(
             ));
         }
         if let Some(review) = &target.review {
+            if let Some(mbid) = &review.mbid {
+                ensure_unused_mbid(&mut tx, mbid).await?;
+            }
             for credit in &review.artists {
                 if let ImportCredit::Existing { id } = credit {
                     let exists: bool = sqlx::query_scalar(
@@ -375,6 +378,21 @@ pub(crate) async fn commit(
     if pending {
         return Err(DownloadError::Conflict("File removal is pending"));
     }
+    if let Some(mbid) = work
+        .target
+        .review
+        .as_ref()
+        .and_then(|review| review.mbid.as_deref())
+    {
+        let assigned: Option<String> = sqlx::query_scalar(
+            "SELECT mbid FROM catalog_metadata WHERE entity_type='recording' AND entity_id=?",
+        ).bind(recording).fetch_one(&mut *tx).await?;
+        if assigned.as_deref() != Some(mbid) {
+            return Err(DownloadError::Conflict(
+                "An existing library track matched this import; edit its MusicBrainz ID in the library",
+            ));
+        }
+    }
     if let Some(old) = replaced {
         if old != file {
             // Keep the playback slot while issuing a fresh media identity.
@@ -464,7 +482,27 @@ async fn replacement_target(
     Ok(())
 }
 
-/// Create only a requested recording; never claim a candidate's external MBID.
+/// Keep reviewed identities unique without merging recordings on import.
+async fn ensure_unused_mbid(
+    c: &mut SqliteConnection,
+    mbid: &str,
+) -> Result<()> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM catalog_metadata
+            WHERE entity_type='recording' AND mbid=?)",
+    )
+    .bind(mbid)
+    .fetch_one(c)
+    .await?;
+    if exists {
+        return Err(DownloadError::Conflict(
+            "This MusicBrainz ID is already assigned to a library track",
+        ));
+    }
+    Ok(())
+}
+
+/// Create the requested recording with explicitly reviewed metadata.
 async fn resolve(
     c: &mut SqliteConnection,
     target: &Target,
@@ -506,6 +544,21 @@ async fn resolve(
     .bind(&target.title)
     .fetch_one(&mut *c)
     .await?;
+    if let Some(mbid) = target
+        .review
+        .as_ref()
+        .and_then(|review| review.mbid.as_deref())
+    {
+        ensure_unused_mbid(c, mbid).await?;
+        sqlx::query(
+            "UPDATE catalog_metadata SET mbid=?,source='manual'
+            WHERE entity_type='recording' AND entity_id=?",
+        )
+        .bind(mbid)
+        .bind(id)
+        .execute(&mut *c)
+        .await?;
+    }
     let mut seen = std::collections::HashSet::new();
     let mut position = 0_i64;
     let credits: Vec<_> = target.review.as_ref().map_or_else(

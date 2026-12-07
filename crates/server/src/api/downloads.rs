@@ -616,14 +616,15 @@ async fn review(
 ) -> Result<Response, ApiError> {
     let id = identifier(path)?;
     let token = crate::auth::media_token()?;
-    let (draft, format, replaceable_preview) = db::downloads::review(
-        &state.pool,
-        credential.user.id,
-        id,
-        &credential.digest,
-        &crate::auth::digest(&token),
-    )
-    .await?;
+    let (draft, format, replaceable_preview, suggested_mbid) =
+        db::downloads::review(
+            &state.pool,
+            credential.user.id,
+            id,
+            &credential.digest,
+            &crate::auth::digest(&token),
+        )
+        .await?;
     let job = db::downloads::job(&state.pool, credential.user.id, id).await?;
     let source_url = job.source_url.or_else(|| {
         job.video_id
@@ -633,6 +634,7 @@ async fn review(
     Ok(private(Json(ImportReview {
         draft,
         replaceable_preview,
+        suggested_mbid,
         source_url,
         format,
         stream_url: format!("/api/v1/me/imports/{id}/preview?ticket={token}"),
@@ -1080,7 +1082,7 @@ mod tests {
 
     #[tokio::test]
     async fn radio_reuses_warm_audio_and_keeps_its_queue_after_refresh() {
-        use crate::db::discovery::tests::{generated, suggestion};
+        use crate::db::discovery::tests::{MBID, generated, suggestion};
         use crate::discovery::FeedRequest;
         let f = Fixture::new().await;
         let (app, alice, bob) = app(&f).await;
@@ -1089,7 +1091,8 @@ mod tests {
             .await
             .unwrap()
             .job;
-        let mut first = suggestion("listenbrainz", "one", "Video title", None);
+        let mut first =
+            suggestion("listenbrainz", "one", "Video title", Some(MBID));
         first.candidate.artists[0].name = "Artist".into();
         let mut second =
             suggestion("listenbrainz", "two", "Second track", None);
@@ -1169,6 +1172,8 @@ mod tests {
         let (_, _, one) = call(&app, "GET", &review, &alice, None).await;
         let (_, _, two) = call(&app, "GET", &review, &alice, None).await;
         assert_ne!(one["stream_url"], two["stream_url"]);
+        assert_eq!(one["suggested_mbid"], MBID);
+        assert!(one["metadata"]["mbid"].is_null());
         for ticket in [one, two] {
             let response = app
                 .clone()
@@ -1576,7 +1581,9 @@ mod tests {
             &to_bytes(response.into_body(), 8).await.unwrap()[..],
             &bytes[..8]
         );
+        let mbid = crate::db::discovery::tests::MBID;
         let input = json!({"title":"Intro","artists":[{"id":10}],
+            "mbid":mbid.to_uppercase(),
         "releases":[
             {"release":{"id":10},"disc":1,"position":1},
             {"release":{"name":"Compilation"},"disc":2,"position":3}
@@ -1584,6 +1591,12 @@ mod tests {
         assert_eq!(
             call(&app, "POST", &path, &bob, Some(input.clone())).await.0,
             404
+        );
+        let mut invalid = input.clone();
+        invalid["mbid"] = json!("invalid");
+        assert_eq!(
+            call(&app, "POST", &path, &alice, Some(invalid)).await.0,
+            422
         );
         let mut conflict = input.clone();
         conflict["releases"]
@@ -1607,6 +1620,11 @@ mod tests {
         let (_, _, result) =
             call(&app, "POST", &path, &alice, Some(input.clone())).await;
         assert_eq!(result["status"], "completed", "{result}");
+        let stored: String = sqlx::query_scalar(
+            "SELECT mbid FROM catalog_metadata WHERE entity_type='recording' AND entity_id=?",
+        ).bind(result["recording_id"].as_i64().unwrap()).fetch_one(&f.pool).await.unwrap();
+        assert_eq!(stored, mbid);
+
         assert_eq!(
             result,
             call(&app, "POST", &path, &alice, Some(input)).await.2

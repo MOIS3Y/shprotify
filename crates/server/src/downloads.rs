@@ -239,6 +239,9 @@ pub(crate) struct SaveImport {
     pub(crate) artists: Vec<ImportCredit>,
     #[serde(default)]
     pub(crate) releases: Vec<ImportPlacement>,
+    /// MusicBrainz recording ID explicitly chosen for a new catalog track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mbid: Option<String>,
 }
 
 /// Current values suggested from tags or the selected source.
@@ -263,6 +266,8 @@ pub(crate) struct ImportReview {
     pub(crate) source_url: Option<String>,
     /// Whether this draft is the current audio of a recommendation.
     pub(crate) replaceable_preview: bool,
+    /// Recording ID supplied by the recommendation, pending user confirmation.
+    pub(crate) suggested_mbid: Option<String>,
 }
 
 impl SaveImport {
@@ -270,6 +275,10 @@ impl SaveImport {
     pub(crate) fn validate(&mut self) -> Result<()> {
         self.title = self.title.trim().into();
         text(&self.title)?;
+        if let Some(value) = &mut self.mbid {
+            *value = crate::library::enrichment::mbid(value)
+                .map_err(DownloadError::Invalid)?;
+        }
         if self.artists.len() > 100 {
             return Err(DownloadError::Invalid("Too many artist credits"));
         }
