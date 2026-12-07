@@ -1,9 +1,9 @@
 //! Compact source quality labels and read-only audio file information.
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{ChevronDown, Copy};
+use dioxus_icons::lucide::{ChevronDown, Copy, Replace};
 use dioxus_primitives::toast::{ToastOptions, use_toast};
-use shprotify_core::AudioFile;
+use shprotify_core::{AudioFile, ImportAudioProperties};
 use wasm_bindgen_futures::JsFuture;
 
 use crate::{
@@ -56,6 +56,9 @@ pub(crate) fn audio_details(
     recording_id: i64,
     files: &[AudioFile],
     show_paths: bool,
+    title: &str,
+    artist: &str,
+    on_changed: EventHandler<()>,
 ) -> Element {
     rsx! {
         section { class: "audio-details", aria_labelledby: "audio-details",
@@ -70,7 +73,15 @@ pub(crate) fn audio_details(
                             if files.len() == 1 { "Audio properties" }
                             else { "File {index + 1}" }
                         }
-                        {quality_badge(std::slice::from_ref(file))}
+                        div { class: "audio-file-header-actions",
+                            {quality_badge(std::slice::from_ref(file))}
+                            if show_paths {
+                                ManagedFileActions {
+                                    file: file.id, title: title.to_owned(),
+                                    artist: artist.to_owned(), on_changed,
+                                }
+                            }
+                        }
                     }
                     {file_properties(file)}
                     if show_paths {
@@ -84,23 +95,83 @@ pub(crate) fn audio_details(
 }
 
 fn file_properties(file: &AudioFile) -> Element {
-    let properties = [
-        (
-            "Bitrate",
-            file.bitrate_bps.map(|n| format!("{} kbps", kbps(n))),
-        ),
-        (
-            "Sample rate",
-            file.sample_rate_hz.map(|n| format!("{n} Hz")),
-        ),
-        ("Bit depth", file.bit_depth.map(|n| format!("{n} bit"))),
-        ("Channels", file.channels.map(|n| n.to_string())),
-        ("Duration", duration(file.duration_ms)),
-        ("File size", file.size_bytes.map(file_size)),
-    ];
+    measured_audio_properties(&ImportAudioProperties {
+        bitrate_bps: file.bitrate_bps,
+        sample_rate_hz: file.sample_rate_hz,
+        bit_depth: file.bit_depth,
+        channels: file.channels,
+        duration_ms: file.duration_ms,
+        size_bytes: file.size_bytes,
+    })
+}
+
+#[component]
+fn ManagedFileActions(
+    file: i64,
+    title: String,
+    artist: String,
+    on_changed: EventHandler<()>,
+) -> Element {
+    let mut open = use_signal(|| false);
+    let eligible = use_catalog(move |connection, _| async move {
+        connection.audio_file_replaceable(file).await
+    });
+    let enabled = matches!(eligible.read().as_ref(), Some(Some(Ok(true))));
     rsx! {
-        if properties.iter().any(|(_, value)| value.is_some()) {
-            dl { class: "audio-properties",
+        if enabled {
+            Button { variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                aria_label: "Replace audio", title: "Replace audio",
+                onclick: move |_| open.set(true),
+                Replace { size: "1rem" }
+            }
+        }
+        if open() {
+            crate::downloads::review::ReplaceManagedAudio {
+                file, title, artist,
+                on_close: move |_| open.set(false),
+                on_saved: move |_| {
+                    open.set(false);
+                    on_changed.call(());
+                },
+            }
+        }
+    }
+}
+
+/// Render staged audio measurements as a compact key/value list.
+pub(crate) fn audio_properties_list(
+    file: Option<&ImportAudioProperties>,
+) -> Element {
+    properties_view(file, "import-audio-properties")
+}
+
+fn measured_audio_properties(file: &ImportAudioProperties) -> Element {
+    properties_view(Some(file), "audio-properties")
+}
+
+fn properties_view(
+    file: Option<&ImportAudioProperties>,
+    class: &'static str,
+) -> Element {
+    let properties = file.map(|file| {
+        [
+            (
+                "Bitrate",
+                file.bitrate_bps.map(|n| format!("{} kbps", kbps(n))),
+            ),
+            (
+                "Sample rate",
+                file.sample_rate_hz.map(|n| format!("{n} Hz")),
+            ),
+            ("Bit depth", file.bit_depth.map(|n| format!("{n} bit"))),
+            ("Channels", file.channels.map(|n| n.to_string())),
+            ("Duration", duration(file.duration_ms)),
+            ("File size", file.size_bytes.map(file_size)),
+        ]
+    });
+    rsx! {
+        if let Some(properties) = properties.filter(|row| row.iter().any(|(_, value)| value.is_some())) {
+            dl { class,
                 for (label, value) in properties {
                     if let Some(value) = value {
                         div { key: "{label}", dt { "{label}" } dd { "{value}" } }
@@ -108,7 +179,7 @@ fn file_properties(file: &AudioFile) -> Element {
                 }
             }
         } else {
-            p { class: "audio-properties-empty muted", "No measured properties." }
+            p { class: "muted", class: if class == "audio-properties" { "audio-properties-empty" }, "No measured properties." }
         }
     }
 }

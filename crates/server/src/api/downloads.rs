@@ -5,7 +5,7 @@ use super::{
     pagination::Pagination,
 };
 use crate::{
-    auth::{CurrentCredential, CurrentUser},
+    auth::{Admin, CurrentCredential, CurrentUser, Role},
     db,
     downloads::{
         DownloadError, DownloadFormat, DownloadJob, ImportReview,
@@ -61,6 +61,8 @@ pub(super) fn router(
         .routes(routes!(retry))
         .routes(routes!(direct))
         .routes(routes!(review, confirm))
+        .routes(routes!(replaceable))
+        .routes(routes!(replace_preview))
         .routes(routes!(preview))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .with_state(DownloadState { pool, service })
@@ -73,6 +75,8 @@ enum DownloadRequest {
     Selection {
         /// Owned source ID from a completed lookup.
         source_id: i64,
+        #[serde(default)]
+        stage_audio: bool,
         /// Output encoding, or the configured default when omitted.
         format: Option<DownloadFormat>,
     },
@@ -85,6 +89,8 @@ enum DownloadRequest {
     Youtube {
         /// Single-video watch or share URL.
         url: String,
+        #[serde(default)]
+        stage_audio: bool,
         /// Optional Discovery target visible to the current account.
         candidate_id: Option<i64>,
         /// Output encoding, or the configured default when omitted.
@@ -148,6 +154,8 @@ struct JobFilter {
 struct UploadQuery {
     /// Display name used when the audio has no title tag.
     filename: String,
+    #[serde(default)]
+    stage_audio: bool,
     /// Explicit recording to receive another audio file.
     recording_id: Option<i64>,
     /// Visible Wishlist/Discovery recording to associate with the file.
@@ -324,8 +332,15 @@ async fn download(
 ) -> Result<Response, ApiError> {
     let Json(request) = body?;
     let job = match request {
-        DownloadRequest::Selection { source_id, format } if source_id > 0 => {
-            state.service.download(user.id, source_id, format).await?
+        DownloadRequest::Selection {
+            source_id,
+            format,
+            stage_audio,
+        } if source_id > 0 => {
+            state
+                .service
+                .download(user.id, source_id, format, stage_audio)
+                .await?
         }
         DownloadRequest::Selection { .. } => {
             return Err(ApiError::Validation("Invalid source ID"));
@@ -346,10 +361,11 @@ async fn download(
             url,
             candidate_id,
             format,
+            stage_audio,
         } => {
             state
                 .service
-                .download_link(user.id, url, candidate_id, format)
+                .download_link(user.id, url, candidate_id, format, stage_audio)
                 .await?
         }
     };
@@ -431,7 +447,7 @@ async fn upload(
     Ok(accepted(
         state
             .service
-            .upload(user.id, request, query.format, reader)
+            .upload(user.id, request, query.format, query.stage_audio, reader)
             .await?,
     ))
 }
@@ -536,6 +552,8 @@ async fn retry(
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct DirectRequest {
+    #[serde(default)]
+    stage_audio: bool,
     /// Public HTTP(S) URL returning the original audio.
     url: String,
     /// Encoding override. Omit to use the server's import default.
@@ -555,7 +573,7 @@ async fn direct(
     Ok(accepted(
         state
             .service
-            .direct(user.id, input.url, input.format, None)
+            .direct(user.id, input.url, input.format, None, input.stage_audio)
             .await?,
     ))
 }
@@ -571,7 +589,7 @@ async fn review(
 ) -> Result<Response, ApiError> {
     let id = identifier(path)?;
     let token = crate::auth::media_token()?;
-    let (draft, format) = db::downloads::review(
+    let (draft, format, replaceable_preview) = db::downloads::review(
         &state.pool,
         credential.user.id,
         id,
@@ -579,28 +597,105 @@ async fn review(
         &crate::auth::digest(&token),
     )
     .await?;
+    let job = db::downloads::job(&state.pool, credential.user.id, id).await?;
+    let source_url = job.source_url.or_else(|| {
+        job.video_id
+            .filter(|video| crate::downloads::video_id(video))
+            .map(|video| format!("https://www.youtube.com/watch?v={video}"))
+    });
     Ok(private(Json(ImportReview {
         draft,
+        replaceable_preview,
+        source_url,
         format,
         stream_url: format!("/api/v1/me/imports/{id}/preview?ticket={token}"),
     })))
 }
 
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in=Query)]
+struct ConfirmQuery {
+    /// Administrator-only replacement of a managed catalog file.
+    replace_file: Option<i64>,
+    /// Owned ready draft whose recording or discovery association survives.
+    previous: Option<i64>,
+}
+
+#[utoipa::path(get,path="/me/imports/replaceable/{id}",tag="Imports",
+    params(("id"=i64,Path)),security(("personal_key"=[])),
+    responses((status=200,body=bool),(status=401,response=ErrorResponse),
+        (status=403,response=ErrorResponse)))]
+async fn replaceable(
+    _admin: Admin,
+    State(state): State<DownloadState>,
+    path: Result<Path<i64>, PathRejection>,
+) -> Result<Response, ApiError> {
+    let id = identifier(path)?;
+    Ok(private(Json(
+        state.service.upload_limit().is_some()
+            && state.service.managed_recording(id).await?.is_some(),
+    )))
+}
+
 #[utoipa::path(post,path="/me/imports/{id}/review",tag="Imports",request_body=SaveImport,
-    params(("id"=i64,Path)), security(("personal_key"=[])),
+    params(("id"=i64,Path),ConfirmQuery), security(("personal_key"=[])),
     responses((status=200,body=DownloadJob),(status=401,response=ErrorResponse),
-        (status=404,response=ErrorResponse),(status=409,response=ErrorResponse),
+        (status=403,response=ErrorResponse),(status=404,response=ErrorResponse),(status=409,response=ErrorResponse),
         (status=422,response=ErrorResponse)))]
 async fn confirm(
     CurrentUser(user): CurrentUser,
     State(state): State<DownloadState>,
     path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<ConfirmQuery>, QueryRejection>,
     input: Result<Json<SaveImport>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let id = identifier(path)?;
+    let Query(query) =
+        query.map_err(|_| ApiError::BadRequest("Invalid import options"))?;
+    if query.replace_file.is_some() && user.role != Role::Admin {
+        return Err(ApiError::Forbidden);
+    }
+    if query.replace_file.is_some() && query.previous.is_some() {
+        return Err(ApiError::BadRequest("Choose one replacement target"));
+    }
+    let Json(input) = input?;
+    let job = match (query.replace_file, query.previous) {
+        (None, None) => state.service.confirm(user.id, id, input).await?,
+        (file, previous) => {
+            state
+                .service
+                .confirm_audio(user.id, id, input, file, previous)
+                .await?
+        }
+    };
+    Ok(private(Json(job)))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct ReplacePreview {
+    /// Ready owned job containing the selected audio.
+    replacement_id: i64,
+}
+
+#[utoipa::path(put,path="/me/imports/{id}/preview/replacement",tag="Imports",
+    params(("id"=i64,Path)),security(("personal_key"=[])),request_body=ReplacePreview,
+    responses((status=200,body=DownloadJob),(status=401,response=ErrorResponse),
+        (status=404,response=ErrorResponse),(status=409,response=ErrorResponse)))]
+async fn replace_preview(
+    CurrentUser(user): CurrentUser,
+    State(state): State<DownloadState>,
+    path: Result<Path<i64>, PathRejection>,
+    input: Result<Json<ReplacePreview>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let id = identifier(path)?;
     let Json(input) = input?;
     Ok(private(Json(
-        state.service.confirm(user.id, id, input).await?,
+        state
+            .service
+            .replace_preview(user.id, id, input.replacement_id)
+            .await?,
     )))
 }
 
@@ -742,6 +837,421 @@ mod tests {
         (status, headers, value)
     }
 
+    /// Wait for staging without the fixture's automatic confirmation.
+    async fn staged_upload(
+        f: &Fixture,
+        mut bytes: Vec<u8>,
+        sample: u8,
+    ) -> DownloadJob {
+        *bytes.last_mut().unwrap() = sample;
+        let job = f
+            .service
+            .upload(
+                1,
+                SearchRequest::Query {
+                    title: "Alternative".into(),
+                    artists: vec![],
+                },
+                Some(DownloadFormat::Original),
+                true,
+                std::io::Cursor::new(bytes),
+            )
+            .await
+            .unwrap();
+        let job = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            f.service.wait_for_preview(1, job),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(job.status, "ready", "{:?}", job.message);
+        job
+    }
+
+    #[tokio::test]
+    async fn replaces_managed_audio_without_reusing_old_file_caches() {
+        let f = Fixture::new().await;
+        sqlx::query("UPDATE users SET role='admin' WHERE id=1")
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        let (app, admin, member) = app(&f).await;
+        let bytes = crate::library::metadata::tests::wave();
+        let original = staged_upload(&f, bytes.clone(), 0).await;
+        let metadata = json!({"title":"Curated title","artists":[]});
+        let (_, _, saved) = call(
+            &app,
+            "POST",
+            &format!("/api/v1/me/imports/{}/review", original.id),
+            &admin,
+            Some(metadata.clone()),
+        )
+        .await;
+        let old = saved["file_id"].as_i64().unwrap();
+        let recording = saved["recording_id"].as_i64().unwrap();
+        let old_path = db::audio_files::find(&f.pool, recording, old)
+            .await
+            .unwrap()
+            .unwrap()
+            .path;
+        let hash = |file| {
+            sqlx::query_scalar::<_, String>(
+                "SELECT sha256 FROM audio_file_hashes WHERE file_id=?",
+            )
+            .bind(file)
+            .fetch_one(&f.pool)
+        };
+        let old_hash = hash(old).await.unwrap();
+        let (_, _, ticket) = call(
+            &app,
+            "POST",
+            &format!(
+                "/api/v1/recordings/{recording}/files/{old}/playback-ticket"
+            ),
+            &admin,
+            None,
+        )
+        .await;
+        let old_stream = ticket["stream_url"].as_str().unwrap();
+        sqlx::query(
+            "INSERT INTO downloaded_sources (video_id,format,recording_id,file_id)
+             VALUES ('abcdefghijk','original',?,?)",
+        ).bind(recording).bind(old).execute(&f.pool).await.unwrap();
+        db::lyrics::store(
+            &f.pool,
+            old,
+            &[1; 32],
+            &crate::lyrics::Lyrics::NotFound,
+            60,
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO audio_analysis_results VALUES (?, 'test', 0, zeroblob(4))",
+        ).bind(&old_hash).execute(&f.pool).await.unwrap();
+
+        let external: i64 = sqlx::query_scalar(
+            "INSERT INTO audio_files(recording_id,path,format)
+             VALUES (?,'/music/other-file.wav','wav') RETURNING id",
+        )
+        .bind(recording)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        let same_bytes = staged_upload(&f, bytes.clone(), 0).await;
+        let identical = format!(
+            "/api/v1/me/imports/{}/review?replace_file={old}",
+            same_bytes.id
+        );
+        let (status, _, same) =
+            call(&app, "POST", &identical, &admin, Some(metadata.clone()))
+                .await;
+        assert_eq!(status, 200, "{same}");
+        assert_eq!(same["file_id"], old);
+        assert!(
+            db::lyrics::cached(&f.pool, old, &[1; 32])
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        let alternate = staged_upload(&f, bytes, 1).await;
+        let external_endpoint = format!(
+            "/api/v1/me/imports/{}/review?replace_file={external}",
+            alternate.id
+        );
+        assert_eq!(
+            call(
+                &app,
+                "POST",
+                &external_endpoint,
+                &admin,
+                Some(metadata.clone())
+            )
+            .await
+            .0,
+            409
+        );
+        let endpoint = format!(
+            "/api/v1/me/imports/{}/review?replace_file={old}",
+            alternate.id
+        );
+        assert_eq!(
+            call(&app, "POST", &endpoint, &member, Some(metadata.clone()))
+                .await
+                .0,
+            403
+        );
+        assert_eq!(hash(old).await.unwrap(), old_hash);
+        let (status, _, done) = call(
+            &app,
+            "POST",
+            &endpoint,
+            &admin,
+            Some(json!({"title":"Ignore source title", "artists":[]})),
+        )
+        .await;
+        assert_eq!(status, 200, "{done}");
+        assert_eq!(done["recording_id"], recording);
+        let new = done["file_id"].as_i64().unwrap();
+        assert_ne!(old, new);
+        assert_ne!(hash(new).await.unwrap(), old_hash);
+        let files = db::audio_files::list(&f.pool, recording, 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(
+            files.iter().map(|file| file.id).collect::<Vec<_>>(),
+            [new, external]
+        );
+        assert!(
+            db::audio_files::find(&f.pool, recording, old)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(std::path::Path::new(&old_path).is_file());
+        assert_eq!(call(&app, "GET", old_stream, "", None).await.0, 401);
+        let source = db::download_import::existing(
+            &f.pool,
+            Some("abcdefghijk"),
+            DownloadFormat::Original,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(source.is_none());
+        assert!(
+            db::lyrics::cached(&f.pool, old, &[1; 32])
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            db::lyrics::cached(&f.pool, new, &[1; 32])
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let stale: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM audio_file_hashes h
+              JOIN audio_analysis_results a ON a.sha256=h.sha256 WHERE h.file_id=?)"
+        ).bind(new).fetch_one(&f.pool).await.unwrap();
+        assert!(!stale);
+        assert_eq!(
+            db::recordings::find(&f.pool, recording)
+                .await
+                .unwrap()
+                .unwrap()
+                .title,
+            "Curated title"
+        );
+        f.service.close().await;
+        f.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn applies_only_confirmed_preview_replacements_and_rejects_stale_ids()
+     {
+        let f = Fixture::new().await;
+        let (app, alice, bob) = app(&f).await;
+        let candidate = db::discovery::save_manual_wish(
+            &f.pool,
+            1,
+            "Video title",
+            "Artist",
+            Some("Album"),
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
+        let job = f
+            .service
+            .preview_candidate(1, candidate, None)
+            .await
+            .unwrap();
+        let original = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            f.service.wait_for_preview(1, job),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(original.status, "ready");
+        let bytes = crate::library::metadata::tests::wave();
+        let second = staged_upload(&f, bytes.clone(), 1).await;
+        let third = staged_upload(&f, bytes, 2).await;
+        let reopen = || {
+            f.service.preview_candidate(
+                1,
+                candidate,
+                Some(DownloadFormat::Original),
+            )
+        };
+        assert_eq!(reopen().await.unwrap().id, original.id);
+        let path =
+            format!("/api/v1/me/imports/{}/preview/replacement", original.id);
+        let input = |id| Some(json!({"replacement_id": id}));
+        assert_eq!(
+            call(&app, "PUT", &path, &bob, input(second.id)).await.0,
+            404
+        );
+        let (status, _, result) =
+            call(&app, "PUT", &path, &alice, input(second.id)).await;
+        assert_eq!(status, 200, "{result}");
+        assert_eq!(reopen().await.unwrap().id, second.id);
+        assert_eq!(
+            call(&app, "PUT", &path, &alice, input(third.id)).await.0,
+            409
+        );
+        assert_eq!(reopen().await.unwrap().id, second.id);
+        let second_path =
+            format!("/api/v1/me/imports/{}/preview/replacement", second.id);
+        assert_eq!(
+            call(&app, "PUT", &second_path, &alice, input(third.id))
+                .await
+                .0,
+            200
+        );
+        assert_eq!(reopen().await.unwrap().id, third.id);
+        let (_, _, review) = call(
+            &app,
+            "GET",
+            &format!("/api/v1/me/imports/{}/review", third.id),
+            &alice,
+            None,
+        )
+        .await;
+        assert_eq!(review["replaceable_preview"], true);
+        assert_eq!(review["metadata"]["title"], "Video title");
+        assert_eq!(
+            review["metadata"]["releases"][0]["release"]["name"],
+            "Album"
+        );
+        for old in [original.id, second.id] {
+            assert_eq!(
+                db::downloads::job(&f.pool, 1, old).await.unwrap().status,
+                "cancelled"
+            );
+            assert!(
+                !f.storage
+                    .root
+                    .join(".staging")
+                    .join(old.to_string())
+                    .exists()
+            );
+        }
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM recordings")
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+        f.service.close().await;
+        f.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn replacing_a_draft_keeps_its_discovery_identity_and_source_preview()
+     {
+        let f = Fixture::new().await;
+        let (app, alice, _) = app(&f).await;
+        let candidate = db::discovery::save_manual_wish(
+            &f.pool,
+            1,
+            "Video title",
+            "Artist",
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
+        let job = f
+            .service
+            .preview_candidate(1, candidate, Some(DownloadFormat::Original))
+            .await
+            .unwrap();
+        let original = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            f.service.wait_for_preview(1, job),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(original.status, "ready", "{:?}", original.message);
+        let (_, _, review) = call(
+            &app,
+            "GET",
+            &format!("/api/v1/me/imports/{}/review", original.id),
+            &alice,
+            None,
+        )
+        .await;
+        assert!(
+            review["source_url"]
+                .as_str()
+                .unwrap()
+                .starts_with("https://www.youtube.com/watch?v=")
+        );
+        let (status, _, queued) = call(
+            &app,
+            "POST",
+            "/api/v1/me/imports/youtube",
+            &alice,
+            Some(json!({
+                "url":review["source_url"], "format":"flac", "stage_audio":true
+            })),
+        )
+        .await;
+        assert_eq!(status, 202, "{queued}");
+        let id = queued["id"].as_i64().unwrap();
+        let alternative = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            f.service.wait_for_preview(
+                1,
+                db::downloads::job(&f.pool, 1, id).await.unwrap(),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(alternative.status, "ready", "{:?}", alternative.message);
+        assert_eq!(alternative.format, DownloadFormat::Flac);
+        assert_eq!(
+            db::downloads::job(&f.pool, 1, original.id)
+                .await
+                .unwrap()
+                .status,
+            "ready"
+        );
+        let (status, _, done) = call(
+            &app,
+            "POST",
+            &format!(
+                "/api/v1/me/imports/{}/review?previous={}",
+                alternative.id, original.id
+            ),
+            &alice,
+            Some(json!({"title":"Edited title","artists":[]})),
+        )
+        .await;
+        assert_eq!(status, 200, "{done}");
+        let associated: i64 = sqlx::query_scalar(
+            "SELECT recording_id FROM discovery_download_links WHERE candidate_id=?"
+        ).bind(candidate).fetch_one(&f.pool).await.unwrap();
+        assert_eq!(done["recording_id"], associated);
+        assert_eq!(
+            db::downloads::job(&f.pool, 1, original.id)
+                .await
+                .unwrap()
+                .status,
+            "cancelled"
+        );
+        f.service.close().await;
+        f.pool.close().await;
+    }
+
     #[tokio::test]
     async fn recommendation_preview_is_private_and_expires_without_import() {
         let f = Fixture::new().await;
@@ -809,7 +1319,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), 206);
-        assert_eq!(draft["metadata"]["release"]["release"]["name"], "Album");
+        assert_eq!(
+            draft["metadata"]["releases"][0]["release"]["name"],
+            "Album"
+        );
         assert_eq!(call(&app, "GET", &path, &bob, None).await.0, 404);
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM recordings")
             .fetch_one(&f.pool)
@@ -917,11 +1430,33 @@ mod tests {
             &bytes[..8]
         );
         let input = json!({"title":"Intro","artists":[{"id":10}],
-            "release":{"release":{"id":10},"disc":1,"position":1}});
+        "releases":[
+            {"release":{"id":10},"disc":1,"position":1},
+            {"release":{"name":"Compilation"},"disc":2,"position":3}
+        ]});
         assert_eq!(
             call(&app, "POST", &path, &bob, Some(input.clone())).await.0,
             404
         );
+        let mut conflict = input.clone();
+        conflict["releases"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"release":{"id":10},"disc":1,"position":1}));
+        assert_eq!(
+            call(&app, "POST", &path, &alice, Some(conflict)).await.0,
+            409
+        );
+        assert_eq!(
+            call(&app, "GET", location, &alice, None).await.2["status"],
+            "ready"
+        );
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM release_tracks")
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
+        assert_eq!(count, 0);
         let (_, _, result) =
             call(&app, "POST", &path, &alice, Some(input.clone())).await;
         assert_eq!(result["status"], "completed", "{result}");
@@ -933,12 +1468,20 @@ mod tests {
             call(&app, "GET", "/api/v1/me/imports", &alice, None).await;
         assert_eq!(history["items"][0]["artist_names"], "The XX");
         assert_eq!(history["items"][0]["release_title"], "XX");
-        let recording: (String, bool, i64, i64) = sqlx::query_as(
-            "SELECT r.title,r.confirmed,a.artist_id,t.release_id FROM recordings r
+        let placements: Vec<(String, bool, i64, String, i64, i64)> = sqlx::query_as(
+            "SELECT r.title,r.confirmed,a.artist_id,l.title,t.disc_number,t.position
+             FROM recordings r
              JOIN recording_artists a ON a.recording_id=r.id
-             JOIN release_tracks t ON t.recording_id=r.id",
-        ).fetch_one(&f.pool).await.unwrap();
-        assert_eq!(recording, ("Intro".into(), false, 10, 10));
+             JOIN release_tracks t ON t.recording_id=r.id
+             JOIN releases l ON l.id=t.release_id ORDER BY l.id",
+        ).fetch_all(&f.pool).await.unwrap();
+        assert_eq!(
+            placements,
+            [
+                ("Intro".into(), false, 10, "XX".into(), 1, 1),
+                ("Intro".into(), false, 10, "Compilation".into(), 2, 3),
+            ]
+        );
         assert_eq!(call(&app, "GET", preview, "", None).await.0, 404);
         f.service.close().await;
         f.pool.close().await;
@@ -1461,7 +2004,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(operations, 13);
+        assert_eq!(operations, 15);
         let disabled = crate::api::router(
             &crate::config::AuthConfig::default(),
             &crate::config::DocsConfig::default(),

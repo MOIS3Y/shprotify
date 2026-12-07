@@ -58,6 +58,9 @@ pub(crate) async fn target(
         pick_preview: false,
         prewarm: false,
         review: None,
+        stage_audio: false,
+        replace_file: None,
+        previous_draft: None,
     };
     match request {
         SearchRequest::Recording { id } => {
@@ -184,18 +187,20 @@ pub(crate) async fn jobs(
         ) AS artist_names,
         COALESCE(
             (SELECT title FROM releases WHERE id=
-             json_extract(download_jobs.target,'$.review.release.release.id')),
-            json_extract(target,'$.review.release.release.name'),
+             json_extract(download_jobs.target,'$.review.releases[0].release.id')),
+            json_extract(target,'$.review.releases[0].release.name'),
             (SELECT r.title FROM release_tracks rt
              JOIN releases r ON r.id=rt.release_id
              WHERE rt.recording_id=download_jobs.recording_id
              ORDER BY rt.id LIMIT 1),
-            (SELECT json_extract(draft,'$.metadata.release.release.name')
+            (SELECT json_extract(draft,'$.metadata.releases[0].release.name')
              FROM import_drafts WHERE job_id=download_jobs.id),
             json_extract(target,'$.candidate.release_title')
         ) AS release_title
         FROM download_jobs WHERE user_id=? \
         AND (prewarmed=0 OR status='completed') \
+        AND (json_extract(target,'$.stage_audio') IS NOT 1 OR status='completed' \
+             OR json_extract(target,'$.pick_preview')=1) \
         AND (NOT ? OR operation='download') \
         AND (? IS NULL OR source=?) \
         AND (? IS NULL OR json_extract(target,'$.candidate_id')=?) \
@@ -234,7 +239,8 @@ pub(crate) async fn active_preview(
     format: DownloadFormat,
 ) -> Result<Option<i64>> {
     Ok(sqlx::query_scalar(
-        "SELECT id FROM download_jobs WHERE user_id=? AND format=?
+        "SELECT id FROM download_jobs WHERE user_id=?
+         AND (format=? OR json_extract(target,'$.stage_audio')=1)
          AND target_key='preview:'||user_id||':'||? AND cancel_requested=0
          AND status IN ('queued','running','verifying','importing')
          AND json_extract(target,'$.pick_preview')=1
@@ -245,6 +251,80 @@ pub(crate) async fn active_preview(
     .bind(candidate)
     .fetch_optional(pool)
     .await?)
+}
+
+/// Transfer the live recommendation key after verifying both owned drafts.
+pub(crate) async fn replace_preview(
+    pool: &SqlitePool,
+    user: i64,
+    current: i64,
+    replacement: i64,
+    retention: i64,
+) -> Result<()> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let old: Option<(String, Json<Target>, Json<ImportDraft>)> =
+        sqlx::query_as(
+            "SELECT j.target_key,j.target,d.draft FROM download_jobs j
+         JOIN import_drafts d ON d.job_id=j.id
+         WHERE j.id=? AND j.user_id=? AND j.status='verifying'
+           AND j.cancel_requested=0 AND j.target_key IS NOT NULL
+           AND json_extract(j.target,'$.pick_preview')=1
+           AND d.ready_at>unixepoch()-?",
+        )
+        .bind(current)
+        .bind(user)
+        .bind(retention)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let (key, Json(original), Json(original_draft)) =
+        old.ok_or(DownloadError::Conflict(
+            "The current preview changed or expired; reopen it",
+        ))?;
+    let next: Option<(Json<Target>, Json<ImportDraft>)> = sqlx::query_as(
+        "SELECT j.target,d.draft FROM download_jobs j
+         JOIN import_drafts d ON d.job_id=j.id
+         WHERE j.id=? AND j.user_id=? AND j.status='verifying'
+           AND j.cancel_requested=0 AND json_extract(j.target,'$.stage_audio')=1
+           AND json_extract(j.target,'$.pick_preview') IS NOT 1
+           AND d.ready_at>unixepoch()-?",
+    ).bind(replacement).bind(user).bind(retention).fetch_optional(&mut *tx).await?;
+    let (Json(mut target), Json(mut draft)) = next.ok_or(
+        DownloadError::Conflict("The replacement is no longer available"),
+    )?;
+    target.pick_preview = true;
+    target.title = original.title;
+    target.artists = original.artists;
+    target.recording_id = original.recording_id;
+    target.candidate_id = original.candidate_id;
+    target.candidate = original.candidate;
+    draft.metadata = original_draft.metadata;
+    draft.recording_id = original_draft.recording_id;
+
+    sqlx::query(
+        "UPDATE download_jobs SET status='cancelled',cancel_requested=1,
+            finished_at=unixepoch(),message='Replaced with different audio'
+         WHERE id=?",
+    )
+    .bind(current)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM import_drafts WHERE job_id=?")
+        .bind(current)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE download_jobs SET target=?,target_key=? WHERE id=?")
+        .bind(Json(target))
+        .bind(key)
+        .bind(replacement)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE import_drafts SET draft=? WHERE job_id=?")
+        .bind(Json(draft))
+        .bind(replacement)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Keep explicitly opened previews in normal import history and let them
@@ -287,7 +367,8 @@ pub(crate) async fn ready_starts(
          FROM download_jobs j JOIN import_drafts d ON d.job_id=j.id
          JOIN discovery_candidates c ON c.id=json_extract(j.target,'$.candidate_id')
          LEFT JOIN discovery_feed_items i ON i.feed_id=? AND i.candidate_id=c.id
-         WHERE j.user_id=? AND j.format=? AND j.status='verifying'
+         WHERE j.user_id=? AND j.status='verifying'
+           AND (j.format=? OR json_extract(j.target,'$.stage_audio')=1)
            AND j.cancel_requested=0 AND d.ready_at>unixepoch()-?
            AND json_extract(j.target,'$.pick_preview')=1
            AND (c.identity_key=? OR i.position IS NOT NULL)
@@ -373,17 +454,18 @@ pub(crate) async fn review(
     id: i64,
     parent: &str,
     digest: &str,
-) -> Result<(ImportDraft, String)> {
-    let (Json(draft), format) = sqlx::query_as(
+) -> Result<(ImportDraft, String, bool)> {
+    let (Json(draft), format, replaceable) = sqlx::query_as(
         "UPDATE import_drafts SET ticket_digest=?,parent_digest=?,
            expires_at=unixepoch()+900
          WHERE job_id=? AND EXISTS(SELECT 1 FROM download_jobs
           WHERE id=job_id AND user_id=? AND status='verifying' AND cancel_requested=0)
-         RETURNING draft, format",
+         RETURNING draft, format, coalesce((SELECT json_extract(target,'$.pick_preview')
+           FROM download_jobs WHERE id=job_id),0)",
     )
     .bind(digest).bind(parent).bind(id).bind(user)
     .fetch_optional(pool).await?.ok_or(DownloadError::NotFound)?;
-    Ok((draft, format))
+    Ok((draft, format, replaceable))
 }
 
 /// A preview grant can read only one ready job and dies with its credential.
@@ -582,7 +664,7 @@ async fn enqueue_job(
         .bind(video)
         .fetch_optional(&mut *tx)
         .await?;
-        if let Some(known) = known_recording {
+        if let Some(known) = known_recording.filter(|_| !target.stage_audio) {
             if target.recording_id.is_some_and(|id| id != known) {
                 return Err(DownloadError::Conflict(
                     "Source belongs to another recording; ask an administrator",
@@ -617,7 +699,9 @@ async fn enqueue_job(
     .bind(user)
     .bind(operation)
     .bind(Json(&target))
-    .bind(if target.pick_preview {
+    .bind(if target.stage_audio {
+        None
+    } else if target.pick_preview {
         target.candidate_id.map(|id| format!("preview:{user}:{id}"))
     } else {
         video.map(|_| target.key())
@@ -1073,7 +1157,7 @@ mod tests {
         .await
         .unwrap();
         assert!(matches!(
-            f.service.download(1, source, None).await,
+            f.service.download(1, source, None, false).await,
             Err(DownloadError::Conflict(_))
         ));
         f.service.close().await;

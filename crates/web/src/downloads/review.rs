@@ -1,10 +1,18 @@
 //! Import review dialogs and previews outside normal listening history.
 
 mod preview;
+mod replacement;
+
+pub(crate) use replacement::ReplaceManagedAudio;
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{Headphones, Plus, Search, X};
-use dioxus_primitives::dialog::{DialogContent, DialogRoot, DialogTitle};
+use dioxus_icons::lucide::{
+    ExternalLink, Headphones, Plus, RotateCcw, Search, X,
+};
+use dioxus_primitives::{
+    dialog::{DialogContent, DialogRoot, DialogTitle},
+    tabs::{TabContent, TabList, TabTrigger, Tabs},
+};
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
     DownloadFormat, DownloadJob, DownloadPhase, DownloadStatus, EntityKind,
@@ -13,7 +21,7 @@ use shprotify_core::{
 
 use crate::{
     Route,
-    audio_details::{audio_quality_badge, file_size},
+    audio_details::{audio_properties_list, audio_quality_badge, file_size},
     catalog::{query_view, use_catalog},
     controls::{
         button::{Button, ButtonVariant},
@@ -23,7 +31,7 @@ use crate::{
     session::AppState,
 };
 
-use super::{DownloadSpinner, POLL_MS, error_message};
+use super::{DownloadSpinner, FormatSelect, POLL_MS, error_message};
 
 /// Close the window independently of the durable import job.
 #[component]
@@ -34,6 +42,7 @@ pub(crate) fn ReviewFlow(
     on_changed: EventHandler<()>,
 ) -> Element {
     let app: AppState = use_context();
+    super::use_format_dialog_escape();
     let saving = use_signal(|| false);
     let mut dismissed = use_signal(|| false);
     use_effect(move || {
@@ -41,14 +50,11 @@ pub(crate) fn ReviewFlow(
             on_changed.call(());
         }
     });
-    let mut cancelling = use_signal(|| false);
+    let mut cancel_id = use_signal(|| None::<i64>);
+    let cancelling = move || cancel_id().is_some();
     let mut failure = use_signal(|| None::<String>);
     use_effect(move || {
-        if !cancelling() {
-            return;
-        }
-        // A request submitting a file or link can still be awaiting its job ID.
-        let Some(id) = job_id() else { return };
+        let Some(id) = cancel_id() else { return };
         spawn(async move {
             let Some((revision, connection)) = app.snapshot() else {
                 return;
@@ -62,15 +68,15 @@ pub(crate) fn ReviewFlow(
                 Ok(_) => on_changed.call(()),
                 Err(error) => {
                     failure.set(Some(error_message(&error)));
-                    cancelling.set(false);
+                    cancel_id.set(None);
                 }
             }
         });
     });
-    let request_cancel = move |()| {
-        if !*saving.peek() && !*cancelling.peek() {
+    let request_cancel = move |id: i64| {
+        if !*saving.peek() && cancel_id.peek().is_none() {
             failure.set(None);
-            cancelling.set(true);
+            cancel_id.set(Some(id));
         }
     };
     let cancel = use_callback(request_cancel);
@@ -94,14 +100,18 @@ pub(crate) fn ReviewFlow(
             class: "metadata-overlay",
             open: true,
             on_open_change: move |visible: bool| {
-                if !visible { close.call(()); }
+                if !visible {
+                    close.call(());
+                }
             },
             DialogContent { class: "metadata-dialog import-review-dialog", tabindex: "-1",
                 header {
                     DialogTitle { "{title}" }
                     Button {
-                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        aria_label: "Close import", disabled: locked,
+                        variant: ButtonVariant::Ghost,
+                        "data-size": "icon-sm",
+                        aria_label: "Close import",
+                        disabled: locked,
                         onclick: move |_| close.call(()),
                         X { size: "1rem" }
                     }
@@ -116,7 +126,13 @@ pub(crate) fn ReviewFlow(
                                 p { class: "error", role: "alert", "{error}" }
                             }
                             if let Some(id) = job_id() {
-                                ReviewJob { key: "{id}", id, saving, on_changed, on_cancel: cancel }
+                                ReviewJob {
+                                    key: "{id}",
+                                    id,
+                                    saving,
+                                    on_changed,
+                                    on_cancel: cancel,
+                                }
                             } else {
                                 ImportLoading { label: pending_label }
                             }
@@ -155,7 +171,7 @@ fn ReviewJob(
     id: i64,
     saving: Signal<bool>,
     on_changed: EventHandler<()>,
-    on_cancel: Callback<()>,
+    on_cancel: Callback<i64>,
 ) -> Element {
     let mut progress = use_signal(|| None::<DownloadJob>);
     let query = use_catalog(move |connection, _| async move {
@@ -184,24 +200,39 @@ fn ReviewJob(
             .map(|job| file_size(job.downloaded_bytes));
         return rsx! {
             ImportLoading { label, downloaded }
-            Button { variant: ButtonVariant::Ghost,
-                onclick: move |_| on_cancel.call(()), "Discard import"
+            Button {
+                variant: ButtonVariant::Ghost,
+                onclick: move |_| on_cancel.call(id),
+                "Discard import"
             }
         };
     }
     query_view(query, |job| {
         rsx! {
             if job.status == DownloadStatus::Ready {
-                ReviewDraft { id, saving, on_changed, on_cancel }
+                ReviewDraft {
+                    id,
+                    saving,
+                    on_changed,
+                    on_cancel,
+                }
             } else {
                 div { class: "import-review-result",
                     p { role: "status",
-                        if let Some(message) = &job.message { "{message}" }
-                        else if job.status == DownloadStatus::Completed { "Saved to library." }
-                        else { "The import did not complete." }
+                        if let Some(message) = &job.message {
+                            "{message}"
+                        } else if job.status == DownloadStatus::Completed {
+                            "Saved to library."
+                        } else {
+                            "The import did not complete."
+                        }
                     }
                     if let Some(id) = job.recording_id {
-                        Link { class: "for-you-link", to: Route::RecordingDetail { id }, "Open track" }
+                        Link {
+                            class: "for-you-link",
+                            to: Route::RecordingDetail { id },
+                            "Open track"
+                        }
                     }
                     div { class: "import-review-actions",
                         Button { onclick: move |_| on_changed.call(()), "Done" }
@@ -239,17 +270,25 @@ fn ReviewDraft(
     id: i64,
     saving: Signal<bool>,
     on_changed: EventHandler<()>,
-    on_cancel: Callback<()>,
+    on_cancel: Callback<i64>,
 ) -> Element {
     let query = use_catalog(move |connection, _| async move {
         connection.import_review(id).await
     });
     if query.state()() != dioxus::hooks::UseResourceState::Ready {
-        return rsx! { ImportLoading { label: "Loading track details…" } };
+        return rsx! {
+            ImportLoading { label: "Loading track details…" }
+        };
     }
     query_view(query, |review| {
         rsx! {
-            ReviewForm { id, review: review.clone(), saving, on_changed, on_cancel }
+            ReviewForm {
+                id,
+                review: review.clone(),
+                saving,
+                on_changed,
+                on_cancel,
+            }
         }
     })
 }
@@ -260,7 +299,8 @@ fn ReviewForm(
     review: ImportReview,
     on_changed: EventHandler<()>,
     mut saving: Signal<bool>,
-    on_cancel: Callback<()>,
+    on_cancel: Callback<i64>,
+    #[props(default)] replace_file: Option<i64>,
 ) -> Element {
     let app: AppState = use_context();
     let toast = dioxus_primitives::toast::use_toast();
@@ -270,11 +310,106 @@ fn ReviewForm(
     let mut next_artist_key = use_signal(|| review.metadata.artists.len());
     let mut failure = use_signal(|| None::<String>);
     let mut stream = use_signal(|| Some(review.stream_url.clone()));
-    let locked = review.recording_id.is_some();
-    let disabled = saving();
+    let mut alternative = use_signal(|| None::<(i64, ImportReview)>);
+    let mut tab = use_signal(|| Some("review".to_owned()));
+    let preparing = use_signal(|| false);
+    let mut baseline = use_signal(|| (id, review.clone()));
+    let (current_id, original) = baseline();
+    let active = alternative();
+    let audio_id = active.as_ref().map_or(current_id, |(id, _)| *id);
+    let current = active.as_ref().map_or(&original, |(_, review)| review);
+    let confirm_preview = review.replaceable_preview && active.is_some();
+    let locked = review.recording_id.is_some() || replace_file.is_some();
+    let disabled = saving() || preparing();
+    let can_choose =
+        app.connection.read().as_ref().is_some_and(|connection| {
+            let caps = connection.capabilities();
+            caps.upload_limit_bytes.is_some() || caps.downloads_enabled
+        });
     let credits = metadata.read().artists.clone();
-    let release = metadata.read().release.clone();
-    let audio = review.audio_properties.as_ref();
+    let releases = metadata.read().releases.clone();
+    let mut release_keys =
+        use_signal(|| (0..releases.len()).collect::<Vec<_>>());
+    let mut next_release_key = use_signal(|| releases.len());
+    let audio = current.audio_properties.as_ref();
+    let original_stream = original.stream_url.clone();
+    let cancel_stream = original_stream.clone();
+    let show_replace = can_choose && replace_file.is_none();
+    let reviewing = tab.read().as_deref() == Some("review");
+    let save = use_callback(move |()| {
+        spawn(async move {
+            if *saving.peek() || *preparing.peek() {
+                return;
+            }
+            let Some((revision, connection)) = app.snapshot() else {
+                return;
+            };
+            if confirm_preview {
+                saving.set(true);
+                failure.set(None);
+                let result = app.check(
+                    revision,
+                    connection
+                        .replace_preview_audio(current_id, audio_id)
+                        .await,
+                );
+                if revision != *app.revision.peek() {
+                    return;
+                }
+                saving.set(false);
+                match result {
+                    Ok(_) => {
+                        if let Some(selected) = alternative.take() {
+                            baseline.set(selected);
+                        }
+                        toast.success(
+                            "Preview audio replaced".into(),
+                            dioxus_primitives::toast::ToastOptions::new(),
+                        );
+                    }
+                    Err(error) => failure.set(Some(error_message(&error))),
+                }
+                return;
+            }
+            let mut values = metadata();
+            values.releases.retain(|placement| {
+                !matches!(&placement.release, ImportCredit::Named { name }
+                if name.trim().is_empty())
+            });
+            saving.set(true);
+            failure.set(None);
+            let result = app.check(
+                revision,
+                connection
+                    .save_import_audio(
+                        audio_id,
+                        &values,
+                        replace_file,
+                        (audio_id != current_id).then_some(current_id),
+                    )
+                    .await,
+            );
+            if revision != *app.revision.peek() {
+                return;
+            }
+            saving.set(false);
+            match result {
+                Ok(_) => {
+                    toast.success(
+                        if replace_file.is_some() {
+                            "Audio replaced"
+                        } else {
+                            "Saved to library"
+                        }
+                        .into(),
+                        dioxus_primitives::toast::ToastOptions::new(),
+                    );
+                    on_changed.call(());
+                }
+                Err(error) => failure.set(Some(error_message(&error))),
+            }
+        });
+    });
     rsx! {
         div { class: "import-audio-preview",
             div { class: "import-preview-icon", aria_hidden: "true",
@@ -282,18 +417,63 @@ fn ReviewForm(
             }
             div { class: "import-preview-controls",
                 div { class: "import-preview-heading",
-                    strong { "Audio preview" }
-                    if let Some(format) = &review.format {
-                        {audio_quality_badge(
-                            format,
-                            audio.and_then(|audio| audio.bitrate_bps),
-                            audio.and_then(|audio| audio.sample_rate_hz),
-                            audio.and_then(|audio| audio.bit_depth),
-                        )}
+                    strong {
+                        if confirm_preview || replace_file.is_some() {
+                            "Replacement preview"
+                        } else {
+                            "Audio preview"
+                        }
+                    }
+                    if let Some(format) = &current.format {
+                        {
+                            audio_quality_badge(
+                                format,
+                                audio.and_then(|audio| audio.bitrate_bps),
+                                audio.and_then(|audio| audio.sample_rate_hz),
+                                audio.and_then(|audio| audio.bit_depth),
+                            )
+                        }
+                    }
+                    div { class: "import-preview-tools",
+                        if active.is_some() && !confirm_preview {
+                            Button {
+                                "data-size": "icon-sm",
+                                title: "Use original audio",
+                                aria_label: "Use original audio",
+                                variant: ButtonVariant::Ghost,
+                                r#type: "button",
+                                disabled,
+                                onclick: move |_| {
+                                    if let Some((id, _)) = alternative.take() {
+                                        discard_staged(app, id);
+                                    }
+                                    stream.set(Some(original_stream.clone()));
+                                    failure.set(None);
+                                },
+                                RotateCcw { size: "1rem" }
+                            }
+                        }
+                        if let Some(url) = current
+                            .source_url
+                            .as_ref()
+                            .filter(|url| { url.starts_with("https://") || url.starts_with("http://") })
+                        {
+                            a {
+                                class: "for-you-link import-preview-source",
+                                href: url.clone(),
+                                target: "_blank",
+                                rel: "noopener noreferrer",
+                                title: "Open audio source",
+                                aria_label: "Open audio source",
+                                ExternalLink { size: "1rem" }
+                            }
+                        }
                     }
                 }
                 if let Some(url) = stream() {
-                    preview::AudioPreview { key: "{url}", url,
+                    preview::AudioPreview {
+                        key: "{url}",
+                        url,
                         on_error: move |_| stream.set(None),
                     }
                 } else {
@@ -301,7 +481,7 @@ fn ReviewForm(
                         variant: ButtonVariant::Outline,
                         onclick: move |_| async move {
                             let Some((revision, connection)) = app.snapshot() else { return };
-                            match app.check(revision, connection.import_review(id).await) {
+                            match app.check(revision, connection.import_review(audio_id).await) {
                                 Ok(review) => stream.set(Some(review.stream_url)),
                                 Err(error) => failure.set(Some(error_message(&error))),
                             }
@@ -311,125 +491,252 @@ fn ReviewForm(
                 }
             }
         }
-        form { class: "import-review-form",
-                onsubmit: move |event: FormEvent| async move {
-                    event.prevent_default();
-                    if *saving.peek() { return; }
-                    let Some((revision, connection)) = app.snapshot() else { return };
-                    let values = metadata();
-                    saving.set(true);
-                    failure.set(None);
-                    let result = app.check(revision, connection.save_import(id, &values).await);
-                    if revision != *app.revision.peek() { return; }
-                    saving.set(false);
-                    match result {
-                        Ok(_) => {
-                            toast.success("Saved to library".into(), dioxus_primitives::toast::ToastOptions::new());
-                            on_changed.call(());
+        Tabs {
+            class: "import-review-tabs download-tabs",
+            horizontal: true,
+            value: tab,
+            disabled,
+            on_value_change: move |value: String| tab.set(Some(value)),
+            TabList { class: "for-you-tabs", aria_label: "Import review",
+                TabTrigger { value: "review", index: 0usize, "Review" }
+                TabTrigger { value: "properties", index: 1usize, "Audio properties" }
+                if show_replace {
+                    TabTrigger { value: "replace", index: 2usize, "Replace audio" }
+                }
+            }
+            TabContent {
+                value: "properties",
+                index: 1usize,
+                class: "import-review-panel",
+                {audio_properties_list(audio)}
+            }
+            if show_replace {
+                TabContent {
+                    value: "replace",
+                    index: 2usize,
+                    class: "import-review-panel",
+                    replacement::SourceChooser {
+                        title: metadata.read().title.clone(),
+                        artist: credits
+                            .iter()
+                            .filter_map(|credit| match credit {
+                                ImportCredit::Named { name } => Some(name.as_str()),
+                                ImportCredit::Existing { .. } => None,
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        busy: preparing,
+                        on_ready: move |(next, review): (i64, ImportReview)| {
+                            if let Some((old, _)) = alternative.peek().as_ref() {
+                                discard_staged(app, *old);
+                            }
+                            stream.set(Some(review.stream_url.clone()));
+                            alternative.set(Some((next, review)));
+                            tab.set(Some("review".into()));
+                        },
+                    }
+                }
+            }
+            TabContent {
+                value: "review",
+                index: 0usize,
+                class: "import-review-panel",
+                form {
+                    class: "import-review-form",
+                    id: "import-review-form-{id}",
+                    onsubmit: move |event: FormEvent| {
+                        event.prevent_default();
+                        save.call(());
+                    },
+                    if replace_file.is_none() {
+                        label { class: "import-field",
+                            "Track title"
+                            Input {
+                                id: "import-review-title-{id}",
+                                value: metadata.read().title.clone(),
+                                maxlength: "255",
+                                disabled: disabled || locked,
+                                required: true,
+                                oninput: move |event: FormEvent| metadata.write().title = event.value(),
+                            }
                         }
-                        Err(error) => failure.set(Some(error_message(&error))),
+                        if locked {
+                            p { class: "muted", "This file will be attached to the existing track." }
+                        } else {
+                            fieldset { class: "import-review-group", disabled,
+                                legend { "Artists" }
+                                for (index, (key, credit)) in artist_keys().into_iter().zip(&credits).enumerate() {
+                                    div {
+                                        key: "{key}",
+                                        class: "import-credit-row",
+                                        ImportEntity {
+                                            kind: EntityKind::Artist,
+                                            label: "Artist",
+                                            current: Some(credit.clone()),
+                                            on_change: move |credit: Option<ImportCredit>| {
+                                                if let Some(entry) = metadata.write().artists.get_mut(index) {
+                                                    *entry = credit
+                                                        .unwrap_or(ImportCredit::Named {
+                                                            name: String::new(),
+                                                        });
+                                                }
+                                            },
+                                        }
+                                        Button {
+                                            class: "import-remove-credit",
+                                            variant: ButtonVariant::Ghost,
+                                            "data-size": "icon-sm",
+                                            aria_label: "Remove artist",
+                                            title: "Remove artist",
+                                            r#type: "button",
+                                            onclick: move |_| {
+                                                metadata.write().artists.remove(index);
+                                                artist_keys.write().remove(index);
+                                            },
+                                            X { size: "1rem" }
+                                        }
+                                    }
+                                }
+                                Button {
+                                    variant: ButtonVariant::Outline,
+                                    r#type: "button",
+                                    onclick: move |_| {
+                                        metadata
+                                            .write()
+                                            .artists
+                                            .push(ImportCredit::Named {
+                                                name: String::new(),
+                                            });
+                                        artist_keys.write().push(next_artist_key());
+                                        next_artist_key += 1;
+                                    },
+                                    Plus { size: "1rem" }
+                                    "Add artist"
+                                }
+                            }
+                            fieldset { class: "import-review-group", disabled,
+                                legend { "Releases" }
+                                for (index, (key, placement)) in release_keys().into_iter().zip(releases).enumerate() {
+                                    div { key: "{key}", class: "import-release-entry",
+                                        div { class: "import-credit-row",
+                                            ImportEntity {
+                                                kind: EntityKind::Release, label: "Release",
+                                                current: Some(placement.release.clone()),
+                                                on_change: move |credit: Option<ImportCredit>| {
+                                                    metadata.write().releases[index].release =
+                                                        credit.unwrap_or(ImportCredit::Named { name: String::new() });
+                                                },
+                                            }
+                                            Button {
+                                                class: "import-remove-credit", variant: ButtonVariant::Ghost,
+                                                "data-size": "icon-sm", aria_label: "Remove release",
+                                                title: "Remove release", r#type: "button",
+                                                onclick: move |_| {
+                                                    metadata.write().releases.remove(index);
+                                                    release_keys.write().remove(index);
+                                                },
+                                                X { size: "1rem" }
+                                            }
+                                        }
+                                        div { class: "placement-numbers",
+                                            label { "Disc"
+                                                Input { r#type: "number", min: "1",
+                                                    value: placement.disc.map(|n| n.to_string()),
+                                                    oninput: move |event: FormEvent| {
+                                                        metadata.write().releases[index].disc = event.value().parse().ok();
+                                                    },
+                                                }
+                                            }
+                                            label { "Track number"
+                                                Input { r#type: "number", min: "1",
+                                                    value: placement.position.map(|n| n.to_string()),
+                                                    oninput: move |event: FormEvent| {
+                                                        metadata.write().releases[index].position = event.value().parse().ok();
+                                                    },
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Button { variant: ButtonVariant::Outline, r#type: "button",
+                                    disabled: release_keys.read().len() >= 100,
+                                    onclick: move |_| {
+                                        metadata.write().releases.push(ImportPlacement {
+                                            release: ImportCredit::Named { name: String::new() },
+                                            disc: None, position: None,
+                                        });
+                                        release_keys.write().push(next_release_key());
+                                        next_release_key += 1;
+                                    },
+                                    Plus { size: "1rem" }
+                                    "Add release"
+                                }
+                            }
+                        }
+                    } else {
+                        p { class: "muted",
+                            "This replaces the selected file for everyone. The track details stay the same."
+                        }
+                    }
+
+                }
+            }
+        }
+        if let Some(error) = failure() {
+            p { role: "alert", class: "error", "{error}" }
+        }
+        div { class: "import-review-actions",
+            Button {
+                r#type: "button",
+                variant: ButtonVariant::Ghost,
+                disabled,
+                onclick: move |_| {
+                    if audio_id != current_id {
+                        discard_staged(app, audio_id);
+                    }
+                    if confirm_preview {
+                        alternative.set(None);
+                        stream.set(Some(cancel_stream.clone()));
+                        failure.set(None);
+                    } else {
+                        on_cancel.call(current_id);
                     }
                 },
-                label { class: "import-field", "Track title"
-                    Input { id: "import-review-title-{id}", value: metadata.read().title.clone(),
-                        maxlength: "255", disabled: disabled || locked, required: true,
-                        oninput: move |event: FormEvent| metadata.write().title = event.value(),
-                    }
-                }
-                if locked {
-                    p { class: "muted", "This file will be attached to the existing track." }
+                if confirm_preview {
+                    "Cancel replacement"
+                } else if replace_file.is_some() {
+                    "Cancel"
                 } else {
-                    fieldset { class: "import-review-group", disabled,
-                        legend { "Artists" }
-                        for (index, (key, credit)) in artist_keys().into_iter().zip(&credits).enumerate() {
-                            div { key: "{key}", class: "import-credit-row",
-                                ImportEntity {
-                                    kind: EntityKind::Artist, label: "Artist",
-                                    current: Some(credit.clone()),
-                                    on_change: move |credit: Option<ImportCredit>| {
-                                        if let Some(entry) = metadata.write().artists.get_mut(index) {
-                                            *entry = credit.unwrap_or(ImportCredit::Named { name: String::new() });
-                                        }
-                                    },
-                                }
-                                Button { class: "import-remove-credit", variant: ButtonVariant::Ghost,
-                                    "data-size": "icon-sm", aria_label: "Remove artist",
-                                    title: "Remove artist", r#type: "button",
-                                    onclick: move |_| {
-                                        metadata.write().artists.remove(index);
-                                        artist_keys.write().remove(index);
-                                    },
-                                    X { size: "1rem" }
-                                }
-                            }
-                        }
-                        Button { variant: ButtonVariant::Outline, r#type: "button",
-                            onclick: move |_| {
-                                metadata.write().artists.push(ImportCredit::Named { name: String::new() });
-                                artist_keys.write().push(next_artist_key());
-                                next_artist_key += 1;
-                            },
-                            Plus { size: "1rem" }
-                            "Add artist"
-                        }
-                    }
-                    fieldset { class: "import-review-group", disabled,
-                        legend { "Release" }
-                        ImportEntity {
-                            kind: EntityKind::Release, label: "Release",
-                            current: release.as_ref().map(|placement| placement.release.clone()),
-                            on_change: move |credit: Option<ImportCredit>| {
-                                let mut values = metadata.write();
-                                match credit {
-                                    Some(release) => {
-                                        let placement = values.release.get_or_insert_with(|| ImportPlacement {
-                                            release: release.clone(), disc: None, position: None,
-                                        });
-                                        placement.release = release;
-                                    }
-                                    None => values.release = None,
-                                }
-                            },
-                        }
-                        if let Some(placement) = release {
-                            div { class: "placement-numbers",
-                                label { "Disc"
-                                    Input { r#type: "number", min: "1",
-                                        value: placement.disc.map(|n| n.to_string()),
-                                        oninput: move |event: FormEvent| {
-                                            if let Some(entry) = metadata.write().release.as_mut() {
-                                                entry.disc = event.value().parse().ok();
-                                            }
-                                        },
-                                    }
-                                }
-                                label { "Track number"
-                                    Input { r#type: "number", min: "1",
-                                        value: placement.position.map(|n| n.to_string()),
-                                        oninput: move |event: FormEvent| {
-                                            if let Some(entry) = metadata.write().release.as_mut() {
-                                                entry.position = event.value().parse().ok();
-                                            }
-                                        },
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    "Discard import"
                 }
-                if let Some(error) = failure() { p { role: "alert", class: "error", "{error}" } }
-                div { class: "import-review-actions",
-                    Button {
-                        r#type: "button", variant: ButtonVariant::Ghost,
-                        disabled, onclick: move |_| on_cancel.call(()), "Discard import"
-                    }
-                    Button {
-                        r#type: "submit",
-                        disabled: disabled || metadata.read().title.trim().is_empty(),
-                        if saving() { "Saving…" } else { "Save to library" }
-                    }
+            }
+            Button {
+                r#type: if reviewing && !confirm_preview { "submit" } else { "button" },
+                form: "import-review-form-{id}",
+                onclick: move |_| {
+                    if !reviewing || confirm_preview { save.call(()); }
+                },
+                disabled: disabled || (!confirm_preview && metadata.read().title.trim().is_empty()),
+                if saving() {
+                    "Saving…"
+                } else if confirm_preview {
+                    "Replace audio"
+                } else if replace_file.is_some() {
+                    "Replace library audio"
+                } else {
+                    "Save to library"
                 }
+            }
         }
+    }
+}
+
+/// Release a discarded draft even when closing its dialog unmounts the UI.
+fn discard_staged(app: AppState, id: i64) {
+    if let Some((_, connection)) = app.snapshot() {
+        wasm_bindgen_futures::spawn_local(async move {
+            let _ = connection.cancel_download(id).await;
+        });
     }
 }
 
@@ -460,33 +767,75 @@ fn ImportEntity(
         }
     });
     let chosen = matches!(current, Some(ImportCredit::Existing { .. }));
+    let initial_link = use_hook(|| match current {
+        Some(ImportCredit::Existing { id }) => Some(id),
+        _ => None,
+    });
+    let linked_name = use_catalog(move |connection, _| async move {
+        let Some(id) = initial_link else {
+            return Ok(String::new());
+        };
+        match kind {
+            EntityKind::Artist => {
+                connection.artist(id).await.map(|artist| artist.name)
+            }
+            EntityKind::Release => {
+                connection.release(id).await.map(|release| release.title)
+            }
+            _ => Ok(String::new()),
+        }
+    });
+    let display = if chosen && name.read().is_empty() {
+        linked_name
+            .read()
+            .as_ref()
+            .and_then(|result| result.as_ref()?.as_ref().ok())
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        name()
+    };
     rsx! {
         div { class: "metadata-fields",
             div { class: "metadata-input-action",
                 Input {
-                    aria_label: label, placeholder: "Search or enter a name",
-                    value: name(), maxlength: "255",
+                    aria_label: label,
+                    placeholder: "Search or enter a name",
+                    value: display,
+                    maxlength: "255",
                     oninput: move |event: FormEvent| {
                         let value = event.value();
                         search.set(String::new());
                         name.set(value.clone());
-                        on_change.call((!value.trim().is_empty()).then_some(ImportCredit::Named { name: value }));
+                        on_change
+                            .call(
+                                (!value.trim().is_empty()).then_some(ImportCredit::Named { name: value }),
+                            );
                     },
                 }
-                Button { r#type: "button", variant: ButtonVariant::Outline,
+                Button {
+                    r#type: "button",
+                    variant: ButtonVariant::Outline,
                     disabled: name.read().trim().is_empty(),
                     onclick: move |_| search.set(name.read().trim().to_owned()),
-                    Search { size: "1rem" } "Find"
+                    Search { size: "1rem" }
+                    "Find"
                 }
             }
-            if chosen { small { class: "muted", "Linked to the library" } }
+            if chosen {
+                small { class: "muted", "Linked to the library" }
+            }
             if !search.read().is_empty() {
                 {query_view(query, |matches| rsx! {
-                    if matches.is_empty() { p { class: "muted", "No matches in the library." } }
+                    if matches.is_empty() {
+                        p { class: "muted", "No matches in the library." }
+                    }
                     ul { class: "metadata-artist-results",
                         for hit in matches {
                             li { key: "{hit.id}",
-                                Button { r#type: "button", variant: ButtonVariant::Ghost,
+                                Button {
+                                    r#type: "button",
+                                    variant: ButtonVariant::Ghost,
                                     onclick: {
                                         let hit_title = hit.title.clone();
                                         let id = hit.id;

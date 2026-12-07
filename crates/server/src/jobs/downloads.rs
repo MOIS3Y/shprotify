@@ -118,12 +118,14 @@ impl DownloadService {
         user: i64,
         request: SearchRequest,
         format: Option<DownloadFormat>,
+        stage_audio: bool,
         body: impl AsyncRead + Send + 'static,
     ) -> Result<DownloadJob> {
         self.upload_limit()
             .ok_or(DownloadError::Invalid("File uploads are disabled"))?;
-        let target =
+        let mut target =
             db::downloads::target(&self.0.pool, user, request).await?;
+        target.stage_audio = stage_audio;
         let (received, accepted) = oneshot::channel();
         let job = {
             let mut workers = self.0.workers.lock().await;
@@ -162,15 +164,17 @@ impl DownloadService {
         url: String,
         format: Option<DownloadFormat>,
         retry: Option<i64>,
+        stage_audio: bool,
     ) -> Result<DownloadJob> {
         self.upload_limit()
             .ok_or(DownloadError::Invalid("Imports are disabled"))?;
-        let target = db::downloads::target(
+        let mut target = db::downloads::target(
             &self.0.pool,
             user,
             SearchRequest::Direct { url },
         )
         .await?;
+        target.stage_audio = stage_audio;
         let mut workers = self.0.workers.lock().await;
         if workers.stopping {
             return Err(DownloadError::Conflict("Server is stopping"));
@@ -226,15 +230,89 @@ impl DownloadService {
         .map_err(|_| DownloadError::Failed("Preview worker failed"))?
     }
 
+    /// Confirm the audible alternative without publishing a catalog entry.
+    pub(crate) async fn replace_preview(
+        &self,
+        user: i64,
+        current: i64,
+        replacement: i64,
+    ) -> Result<DownloadJob> {
+        db::downloads::preview_format(
+            &self.0.pool,
+            replacement,
+            Some(user),
+            None,
+        )
+        .await?;
+        self.preview(replacement).await?;
+        db::downloads::replace_preview(
+            &self.0.pool,
+            user,
+            current,
+            replacement,
+            self.0.config.draft_retention_seconds(),
+        )
+        .await?;
+        // The replacement is durable even if removal of the old bytes fails.
+        if let Err(error) = self.cancel(user, current).await {
+            tracing::warn!(job_id=current, %error, "Cannot clean replaced preview");
+        }
+        db::downloads::job(&self.0.pool, user, replacement).await
+    }
+
     /// Commit reviewed choices and supervise publication beyond the request.
     pub(crate) async fn confirm(
         &self,
         user: i64,
         id: i64,
+        review: SaveImport,
+    ) -> Result<DownloadJob> {
+        self.confirm_audio(user, id, review, None, None).await
+    }
+
+    /// Check that the selected file is in this instance's managed store.
+    pub(crate) async fn managed_recording(
+        &self,
+        file: i64,
+    ) -> Result<Option<i64>> {
+        let Some(storage) = &self.0.storage else {
+            return Ok(None);
+        };
+        let row: Option<(i64, String, String)> = sqlx::query_as(
+            "SELECT f.recording_id,f.path,h.sha256 FROM audio_files f
+             JOIN audio_file_hashes h ON h.file_id=f.id WHERE f.id=?",
+        )
+        .bind(file)
+        .fetch_optional(&self.0.pool)
+        .await?;
+        Ok(row.and_then(|(recording, path, hash)| {
+            storage.checked_object(&path, &hash).ok().map(|_| recording)
+        }))
+    }
+
+    /// Publish a staged import, optionally replacing a managed library file
+    /// or preserving the catalog intent of another owned draft.
+    pub(crate) async fn confirm_audio(
+        &self,
+        user: i64,
+        id: i64,
         mut review: SaveImport,
+        replace_file: Option<i64>,
+        previous: Option<i64>,
     ) -> Result<DownloadJob> {
         let job = db::downloads::job(&self.0.pool, user, id).await?;
         if job.status == "completed" {
+            if replace_file.is_some() || previous.is_some() {
+                let target =
+                    db::downloads::work(&self.0.pool, id).await?.target;
+                if target.replace_file != replace_file
+                    || target.previous_draft != previous
+                {
+                    return Err(DownloadError::Conflict(
+                        "Import was already published",
+                    ));
+                }
+            }
             return Ok(job);
         }
         if job.status != "ready" {
@@ -243,6 +321,35 @@ impl DownloadService {
             ));
         }
         let mut work = db::downloads::work(&self.0.pool, id).await?;
+        // A returned-to-review job must not inherit an earlier confirmation.
+        work.target.replace_file = None;
+        work.target.previous_draft = None;
+        if let Some(file) = replace_file {
+            let recording = self.managed_recording(file).await?.ok_or(
+                DownloadError::Conflict("Choose a managed audio file"),
+            )?;
+            work.target.recording_id = Some(recording);
+            work.target.candidate_id = None;
+            work.target.candidate = None;
+            work.target.review = None;
+            work.target.replace_file = Some(file);
+        } else if let Some(previous) =
+            previous.filter(|previous| *previous != id)
+        {
+            let prior =
+                db::downloads::job(&self.0.pool, user, previous).await?;
+            if prior.status != "ready" {
+                return Err(DownloadError::Conflict(
+                    "Original import is no longer ready",
+                ));
+            }
+            let prior =
+                db::downloads::work(&self.0.pool, previous).await?.target;
+            work.target.recording_id = prior.recording_id;
+            work.target.candidate_id = prior.candidate_id;
+            work.target.candidate = prior.candidate;
+            work.target.previous_draft = Some(previous);
+        }
         if work.target.recording_id.is_none() {
             review.validate()?;
             work.target.title = review.title.clone();
@@ -586,6 +693,9 @@ impl DownloadService {
                 .execute(&mut *tx)
                 .await?;
                 tx.commit().await?;
+                if matches!(&error, DownloadError::Conflict(_)) {
+                    return Err(error);
+                }
                 return Err(DownloadError::Conflict(
                     "The catalog changed during import; check the selected artists and release",
                 ));
@@ -595,6 +705,11 @@ impl DownloadService {
         if reviewed {
             let state = tokio::task::spawn_blocking(move || {
                 storage.cleanup(id)?;
+                if let Some(previous) = work.target.previous_draft
+                    && let Err(error) = storage.cleanup(previous)
+                {
+                    tracing::warn!(job_id=previous, %error, "Cannot clean superseded import");
+                }
                 Ok::<_, anyhow::Error>(
                     crate::library::file_state::FileState::read(&object)?,
                 )
@@ -646,6 +761,7 @@ impl DownloadService {
         user: i64,
         source: i64,
         format: Option<DownloadFormat>,
+        stage_audio: bool,
     ) -> Result<DownloadJob> {
         self.available()?;
         let (mut old, source) =
@@ -661,7 +777,8 @@ impl DownloadService {
             old.artists = source.channel.into_iter().collect();
         }
         old.source_duration_seconds = source.duration_seconds;
-        let current = self.revalidate(user, &old, false).await?;
+        let mut current = self.revalidate(user, &old, false).await?;
+        current.stage_audio = stage_audio;
         self.admit(
             user,
             &current,
@@ -766,6 +883,7 @@ impl DownloadService {
         url: String,
         candidate_id: Option<i64>,
         format: Option<DownloadFormat>,
+        stage_audio: bool,
     ) -> Result<DownloadJob> {
         self.available()?;
         let video = crate::downloads::youtube_link(&url)?;
@@ -776,6 +894,7 @@ impl DownloadService {
         )
         .await?;
         target.lookup_source = true;
+        target.stage_audio = stage_audio;
         self.admit(
             user,
             &target,
@@ -864,7 +983,13 @@ impl DownloadService {
             let old = db::downloads::work(&self.0.pool, id).await?;
             if let SearchRequest::Direct { url } = old.target.request {
                 return self
-                    .direct(user, url, Some(job.format), Some(id))
+                    .direct(
+                        user,
+                        url,
+                        Some(job.format),
+                        Some(id),
+                        old.target.stage_audio,
+                    )
                     .await;
             }
             return Err(DownloadError::Invalid("Missing direct audio URL"));
@@ -889,6 +1014,7 @@ impl DownloadService {
         } else {
             db::downloads::target(&self.0.pool, user, old.request).await?
         };
+        target.stage_audio = old.stage_audio;
         if completed {
             target.pick_preview = false;
             target.recording_id = job.recording_id.or(target.recording_id);
@@ -1098,7 +1224,10 @@ impl DownloadService {
         if let Some(upload) = upload {
             return self.run_upload(&mut work, upload).await;
         }
-        if work.job.operation == "download" && !work.target.pick_preview {
+        if work.job.operation == "download"
+            && !work.target.pick_preview
+            && !work.target.stage_audio
+        {
             match self.try_reuse(&work, None).await? {
                 ExistingAudio::Reused => return Ok(()),
                 ExistingAudio::Missing => {}
@@ -1489,7 +1618,7 @@ impl DownloadService {
             .sha256
             .as_deref()
             .ok_or(DownloadError::Failed("Missing audio content hash"))?;
-        let existing = if work.target.pick_preview {
+        let existing = if work.target.pick_preview || work.target.stage_audio {
             ExistingAudio::New
         } else {
             self.try_reuse(work, Some(hash)).await?
@@ -1507,7 +1636,10 @@ impl DownloadService {
             .await?;
             return Ok(());
         }
-        if existing == ExistingAudio::New && !work.target.pick_preview {
+        if existing == ExistingAudio::New
+            && !work.target.pick_preview
+            && !work.target.stage_audio
+        {
             db::download_import::check_policy(
                 &self.0.pool,
                 &work.target,
@@ -1547,7 +1679,7 @@ impl DownloadService {
                     .iter()
                     .map(|name| ImportCredit::Named { name: name.clone() })
                     .collect(),
-                release,
+                releases: release.into_iter().collect(),
             },
         };
         tokio::fs::File::open(&path).await?.sync_all().await?;
@@ -1870,7 +2002,7 @@ pub(crate) mod tests {
     {
         let f = Fixture::new().await;
         let source = f.source().await;
-        let job = f.service.download(1, source, None).await.unwrap();
+        let job = f.service.download(1, source, None, false).await.unwrap();
         let job = f.wait(1, job.id).await;
         assert_eq!(job.status, "completed", "{:?}", job.message);
         let recording =
@@ -1910,11 +2042,15 @@ pub(crate) mod tests {
         .fetch_one(&f.pool)
         .await
         .unwrap();
-        let same_bytes =
-            f.service.download(1, second_source, None).await.unwrap();
+        let same_bytes = f
+            .service
+            .download(1, second_source, None, false)
+            .await
+            .unwrap();
         assert_eq!(f.wait(1, same_bytes.id).await.file_id, Some(file.id));
         f.mode("fail");
-        let repeated = f.service.download(1, source, None).await.unwrap();
+        let repeated =
+            f.service.download(1, source, None, false).await.unwrap();
         let repeated = f.wait(1, repeated.id).await;
         assert_eq!(repeated.status, "completed");
         assert_eq!(repeated.file_id, Some(file.id));
@@ -1953,7 +2089,8 @@ pub(crate) mod tests {
         let source = f.source().await;
         for mode in ["blocked", "fail", "corrupt", "extra"] {
             f.mode(mode);
-            let job = f.service.download(1, source, None).await.unwrap();
+            let job =
+                f.service.download(1, source, None, false).await.unwrap();
             let failed = f.wait(1, job.id).await;
             assert_eq!(failed.status, "failed");
             if mode == "blocked" {
@@ -1996,7 +2133,7 @@ pub(crate) mod tests {
         let f = Fixture::new().await;
         let source = f.source().await;
         f.mode("slow");
-        let job = f.service.download(1, source, None).await.unwrap();
+        let job = f.service.download(1, source, None, false).await.unwrap();
         let pid = f.child().await;
         // The worker samples progress asynchronously after the child starts.
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -2094,7 +2231,7 @@ pub(crate) mod tests {
             config,
             Some(f.storage.clone()),
         );
-        let job = service.download(1, source, None).await.unwrap();
+        let job = service.download(1, source, None, false).await.unwrap();
         let pid = f.child().await;
         let failed = f.wait(1, job.id).await;
         assert_eq!(failed.status, "failed");
@@ -2193,7 +2330,7 @@ mod failure_tests {
                 config,
                 Some(f.storage.clone()),
             );
-            let job = service.download(1, source, None).await.unwrap();
+            let job = service.download(1, source, None, false).await.unwrap();
             let failed = f.wait(1, job.id).await;
             assert_eq!(failed.status, "failed");
             assert_eq!(failed.file_id, None);

@@ -117,6 +117,15 @@ pub(crate) struct Target {
     /// Confirmed import choices captured before file publication.
     #[serde(default)]
     pub(crate) review: Option<SaveImport>,
+    /// Always stage bytes for audition, including known sources.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) stage_audio: bool,
+    /// File to unregister atomically when the new object is committed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) replace_file: Option<i64>,
+    /// Owned ready draft superseded by this publication.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) previous_draft: Option<i64>,
 }
 
 impl Target {
@@ -225,7 +234,8 @@ pub(crate) struct SaveImport {
     pub(crate) title: String,
     #[serde(default)]
     pub(crate) artists: Vec<ImportCredit>,
-    pub(crate) release: Option<ImportPlacement>,
+    #[serde(default)]
+    pub(crate) releases: Vec<ImportPlacement>,
 }
 
 /// Current values suggested from tags or the selected source.
@@ -246,6 +256,10 @@ pub(crate) struct ImportReview {
     /// Detected audio format of the staged file.
     pub(crate) format: String,
     pub(crate) stream_url: String,
+    /// Public source of the staged audio when acquired remotely.
+    pub(crate) source_url: Option<String>,
+    /// Whether this draft is the current audio of a recommendation.
+    pub(crate) replaceable_preview: bool,
 }
 
 impl SaveImport {
@@ -259,8 +273,19 @@ impl SaveImport {
         for credit in &mut self.artists {
             credit.validate()?;
         }
-        if let Some(placement) = &mut self.release {
+        if self.releases.len() > 100 {
+            return Err(DownloadError::Invalid("Too many release placements"));
+        }
+        let mut names = std::collections::HashSet::new();
+        for placement in &mut self.releases {
             placement.release.validate()?;
+            if let ImportCredit::Named { name } = &placement.release
+                && !names.insert(name.to_lowercase())
+            {
+                return Err(DownloadError::Invalid(
+                    "Duplicate new release name",
+                ));
+            }
             if placement.disc == Some(0) || placement.position == Some(0) {
                 return Err(DownloadError::Invalid(
                     "Disc and position must be positive",

@@ -34,6 +34,22 @@ pub(crate) async fn journal(
         return Err(DownloadError::Conflict("File removal is pending"));
     }
     if let Some(target) = reviewed {
+        if let Some(file) = target.replace_file {
+            replacement_target(&mut tx, target, file).await?;
+        }
+        if let Some(previous) = target.previous_draft {
+            let ready: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM download_jobs j
+                 JOIN import_drafts d ON d.job_id=j.id
+                 WHERE j.id=? AND j.status='verifying' AND j.cancel_requested=0
+                   AND j.user_id=(SELECT user_id FROM download_jobs WHERE id=?))",
+            ).bind(previous).bind(id).fetch_one(&mut *tx).await?;
+            if !ready {
+                return Err(DownloadError::Conflict(
+                    "Original import is no longer ready",
+                ));
+            }
+        }
         let draft_exists: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM import_drafts WHERE job_id=? AND sha256=?)",
         ).bind(id).bind(hash).fetch_one(&mut *tx).await?;
@@ -58,12 +74,15 @@ pub(crate) async fn journal(
                     }
                 }
             }
-            if let Some(ImportPlacement {
-                release: ImportCredit::Existing { id },
+            for ImportPlacement {
+                release,
                 disc,
                 position,
-            }) = &review.release
+            } in &review.releases
             {
+                let ImportCredit::Existing { id } = release else {
+                    continue;
+                };
                 let exists: bool = sqlx::query_scalar(
                     "SELECT EXISTS(SELECT 1 FROM releases WHERE id=?)",
                 )
@@ -261,22 +280,40 @@ pub(crate) async fn commit(
         UNION ALL SELECT f.recording_id,f.id FROM audio_files f \
         JOIN audio_file_hashes h ON h.file_id=f.id WHERE h.sha256=? LIMIT 1",
     )
-    .bind(video)
+    .bind(video.filter(|_| work.target.replace_file.is_none() && !work.target.stage_audio))
     .bind(work.job.format)
     .bind(hash)
     .fetch_optional(&mut *tx)
     .await?;
+    let replaced = work.target.replace_file;
+    if let Some(old) = replaced {
+        replacement_target(&mut tx, &work.target, old).await?;
+    }
     let (recording, file) = if let Some(pair) = duplicate {
-        if policy.duplicates == DuplicatePolicy::Reject {
+        if policy.duplicates == DuplicatePolicy::Reject
+            && replaced != Some(pair.1)
+        {
             return Err(DownloadError::Conflict(
                 "Import policy rejects duplicates",
             ));
         }
         compatible(&work.target, pair.0)?;
+        if replaced.is_some() {
+            let path: String =
+                sqlx::query_scalar("SELECT path FROM audio_files WHERE id=?")
+                    .bind(pair.1)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if path != source.path {
+                return Err(DownloadError::Conflict(
+                    "The replacement is already indexed from another storage location",
+                ));
+            }
+        }
         pair
     } else {
         let recording = resolve(&mut tx, &work.target, policy).await?;
-        if !policy.allow_alternate_files {
+        if !policy.allow_alternate_files && replaced.is_none() {
             let exists: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM audio_files \
                     WHERE recording_id=?)",
@@ -338,7 +375,23 @@ pub(crate) async fn commit(
     if pending {
         return Err(DownloadError::Conflict("File removal is pending"));
     }
-    reconcile(&mut tx, &work.target, recording).await?;
+    if let Some(old) = replaced {
+        if old != file {
+            // Keep the playback slot while issuing a fresh media identity.
+            sqlx::query(
+                "UPDATE audio_files SET playback_order=min(COALESCE(playback_order,id),
+                    (SELECT COALESCE(playback_order,id) FROM audio_files WHERE id=?))
+                 WHERE id=?",
+            ).bind(old).bind(file).execute(&mut *tx).await?;
+            // Original object bytes remain available to open streams and GC.
+            sqlx::query("DELETE FROM audio_files WHERE id=?")
+                .bind(old)
+                .execute(&mut *tx)
+                .await?;
+        }
+    } else {
+        reconcile(&mut tx, &work.target, recording).await?;
+    }
     let message = if duplicate.is_some() {
         let known_source: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM downloaded_sources \
@@ -356,6 +409,24 @@ pub(crate) async fn commit(
     } else {
         None
     };
+    if let Some(previous) = work.target.previous_draft {
+        let cancelled = sqlx::query(
+            "UPDATE download_jobs SET status='cancelled',cancel_requested=1,
+                finished_at=unixepoch(),message='Replaced with different audio'
+             WHERE id=? AND user_id=? AND status='verifying' AND cancel_requested=0
+               AND EXISTS(SELECT 1 FROM import_drafts WHERE job_id=?)",
+        ).bind(previous).bind(work.user_id).bind(previous)
+         .execute(&mut *tx).await?.rows_affected();
+        if cancelled != 1 {
+            return Err(DownloadError::Conflict(
+                "Original import is no longer ready",
+            ));
+        }
+        sqlx::query("DELETE FROM import_drafts WHERE job_id=?")
+            .bind(previous)
+            .execute(&mut *tx)
+            .await?;
+    }
     provenance(&mut tx, work, recording, file, message).await?;
     sqlx::query("DELETE FROM import_drafts WHERE job_id=?")
         .bind(work.job.id)
@@ -366,6 +437,30 @@ pub(crate) async fn commit(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    Ok(())
+}
+
+/// Competing removal or replacement may have invalidated this target.
+async fn replacement_target(
+    tx: &mut SqliteConnection,
+    target: &Target,
+    file: i64,
+) -> Result<()> {
+    let active: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM audio_files WHERE id=? AND recording_id=?
+         AND NOT EXISTS(SELECT 1 FROM file_removals
+             WHERE file_id=? AND status='pending'))",
+    )
+    .bind(file)
+    .bind(target.recording_id)
+    .bind(file)
+    .fetch_one(tx)
+    .await?;
+    if !active {
+        return Err(DownloadError::Conflict(
+            "The audio file is no longer available for replacement",
+        ));
+    }
     Ok(())
 }
 
@@ -443,12 +538,17 @@ async fn resolve(
             position += 1;
         }
     }
-    if let Some(placement) = target
-        .review
-        .as_ref()
-        .and_then(|review| review.release.as_ref())
-    {
-        attach_release(c, id, placement).await?;
+    if let Some(review) = &target.review {
+        // Reserve explicitly selected slots before appending other tracks.
+        for explicit in [true, false] {
+            for placement in review
+                .releases
+                .iter()
+                .filter(|placement| placement.position.is_some() == explicit)
+            {
+                attach_release(c, id, placement).await?;
+            }
+        }
     }
     Ok(id)
 }
@@ -610,7 +710,7 @@ mod tests {
     {
         let f = Fixture::new().await;
         let source = f.source().await;
-        let job = f.service.download(1, source, None).await.unwrap();
+        let job = f.service.download(1, source, None, false).await.unwrap();
         let done = f.wait(1, job.id).await;
         let recording = done.recording_id.unwrap();
         let suggestion = crate::db::discovery::tests::suggestion(
@@ -659,7 +759,7 @@ mod tests {
             .await
             .unwrap()[0]
             .id;
-        let job = f.service.download(1, source, None).await.unwrap();
+        let job = f.service.download(1, source, None, false).await.unwrap();
         assert_eq!(f.wait(1, job.id).await.recording_id, Some(recording));
         let alice = crate::db::discovery::candidate(&f.pool, 1, candidate)
             .await
@@ -716,7 +816,7 @@ mod tests {
         .execute(&f.pool)
         .await
         .unwrap();
-        let job = f.service.download(1, source, None).await.unwrap();
+        let job = f.service.download(1, source, None, false).await.unwrap();
         let draft =
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
                 loop {
@@ -795,7 +895,7 @@ mod policy_tests {
             config,
             Some(f.storage.clone()),
         );
-        let job = service.download(1, source, None).await.unwrap();
+        let job = service.download(1, source, None, false).await.unwrap();
         let failed = f.wait_with(&service, 1, job.id).await;
         assert_eq!(failed.status, "failed");
         assert!(failed.message.unwrap().contains("existing recording"));
@@ -823,7 +923,7 @@ mod policy_tests {
         f.wait_with(&service, 1, search.id).await;
         let source =
             db::downloads::sources(&f.pool, 1, search.id).await.unwrap()[0].id;
-        let job = service.download(1, source, None).await.unwrap();
+        let job = service.download(1, source, None, false).await.unwrap();
         assert_eq!(
             f.wait_with(&service, 1, job.id).await.recording_id,
             Some(recording.id)
@@ -838,7 +938,7 @@ mod policy_tests {
     async fn duplicate_and_alternative_policies_preserve_existing_catalog() {
         let f = Fixture::new().await;
         let source = f.source().await;
-        let job = f.service.download(1, source, None).await.unwrap();
+        let job = f.service.download(1, source, None, false).await.unwrap();
         let imported = f.wait(1, job.id).await;
         let recording = imported.recording_id.unwrap();
         f.service.close().await;
@@ -850,7 +950,7 @@ mod policy_tests {
             config,
             Some(f.storage.clone()),
         );
-        let job = reject.download(1, source, None).await.unwrap();
+        let job = reject.download(1, source, None, false).await.unwrap();
         let failed = f.wait(1, job.id).await;
         assert_eq!(failed.status, "failed");
         assert_eq!(
@@ -865,7 +965,7 @@ mod policy_tests {
             config,
             Some(f.storage.clone()),
         );
-        let job = strict.download(1, source, None).await.unwrap();
+        let job = strict.download(1, source, None, false).await.unwrap();
         assert_eq!(f.wait(1, job.id).await.file_id, imported.file_id);
         f.cool().await;
         let search = strict
@@ -881,7 +981,7 @@ mod policy_tests {
         .fetch_one(&f.pool)
         .await
         .unwrap();
-        let job = strict.download(1, source, None).await.unwrap();
+        let job = strict.download(1, source, None, false).await.unwrap();
         let failed = f.wait(1, job.id).await;
         assert_eq!(failed.status, "failed");
         assert!(failed.message.unwrap().contains("alternative files"));

@@ -470,7 +470,7 @@ pub(crate) async fn files(
         "SELECT recording_id, id, path FROM audio_files
          WHERE recording_id IN (SELECT value FROM json_each(?))
             AND format IN (SELECT value FROM json_each(?))
-         ORDER BY id",
+         ORDER BY COALESCE(playback_order,id),id",
     )
     .bind(Json(recordings))
     .bind(Json(formats))

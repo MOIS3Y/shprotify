@@ -41,6 +41,23 @@ pub enum UploadTarget {
     Candidate(i64),
 }
 
+/// Audio to stage without applying the usual source-reuse shortcut.
+pub enum ReplacementAudio {
+    /// Local filename and original bytes.
+    Upload {
+        /// Client filename used as a fallback display title.
+        filename: String,
+        /// Audio payload.
+        audio: UploadAudio,
+    },
+    /// Public HTTP(S) audio URL.
+    Direct(String),
+    /// Public single-video YouTube URL.
+    Youtube(String),
+    /// Video selected from a completed, owned YouTube lookup.
+    YoutubeSource(i64),
+}
+
 /// Resolve an explicit query, a saved candidate, or one YouTube video.
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -151,8 +168,9 @@ pub struct SaveImport {
     pub title: String,
     /// Ordered artist selections.
     pub artists: Vec<ImportCredit>,
-    /// Optional release association.
-    pub release: Option<ImportPlacement>,
+    /// Release placements selected during review.
+    #[serde(default)]
+    pub releases: Vec<ImportPlacement>,
 }
 
 /// Measured properties of the file that will be published.
@@ -185,6 +203,11 @@ pub struct ImportReview {
     pub audio_properties: Option<ImportAudioProperties>,
     /// Short-lived URL for the preview audio.
     pub stream_url: String,
+    /// Original audio source when acquired remotely.
+    pub source_url: Option<String>,
+    /// Whether this draft is the current audio of a recommendation.
+    #[serde(default)]
+    pub replaceable_preview: bool,
 }
 
 /// Active work within the download or verification lifecycle.
@@ -419,7 +442,23 @@ impl Client {
         target: Option<UploadTarget>,
         format: Option<DownloadFormat>,
     ) -> Result<DownloadJob, Error> {
+        self.submit_upload(session, filename, audio, target, format, false)
+            .await
+    }
+
+    async fn submit_upload(
+        &self,
+        session: &Credential,
+        filename: &str,
+        audio: UploadAudio,
+        target: Option<UploadTarget>,
+        format: Option<DownloadFormat>,
+        stage_audio: bool,
+    ) -> Result<DownloadJob, Error> {
         let mut url = self.address.endpoint(&format!("{IMPORTS}/uploads"));
+        if stage_audio {
+            url.query_pairs_mut().append_pair("stage_audio", "true");
+        }
         url.query_pairs_mut().append_pair("filename", filename);
         if let Some(target) = target {
             let (field, id) = match target {
@@ -524,6 +563,69 @@ impl Client {
         .await
     }
 
+    /// Stage alternative audio using the regular import providers.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for denied access, invalid sources or failed admission.
+    pub async fn stage_replacement_audio(
+        &self,
+        session: &Credential,
+        audio: ReplacementAudio,
+        format: Option<DownloadFormat>,
+    ) -> Result<DownloadJob, Error> {
+        match audio {
+            ReplacementAudio::Upload { filename, audio } => {
+                self.submit_upload(
+                    session, &filename, audio, None, format, true,
+                )
+                .await
+            }
+            ReplacementAudio::Direct(url) => {
+                self.download_action(
+                    session,
+                    &format!("{IMPORTS}/links"),
+                    Some(
+                        json!({"url":url,"format":format,"stage_audio":true})
+                            .to_string(),
+                    ),
+                )
+                .await
+            }
+            ReplacementAudio::Youtube(url) => {
+                self.submit_download(
+                    session,
+                    json!({"url":url,"stage_audio":true}),
+                    format,
+                )
+                .await
+            }
+            ReplacementAudio::YoutubeSource(source) => {
+                self.submit_download(
+                    session,
+                    json!({"source_id":source,"stage_audio":true}),
+                    format,
+                )
+                .await
+            }
+        }
+    }
+
+    /// Check whether an administrator can replace a managed file.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for authorization or request failures.
+    pub async fn audio_file_replaceable(
+        &self,
+        session: &Credential,
+        file: i64,
+    ) -> Result<bool, Error> {
+        self.get(&format!("{IMPORTS}/replaceable/{file}"), Some(session))
+            .await?
+            .json()
+    }
+
     /// Load staged metadata and a preview URL scoped to this server.
     ///
     /// # Errors
@@ -549,6 +651,30 @@ impl Client {
         Ok(review)
     }
 
+    /// Confirm staged audio as the current private recommendation preview.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a draft is unavailable or the current preview changed.
+    pub async fn replace_preview_audio(
+        &self,
+        session: &Credential,
+        current: i64,
+        replacement: i64,
+    ) -> Result<DownloadJob, Error> {
+        self.transport
+            .send(
+                Method::PUT,
+                self.address.endpoint(&format!(
+                    "{IMPORTS}/{current}/preview/replacement"
+                )),
+                Some(&session.access_token),
+                Some(json!({ "replacement_id": replacement }).to_string()),
+            )
+            .await?
+            .json()
+    }
+
     /// Publish an owned staged import with the reviewed metadata.
     ///
     /// # Errors
@@ -560,12 +686,41 @@ impl Client {
         id: i64,
         input: &SaveImport,
     ) -> Result<DownloadJob, Error> {
+        self.save_import_audio(session, id, input, None, None).await
+    }
+
+    /// Publish staged audio with a prior draft's association or replace a
+    /// registered server-managed file as an administrator.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for denied access, stale targets or failed publication.
+    pub async fn save_import_audio(
+        &self,
+        session: &Credential,
+        id: i64,
+        input: &SaveImport,
+        replace_file: Option<i64>,
+        previous: Option<i64>,
+    ) -> Result<DownloadJob, Error> {
         let body =
             serde_json::to_string(input).map_err(|_| Error::EncodeRequest)?;
+        let mut endpoint =
+            self.address.endpoint(&format!("{IMPORTS}/{id}/review"));
+        if let Some(file) = replace_file {
+            endpoint
+                .query_pairs_mut()
+                .append_pair("replace_file", &file.to_string());
+        }
+        if let Some(previous) = previous {
+            endpoint
+                .query_pairs_mut()
+                .append_pair("previous", &previous.to_string());
+        }
         self.transport
             .send(
                 Method::POST,
-                self.address.endpoint(&format!("{IMPORTS}/{id}/review")),
+                endpoint,
                 Some(&session.access_token),
                 Some(body),
             )

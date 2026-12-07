@@ -109,7 +109,7 @@ pub(crate) async fn list(
          FROM audio_files WHERE recording_id = ? \
          AND NOT EXISTS(SELECT 1 FROM file_removals d \
              WHERE d.file_id=audio_files.id AND d.status='pending') \
-         ORDER BY id LIMIT ? OFFSET ?",
+         ORDER BY COALESCE(playback_order,id),id LIMIT ? OFFSET ?",
     )
     .bind(recording_id)
     .bind(limit)

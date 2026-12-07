@@ -414,7 +414,7 @@ fn use_format_dialog_escape() {
         document::eval(
             "const closeSelect = event => {
                 if (event.key !== 'Escape') return;
-                const trigger = event.target.closest('.download-dialog-body')
+                const trigger = event.target.closest('.download-dialog-body, .import-review-dialog')
                     ?.querySelector('[aria-haspopup=listbox][aria-expanded=true]');
                 if (!trigger) return;
                 event.preventDefault();
@@ -491,6 +491,7 @@ fn SourceRow(
     source: DownloadSource,
     busy: bool,
     on_download: EventHandler<i64>,
+    #[props(default = "Download")] action_label: &'static str,
 ) -> Element {
     let duration = source
         .duration_seconds
@@ -510,7 +511,7 @@ fn SourceRow(
             }
             div { class: "download-actions",
                 ImportSourceIcon { source: ImportSource::Youtube, href: Some(source.url) }
-                ImportAction { label: "Download", disabled: busy,
+                ImportAction { label: action_label, disabled: busy,
                     on_press: move |_| on_download.call(source.id),
                     Download { size: "1rem" }
                 }

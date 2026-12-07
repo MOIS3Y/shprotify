@@ -42,8 +42,8 @@ pub use shprotify_sdk::{
 pub use shprotify_sdk::{
     DownloadFormat, DownloadJob, DownloadPage, DownloadPhase, DownloadSearch,
     DownloadSource, DownloadStatus, ImportAudioProperties, ImportCredit,
-    ImportPlacement, ImportReview, ImportSource, SaveImport, UploadAudio,
-    UploadTarget,
+    ImportPlacement, ImportReview, ImportSource, ReplacementAudio, SaveImport,
+    UploadAudio, UploadTarget,
 };
 pub use shprotify_sdk::{
     GenreCollection, GenreCollectionsPage, GenreRecordingsPage,
@@ -1446,6 +1446,77 @@ impl Connection {
     ) -> Result<DownloadJob, Error> {
         self.client
             .save_import(self.require_credential()?, id, input)
+            .await
+    }
+
+    /// Stage audio for an audition before replacement.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::stage_replacement_audio`] for admission errors.
+    pub async fn stage_replacement_audio(
+        &self,
+        audio: ReplacementAudio,
+        format: Option<DownloadFormat>,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .stage_replacement_audio(self.require_credential()?, audio, format)
+            .await
+    }
+
+    /// Check whether a library file can be replaced.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::audio_file_replaceable`] for authorization failures.
+    pub async fn audio_file_replaceable(
+        &self,
+        file: i64,
+    ) -> Result<bool, Error> {
+        self.client
+            .audio_file_replaceable(self.require_credential()?, file)
+            .await
+    }
+
+    /// Confirm a private recommendation audio replacement.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::replace_preview_audio`] for publication failures.
+    pub async fn replace_preview_audio(
+        &self,
+        current: i64,
+        replacement: i64,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .replace_preview_audio(
+                self.require_credential()?,
+                current,
+                replacement,
+            )
+            .await
+    }
+
+    /// Commit alternative audio after review.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::save_import_audio`] for publication failures.
+    pub async fn save_import_audio(
+        &self,
+        id: i64,
+        input: &SaveImport,
+        file: Option<i64>,
+        previous: Option<i64>,
+    ) -> Result<DownloadJob, Error> {
+        self.client
+            .save_import_audio(
+                self.require_credential()?,
+                id,
+                input,
+                file,
+                previous,
+            )
             .await
     }
 

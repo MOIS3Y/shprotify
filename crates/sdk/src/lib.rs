@@ -75,8 +75,8 @@ pub use discovery::{
 pub use downloads::{
     DownloadFormat, DownloadJob, DownloadPage, DownloadPhase, DownloadSearch,
     DownloadSource, DownloadStatus, ImportAudioProperties, ImportCredit,
-    ImportPlacement, ImportReview, ImportSource, SaveImport, UploadAudio,
-    UploadTarget,
+    ImportPlacement, ImportReview, ImportSource, ReplacementAudio, SaveImport,
+    UploadAudio, UploadTarget,
 };
 pub use error::{ApiError, Error, RetryAfter};
 pub use favorites::{

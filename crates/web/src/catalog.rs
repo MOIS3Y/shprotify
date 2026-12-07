@@ -1465,7 +1465,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
         let id = id();
         async move { connection.recording(id).await }
     });
-    let similar = use_catalog(move |connection, _| {
+    let mut similar = use_catalog(move |connection, _| {
         let id = id();
         async move {
             if connection.capabilities().audio_analysis_enabled {
@@ -1577,7 +1577,12 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                     if analysis_enabled {
                         SimilarRecordings { key: "{id}", query: similar }
                     }
-                    {audio_details(id, &recording.files, editable)}
+                    {audio_details(
+                        id, &recording.files, editable, &recording.title,
+                        &recording.artists.iter().map(|artist| artist.name.as_str())
+                            .collect::<Vec<_>>().join(", "),
+                        EventHandler::new(move |_| { query.restart(); similar.restart(); }),
+                    )}
                 }
             })}
         }

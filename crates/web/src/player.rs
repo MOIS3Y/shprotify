@@ -903,7 +903,7 @@ impl Player {
     }
 
     async fn renew(
-        self,
+        mut self,
         connection: &Connection,
         offset: i64,
         play: bool,
@@ -916,7 +916,23 @@ impl Player {
         else {
             return Ok(());
         };
-        let ticket = connection.media_ticket(recording, file).await?;
+        let (file, ticket) =
+            match connection.media_ticket(recording, file).await {
+                Ok(ticket) => (file, ticket),
+                Err(Error::Http(error)) if error.status().as_u16() == 404 => {
+                    // A managed replacement publishes a fresh file ID.
+                    let current = connection.recording(recording).await?;
+                    let replacement = compatible(&current)
+                        .filter(|id| *id != file)
+                        .ok_or(Error::Http(error))?;
+                    let ticket = connection
+                        .media_ticket(recording, replacement)
+                        .await?;
+                    self.duration.set(current.duration_ms);
+                    (replacement, ticket)
+                }
+                Err(error) => return Err(error),
+            };
         self.interrupt();
         self.install(recording, file, ticket, offset, play);
         Ok(())
