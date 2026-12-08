@@ -37,10 +37,19 @@ use crate::{
     session::AppState,
 };
 
+mod filters;
+
+use filters::{
+    HistoryBrowse, HistorySortHeader, HistoryToolbar, use_history_browse,
+};
+use shprotify_core::HistoryOrder;
+
 /// Browse the current account's listening history.
 #[component]
 pub(crate) fn HistoryPage() -> Element {
     let app: AppState = use_context();
+    let library = use_history_browse();
+    let discovery = use_history_browse();
     let signed_in = app
         .connection
         .read()
@@ -66,11 +75,11 @@ pub(crate) fn HistoryPage() -> Element {
                 }
                 TabContent { value: "library", index: 0usize, class: "for-you-panel",
                     aria_labelledby: "history-library-tab",
-                    ListeningHistory {}
+                    ListeningHistory { browse: library }
                 }
                 TabContent { value: "discovery", index: 1usize, class: "for-you-panel",
                     aria_labelledby: "history-discovery-tab",
-                    DiscoveryHistory {}
+                    DiscoveryHistory { browse: discovery }
                 }
             }
         }
@@ -78,11 +87,12 @@ pub(crate) fn HistoryPage() -> Element {
 }
 
 #[component]
-fn ListeningHistory() -> Element {
+fn ListeningHistory(browse: HistoryBrowse) -> Element {
     let player: Player = use_context();
-    let mut offset = use_signal(|| 0);
+    let mut offset = browse.offset;
     let mut query = use_catalog(move |connection, limit| {
         let start = offset();
+        let filter = browse.query();
         if start == 0 {
             let _ = player.history_revision();
         }
@@ -90,7 +100,8 @@ fn ListeningHistory() -> Element {
             .min(connection.capabilities().batch_limit.clamp(1, 100) as i64);
 
         async move {
-            let page = connection.history(limit, start).await?;
+            let page =
+                connection.filtered_history(limit, start, &filter).await?;
             let mut seen = HashSet::new();
             let ids: Vec<_> = page
                 .items
@@ -130,10 +141,13 @@ fn ListeningHistory() -> Element {
                 else { offset.set(0); }
             },
         }
-            {query_view(query, |(page, recordings)| {
+        HistoryToolbar { browse }
+        {query_view(query, |(page, recordings)| {
                 let current = player.current_recording();
                 rsx! {
-                    if page.items.is_empty() {
+                    if page.items.is_empty() && browse.filtered() {
+                        HistoryNoMatches { browse }
+                    } else if page.items.is_empty() {
                         HistoryEmpty {
                             title: if offset() == 0 { "No library plays yet" } else { "No plays on this page" },
                             icon: rsx! { History { size: "1.25rem" } },
@@ -150,8 +164,8 @@ fn ListeningHistory() -> Element {
                                 thead { tr {
                                     th { scope: "col", "Title" }
                                     th { scope: "col", class: "track-artist-cell", "Artist" }
-                                    th { scope: "col", class: "history-date-cell", "Played at" }
-                                    th { scope: "col", class: "history-listened-cell", "Listened" }
+                                    HistorySortHeader { browse, descending: HistoryOrder::Newest, label: "Played at", class: "history-date-cell" }
+                                    HistorySortHeader { browse, descending: HistoryOrder::MostListened, label: "Listened", class: "history-listened-cell" }
                                     th { scope: "col", class: "track-quality-cell", "Quality" }
                                     th { scope: "col", class: "track-controls-cell", "Playback" }
                                 } }
@@ -195,16 +209,21 @@ fn HistoryCard(
 }
 
 #[component]
-fn DiscoveryHistory() -> Element {
+fn DiscoveryHistory(browse: HistoryBrowse) -> Element {
     let player: Player = use_context();
-    let mut offset = use_signal(|| 0);
+    let mut offset = browse.offset;
     let mut feedback = use_signal(HashMap::<i64, WishlistDecision>::new);
     let mut query = use_catalog(move |connection, limit| {
         let start = offset();
+        let filter = browse.query();
         if start == 0 {
             let _ = player.history_revision();
         }
-        async move { connection.discovery_history(limit, start).await }
+        async move {
+            connection
+                .filtered_discovery_history(limit, start, &filter)
+                .await
+        }
     });
     rsx! {
         HistoryCard {
@@ -214,8 +233,11 @@ fn DiscoveryHistory() -> Element {
                 else { offset.set(0); }
             },
         }
+        HistoryToolbar { browse }
         {query_view(query, |page| rsx! {
-            if page.items.is_empty() {
+            if page.items.is_empty() && browse.filtered() {
+                HistoryNoMatches { browse }
+            } else if page.items.is_empty() {
                 HistoryEmpty {
                     title: if offset() == 0 { "No Discovery Radio plays yet" } else { "No plays on this page" },
                     icon: rsx! { Headphones { size: "1.25rem" } },
@@ -233,8 +255,8 @@ fn DiscoveryHistory() -> Element {
                             th { scope: "col", "Title" }
                             th { scope: "col", class: "track-artist-cell", "Artist" }
                             th { scope: "col", class: "track-release-cell", "Collection" }
-                            th { scope: "col", class: "history-date-cell", "Played at" }
-                            th { scope: "col", class: "history-listened-cell", "Listened" }
+                            HistorySortHeader { browse, descending: HistoryOrder::Newest, label: "Played at", class: "history-date-cell" }
+                            HistorySortHeader { browse, descending: HistoryOrder::MostListened, label: "Listened", class: "history-listened-cell" }
                             th { scope: "col", class: "track-controls-cell", "Actions" }
                         } }
                         tbody {
@@ -273,6 +295,19 @@ fn DiscoveryHistory() -> Element {
                 has_more: page.items.len() as i64 == page.limit,
             }
         })}
+    }
+}
+
+#[component]
+fn HistoryNoMatches(browse: HistoryBrowse) -> Element {
+    rsx! {
+        HistoryEmpty {
+            title: "No matching plays",
+            icon: rsx! { dioxus_icons::lucide::Search { size: "1.25rem" } },
+            Button { variant: ButtonVariant::Ghost, onclick: move |_| browse.clear(),
+                "Clear filters"
+            }
+        }
     }
 }
 

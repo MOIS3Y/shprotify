@@ -74,6 +74,7 @@ async fn connect_with_migrations(
         .filename(path)
         .create_if_missing(true)
         .foreign_keys(true)
+        .with_regexp()
         .collation("catalog_name", |left, right| {
             left.chars()
                 .flat_map(char::to_lowercase)

@@ -78,7 +78,8 @@ pub use favorites::{
     Favorite, FavoritePage, Reaction, ReactionBatch, ReactionState,
 };
 pub use history::{
-    DiscoveryPlaybackEvent, HistoryPage, PlaybackEvent, PlaybackKind,
+    DiscoveryPlaybackEvent, HistoryFilter, HistoryOrder, HistoryPage,
+    PlaybackEvent, PlaybackKind,
 };
 pub use imports::{
     ImportAudioProperties, ImportCredit, ImportFormat, ImportJob, ImportPage,

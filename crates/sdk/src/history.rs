@@ -91,6 +91,44 @@ pub struct DiscoveryPlaybackEvent {
     pub received_at: String,
 }
 
+/// Server ordering for both listening history scopes.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum HistoryOrder {
+    /// Most recent playback starts first.
+    #[default]
+    Newest,
+    /// Earliest playback starts first.
+    Oldest,
+    /// Longest listening time first.
+    MostListened,
+    /// Shortest listening time first.
+    LeastListened,
+}
+
+impl HistoryOrder {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Newest => "newest",
+            Self::Oldest => "oldest",
+            Self::MostListened => "most_listened",
+            Self::LeastListened => "least_listened",
+        }
+    }
+}
+
+/// Filter and sort before selecting a page of history.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct HistoryFilter {
+    /// Literal search term for track, artist, release or Discovery collection.
+    pub search: String,
+    /// Inclusive start in Unix seconds.
+    pub from: Option<i64>,
+    /// Exclusive end in Unix seconds.
+    pub until: Option<i64>,
+    /// Matching events are sorted before returning a page.
+    pub order: HistoryOrder,
+}
+
 impl Client {
     /// Read one page of the authenticated account's listening history.
     ///
@@ -103,7 +141,13 @@ impl Client {
         limit: i64,
         offset: i64,
     ) -> Result<HistoryPage, Error> {
-        self.history_page(session, "library", limit, offset).await
+        self.filtered_history(
+            session,
+            limit,
+            offset,
+            &HistoryFilter::default(),
+        )
+        .await
     }
 
     /// Read one page of this account's Discovery Radio history.
@@ -117,7 +161,45 @@ impl Client {
         limit: i64,
         offset: i64,
     ) -> Result<HistoryPage<DiscoveryPlaybackEvent>, Error> {
-        self.history_page(session, "discovery", limit, offset).await
+        self.filtered_discovery_history(
+            session,
+            limit,
+            offset,
+            &HistoryFilter::default(),
+        )
+        .await
+    }
+
+    /// Read one filtered page of library playback events.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access, invalid paging, or request failures.
+    pub async fn filtered_history(
+        &self,
+        session: &Credential,
+        limit: i64,
+        offset: i64,
+        filter: &HistoryFilter,
+    ) -> Result<HistoryPage, Error> {
+        self.history_page(session, "library", limit, offset, filter)
+            .await
+    }
+
+    /// Read one filtered page of Discovery Radio playback events.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access, invalid paging, or request failures.
+    pub async fn filtered_discovery_history(
+        &self,
+        session: &Credential,
+        limit: i64,
+        offset: i64,
+        filter: &HistoryFilter,
+    ) -> Result<HistoryPage<DiscoveryPlaybackEvent>, Error> {
+        self.history_page(session, "discovery", limit, offset, filter)
+            .await
     }
 
     async fn history_page<T: serde::de::DeserializeOwned>(
@@ -126,12 +208,26 @@ impl Client {
         scope: &str,
         limit: i64,
         offset: i64,
+        filter: &HistoryFilter,
     ) -> Result<HistoryPage<T>, Error> {
         let mut url = self.address.endpoint("me/history");
         url.query_pairs_mut()
             .append_pair("scope", scope)
             .append_pair("limit", &limit.to_string())
             .append_pair("offset", &offset.to_string());
+        {
+            let mut query = url.query_pairs_mut();
+            if !filter.search.is_empty() {
+                query.append_pair("q", &filter.search);
+            }
+            if let Some(from) = filter.from {
+                query.append_pair("from", &from.to_string());
+            }
+            if let Some(until) = filter.until {
+                query.append_pair("until", &until.to_string());
+            }
+            query.append_pair("order", filter.order.as_str());
+        }
         self.transport
             .send(Method::GET, url, Some(&session.access_token), None)
             .await?

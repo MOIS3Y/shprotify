@@ -436,7 +436,7 @@ mod tests {
     async fn filters_and_sorts_history_before_pagination() {
         let fixture = Fixture::new().await;
         sqlx::raw_sql(
-            "INSERT INTO artists (id, name) VALUES (1, 'The Artist');
+            "INSERT INTO artists (id, name) VALUES (1, 'Сова (Live)');
              INSERT INTO recording_artists VALUES (1, 1, 0);",
         )
         .execute(&fixture.pool)
@@ -461,7 +461,8 @@ mod tests {
             .await;
             assert_eq!(status, 201);
         }
-        let path = "/api/v1/me/history?q=The%20Artist&from=1000&until=1300\
+        let path = "/api/v1/me/history?q=%D1%81%D0%BE%D0%B2%D0%B0%20%28live%29\
+                    &from=1000&until=1300\
                     &kind=full&order=most_listened&limit=1&offset=1";
         let (status, _, body) =
             request(&fixture.app, "GET", path, Some(&fixture.alice), None)
@@ -491,7 +492,7 @@ mod tests {
                VALUES ('genre-pop', 1);
                INSERT INTO discovery_candidates(id, identity_key, kind, document)
                VALUES (1, 'candidate', 'recording',
-                 '{"kind":"recording","title":"External track","artists":[],
+                 '{"kind":"recording","title":"Внешний трек","artists":[],
                    "provider":"listenbrainz","external_id":"one"}');
                INSERT INTO discovery_collection_items
                    (collection_id, candidate_id, position, document)
@@ -544,7 +545,7 @@ mod tests {
             request(&f.app, "GET", path_with_scope, Some(&f.alice), None)
                 .await;
         assert_eq!(page["total"], 1);
-        assert_eq!(page["items"][0]["candidate"]["title"], "External track");
+        assert_eq!(page["items"][0]["candidate"]["title"], "Внешний трек");
         assert_eq!(page["items"][0]["wanted"], true);
         assert_eq!(page["items"][0]["feedback_version"], saved["version"]);
         let feedback = "/api/v1/me/discovery/candidates/1/feedback";
@@ -571,6 +572,12 @@ mod tests {
             assert_eq!(event["hidden"], true);
             assert_eq!(event["feedback_version"], version);
         }
+        let (_, _, search) = request(
+            &f.app, "GET",
+            "/api/v1/me/history?scope=discovery&q=%D0%92%D0%9D%D0%95%D0%A8%D0%9D%D0%98%D0%99",
+            Some(&f.alice), None,
+        ).await;
+        assert_eq!(search["total"], 1);
         let (_, _, library) =
             request(&f.app, "GET", path, Some(&f.alice), None).await;
         assert_eq!(library["total"], 0);

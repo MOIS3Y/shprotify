@@ -1065,6 +1065,169 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .track-status-inline { display: none; }
 
+.history-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .6rem;
+  margin-block-end: -.75rem;
+}
+.history-search {
+  position: relative;
+  inline-size: min(100%, 20rem);
+  min-inline-size: 0;
+}
+.history-search-icon {
+  display: inline-flex;
+  position: absolute;
+  inset-inline-start: .7rem;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  color: var(--color-muted-text);
+  pointer-events: none;
+}
+.history-search input {
+  inline-size: 100%;
+  padding-inline-start: 2rem;
+}
+.history-range {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  max-inline-size: 100%;
+}
+.history-range-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .5rem .7rem;
+  border: 1px solid var(--color-control-border);
+  border-radius: .5rem;
+  background: var(--color-control-surface);
+  color: var(--color-control-text);
+  font: inherit;
+  font-size: .8125rem;
+  cursor: pointer;
+}
+.metadata-dialog.history-calendar { width: min(100%, 22rem); }
+.metadata-dialog.history-calendar[data-wide="true"] {
+  width: min(100%, 40rem);
+}
+.history-calendar-body {
+  display: grid;
+  gap: .75rem;
+  min-block-size: 0;
+  overflow: auto;
+}
+.history-calendar-months {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 1rem;
+}
+.history-calendar-month-selects {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  gap: .3rem;
+}
+.history-calendar-month-selects select {
+  max-inline-size: 100%;
+  padding: .35rem;
+  border: 1px solid var(--color-control-border);
+  border-radius: .4rem;
+  background: var(--color-control-surface);
+  color: var(--color-control-text);
+  font: inherit;
+}
+.history-calendar-nav,
+.history-calendar-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .3rem;
+}
+.history-calendar-nav {
+  margin-block-end: .4rem;
+  font-size: .875rem;
+  font-weight: 600;
+}
+.history-calendar :is(.history-calendar-nav, td) button {
+  display: grid;
+  min-block-size: 2rem;
+  inline-size: 100%;
+  place-items: center;
+  border: 0;
+  border-radius: .35rem;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+.history-calendar .history-calendar-nav button { inline-size: 2rem; }
+.history-calendar-grid {
+  inline-size: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0 .2rem;
+  text-align: center;
+  font-size: .8125rem;
+}
+.history-calendar-grid th {
+  padding: .25rem 0;
+  color: var(--color-muted-text);
+  font-weight: 500;
+}
+.history-calendar-grid td { padding: 0; }
+.history-calendar-grid td:has(button[data-selected="true"]) {
+  background: var(--color-active-surface);
+}
+.history-calendar-grid td:first-child,
+.history-calendar-grid td:has(button[data-selection-start="true"]) {
+  border-start-start-radius: .45rem;
+  border-end-start-radius: .45rem;
+}
+.history-calendar-grid td:last-child,
+.history-calendar-grid td:has(button[data-selection-end="true"]) {
+  border-start-end-radius: .45rem;
+  border-end-end-radius: .45rem;
+}
+.history-calendar-nav button:not(:disabled):hover,
+.history-calendar-grid button:hover:is(
+  [data-month="current"][data-selected="false"]:not([data-disabled="true"])
+) {
+  background: var(--color-hover-surface);
+}
+.history-calendar :is(.history-calendar-nav, td) button:focus-visible {
+  outline: 2px solid var(--color-accent-focus);
+  outline-offset: -2px;
+}
+.history-calendar-grid button[data-today="true"][data-selected="false"] {
+  box-shadow: inset 0 0 0 1px var(--color-control-border);
+}
+.history-calendar-grid button:is(
+  [data-selection-start="true"], [data-selection-end="true"]
+)[data-month="current"] {
+  background: var(--color-action);
+  color: var(--color-action-text);
+}
+.history-calendar-grid button[data-month]:not([data-month="current"]),
+.history-calendar-nav button:disabled,
+.history-calendar-grid button[data-disabled="true"] {
+  color: var(--color-disabled-text);
+  cursor: default;
+}
+.history-calendar-footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-block-start: .35rem;
+}
+.history-calendar-selection {
+  margin-inline-end: auto;
+  font-size: .8125rem;
+}
 .history-inline { display: none; }
 .history-discovery-actions {
   display: flex;
@@ -4192,6 +4355,8 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
     min-inline-size: 8rem;
     font-size: .8125rem;
   }
+  .history-toolbar .history-search { inline-size: 100%; }
+  .history-toolbar .history-compact-sort { padding: 0; }
   .compact-table-sort [role="option"] { gap: .5rem; }
 
   /* Catalog rows retain the title and playback controls. */

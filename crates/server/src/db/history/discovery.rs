@@ -203,12 +203,12 @@ const FILTER: &str = "
       AND (?2 IS NULL OR h.started_at >= ?2)
       AND (?3 IS NULL OR h.started_at < ?3)
       AND (?4 IS NULL OR h.kind = ?4)
-      AND (?5 IS NULL OR h.collection_title LIKE ?5 ESCAPE '!'
-        OR json_extract(h.document, '$.title') LIKE ?5 ESCAPE '!'
-        OR json_extract(h.document, '$.release_title') LIKE ?5 ESCAPE '!'
+      AND (?5 IS NULL OR h.collection_title REGEXP ?5
+        OR json_extract(h.document, '$.title') REGEXP ?5
+        OR json_extract(h.document, '$.release_title') REGEXP ?5
         OR EXISTS (
             SELECT 1 FROM json_each(h.document, '$.artists') a
-            WHERE json_extract(a.value, '$.name') LIKE ?5 ESCAPE '!'
+            WHERE json_extract(a.value, '$.name') REGEXP ?5
         ))
 ";
 

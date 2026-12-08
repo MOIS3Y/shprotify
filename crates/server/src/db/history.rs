@@ -221,21 +221,18 @@ const FILTER_SQL: &str = r"
         AND (?2 IS NULL OR h.started_at >= ?2)
         AND (?3 IS NULL OR h.started_at < ?3)
         AND (?4 IS NULL OR h.kind = ?4)
-        AND (?5 IS NULL OR r.title LIKE ?5 ESCAPE '!'
-            OR rel.title LIKE ?5 ESCAPE '!'
+        AND (?5 IS NULL OR r.title REGEXP ?5
+            OR rel.title REGEXP ?5
             OR EXISTS (
                 SELECT 1 FROM recording_artists ra
                 JOIN artists a ON a.id = ra.artist_id
-                WHERE ra.recording_id = r.id AND a.name LIKE ?5 ESCAPE '!'
+                WHERE ra.recording_id = r.id AND a.name REGEXP ?5
             ))
 ";
 
+// SQLite LIKE folds ASCII only. Escape the input to retain literal matching.
 fn search_pattern(search: &str) -> String {
-    let escaped = search
-        .replace('!', "!!")
-        .replace('%', "!%")
-        .replace('_', "!_");
-    format!("%{escaped}%")
+    format!("(?i){}", regex::escape(search))
 }
 
 #[cfg(test)]

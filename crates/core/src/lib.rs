@@ -45,8 +45,9 @@ pub use shprotify_sdk::{
     GenreCollection, GenreCollectionsPage, GenreRecordingsPage,
 };
 pub use shprotify_sdk::{
-    HistoryPage, PlaybackEvent, PlaybackKind, Playlist, PlaylistPage,
-    PlaylistTrack, PlaylistTrackPage, WaveRequest, WaveTrack,
+    HistoryFilter, HistoryOrder, HistoryPage, PlaybackEvent, PlaybackKind,
+    Playlist, PlaylistPage, PlaylistTrack, PlaylistTrackPage, WaveRequest,
+    WaveTrack,
 };
 pub use shprotify_sdk::{
     ImportAudioProperties, ImportCredit, ImportFormat, ImportJob, ImportPage,
@@ -1955,6 +1956,48 @@ impl Connection {
     ) -> Result<HistoryPage<DiscoveryPlaybackEvent>, Error> {
         self.client
             .discovery_history(self.require_credential()?, limit, offset)
+            .await
+    }
+
+    /// Read a filtered page of the signed-in account’s library history.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns paging or request errors.
+    pub async fn filtered_history(
+        &self,
+        limit: i64,
+        offset: i64,
+        filter: &HistoryFilter,
+    ) -> Result<HistoryPage, Error> {
+        self.client
+            .filtered_history(
+                self.require_credential()?,
+                limit,
+                offset,
+                filter,
+            )
+            .await
+    }
+
+    /// Read a filtered page of the signed-in account’s Discovery history.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns paging or request errors.
+    pub async fn filtered_discovery_history(
+        &self,
+        limit: i64,
+        offset: i64,
+        filter: &HistoryFilter,
+    ) -> Result<HistoryPage<DiscoveryPlaybackEvent>, Error> {
+        self.client
+            .filtered_discovery_history(
+                self.require_credential()?,
+                limit,
+                offset,
+                filter,
+            )
             .await
     }
 
