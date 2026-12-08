@@ -279,7 +279,10 @@ fn LyricsPanel(source: LyricsTarget) -> Element {
                 LyricsCredit { source: *source }
             },
             Some(Lyrics::Plain { source, text }) => rsx! {
-                div { class: "plain-lyrics", tabindex: "0", "{text}" }
+                div { class: "plain-lyrics", tabindex: "0",
+                    span { class: "lyrics-intro", "Unsynced" }
+                    "{text}"
+                }
                 LyricsCredit { source: *source }
             },
             Some(Lyrics::Instrumental { .. }) => rsx! {
