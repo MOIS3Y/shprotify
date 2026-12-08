@@ -1,6 +1,6 @@
 //! Atomic playback reports and account-scoped chronological history.
 
-use crate::audio::history::{NewPlayback, PlaybackEvent};
+use crate::audio::history::{NewPlayback, PlaybackEvent, PlaybackKind};
 use sqlx::{SqliteConnection, SqlitePool};
 
 /// Expected history conflicts remain distinct from storage diagnostics.
@@ -122,34 +122,98 @@ async fn read(
     .await
 }
 
-/// Read history newest first and count events from the same snapshot.
+/// Filters applied to the full personal history before pagination.
+#[derive(Default)]
+pub(crate) struct HistoryFilter<'a> {
+    pub(crate) search: Option<&'a str>,
+    pub(crate) from: Option<i64>,
+    pub(crate) until: Option<i64>,
+    pub(crate) kind: Option<PlaybackKind>,
+    pub(crate) order: HistoryOrder,
+}
+
+/// Stable ordering for paginated history.
+#[derive(Default, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum HistoryOrder {
+    #[default]
+    Newest,
+    Oldest,
+    MostListened,
+    LeastListened,
+}
+
+/// Read matching history and its total from the same SQLite snapshot.
 pub(crate) async fn list(
     pool: &SqlitePool,
     user: i64,
     limit: i64,
     offset: i64,
+    filter: HistoryFilter<'_>,
 ) -> Result<(Vec<PlaybackEvent>, i64), sqlx::Error> {
+    let order = match filter.order {
+        HistoryOrder::Newest => "h.started_at DESC, h.id DESC",
+        HistoryOrder::Oldest => "h.started_at ASC, h.id ASC",
+        HistoryOrder::MostListened => {
+            "h.listened_ms DESC, h.started_at DESC, h.id DESC"
+        }
+        HistoryOrder::LeastListened => {
+            "h.listened_ms ASC, h.started_at DESC, h.id DESC"
+        }
+    };
     let mut tx = pool.begin().await?;
-    let total = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM playback_events WHERE user_id = ?",
-    )
+    let search = filter.search.map(search_pattern);
+    let total = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) {FILTER_SQL}"
+    )))
     .bind(user)
+    .bind(filter.from)
+    .bind(filter.until)
+    .bind(filter.kind)
+    .bind(search.as_deref())
     .fetch_one(&mut *tx)
     .await?;
-    let items = sqlx::query_as(
+    let items = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT h.id, h.event_id, h.recording_id, r.title, h.started_at, \
-        h.listened_ms, h.duration_ms, h.kind, h.received_at, h.release_id, h.reported_release_id \
-        FROM playback_events h JOIN recordings r ON r.id = h.recording_id \
-        WHERE h.user_id = ? ORDER BY h.started_at DESC, h.id DESC \
-        LIMIT ? OFFSET ?",
-    )
+         h.listened_ms, h.duration_ms, h.kind, h.received_at, h.release_id, \
+         h.reported_release_id {FILTER_SQL} ORDER BY {order} LIMIT ?6 OFFSET ?7"
+    )))
     .bind(user)
+    .bind(filter.from)
+    .bind(filter.until)
+    .bind(filter.kind)
+    .bind(search)
     .bind(limit)
     .bind(offset)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok((items, total))
+}
+
+const FILTER_SQL: &str = r"
+    FROM playback_events h
+    JOIN recordings r ON r.id = h.recording_id
+    LEFT JOIN releases rel ON rel.id = h.release_id
+    WHERE h.user_id = ?1
+        AND (?2 IS NULL OR h.started_at >= ?2)
+        AND (?3 IS NULL OR h.started_at < ?3)
+        AND (?4 IS NULL OR h.kind = ?4)
+        AND (?5 IS NULL OR r.title LIKE ?5 ESCAPE '!'
+            OR rel.title LIKE ?5 ESCAPE '!'
+            OR EXISTS (
+                SELECT 1 FROM recording_artists ra
+                JOIN artists a ON a.id = ra.artist_id
+                WHERE ra.recording_id = r.id AND a.name LIKE ?5 ESCAPE '!'
+            ))
+";
+
+fn search_pattern(search: &str) -> String {
+    let escaped = search
+        .replace('!', "!!")
+        .replace('%', "!%")
+        .replace('_', "!_");
+    format!("%{escaped}%")
 }
 
 #[cfg(test)]
@@ -233,7 +297,14 @@ mod tests {
         let saved = find(&pool, 1, first.event.id).await.unwrap().unwrap();
         assert_eq!(saved.event_id, "same");
         assert_eq!(saved.received_at, first.event.received_at);
-        assert_eq!(list(&pool, 1, 50, 0).await.unwrap().0.len(), 1);
+        assert_eq!(
+            list(&pool, 1, 50, 0, HistoryFilter::default())
+                .await
+                .unwrap()
+                .0
+                .len(),
+            1
+        );
         pool.close().await;
     }
 
@@ -246,14 +317,44 @@ mod tests {
             .await
             .unwrap();
         let tie = record(&pool, 1, input("same-time", 100)).await.unwrap();
-        assert_eq!(list(&pool, 1, 1, 0).await.unwrap().0[0].id, tie.event.id);
         assert_eq!(
-            list(&pool, 1, 1, 1).await.unwrap().0[0].id,
+            list(&pool, 1, 1, 0, HistoryFilter::default())
+                .await
+                .unwrap()
+                .0[0]
+                .id,
+            tie.event.id
+        );
+        assert_eq!(
+            list(&pool, 1, 1, 1, HistoryFilter::default())
+                .await
+                .unwrap()
+                .0[0]
+                .id,
             first.event.id
         );
-        assert_eq!(list(&pool, 1, 1, 2).await.unwrap().0[0].started_at, 1);
-        assert!(list(&pool, 1, 50, 3).await.unwrap().0.is_empty());
-        assert!(list(&pool, 2, 50, 0).await.unwrap().0.is_empty());
+        assert_eq!(
+            list(&pool, 1, 1, 2, HistoryFilter::default())
+                .await
+                .unwrap()
+                .0[0]
+                .started_at,
+            1
+        );
+        assert!(
+            list(&pool, 1, 50, 3, HistoryFilter::default())
+                .await
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        assert!(
+            list(&pool, 2, 50, 0, HistoryFilter::default())
+                .await
+                .unwrap()
+                .0
+                .is_empty()
+        );
         assert!(matches!(
             record(&pool, 1, input("future", i64::MAX)).await,
             Err(HistoryError::FutureTimestamp)
@@ -265,7 +366,14 @@ mod tests {
             record(&pool, 1, missing).await,
             Err(HistoryError::MissingRecording)
         ));
-        assert_eq!(list(&pool, 1, 50, 0).await.unwrap().0.len(), 3);
+        assert_eq!(
+            list(&pool, 1, 50, 0, HistoryFilter::default())
+                .await
+                .unwrap()
+                .0
+                .len(),
+            3
+        );
         let reactions: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM recording_reactions")
                 .fetch_one(&pool)
@@ -276,7 +384,13 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        assert!(list(&pool, 1, 50, 0).await.unwrap().0.is_empty());
+        assert!(
+            list(&pool, 1, 50, 0, HistoryFilter::default())
+                .await
+                .unwrap()
+                .0
+                .is_empty()
+        );
         let recordings: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM recordings")
                 .fetch_one(&pool)

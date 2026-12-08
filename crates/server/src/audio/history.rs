@@ -3,12 +3,20 @@
 //! A report describes one finished/stopped playback, not a media download.
 //! Listen time excludes pauses and seeks, and is capped at known duration.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 /// Server classification, preserved with each accepted event.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, sqlx::Type, ToSchema,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Deserialize,
+    Serialize,
+    sqlx::Type,
+    ToSchema,
 )]
 #[serde(rename_all = "snake_case")]
 #[sqlx(rename_all = "snake_case")]

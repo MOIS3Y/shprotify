@@ -5,7 +5,7 @@ use super::{
     pagination::Pagination,
 };
 use crate::{
-    audio::history::{NewPlayback, PlaybackEvent},
+    audio::history::{NewPlayback, PlaybackEvent, PlaybackKind},
     auth::CurrentUser,
     db,
 };
@@ -20,7 +20,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 /// Bind account-scoped history routes to the catalog database.
@@ -59,13 +59,13 @@ struct ReportPlayback {
 /// A bounded page of the authenticated account's listening history.
 #[derive(Serialize, ToSchema)]
 struct HistoryPage {
-    /// Newest playback starts first, with descending ID for equal timestamps.
+    /// Events matching the requested filters and ordering.
     items: Vec<PlaybackEvent>,
     /// Maximum events returned.
     limit: i64,
     /// Number of events skipped.
     offset: i64,
-    /// Total events belonging to the authenticated account.
+    /// Total matching events before pagination.
     total: i64,
 }
 
@@ -133,9 +133,28 @@ async fn report_playback(
     )))
 }
 
+/// Query options for the personal playback history.
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+struct HistoryQuery {
+    #[param(minimum = 1, maximum = 100, default = 50)]
+    limit: Option<i64>,
+    #[param(minimum = 0, default = 0)]
+    offset: Option<i64>,
+    /// Literal substring of the track, artist or release name.
+    q: Option<String>,
+    /// Inclusive start in Unix seconds.
+    from: Option<i64>,
+    /// Exclusive end in Unix seconds.
+    until: Option<i64>,
+    kind: Option<PlaybackKind>,
+    order: Option<db::history::HistoryOrder>,
+}
+
 /// Read only this account's history, ordered by reported playback start.
 #[utoipa::path(get, path = "/me/history", tag = "History",
-    operation_id = "list_history", params(Pagination),
+    operation_id = "list_history", params(HistoryQuery),
     security(("personal_key" = [])), responses(
         (status = 200, body = HistoryPage, description = "History page"),
         (status = 400, response = ErrorResponse),
@@ -145,13 +164,37 @@ async fn report_playback(
 async fn list_history(
     CurrentUser(user): CurrentUser,
     State(pool): State<SqlitePool>,
-    query: Result<Query<Pagination>, QueryRejection>,
+    query: Result<Query<HistoryQuery>, QueryRejection>,
 ) -> Result<Response, ApiError> {
-    let Query(page) = query
-        .map_err(|_| ApiError::BadRequest("Invalid pagination parameters"))?;
+    let Query(query) = query
+        .map_err(|_| ApiError::BadRequest("Invalid history parameters"))?;
+    let defaults = Pagination::default();
+    let page = Pagination {
+        limit: query.limit.unwrap_or(defaults.limit),
+        offset: query.offset.unwrap_or(defaults.offset),
+    };
     page.validate()?;
+    if query.from.is_some_and(|from| from < 0)
+        || query
+            .until
+            .is_some_and(|until| until <= query.from.unwrap_or(0))
+    {
+        return Err(ApiError::BadRequest("Invalid history time range"));
+    }
+    let search = query.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
+    if search.is_some_and(|q| q.chars().count() > 255) {
+        return Err(ApiError::BadRequest("History search is too long"));
+    }
+    let filter = db::history::HistoryFilter {
+        search,
+        from: query.from,
+        until: query.until,
+        kind: query.kind,
+        order: query.order.unwrap_or_default(),
+    };
     let (items, total) =
-        db::history::list(&pool, user.id, page.limit, page.offset).await?;
+        db::history::list(&pool, user.id, page.limit, page.offset, filter)
+            .await?;
     Ok(private_response(Json(HistoryPage {
         items,
         limit: page.limit,
@@ -251,6 +294,57 @@ mod tests {
     fn report(key: &str) -> Value {
         json!({"event_id":key,"recording_id":1,"started_at":1000,
             "listened_ms":90_000,"duration_ms":180_000})
+    }
+
+    #[tokio::test]
+    async fn filters_and_sorts_history_before_pagination() {
+        let fixture = Fixture::new().await;
+        sqlx::raw_sql(
+            "INSERT INTO artists (id, name) VALUES (1, 'The Artist');
+             INSERT INTO recording_artists VALUES (1, 1, 0);",
+        )
+        .execute(&fixture.pool)
+        .await
+        .unwrap();
+        for (key, started, listened) in [
+            ("older", 1000, 100_000),
+            ("newer", 1100, 90_000),
+            ("short", 1200, 100),
+            ("outside", 1300, 120_000),
+        ] {
+            let mut body = report(key);
+            body["started_at"] = json!(started);
+            body["listened_ms"] = json!(listened);
+            let (status, _, _) = request(
+                &fixture.app,
+                "POST",
+                "/api/v1/me/history",
+                Some(&fixture.alice),
+                Some(body),
+            )
+            .await;
+            assert_eq!(status, 201);
+        }
+        let path = "/api/v1/me/history?q=The%20Artist&from=1000&until=1300\
+                    &kind=full&order=most_listened&limit=1&offset=1";
+        let (status, _, body) =
+            request(&fixture.app, "GET", path, Some(&fixture.alice), None)
+                .await;
+        assert_eq!(status, 200);
+        assert_eq!(body["total"], 2);
+        assert_eq!(body["items"].as_array().unwrap().len(), 1);
+        assert_eq!(body["items"][0]["event_id"], "newer");
+
+        let (status, _, body) = request(
+            &fixture.app,
+            "GET",
+            "/api/v1/me/history?q=%25",
+            Some(&fixture.alice),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(body["total"], 0);
     }
 
     /// Test account identities, without any production authentication bypass.
@@ -449,7 +543,7 @@ mod tests {
             401
         );
         assert_eq!(
-            db::history::list(&fixture.pool, 1, 50, 0)
+            db::history::list(&fixture.pool, 1, 50, 0, Default::default())
                 .await
                 .unwrap()
                 .0
@@ -573,7 +667,7 @@ mod tests {
             );
         }
         assert!(
-            db::history::list(&fixture.pool, 1, 50, 0)
+            db::history::list(&fixture.pool, 1, 50, 0, Default::default())
                 .await
                 .unwrap()
                 .0
