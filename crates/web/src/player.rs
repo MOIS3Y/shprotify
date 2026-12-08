@@ -16,6 +16,7 @@ use web_sys::HtmlAudioElement;
 
 use crate::{catalog::CatalogGroup, session::AppState};
 
+mod artwork_motion;
 mod expanded;
 mod media_session;
 mod panel;

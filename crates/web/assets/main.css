@@ -1945,11 +1945,59 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   border-radius: inherit;
 }
 
+/* Artwork glow sits behind the cover and follows the theme accent. */
+.expanded-player[data-has-track="true"] .expanded-track {
+  isolation: isolate;
+}
+.expanded-player[data-has-track="true"] .expanded-artwork {
+  overflow: visible;
+}
+.expanded-player[data-has-track="true"] .expanded-artwork::before,
+.expanded-player[data-has-track="true"] .expanded-artwork::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+.expanded-player[data-has-track="true"] .expanded-artwork::before {
+  inset: -29%;
+  background:
+    radial-gradient(ellipse closest-side at 44% 46%,
+      color-mix(in srgb, var(--color-accent) 46%, transparent) 38%,
+      transparent 100%),
+    radial-gradient(ellipse closest-side at 57% 55%,
+      color-mix(in srgb, var(--color-accent) 29%, transparent) 32%,
+      transparent 100%);
+  opacity: calc(.30 + .55 * var(--artwork-bass, 0));
+  transform:
+    rotate(var(--artwork-orbit, 0deg))
+    scale(calc(1 + .19 * var(--artwork-bass, 0)),
+      calc(1 + .13 * var(--artwork-bass, 0)));
+}
+.expanded-player[data-has-track="true"] .expanded-artwork::after {
+  inset: -33%;
+  background: radial-gradient(ellipse closest-side at 55% 44%,
+    color-mix(in srgb, var(--color-accent) 36%, transparent) 38%,
+    transparent 100%);
+  opacity: calc(.24 + .48 * var(--artwork-body, 0));
+  transform:
+    rotate(calc(24deg - .7 * var(--artwork-orbit, 0deg)))
+    scale(calc(1 + .10 * var(--artwork-body, 0)),
+      calc(1 + .18 * var(--artwork-body, 0)));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .expanded-player[data-has-track="true"] .expanded-artwork::before,
+  .expanded-player[data-has-track="true"] .expanded-artwork::after {
+    transition: opacity .16s ease-out, transform .16s ease-out;
+  }
+}
+
 .expanded-artwork-controls {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
+  border-radius: inherit;
   background: color-mix(in srgb, var(--color-scrim) 32%, transparent);
 }
 .expanded-artwork-controls .transport {

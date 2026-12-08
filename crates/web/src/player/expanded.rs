@@ -1,6 +1,6 @@
 //! An expanded view of the existing player and its playback position.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use dioxus::{
     html::events::{ScrollBehavior, ScrollLogicalPosition, ScrollToOptions},
@@ -18,6 +18,7 @@ use crate::{favorites::FavoriteButton, session::AppState};
 
 use super::{
     Action, Player,
+    artwork_motion::ArtworkMotion,
     panel::{NowPlaying, PlaybackPosition, QueuePanel, Transport},
     volume::{Volume, VolumeControl},
 };
@@ -61,6 +62,13 @@ pub(super) fn ExpandedPlayer(
     let player: Player = use_context();
     let mut panel = use_signal(|| None::<Panel>);
     let mut closing = use_signal(|| false);
+    let motion = use_hook(|| Rc::new(RefCell::new(None::<ArtworkMotion>)));
+    use_drop({
+        let motion = motion.clone();
+        move || {
+            motion.borrow_mut().take();
+        }
+    });
     let finish_close = move || {
         if let Some(dialog) = dialog_element().filter(|dialog| dialog.open()) {
             dialog.close();
@@ -117,6 +125,7 @@ pub(super) fn ExpandedPlayer(
             id: DIALOG_ID, class: "expanded-player",
             aria_label: "Now playing",
             "data-closing": closing(),
+            "data-has-track": id.is_some() || radio.is_some(),
             ontransitionend: move |event| {
                 if *closing.peek()
                     && event.data().downcast::<web_sys::TransitionEvent>().is_some_and(|event| {
@@ -128,9 +137,14 @@ pub(super) fn ExpandedPlayer(
                 }
             },
             onmounted: move |_| {
-                if dialog_element().is_none_or(|dialog| dialog.show_modal().is_err()) {
+                let Some(dialog) = dialog_element()
+                    .filter(|dialog| dialog.show_modal().is_ok())
+                else {
                     on_close.call(());
-                }
+                    return;
+                };
+                motion.replace(super::audio()
+                    .and_then(|audio| ArtworkMotion::mount(&audio, &dialog)));
             },
             onkeydown: move |event| {
                 if event.key() == Key::Escape {
