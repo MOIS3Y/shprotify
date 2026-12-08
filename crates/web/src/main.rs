@@ -84,6 +84,10 @@ enum Route {
     GenreMixes {},
     #[route("/for-you/beyond/genres/:id")]
     GenreMixDetail { id: String },
+    #[route("/for-you/beyond/trending")]
+    TrendingPlaylists {},
+    #[route("/for-you/beyond/trending/:id")]
+    TrendingPlaylist { id: String },
     #[redirect("/for-you/wishlist", || Route::Wishlist {})]
     #[route("/wishlist")]
     Wishlist {},
@@ -558,6 +562,18 @@ fn GenreMixes() -> Element {
 #[component]
 fn GenreMixDetail(id: String) -> Element {
     rsx! { external_discovery::GenreMixView { id } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn TrendingPlaylists() -> Element {
+    rsx! { external_discovery::TrendingShelfView {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn TrendingPlaylist(id: String) -> Element {
+    rsx! { external_discovery::TrendingPlaylistView { id } }
 }
 
 #[cfg(target_arch = "wasm32")]

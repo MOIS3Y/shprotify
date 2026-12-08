@@ -3170,6 +3170,29 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 .external-results {
   gap: .85rem;
 }
+.trending-playlist-art { overflow: hidden; }
+
+.trending-playlist-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mix-preview-art.trending-skeleton-art {
+  background: var(--color-hover-surface);
+}
+
+.trending-skeleton-copy {
+  display: grid;
+  flex: 1;
+  gap: .55rem;
+}
+
+.trending-skeleton-title { inline-size: min(80%, 12rem); block-size: 1rem; }
+.trending-skeleton-meta { inline-size: 4.5rem; block-size: .75rem; }
+.trending-skeleton-link { inline-size: 6rem; block-size: .8rem; }
+
 .picks-source-actions {
   display: flex;
   flex-wrap: wrap;
@@ -3268,6 +3291,8 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 .external-mix-actions {
   flex-wrap: wrap;
 }
+
+.shared-updated { font-size: .8125rem; }
 
 .for-you-wave .external-mix-error {
   width: fit-content;

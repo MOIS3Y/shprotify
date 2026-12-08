@@ -10,6 +10,24 @@ use utoipa::ToSchema;
 /// Maximum occurrences stored in one generated discovery feed.
 pub(crate) const MAX_ITEMS: usize = 300;
 
+/// A public editorial playlist card with a shared collection ID.
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+pub(crate) struct TrendingPlaylist {
+    /// ID used by the shared collection routes.
+    pub(crate) id: String,
+    /// Display title from Deezer.
+    pub(crate) title: String,
+    /// Optional public cover image.
+    pub(crate) artwork_url: Option<String>,
+    /// Original playlist on the provider.
+    pub(crate) source_url: String,
+    /// Reported number of tracks.
+    pub(crate) track_count: Option<u32>,
+}
+
+/// ID of the editorial shelf's shared refresh state.
+pub(crate) const TRENDING_SHELF: &str = "deezer-trending";
+
 /// Candidate identity namespace; release is a specific edition.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema,

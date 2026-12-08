@@ -81,6 +81,8 @@ pub(crate) async fn router(
         "/for-you/beyond/charts",
         "/for-you/beyond/genres",
         "/for-you/beyond/genres/{id}",
+        "/for-you/beyond/trending",
+        "/for-you/beyond/trending/{id}",
         "/for-you/rediscover",
         "/for-you/unheard",
         "/for-you/daily",

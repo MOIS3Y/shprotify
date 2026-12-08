@@ -209,6 +209,32 @@ pub struct ChartCountry {
     pub name: String,
 }
 
+/// One editorial playlist on the Trending shelf.
+#[derive(Deserialize)]
+pub struct TrendingPlaylist {
+    /// Stable shared collection ID.
+    pub id: String,
+    /// Editorial playlist name.
+    pub title: String,
+    /// Optional public cover image.
+    pub artwork_url: Option<String>,
+    /// Original playlist on the provider.
+    pub source_url: String,
+    /// Track count advertised by the provider.
+    pub track_count: Option<u32>,
+}
+
+/// Shared editorial shelf and its refresh state.
+#[derive(Deserialize)]
+pub struct TrendingShelf {
+    /// Whether this operator enabled the source.
+    pub enabled: bool,
+    /// Current snapshot and latest refresh attempt.
+    pub status: Option<SharedCollection>,
+    /// Editorial cards in provider order.
+    pub playlists: Vec<TrendingPlaylist>,
+}
+
 /// A genre card available on the server-wide discovery shelf.
 #[derive(Deserialize)]
 pub struct DiscoveryGenre {
@@ -588,6 +614,14 @@ impl Client {
         self.get("discovery/charts/countries", Some(session))
             .await?
             .json()
+    }
+
+    /// Read the editorial playlists and start a refresh if eligible.
+    pub async fn trending_playlists(
+        &self,
+        session: &Credential,
+    ) -> Result<TrendingShelf, Error> {
+        self.get("discovery/trending", Some(session)).await?.json()
     }
 
     /// List genres on the server-wide discovery shelf.

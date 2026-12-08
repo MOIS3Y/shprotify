@@ -135,6 +135,9 @@ enabled = false
 # Replace the default chart countries (Japan, Russia, USA).
 # countries = { us = "USA", de = "Germany" }
 
+[discovery.deezer]
+enabled = false
+
 [discovery.listenbrainz]
 # Public playlist search/import. No user token is required.
 enabled = false

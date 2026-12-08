@@ -70,7 +70,8 @@ pub use discovery::{
     DiscoveryFeed, DiscoveryGenre, DiscoveryJob, DiscoveryProgress,
     DiscoveryStatus, Mood, MoodMix, MoodShelfItem, MoodStatus, PersonalMix,
     PersonalPicks, PicksProvider, Recommendation, RecommendationPage,
-    SharedCollection, WishlistDecision, WishlistSave,
+    SharedCollection, TrendingPlaylist, TrendingShelf, WishlistDecision,
+    WishlistSave,
 };
 pub use error::{ApiError, Error, RetryAfter};
 pub use favorites::{

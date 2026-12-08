@@ -37,7 +37,8 @@ pub use shprotify_sdk::{
     CandidateKind, ChartCountry, DiscoveryCandidate, DiscoveryCredit,
     DiscoveryFeed, DiscoveryGenre, DiscoveryJob, DiscoveryProgress,
     DiscoveryStatus, PersonalPicks, PicksProvider, Recommendation,
-    RecommendationPage, SharedCollection, WishlistDecision, WishlistSave,
+    RecommendationPage, SharedCollection, TrendingShelf, WishlistDecision,
+    WishlistSave,
 };
 pub use shprotify_sdk::{
     GenreCollection, GenreCollectionsPage, GenreRecordingsPage,
@@ -1242,6 +1243,13 @@ impl Connection {
     pub async fn chart_countries(&self) -> Result<Vec<ChartCountry>, Error> {
         self.client
             .chart_countries(self.require_credential()?)
+            .await
+    }
+
+    /// Read the current editorial playlist shelf.
+    pub async fn trending_playlists(&self) -> Result<TrendingShelf, Error> {
+        self.client
+            .trending_playlists(self.require_credential()?)
             .await
     }
 

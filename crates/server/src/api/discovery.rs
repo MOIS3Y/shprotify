@@ -64,6 +64,7 @@ pub(super) fn router(
         .routes(routes!(refresh_shared_collection))
         .routes(routes!(shared_collection_radio))
         .routes(routes!(genre_catalog))
+        .routes(routes!(trending_shelf))
         .routes(routes!(set_preferences))
         .routes(routes!(create_feed, list_feeds))
         .routes(routes!(get_feed))
@@ -317,14 +318,14 @@ async fn shared_collection_items(
 ) -> Result<Response, ApiError> {
     query.validate()?;
     let status = state.service.shared_collection(&id, false).await?;
-    let (version, items) =
-        collections::items(&state.pool, user.id, &status.id).await?;
-    let total = items.len();
-    let items = items
-        .into_iter()
-        .skip(query.offset as usize)
-        .take(query.limit as usize)
-        .collect();
+    let (version, total, items) = collections::item_page(
+        &state.pool,
+        user.id,
+        &status.id,
+        query.limit,
+        query.offset,
+    )
+    .await?;
     Ok(private(Json(DiscoveryPage {
         version,
         items,
@@ -354,6 +355,41 @@ async fn shared_collection_radio(
     Ok(private(Json(
         db::discovery::snapshot_radio(&state.pool, user.id, items).await?,
     )))
+}
+
+/// Shared editorial shelf and its current refresh status.
+#[derive(Serialize, ToSchema)]
+struct TrendingShelf {
+    enabled: bool,
+    status: Option<CollectionStatus>,
+    playlists: Vec<crate::discovery::TrendingPlaylist>,
+}
+
+#[utoipa::path(get, path = "/discovery/trending", tag = "Discovery",
+    security(("personal_key" = [])),
+    responses((status = 200, body = TrendingShelf), (status = 401)))]
+async fn trending_shelf(
+    _: CurrentUser,
+    State(state): State<DiscoveryState>,
+) -> Result<Response, ApiError> {
+    let enabled = state.service.trending_enabled();
+    let (status, playlists) = if enabled {
+        let status = state
+            .service
+            .shared_collection(crate::discovery::TRENDING_SHELF, false)
+            .await?;
+        (
+            Some(status),
+            collections::trending_cards(&state.pool).await?,
+        )
+    } else {
+        (None, Vec::new())
+    };
+    Ok(private(Json(TrendingShelf {
+        enabled,
+        status,
+        playlists,
+    })))
 }
 
 /// A genre on the public Discovery shelf.

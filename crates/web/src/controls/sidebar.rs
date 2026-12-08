@@ -203,6 +203,8 @@ pub(crate) fn SidebarLink(
                     | Route::CountryCharts {}
                     | Route::GenreMixes {}
                     | Route::GenreMixDetail { .. }
+                    | Route::TrendingPlaylists {}
+                    | Route::TrendingPlaylist { .. }
             )
         );
     rsx! {

@@ -1,6 +1,8 @@
 //! Read-only recommendation adapters with persistent normalized-response
 //! cache.
 
+mod deezer;
+
 use super::Transport;
 use crate::{
     config::DiscoveryConfig,
@@ -31,7 +33,7 @@ pub(crate) enum DiscoveryResponseError {
     InvalidJson(StatusCode),
     MissingRecordingMetadata,
     ChartNotFound,
-    ChartRateLimited(u32),
+    SourceRateLimited(u32),
     RateLimited(Option<StatusCode>),
 }
 
@@ -47,7 +49,7 @@ impl DiscoveryResponseError {
             }
             Self::MissingRecordingMetadata => None,
             Self::ChartNotFound => Some(StatusCode::NOT_FOUND),
-            Self::ChartRateLimited(_) => Some(StatusCode::TOO_MANY_REQUESTS),
+            Self::SourceRateLimited(_) => Some(StatusCode::TOO_MANY_REQUESTS),
         }
     }
 
@@ -67,7 +69,9 @@ impl DiscoveryResponseError {
                 "ListenBrainz returned no usable recording metadata"
             }
             Self::ChartNotFound => "Apple Music has no chart for this country",
-            Self::ChartRateLimited(_) => "Apple Music asked to retry later",
+            Self::SourceRateLimited(_) => {
+                "The recommendation source asked to retry later"
+            }
             Self::RateLimited(_) => {
                 "ListenBrainz rate limit reached; wait before refreshing"
             }
@@ -667,12 +671,15 @@ impl DiscoveryProviders {
             request.send().await.map_err(reqwest::Error::without_url)?;
         let status = response.status();
         if status == StatusCode::TOO_MANY_REQUESTS
-            && url.starts_with("https://rss.marketingtools.apple.com/")
+            && (url.starts_with("https://rss.marketingtools.apple.com/")
+                || url.starts_with("https://api.deezer.com/"))
         {
             let delay = numeric_header(response.headers(), "retry-after")
                 .unwrap_or(60)
                 .clamp(1, 86400) as u32;
-            return Err(DiscoveryResponseError::ChartRateLimited(delay).into());
+            return Err(
+                DiscoveryResponseError::SourceRateLimited(delay).into()
+            );
         }
         if listenbrainz {
             let headers = response.headers();

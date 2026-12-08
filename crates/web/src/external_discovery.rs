@@ -7,8 +7,8 @@ use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, ArrowRight, Bookmark, BookmarkCheck, ChartNoAxesColumn, Check,
     ChevronDown, CircleAlert, CircleQuestionMark, Compass, Copy, Download,
-    EllipsisVertical, ExternalLink, Headphones, Heart, HeartOff, LoaderCircle,
-    Pause, Play, RefreshCw,
+    EllipsisVertical, ExternalLink, Headphones, Heart, HeartOff, ListMusic,
+    LoaderCircle, Music2, Pause, Play, RefreshCw,
 };
 use dioxus_primitives::{
     dropdown_menu::{
@@ -25,14 +25,14 @@ use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
     CandidateKind, DiscoveryFeed, DiscoveryJob, DiscoveryProgress,
     DiscoveryStatus, Error, PicksProvider, Reaction, Recommendation,
-    SharedCollection, WishlistDecision,
+    SharedCollection, TrendingShelf, WishlistDecision,
 };
 use wasm_bindgen_futures::JsFuture;
 
 use crate::{
     Route,
     browser::write_clipboard,
-    catalog::{Pagination, duration, query_view, use_catalog},
+    catalog::{CatalogLoading, Pagination, duration, query_view, use_catalog},
     controls::{
         button::{Button, ButtonVariant},
         card::Card,
@@ -51,14 +51,25 @@ enum ExternalCollection {
     Personal,
     CountryChart,
     GenreMix,
+    Trending,
 }
 
 impl ExternalCollection {
+    fn icon(self, size: &'static str) -> Element {
+        match self {
+            Self::Personal => rsx! { Compass { size } },
+            Self::CountryChart => rsx! { ChartNoAxesColumn { size } },
+            Self::GenreMix => rsx! { Music2 { size } },
+            Self::Trending => rsx! { ListMusic { size } },
+        }
+    }
+
     fn title(self) -> &'static str {
         match self {
             Self::Personal => "ListenBrainz picks",
             Self::CountryChart => "Country Charts",
             Self::GenreMix => "Genre Mixes",
+            Self::Trending => "Trending Playlists",
         }
     }
 
@@ -71,6 +82,7 @@ impl ExternalCollection {
                 "The most-played songs by country on Apple Music."
             }
             Self::GenreMix => "Explore tracks by genre with ListenBrainz.",
+            Self::Trending => "Editorial playlists from Deezer.",
         }
     }
 }
@@ -114,15 +126,12 @@ pub(crate) fn BeyondLibrary() -> Element {
                 div { class: "mix-grid",
                     for (collection, route) in [
                         (ExternalCollection::CountryChart, Route::CountryCharts {}),
+                        (ExternalCollection::Trending, Route::TrendingPlaylists {}),
                         (ExternalCollection::GenreMix, Route::GenreMixes {}),
                     ] {
                         Card { class: "mix-preview",
                             div { class: "mix-preview-art", aria_hidden: "true",
-                                if collection == ExternalCollection::CountryChart {
-                                    ChartNoAxesColumn { size: "2.25rem" }
-                                } else {
-                                    Headphones { size: "2.25rem" }
-                                }
+                                {collection.icon("2.25rem")}
                             }
                             div { class: "mix-preview-copy",
                                 h3 { {collection.title()} }
@@ -173,7 +182,7 @@ fn GenreShelf() -> Element {
                         for genre in genres {
                             Card { key: "{genre.id}", class: "mix-preview",
                                 div { class: "mix-preview-art", aria_hidden: "true",
-                                    Headphones { size: "2.25rem" }
+                                    {ExternalCollection::GenreMix.icon("2.25rem")}
                                 }
                                 div { class: "mix-preview-copy",
                                     h3 { "{genre.name}" }
@@ -215,6 +224,191 @@ pub(crate) fn GenreMixView(id: String) -> Element {
             })}
         }
     }
+}
+
+fn use_trending_shelf() -> Resource<Option<Result<TrendingShelf, Error>>> {
+    let query = use_catalog(move |connection, _| async move {
+        connection.trending_playlists().await
+    });
+    poll_shared(query, |shelf| {
+        shelf
+            .status
+            .as_ref()
+            .is_some_and(|status| status.refresh_started_at.is_some())
+    });
+    query
+}
+
+#[component]
+pub(crate) fn TrendingShelfView() -> Element {
+    let app: AppState = use_context();
+    let mut query = use_trending_shelf();
+    let mut refreshing = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    let admin = app
+        .connection
+        .read()
+        .as_ref()
+        .and_then(|connection| connection.account())
+        .is_some_and(|account| account.role == "admin");
+    let result = query.read();
+    let shelf = result
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|result| result.as_ref().ok());
+    let status = shelf.and_then(|shelf| shelf.status.as_ref());
+    let loading = refreshing()
+        || query.state()() != UseResourceState::Ready
+        || status.is_some_and(|status| status.refresh_started_at.is_some());
+    rsx! {
+        section { class: "for-you-page tracks-page",
+            Link { to: Route::BeyondLibrary {}, class: "for-you-link",
+                ArrowLeft { size: "1rem" }
+                "Beyond your library"
+            }
+            PublicMixHero { collection: ExternalCollection::Trending,
+                div { class: "picks-refresh-actions external-mix-actions",
+                    if admin && shelf.is_some_and(|shelf| shelf.enabled) {
+                        Button { disabled: loading,
+                            onclick: move |_| async move {
+                                let Some((revision, connection)) = app.snapshot() else { return };
+                                refreshing.set(true);
+                                error.set(None);
+                                let result = connection.refresh_shared_collection("deezer-trending").await;
+                                refreshing.set(false);
+                                if let Err(failure) = app.check(revision, result) {
+                                    error.set(Some(message(&failure)));
+                                }
+                                query.restart();
+                            },
+                            RefreshCw { size: "1rem" }
+                            "Refresh playlists"
+                        }
+                    }
+                    if let Some(timestamp) = status.and_then(|status| status.updated_at) {
+                        SharedUpdated { timestamp, compact: admin }
+                    }
+                    if loading {
+                        PicksSpinner { label: "Loading playlists…" }
+                    }
+                }
+                if let Some(failure) = error().or_else(|| status.and_then(|status| status.error_message.clone())) {
+                    p { class: "external-mix-error", role: "status", "{failure}" }
+                }
+            }
+            if let Some(shelf) = shelf {
+                if !shelf.enabled {
+                    p { class: "muted", "Trending playlists are unavailable on this server." }
+                } else if !shelf.playlists.is_empty() {
+                    div { class: "mix-grid library-mix-grid",
+                        for playlist in &shelf.playlists {
+                            Card { key: "{playlist.id}", class: "mix-preview",
+                                div { class: "mix-preview-art trending-playlist-art", aria_hidden: "true",
+                                    if let Some(artwork) = &playlist.artwork_url {
+                                        img { src: "{artwork}", alt: "", loading: "lazy", referrerpolicy: "no-referrer" }
+                                    } else {
+                                        ListMusic { size: "2.25rem" }
+                                    }
+                                }
+                                div { class: "mix-preview-copy",
+                                    h3 { "{playlist.title}" }
+                                    if let Some(count) = playlist.track_count {
+                                        p { "{count} tracks" }
+                                    }
+                                    Link { class: "for-you-link",
+                                        to: Route::TrendingPlaylist { id: playlist.id.clone() },
+                                        "View playlist"
+                                        ArrowRight { size: "1rem" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if loading {
+                    TrendingShelfSkeleton {}
+                } else if status.is_some_and(|status| status.version > 0) {
+                    p { class: "muted", "No trending playlists are available." }
+                }
+            } else if loading {
+                TrendingShelfSkeleton {}
+            } else {
+                {query_view(query, |_| rsx! {})}
+            }
+        }
+    }
+}
+
+#[component]
+fn TrendingShelfSkeleton() -> Element {
+    rsx! {
+        div { class: "mix-grid library-mix-grid", role: "status",
+            aria_label: "Loading playlists",
+            for index in 0..6 {
+                Card { key: "{index}", class: "mix-preview", aria_hidden: "true",
+                    Skeleton { class: "mix-preview-art trending-skeleton-art" }
+                    div { class: "mix-preview-copy trending-skeleton-copy",
+                        Skeleton { class: "trending-skeleton-title" }
+                        Skeleton { class: "trending-skeleton-meta" }
+                        Skeleton { class: "trending-skeleton-link" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+pub(crate) fn TrendingPlaylistView(id: String) -> Element {
+    let query = use_trending_shelf();
+    let result = query.read();
+    let shelf = result
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|result| result.as_ref().ok());
+    rsx! {
+        section { class: "for-you-page tracks-page",
+            Link { to: Route::TrendingPlaylists {}, class: "for-you-link",
+                ArrowLeft { size: "1rem" }
+                "Trending Playlists"
+            }
+            if let Some(shelf) = shelf {
+                if let Some(playlist) = shelf.playlists.iter().find(|playlist| playlist.id == id) {
+                    SharedMix {
+                        key: "{id}", id: id.clone(), title: playlist.title.clone(),
+                        collection: ExternalCollection::Trending,
+                        source_url: playlist.source_url.clone(),
+                    }
+                } else if shelf.status.as_ref().is_some_and(|status| status.refresh_started_at.is_some()) {
+                    CatalogLoading {}
+                } else {
+                    p { class: "muted", "This playlist is unavailable." }
+                }
+            } else {
+                {query_view(query, |_| rsx! {})}
+            }
+        }
+    }
+}
+
+fn poll_shared<T: 'static>(
+    mut query: Resource<Option<Result<T, Error>>>,
+    running: fn(&T) -> bool,
+) {
+    use_effect(move || {
+        if query.state()() == UseResourceState::Ready
+            && query
+                .read()
+                .as_ref()
+                .and_then(Option::as_ref)
+                .and_then(|value| value.as_ref().ok())
+                .is_some_and(running)
+        {
+            spawn(async move {
+                TimeoutFuture::new(1200).await;
+                query.restart();
+            });
+        }
+    });
 }
 
 #[component]
@@ -350,11 +544,7 @@ fn PublicMixHero(
                 }
             }
             div { class: "for-you-wave-art", aria_hidden: "true",
-                if collection == ExternalCollection::CountryChart {
-                    ChartNoAxesColumn { size: "3.25rem" }
-                } else {
-                    Headphones { size: "3.25rem" }
-                }
+                {collection.icon("3.25rem")}
             }
         }
     }
@@ -365,6 +555,7 @@ fn SharedMix(
     id: String,
     collection: ExternalCollection,
     title: Option<String>,
+    source_url: Option<String>,
     #[props(default = rsx! {})] picker: Element,
 ) -> Element {
     let app: AppState = use_context();
@@ -387,22 +578,7 @@ fn SharedMix(
         || refreshing()
         || status.is_none_or(|status| status.version == 0)
             && query.state()() != UseResourceState::Ready;
-    // The resource completes on every poll, even while the status is running.
-    use_effect(move || {
-        if query.state()() == UseResourceState::Ready
-            && query
-                .read()
-                .as_ref()
-                .and_then(Option::as_ref)
-                .and_then(|value| value.as_ref().ok())
-                .is_some_and(|status| status.refresh_started_at.is_some())
-        {
-            spawn(async move {
-                TimeoutFuture::new(1200).await;
-                query.restart();
-            });
-        }
-    });
+    poll_shared(query, |status| status.refresh_started_at.is_some());
     let connection = app.connection.read();
     let admin = connection
         .as_ref()
@@ -414,11 +590,14 @@ fn SharedMix(
     let playing = player.shared_playing(&id);
     let play_id = id.clone();
     let refresh_id = id.clone();
-    let chart = collection == ExternalCollection::CountryChart;
-    let (play_label, refresh_label, loading_label) = if chart {
-        ("Play chart", "Refresh chart", "Loading chart…")
-    } else {
-        ("Play mix", "Refresh mix", "Loading mix…")
+    let (play_label, refresh_label, loading_label) = match collection {
+        ExternalCollection::CountryChart => {
+            ("Play chart", "Refresh chart", "Loading chart…")
+        }
+        ExternalCollection::Trending => {
+            ("Play playlist", "Refresh playlist", "Loading playlist…")
+        }
+        _ => ("Play mix", "Refresh mix", "Loading mix…"),
     };
     rsx! {
         PublicMixHero { collection, title, picker,
@@ -431,7 +610,7 @@ fn SharedMix(
                     }
                 }
                 if admin {
-                    Button { disabled: is_running || refreshing(),
+                    Button { disabled: loading,
                         onclick: move |_| {
                             let id = refresh_id.clone();
                             async move {
@@ -451,11 +630,18 @@ fn SharedMix(
                     }
                 }
                 if let Some(timestamp) = status.and_then(|status| status.updated_at) {
-                    SharedUpdated { timestamp }
+                    SharedUpdated { timestamp, compact: admin }
                 }
-            }
-            if loading {
-                PicksSpinner { label: loading_label }
+                if loading {
+                    PicksSpinner { label: loading_label }
+                }
+                if let Some(url) = source_url {
+                    a { href: "{url}", class: "for-you-link", target: "_blank",
+                        rel: "noopener noreferrer",
+                        "Open on Deezer"
+                        ExternalLink { size: "1rem" }
+                    }
+                }
             }
             if let Some(failure) = error().or_else(|| {
                 status.and_then(|status| status.error_message.clone())
@@ -475,16 +661,23 @@ fn SharedMix(
 }
 
 #[component]
-fn SharedUpdated(timestamp: i64) -> Element {
+fn SharedUpdated(timestamp: i64, compact: bool) -> Element {
     let (date, datetime) = crate::history::displayed_date(timestamp);
     rsx! {
-        Tooltip {
-            TooltipTrigger {
-                class: "icon-button", aria_label: "Last updated {date}",
-                CircleQuestionMark { size: "1rem" }
+        if compact {
+            Tooltip {
+                TooltipTrigger {
+                    class: "icon-button", aria_label: "Last updated {date}",
+                    CircleQuestionMark { size: "1rem" }
+                }
+                TooltipContent { class: "picks-warning-tooltip",
+                    "Last updated "
+                    time { datetime, "{date}" }
+                }
             }
-            TooltipContent { class: "picks-warning-tooltip",
-                "Last updated "
+        } else {
+            span { class: "muted shared-updated",
+                "Updated "
                 time { datetime, "{date}" }
             }
         }
@@ -901,7 +1094,7 @@ fn Recommendations(
                             } }
                             tbody { role: "rowgroup",
                                 for (index, item) in page.items.iter().enumerate() {
-                                    CandidateRow { key: "{item.id}", item: item.clone(),
+                                    CandidateRow { key: "{item.id}-{row_position(collection, index)}", item: item.clone(),
                                         rank: (collection == ExternalCollection::CountryChart)
                                             .then_some(offset() + index as i64 + 1),
                                         show_reason: collection == ExternalCollection::Personal,
@@ -926,6 +1119,14 @@ fn Recommendations(
                 {query_view(query, |_| rsx! {})}
             }
         }
+    }
+}
+
+fn row_position(collection: ExternalCollection, index: usize) -> usize {
+    if collection == ExternalCollection::Trending {
+        index
+    } else {
+        0
     }
 }
 
@@ -1375,6 +1576,7 @@ fn provider_label(provider: &str) -> &'static str {
     match provider {
         "listenbrainz" => "ListenBrainz",
         "apple-music" => "Apple Music",
+        "deezer" => "Deezer",
         "musicbrainz" => "MusicBrainz",
         "manual" => "Open source",
         _ => "External source",

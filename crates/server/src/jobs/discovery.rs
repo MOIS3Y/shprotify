@@ -16,6 +16,11 @@ use sqlx::SqlitePool;
 use std::{sync::Arc, time::Duration};
 use tokio::{sync::Mutex, task::JoinSet};
 
+enum SharedSnapshot {
+    Cards(Vec<crate::discovery::TrendingPlaylist>),
+    Tracks(GeneratedFeed),
+}
+
 /// Own every accepted refresh until its terminal state or graceful shutdown.
 #[derive(Clone)]
 pub(crate) struct DiscoveryService {
@@ -57,6 +62,11 @@ impl DiscoveryService {
         self.providers.chart_countries()
     }
 
+    /// Editorial shelf availability follows the Deezer provider switch.
+    pub(crate) fn trending_enabled(&self) -> bool {
+        self.providers.deezer_enabled()
+    }
+
     /// Read and, if eligible, enqueue one refresh for a shared collection.
     pub(crate) async fn shared_collection(
         &self,
@@ -65,20 +75,53 @@ impl DiscoveryService {
     ) -> Result<db::discovery::collections::CollectionStatus, DiscoveryError>
     {
         use db::discovery::collections;
-        let (source, enabled, title, seed) =
-            if let Some(country) = id.strip_prefix("chart-") {
-                let (code, name) = self
-                    .chart_countries()
-                    .find(|(code, _)| *code == country)
-                    .ok_or(DiscoveryError::NotFound)?;
-                ("apple-music", self.charts_enabled(), name, code)
-            } else {
-                let &(_, name, tag) = crate::discovery::GENRE_MIXES
-                    .iter()
-                    .find(|(key, _, _)| *key == id)
-                    .ok_or(DiscoveryError::NotFound)?;
-                ("listenbrainz", self.external_picks_enabled(), name, tag)
-            };
+        let (source, enabled, title, seed) = if id
+            == crate::discovery::TRENDING_SHELF
+        {
+            (
+                "deezer",
+                self.trending_enabled(),
+                String::new(),
+                String::new(),
+            )
+        } else if let Some(playlist) = id.strip_prefix("deezer-playlist-") {
+            if playlist.parse::<u64>().ok().filter(|id| *id != 0).is_none() {
+                return Err(DiscoveryError::NotFound);
+            }
+            let card = collections::trending_cards(&self.pool)
+                .await?
+                .into_iter()
+                .find(|card| card.id == id)
+                .ok_or(DiscoveryError::NotFound)?;
+            (
+                "deezer",
+                self.trending_enabled(),
+                card.title,
+                playlist.into(),
+            )
+        } else if let Some(country) = id.strip_prefix("chart-") {
+            let (code, name) = self
+                .chart_countries()
+                .find(|(code, _)| *code == country)
+                .ok_or(DiscoveryError::NotFound)?;
+            (
+                "apple-music",
+                self.charts_enabled(),
+                name.into(),
+                code.into(),
+            )
+        } else {
+            let &(_, name, tag) = crate::discovery::GENRE_MIXES
+                .iter()
+                .find(|(key, _, _)| *key == id)
+                .ok_or(DiscoveryError::NotFound)?;
+            (
+                "listenbrainz",
+                self.external_picks_enabled(),
+                name.into(),
+                tag.into(),
+            )
+        };
         if enabled
             && (force
                 || collections::needs_refresh(
@@ -106,8 +149,6 @@ impl DiscoveryService {
                 }
                 let service = self.clone();
                 let id = id.to_owned();
-                let seed = seed.to_owned();
-                let title = title.to_owned();
                 workers.tasks.spawn(async move {
                     service.refresh_shared(&id, source, &title, &seed).await;
                 });
@@ -125,13 +166,44 @@ impl DiscoveryService {
     ) {
         use crate::providers::discovery::DiscoveryResponseError;
         use db::discovery::collections;
-        let result = if source == "apple-music" {
-            self.providers.country_chart(seed).await
-        } else {
-            self.providers.genre_mix(title, seed).await
-        };
+        let outcome = tokio::time::timeout(Duration::from_secs(90), async {
+            if id == crate::discovery::TRENDING_SHELF {
+                return self
+                    .providers
+                    .trending_playlists()
+                    .await
+                    .map(SharedSnapshot::Cards);
+            }
+            let feed = match source {
+                "apple-music" => self.providers.country_chart(seed).await?,
+                "deezer" => {
+                    self.providers
+                        .deezer_playlist(seed.parse()?, title)
+                        .await?
+                }
+                _ => self.providers.genre_mix(title, seed).await?,
+            };
+            Ok(SharedSnapshot::Tracks(feed))
+        })
+        .await;
+        let result = outcome
+            .map_err(anyhow::Error::from)
+            .and_then(|result| result);
         let (code, message, delay) = match result {
-            Ok(feed)
+            Ok(SharedSnapshot::Cards(cards)) => {
+                match collections::publish_trending(&self.pool, cards).await {
+                    Ok(()) => return,
+                    Err(error) => {
+                        tracing::warn!(collection = id, %error, "Editorial shelf publication failed");
+                        (
+                            "storage_error",
+                            "Could not save trending playlists",
+                            60,
+                        )
+                    }
+                }
+            }
+            Ok(SharedSnapshot::Tracks(feed))
                 if source == "listenbrainz"
                     && feed.items.is_empty()
                     && collections::status(&self.pool, id)
@@ -144,26 +216,32 @@ impl DiscoveryService {
                     60,
                 )
             }
-            Ok(feed) => match collections::publish(&self.pool, id, feed).await
-            {
-                Ok(()) => return,
-                Err(error) => {
-                    tracing::warn!(collection = id, %error, "Collection publication failed");
-                    ("storage_error", "Could not save collection results", 60)
+            Ok(SharedSnapshot::Tracks(feed)) => {
+                match collections::publish(&self.pool, id, feed).await {
+                    Ok(()) => return,
+                    Err(error) => {
+                        tracing::warn!(collection = id, %error, "Collection publication failed");
+                        (
+                            "storage_error",
+                            "Could not save collection results",
+                            60,
+                        )
+                    }
                 }
-            },
+            }
             Err(error) => {
                 let (code, delay) =
                     match error.downcast_ref::<DiscoveryResponseError>() {
-                        Some(DiscoveryResponseError::ChartRateLimited(
+                        Some(DiscoveryResponseError::SourceRateLimited(
                             delay,
                         )) => ("source_rate_limited", *delay),
                         Some(DiscoveryResponseError::ChartNotFound) => {
                             ("source_not_found", 300)
                         }
-                        _ if error
-                            .downcast_ref::<reqwest::Error>()
-                            .is_some_and(reqwest::Error::is_timeout) =>
+                        _ if error.is::<tokio::time::error::Elapsed>()
+                            || error
+                                .downcast_ref::<reqwest::Error>()
+                                .is_some_and(reqwest::Error::is_timeout) =>
                         {
                             ("source_timeout", 60)
                         }

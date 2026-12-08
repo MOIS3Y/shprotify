@@ -306,6 +306,8 @@ pub(crate) struct DiscoveryConfig {
     pub(crate) listenbrainz: DiscoveryProviderConfig,
     /// Public Apple Music storefront charts.
     pub(crate) apple_music: AppleMusicDiscoveryConfig,
+    /// Public Deezer editorial playlists.
+    pub(crate) deezer: DiscoveryProviderConfig,
     /// Recent releases for exact MusicBrainz artist IDs.
     pub(crate) musicbrainz: DiscoveryProviderConfig,
     /// Normalized public response lifetime, 60–86400 seconds.
@@ -322,6 +324,7 @@ impl Default for DiscoveryConfig {
             user_agent: String::new(),
             listenbrainz: DiscoveryProviderConfig::default(),
             apple_music: AppleMusicDiscoveryConfig::default(),
+            deezer: DiscoveryProviderConfig::default(),
             musicbrainz: DiscoveryProviderConfig::default(),
             cache_ttl_seconds: 3600,
             refresh_interval_seconds: 60,

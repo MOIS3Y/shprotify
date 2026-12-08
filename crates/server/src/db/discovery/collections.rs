@@ -5,7 +5,9 @@ use sqlx::{SqlitePool, types::Json};
 use utoipa::ToSchema;
 
 use super::{DiscoveryError, ItemRow};
-use crate::discovery::{GeneratedFeed, Recommendation};
+use crate::discovery::{
+    GeneratedFeed, Recommendation, TRENDING_SHELF, TrendingPlaylist,
+};
 
 /// Current version and refresh status of a shared collection.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
@@ -93,21 +95,19 @@ pub(crate) async fn publish(
     .execute(&mut *tx)
     .await?;
     let mut seen = std::collections::HashSet::new();
-    for mut item in generated
-        .items
-        .into_iter()
-        .take(crate::discovery::MAX_ITEMS)
-    {
+    let mut position = 0;
+    for mut item in generated.items {
         let candidate =
             super::store(&mut tx, &mut item.candidate, true).await?;
-        if seen.insert(candidate) {
+        if id.starts_with("deezer-playlist-") || seen.insert(candidate) {
+            position += 1;
             sqlx::query(
                 "INSERT INTO discovery_collection_items
                  (collection_id,candidate_id,position,document) VALUES (?,?,?,?)",
             )
             .bind(id)
             .bind(candidate)
-            .bind(seen.len() as i64)
+            .bind(position)
             .bind(Json(item.candidate))
             .execute(&mut *tx)
             .await?;
@@ -122,6 +122,52 @@ pub(crate) async fn publish(
     .await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Store cards and expire inactive playlist snapshots that left the shelf.
+pub(crate) async fn publish_trending(
+    pool: &SqlitePool,
+    playlists: Vec<TrendingPlaylist>,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query(
+        "UPDATE discovery_collections SET version=version+1,
+         updated_at=unixepoch(),refresh_started_at=NULL,playlist_cards=?
+         WHERE id=?",
+    )
+    .bind(Json(&playlists))
+    .bind(TRENDING_SHELF)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM discovery_collections
+         WHERE id LIKE 'deezer-playlist-%' AND refresh_started_at IS NULL
+           AND coalesce(updated_at, retry_at, 0) < unixepoch()-604800
+           AND id NOT IN (
+             SELECT json_extract(value,'$.id')
+             FROM discovery_collections, json_each(playlist_cards)
+             WHERE discovery_collections.id=?
+           )",
+    )
+    .bind(TRENDING_SHELF)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Read the saved editorial cards without contacting Deezer.
+pub(crate) async fn trending_cards(
+    pool: &SqlitePool,
+) -> Result<Vec<TrendingPlaylist>, sqlx::Error> {
+    let cards: Option<Json<Vec<TrendingPlaylist>>> = sqlx::query_scalar(
+        "SELECT playlist_cards FROM discovery_collections WHERE id=?",
+    )
+    .bind(TRENDING_SHELF)
+    .fetch_optional(pool)
+    .await?
+    .flatten();
+    Ok(cards.map(|Json(cards)| cards).unwrap_or_default())
 }
 
 /// Record a failed attempt while retaining the last successful list.
@@ -151,6 +197,18 @@ pub(crate) async fn items(
     user: i64,
     id: &str,
 ) -> Result<(i64, Vec<Recommendation>), DiscoveryError> {
+    let (version, _, items) = item_page(pool, user, id, -1, 0).await?;
+    Ok((version, items))
+}
+
+/// Read the requested page directly from SQLite before resolving local matches.
+pub(crate) async fn item_page(
+    pool: &SqlitePool,
+    user: i64,
+    id: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<(i64, usize, Vec<Recommendation>), DiscoveryError> {
     let mut tx = pool.begin().await?;
     let version = sqlx::query_scalar(
         "SELECT version FROM discovery_collections WHERE id=?",
@@ -159,21 +217,26 @@ pub(crate) async fn items(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(DiscoveryError::NotFound)?;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM discovery_collection_items WHERE collection_id=?",
+    ).bind(id).fetch_one(&mut *tx).await?;
     let rows = sqlx::query_as::<_, ItemRow>(
         "SELECT i.candidate_id id,i.document,f.version,f.reaction,
          f.hidden,f.wanted,0.0 weight,'[]' reasons
          FROM discovery_collection_items i
          LEFT JOIN discovery_feedback f
            ON f.candidate_id=i.candidate_id AND f.user_id=?
-         WHERE i.collection_id=? ORDER BY i.position",
+         WHERE i.collection_id=? ORDER BY i.position LIMIT ? OFFSET ?",
     )
     .bind(user)
     .bind(id)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(&mut *tx)
     .await?;
     let items = super::decorate(&mut tx, user, rows, false).await?;
     tx.commit().await?;
-    Ok((version, items))
+    Ok((version, total as usize, items))
 }
 
 #[cfg(test)]
@@ -184,6 +247,40 @@ mod tests {
         discovery::Feedback,
         library::reactions::Reaction,
     };
+
+    #[tokio::test]
+    async fn saves_all_playlist_positions_and_pages_from_sqlite() {
+        let (_dir, pool) = setup().await;
+        let id = "deezer-playlist-42";
+        assert!(
+            admit(&pool, TRENDING_SHELF, "deezer", 60, false)
+                .await
+                .unwrap()
+        );
+        publish_trending(
+            &pool,
+            vec![TrendingPlaylist {
+                id: id.into(),
+                title: "Test shelf".into(),
+                artwork_url: None,
+                source_url: "https://www.deezer.com/playlist/42".into(),
+                track_count: Some(490),
+            }],
+        )
+        .await
+        .unwrap();
+        assert_eq!(trending_cards(&pool).await.unwrap()[0].id, id);
+
+        assert!(admit(&pool, id, "deezer", 60, false).await.unwrap());
+        let tracks = (0..490)
+            .map(|_| suggestion("deezer", "track", "Repeated recording", None))
+            .collect();
+        publish(&pool, id, generated(tracks)).await.unwrap();
+        let (version, total, page) =
+            item_page(&pool, 1, id, 24, 480).await.unwrap();
+        assert_eq!((version, total, page.len()), (1, 490, 10));
+        assert!(page.iter().all(|track| track.id == page[0].id));
+    }
 
     #[tokio::test]
     async fn disliked_chart_track_stays_visible_and_can_return_to_radio() {
