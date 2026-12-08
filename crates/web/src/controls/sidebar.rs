@@ -200,7 +200,9 @@ pub(crate) fn SidebarLink(
                     | Route::GenreDetail { .. }
                     | Route::BeyondLibrary {}
                     | Route::ListenBrainzPicks {}
-                    | Route::WeeklyTop {}
+                    | Route::CountryCharts {}
+                    | Route::GenreMixes {}
+                    | Route::GenreMixDetail { .. }
             )
         );
     rsx! {

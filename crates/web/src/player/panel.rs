@@ -421,8 +421,8 @@ pub(crate) fn PlayerBar() -> Element {
             }
             div { class: "player-extra",
                 if in_radio {
-                    Link { class: "icon-button wave-indicator", to: Route::ListenBrainzPicks {},
-                        aria_label: "Personal Picks radio", title: "Personal Picks radio",
+                    Link { class: "icon-button wave-indicator", to: Route::BeyondLibrary {},
+                        aria_label: "Discovery radio", title: "Discovery radio",
                         Radio { size: "1rem" }
                     }
                 } else if wave {

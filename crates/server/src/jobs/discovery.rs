@@ -29,6 +29,8 @@ pub(crate) struct DiscoveryService {
     workers: Arc<Mutex<Workers>>,
     /// Delay after an account successfully refreshes a feed.
     cooldown: u32,
+    /// Lifetime of public results before a client can refresh on opening.
+    pub(crate) public_mix_ttl: u32,
     /// Explicit refreshes precede future automatic admissions.
     priority: Arc<super::ManualPriority>,
 }
@@ -43,9 +45,144 @@ struct Workers {
 }
 
 impl DiscoveryService {
-    /// Weekly Top uses the public ListenBrainz chart.
-    pub(crate) fn weekly_top_enabled(&self) -> bool {
-        self.providers.listenbrainz_enabled()
+    /// Whether public Apple charts are enabled.
+    pub(crate) fn charts_enabled(&self) -> bool {
+        self.providers.charts_enabled()
+    }
+
+    /// Storefronts configured for public charts.
+    pub(crate) fn chart_countries(
+        &self,
+    ) -> impl Iterator<Item = (&str, &str)> {
+        self.providers.chart_countries()
+    }
+
+    /// Read and, if eligible, enqueue one refresh for a shared collection.
+    pub(crate) async fn shared_collection(
+        &self,
+        id: &str,
+        force: bool,
+    ) -> Result<db::discovery::collections::CollectionStatus, DiscoveryError>
+    {
+        use db::discovery::collections;
+        let (source, enabled, title, seed) =
+            if let Some(country) = id.strip_prefix("chart-") {
+                let (code, name) = self
+                    .chart_countries()
+                    .find(|(code, _)| *code == country)
+                    .ok_or(DiscoveryError::NotFound)?;
+                ("apple-music", self.charts_enabled(), name, code)
+            } else {
+                let &(_, name, tag) = crate::discovery::GENRE_MIXES
+                    .iter()
+                    .find(|(key, _, _)| *key == id)
+                    .ok_or(DiscoveryError::NotFound)?;
+                ("listenbrainz", self.external_picks_enabled(), name, tag)
+            };
+        if enabled
+            && (force
+                || collections::needs_refresh(
+                    &self.pool,
+                    id,
+                    self.public_mix_ttl,
+                )
+                .await?)
+        {
+            let mut workers = self.workers.lock().await;
+            if !workers.stopping
+                && collections::admit(
+                    &self.pool,
+                    id,
+                    source,
+                    self.public_mix_ttl,
+                    force,
+                )
+                .await?
+            {
+                while let Some(task) = workers.tasks.try_join_next() {
+                    if let Err(error) = task {
+                        tracing::error!(%error, "Discovery supervisor failed");
+                    }
+                }
+                let service = self.clone();
+                let id = id.to_owned();
+                let seed = seed.to_owned();
+                let title = title.to_owned();
+                workers.tasks.spawn(async move {
+                    service.refresh_shared(&id, source, &title, &seed).await;
+                });
+            }
+        }
+        collections::status(&self.pool, id).await
+    }
+
+    async fn refresh_shared(
+        &self,
+        id: &str,
+        source: &str,
+        title: &str,
+        seed: &str,
+    ) {
+        use crate::providers::discovery::DiscoveryResponseError;
+        use db::discovery::collections;
+        let result = if source == "apple-music" {
+            self.providers.country_chart(seed).await
+        } else {
+            self.providers.genre_mix(title, seed).await
+        };
+        let (code, message, delay) = match result {
+            Ok(feed)
+                if source == "listenbrainz"
+                    && feed.items.is_empty()
+                    && collections::status(&self.pool, id)
+                        .await
+                        .is_ok_and(|s| s.version > 0) =>
+            {
+                (
+                    "source_empty",
+                    "ListenBrainz returned no new tracks. The previous mix is still available.",
+                    60,
+                )
+            }
+            Ok(feed) => match collections::publish(&self.pool, id, feed).await
+            {
+                Ok(()) => return,
+                Err(error) => {
+                    tracing::warn!(collection = id, %error, "Collection publication failed");
+                    ("storage_error", "Could not save collection results", 60)
+                }
+            },
+            Err(error) => {
+                let (code, delay) =
+                    match error.downcast_ref::<DiscoveryResponseError>() {
+                        Some(DiscoveryResponseError::ChartRateLimited(
+                            delay,
+                        )) => ("source_rate_limited", *delay),
+                        Some(DiscoveryResponseError::ChartNotFound) => {
+                            ("source_not_found", 300)
+                        }
+                        _ if error
+                            .downcast_ref::<reqwest::Error>()
+                            .is_some_and(reqwest::Error::is_timeout) =>
+                        {
+                            ("source_timeout", 60)
+                        }
+                        _ => ("source_unavailable", 60),
+                    };
+                (code, refresh_error(&error), delay)
+            }
+        };
+        tracing::warn!(
+            collection = id,
+            code,
+            message,
+            "Collection refresh failed"
+        );
+        if let Err(error) =
+            collections::fail(&self.pool, id, code, message, delay).await
+        {
+            tracing::error!(collection = id, %error, "Cannot persist collection failure");
+        }
     }
 
     /// ListenBrainz is available for personal recommendations.
@@ -71,9 +208,11 @@ impl DiscoveryService {
         config: DiscoveryConfig,
     ) -> Result<Self> {
         let cooldown = config.refresh_interval_seconds;
+        let public_mix_ttl = config.cache_ttl_seconds;
         Ok(Self {
             providers: DiscoveryProviders::new(pool.clone(), config)?,
             imports: None,
+            public_mix_ttl,
             pool,
             workers: Arc::new(Mutex::new(Workers::default())),
             cooldown,
@@ -131,6 +270,14 @@ impl DiscoveryService {
         cooldown: u32,
     ) -> Result<DiscoveryJob, DiscoveryError> {
         request.validate().map_err(DiscoveryError::Invalid)?;
+        if matches!(
+            request,
+            FeedRequest::CountryChart { .. } | FeedRequest::GenreMix { .. }
+        ) {
+            return Err(DiscoveryError::Invalid(
+                "Use the shared collection API",
+            ));
+        }
         self.providers
             .supports(&request)
             .map_err(DiscoveryError::Invalid)?;

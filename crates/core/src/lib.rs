@@ -34,10 +34,10 @@ pub use shprotify_sdk::{
     AudioAnalysisJob, AudioAnalysisStatus, SimilarStatus, SimilarTracks,
 };
 pub use shprotify_sdk::{
-    CandidateKind, DiscoveryCandidate, DiscoveryCredit, DiscoveryFeed,
-    DiscoveryJob, DiscoveryProgress, DiscoveryStatus, PersonalPicks,
-    PicksProvider, Recommendation, RecommendationPage, WeeklyTop,
-    WishlistDecision, WishlistSave,
+    CandidateKind, ChartCountry, DiscoveryCandidate, DiscoveryCredit,
+    DiscoveryFeed, DiscoveryGenre, DiscoveryJob, DiscoveryProgress,
+    DiscoveryStatus, PersonalPicks, PicksProvider, Recommendation,
+    RecommendationPage, SharedCollection, WishlistDecision, WishlistSave,
 };
 pub use shprotify_sdk::{
     GenreCollection, GenreCollectionsPage, GenreRecordingsPage,
@@ -1191,26 +1191,64 @@ impl Connection {
             .await
     }
 
-    /// Read the account's saved weekly ListenBrainz chart.
-    ///
-    /// # Errors
-    ///
-    /// Requires sign-in. See [`Client::weekly_top`] for request errors.
-    pub async fn weekly_top(&self) -> Result<WeeklyTop, Error> {
-        self.client.weekly_top(self.require_credential()?).await
+    /// Read a shared collection status.
+    pub async fn shared_collection(
+        &self,
+        id: &str,
+    ) -> Result<SharedCollection, Error> {
+        self.client
+            .shared_collection(self.require_credential()?, id)
+            .await
     }
 
-    /// Start or refresh the weekly ListenBrainz chart.
-    ///
-    /// # Errors
-    ///
-    /// Requires sign-in. See [`Client::refresh_weekly_top`] for errors.
-    pub async fn refresh_weekly_top(
+    /// Refresh a shared collection as an administrator.
+    pub async fn refresh_shared_collection(
         &self,
-        feed: Option<i64>,
-    ) -> Result<DiscoveryJob, Error> {
+        id: &str,
+    ) -> Result<SharedCollection, Error> {
         self.client
-            .refresh_weekly_top(self.require_credential()?, feed)
+            .refresh_shared_collection(self.require_credential()?, id)
+            .await
+    }
+
+    /// Read the current shared collection's items.
+    pub async fn shared_collection_items(
+        &self,
+        id: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<RecommendationPage, Error> {
+        self.client
+            .shared_collection_items(
+                self.require_credential()?,
+                id,
+                limit,
+                offset,
+            )
+            .await
+    }
+
+    /// Start a radio queue from the current shared collection.
+    pub async fn shared_collection_radio(
+        &self,
+        id: &str,
+    ) -> Result<Vec<Recommendation>, Error> {
+        self.client
+            .shared_collection_radio(self.require_credential()?, id)
+            .await
+    }
+
+    /// List supported country charts.
+    pub async fn chart_countries(&self) -> Result<Vec<ChartCountry>, Error> {
+        self.client
+            .chart_countries(self.require_credential()?)
+            .await
+    }
+
+    /// List the shared genre cards available through discovery.
+    pub async fn external_genres(&self) -> Result<Vec<DiscoveryGenre>, Error> {
+        self.client
+            .external_genres(self.require_credential()?)
             .await
     }
 

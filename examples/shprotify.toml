@@ -130,6 +130,11 @@ cache_ttl_seconds = 3600
 # Manual administrators bypass this cooldown.
 refresh_interval_seconds = 60
 
+[discovery.apple_music]
+enabled = false
+# Replace the default chart countries (Japan, Russia, USA).
+# countries = { us = "USA", de = "Germany" }
+
 [discovery.listenbrainz]
 # Public playlist search/import. No user token is required.
 enabled = false

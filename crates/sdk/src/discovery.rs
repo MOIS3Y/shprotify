@@ -177,15 +177,45 @@ pub struct PersonalPicks {
     pub job: Option<DiscoveryJob>,
 }
 
-/// Availability and saved state of the account's weekly ListenBrainz chart.
+/// A server-wide collection's current snapshot and refresh state.
 #[derive(Deserialize)]
-pub struct WeeklyTop {
-    /// ListenBrainz is available for external discovery.
-    pub provider_enabled: bool,
-    /// Previously requested chart, if any.
-    pub feed: Option<DiscoveryFeed>,
-    /// Latest chart refresh.
-    pub job: Option<DiscoveryJob>,
+pub struct SharedCollection {
+    /// Provider serving this collection.
+    pub source: String,
+    /// Stable server collection identifier.
+    pub id: String,
+    /// Latest successful revision. Zero means no snapshot is available.
+    pub version: i64,
+    /// Unix time of the last successful refresh.
+    pub updated_at: Option<i64>,
+    /// Unix time of the ongoing refresh, if any.
+    pub refresh_started_at: Option<i64>,
+    /// Earliest automatic retry after a failed attempt.
+    pub retry_at: Option<i64>,
+    /// Stable error code for the most recent attempt.
+    pub error_code: Option<String>,
+    /// Safe user-facing explanation of that error.
+    pub error_message: Option<String>,
+}
+
+/// Country available in the Apple Music chart selector.
+#[derive(Deserialize)]
+pub struct ChartCountry {
+    /// ID accepted by the shared collection endpoints.
+    pub id: String,
+    /// Storefront code accepted by the chart API.
+    pub code: String,
+    /// Display name of the country.
+    pub name: String,
+}
+
+/// A genre card available on the server-wide discovery shelf.
+#[derive(Deserialize)]
+pub struct DiscoveryGenre {
+    /// Stable shared collection ID.
+    pub id: String,
+    /// Display name.
+    pub name: String,
 }
 
 /// Metadata for a persisted personal feed.
@@ -346,6 +376,8 @@ pub struct Recommendation {
 /// One page of recommendations or wishlist entries.
 #[derive(Deserialize)]
 pub struct RecommendationPage {
+    /// Snapshot revision when the page belongs to a versioned collection.
+    pub version: Option<i64>,
     /// Entries in the server's chosen order.
     pub items: Vec<Recommendation>,
     /// Effective page size.
@@ -478,32 +510,92 @@ impl Client {
             .json()
     }
 
-    /// Read the saved weekly chart and its latest refresh status.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for denied access or request failures.
-    pub async fn weekly_top(
+    /// Read a shared collection and trigger refresh when eligible.
+    pub async fn shared_collection(
         &self,
         session: &Credential,
-    ) -> Result<WeeklyTop, Error> {
-        self.get("me/discovery/weekly-top", Some(session))
+        id: &str,
+    ) -> Result<SharedCollection, Error> {
+        self.shared_request(session, Method::GET, id, "").await
+    }
+
+    /// Request an immediate shared refresh as an administrator.
+    pub async fn refresh_shared_collection(
+        &self,
+        session: &Credential,
+        id: &str,
+    ) -> Result<SharedCollection, Error> {
+        self.shared_request(session, Method::POST, id, "/refresh")
+            .await
+    }
+
+    /// Read a page of the latest successful shared snapshot.
+    pub async fn shared_collection_items(
+        &self,
+        session: &Credential,
+        id: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<RecommendationPage, Error> {
+        use url::form_urlencoded::byte_serialize;
+        let id: String = byte_serialize(id.as_bytes()).collect();
+        self.discovery_page(
+            session,
+            &format!("discovery/collections/{id}/items"),
+            limit,
+            offset,
+            false,
+        )
+        .await
+    }
+
+    /// Start a radio session over the current shared snapshot.
+    pub async fn shared_collection_radio(
+        &self,
+        session: &Credential,
+        id: &str,
+    ) -> Result<Vec<Recommendation>, Error> {
+        self.shared_request(session, Method::POST, id, "/radio")
+            .await
+    }
+
+    async fn shared_request<T: serde::de::DeserializeOwned>(
+        &self,
+        session: &Credential,
+        method: Method,
+        id: &str,
+        suffix: &str,
+    ) -> Result<T, Error> {
+        use url::form_urlencoded::byte_serialize;
+        let id: String = byte_serialize(id.as_bytes()).collect();
+        self.transport
+            .send(
+                method,
+                self.address
+                    .endpoint(&format!("discovery/collections/{id}{suffix}")),
+                Some(&session.access_token),
+                None,
+            )
             .await?
             .json()
     }
 
-    /// Request the initial weekly chart or refresh an existing one.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if ListenBrainz is disabled or admission is denied.
-    pub async fn refresh_weekly_top(
+    /// List country charts available on this server.
+    pub async fn chart_countries(
         &self,
         session: &Credential,
-        feed: Option<i64>,
-    ) -> Result<DiscoveryJob, Error> {
-        self.start_feed(session, feed, || r#"{"kind":"weekly_top"}"#.into())
-            .await
+    ) -> Result<Vec<ChartCountry>, Error> {
+        self.get("discovery/charts/countries", Some(session))
+            .await?
+            .json()
+    }
+
+    /// List genres on the server-wide discovery shelf.
+    pub async fn external_genres(
+        &self,
+        session: &Credential,
+    ) -> Result<Vec<DiscoveryGenre>, Error> {
+        self.get("discovery/genres", Some(session)).await?.json()
     }
 
     /// Request the initial personal generation or refresh an existing feed.

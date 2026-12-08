@@ -99,6 +99,7 @@ fn allowed(url: &Url) -> bool {
                 "api.acoustid.org",
                 "archive.org",
                 "api.listenbrainz.org",
+                "rss.marketingtools.apple.com",
             ]
             .contains(&host)
                 || host.ends_with(".archive.org")

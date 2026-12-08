@@ -425,7 +425,8 @@ mod tests {
         sqlx::raw_sql(
             r#"INSERT INTO discovery_feeds (id,user_id,request_key,request,title)
                VALUES (1,1,'legacy','{"kind":"personal_picks","provider":"lastfm"}','Legacy'),
-                      (2,1,'chart','{"kind":"weekly_top"}','Weekly chart');
+                      (2,1,'chart','{"kind":"weekly_top"}','Weekly chart'),
+                      (3,1,'personal','{"kind":"personal"}','Personal');
                INSERT INTO discovery_jobs (id,user_id,feed_id,status)
                VALUES (1,1,1,'completed'), (2,1,2,'running');
                INSERT INTO discovery_feed_items
@@ -453,13 +454,14 @@ mod tests {
 
         let pool = connect(&path).await.unwrap();
         assert!(discovery::feed(&pool, 1, 1).await.is_err());
-        assert!(discovery::feed(&pool, 1, 2).await.is_ok());
+        assert!(discovery::feed(&pool, 1, 2).await.is_err());
+        assert!(discovery::feed(&pool, 1, 3).await.is_ok());
         let remaining_jobs: Vec<i64> =
             sqlx::query_scalar("SELECT id FROM discovery_jobs")
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        assert_eq!(remaining_jobs, [2]);
+        assert!(remaining_jobs.is_empty());
         let schedules: i64 =
             sqlx::query_scalar("SELECT count(*) FROM automation_schedules")
                 .fetch_one(&pool)
@@ -472,10 +474,77 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(cached, ["listenbrainz-chart"]);
+        assert!(cached.is_empty());
         let saved = discovery::wishlist(&pool, 1, 50, 0).await.unwrap();
         assert_eq!(saved.items[0].id, 1);
         assert_eq!(saved.items[0].candidate.url.as_deref(), Some(source_url));
+    }
+
+    #[tokio::test]
+    async fn migrates_the_latest_chart_without_losing_wishlist_items() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("library.db");
+        let before = Migrator::with_migrations(
+            MIGRATOR
+                .iter()
+                .filter(|migration| migration.version < 28)
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
+        let pool = connect_with_migrations(&path, &before).await.unwrap();
+        for user in ["alice", "bob"] {
+            users::create(&pool, user, &crate::auth::digest(user))
+                .await
+                .unwrap();
+        }
+        let request = crate::discovery::FeedRequest::CountryChart {
+            country: "us".into(),
+        };
+        let mut old_id = None;
+        for (user, src) in [(1, "older"), (2, "latest")] {
+            let job = discovery::admit(&pool, user, &request, 0)
+                .await
+                .unwrap()
+                .job;
+            let item =
+                discovery::tests::suggestion("apple-music", src, src, None);
+            discovery::complete(
+                &pool,
+                &job,
+                discovery::tests::generated(vec![item]),
+            )
+            .await
+            .unwrap();
+            if user == 1 {
+                let (_, saved) = discovery::contents(&pool, user, job.feed_id)
+                    .await
+                    .unwrap();
+                let id = saved[0].id;
+                sqlx::query(
+                    "INSERT INTO discovery_feedback
+                     (user_id,candidate_id,version,hidden,wanted,changed_at)
+                     VALUES (?,?,1,0,1,'2026-01-01T00:00:00Z')",
+                )
+                .bind(user)
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+                old_id = Some(id);
+            }
+        }
+        pool.close().await;
+
+        let pool = connect(&path).await.unwrap();
+        let (version, items) =
+            discovery::collections::items(&pool, 1, "chart-us")
+                .await
+                .unwrap();
+        assert_eq!(version, 1);
+        assert_eq!(items[0].candidate.title, "latest");
+        assert!(discovery::feeds(&pool, 1, 50, 0).await.unwrap().is_empty());
+        let wishlist = discovery::wishlist(&pool, 1, 50, 0).await.unwrap();
+        assert_eq!(Some(wishlist.items[0].id), old_id);
     }
 
     /// An empty SQLite database receives the full production schema.

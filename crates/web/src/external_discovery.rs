@@ -5,14 +5,18 @@ pub(crate) use wishlist::WishlistPage;
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
-    ArrowLeft, ArrowRight, Bookmark, BookmarkCheck, ChartNoAxesColumn,
-    CircleAlert, Compass, Copy, Download, EllipsisVertical, ExternalLink,
-    Headphones, Heart, HeartOff, LoaderCircle, Pause, Play, RefreshCw,
+    ArrowLeft, ArrowRight, Bookmark, BookmarkCheck, ChartNoAxesColumn, Check,
+    ChevronDown, CircleAlert, CircleQuestionMark, Compass, Copy, Download,
+    EllipsisVertical, ExternalLink, Headphones, Heart, HeartOff, LoaderCircle,
+    Pause, Play, RefreshCw,
 };
 use dioxus_primitives::{
     dropdown_menu::{
         DropdownMenu, DropdownMenuContent, DropdownMenuItem,
         DropdownMenuTrigger,
+    },
+    select::{
+        Select, SelectItemIndicator, SelectList, SelectOption, SelectTrigger,
     },
     toast::{ToastOptions, use_toast},
     tooltip::{Tooltip, TooltipContent, TooltipTrigger},
@@ -21,6 +25,7 @@ use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
     CandidateKind, DiscoveryFeed, DiscoveryJob, DiscoveryProgress,
     DiscoveryStatus, Error, PicksProvider, Reaction, Recommendation,
+    SharedCollection, WishlistDecision,
 };
 use wasm_bindgen_futures::JsFuture;
 
@@ -31,26 +36,41 @@ use crate::{
     controls::{
         button::{Button, ButtonVariant},
         card::Card,
+        skeleton::Skeleton,
     },
     imports::review::ReviewFlow,
     player::Player,
     session::AppState,
 };
 
-const WEEKLY_TOP_DESCRIPTION: &str =
-    "The most-played tracks in the latest ListenBrainz weekly chart.";
+#[css_module("/src/controls/select/style.css")]
+struct SelectStyles;
 
 #[derive(Clone, Copy, PartialEq)]
 enum ExternalCollection {
     Personal,
-    WeeklyTop,
+    CountryChart,
+    GenreMix,
 }
 
 impl ExternalCollection {
     fn title(self) -> &'static str {
         match self {
             Self::Personal => "ListenBrainz picks",
-            Self::WeeklyTop => "Weekly Top",
+            Self::CountryChart => "Country Charts",
+            Self::GenreMix => "Genre Mixes",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Self::Personal => {
+                "Discover music beyond your library, based on the tracks and genres you enjoy."
+            }
+            Self::CountryChart => {
+                "The most-played songs by country on Apple Music."
+            }
+            Self::GenreMix => "Explore tracks by genre with ListenBrainz.",
         }
     }
 }
@@ -89,21 +109,25 @@ pub(crate) fn BeyondLibrary() -> Element {
                     Compass { size: "3.25rem" }
                 }
             }
-            if query.read().as_ref().is_some_and(|picks| {
-                matches!(picks, Some(Ok(picks)) if
-                    picks.providers.contains(&PicksProvider::ListenBrainz))
-            }) {
-                section { class: "mix-shelf", aria_labelledby: "beyond-mixes",
-                    h2 { id: "beyond-mixes", "Mixes" }
-                    div { class: "mix-grid",
+            section { class: "mix-shelf", aria_labelledby: "beyond-mixes",
+                h2 { id: "beyond-mixes", "Mixes" }
+                div { class: "mix-grid",
+                    for (collection, route) in [
+                        (ExternalCollection::CountryChart, Route::CountryCharts {}),
+                        (ExternalCollection::GenreMix, Route::GenreMixes {}),
+                    ] {
                         Card { class: "mix-preview",
                             div { class: "mix-preview-art", aria_hidden: "true",
-                                ChartNoAxesColumn { size: "2.25rem" }
+                                if collection == ExternalCollection::CountryChart {
+                                    ChartNoAxesColumn { size: "2.25rem" }
+                                } else {
+                                    Headphones { size: "2.25rem" }
+                                }
                             }
                             div { class: "mix-preview-copy",
-                                h3 { "Weekly Top" }
-                                p { "{WEEKLY_TOP_DESCRIPTION}" }
-                                Link { class: "for-you-link", to: Route::WeeklyTop {},
+                                h3 { {collection.title()} }
+                                p { {collection.description()} }
+                                Link { class: "for-you-link", to: route,
                                     "View mix"
                                     ArrowRight { size: "1rem" }
                                 }
@@ -121,9 +145,76 @@ pub(crate) fn ListenBrainzPicksPage() -> Element {
     rsx! { CollectionPage { collection: ExternalCollection::Personal } }
 }
 
+pub(crate) fn country_charts() -> Element {
+    rsx! { CollectionPage { collection: ExternalCollection::CountryChart } }
+}
+
+pub(crate) fn genre_mixes() -> Element {
+    rsx! { GenreShelf {} }
+}
+
 #[component]
-pub(crate) fn WeeklyTopPage() -> Element {
-    rsx! { CollectionPage { collection: ExternalCollection::WeeklyTop } }
+fn GenreShelf() -> Element {
+    let query = use_catalog(move |connection, _| async move {
+        connection.external_genres().await
+    });
+    rsx! {
+        section { class: "for-you-page tracks-page",
+            Link { to: Route::BeyondLibrary {}, class: "for-you-link",
+                ArrowLeft { size: "1rem" }
+                "Beyond your library"
+            }
+            PublicMixHero { collection: ExternalCollection::GenreMix }
+            {query_view(query, |genres| rsx! {
+                if genres.is_empty() {
+                    p { class: "muted", "Genre mixes are unavailable on this server." }
+                } else {
+                    div { class: "mix-grid library-mix-grid",
+                        for genre in genres {
+                            Card { key: "{genre.id}", class: "mix-preview",
+                                div { class: "mix-preview-art", aria_hidden: "true",
+                                    Headphones { size: "2.25rem" }
+                                }
+                                div { class: "mix-preview-copy",
+                                    h3 { "{genre.name}" }
+                                    Link { class: "for-you-link",
+                                        to: Route::GenreMixDetail { id: genre.id.clone() },
+                                        "View mix"
+                                        ArrowRight { size: "1rem" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            })}
+        }
+    }
+}
+
+#[component]
+pub(crate) fn GenreMixView(id: String) -> Element {
+    let query = use_catalog(move |connection, _| async move {
+        connection.external_genres().await
+    });
+    rsx! {
+        section { class: "for-you-page tracks-page",
+            Link { to: Route::GenreMixes {}, class: "for-you-link",
+                ArrowLeft { size: "1rem" }
+                "Genre Mixes"
+            }
+            {query_view(query, |genres| rsx! {
+                if let Some(genre) = genres.iter().find(|genre| genre.id == id) {
+                    SharedMix {
+                        key: "{id}", id: id.clone(), title: genre.name.clone(),
+                        collection: ExternalCollection::GenreMix,
+                    }
+                } else {
+                    p { class: "muted", "This genre mix is unavailable on this server." }
+                }
+            })}
+        }
+    }
 }
 
 #[component]
@@ -144,7 +235,11 @@ fn CollectionPage(collection: ExternalCollection) -> Element {
                 }
             }
             if signed_in {
-                CollectionContents { collection }
+                if collection == ExternalCollection::CountryChart {
+                    CountryPicker {}
+                } else {
+                    CollectionContents {}
+                }
             } else {
                 h1 { "{title}" }
                 Link { to: Route::Account {}, "Sign in to see this mix" }
@@ -154,71 +249,78 @@ fn CollectionPage(collection: ExternalCollection) -> Element {
 }
 
 #[component]
-fn CollectionContents(collection: ExternalCollection) -> Element {
-    let player: crate::player::Player = use_context();
-    let favorites: crate::favorites::Favorites = use_context();
-    let mut query = use_catalog(move |connection, _| {
-        if matches!(collection, ExternalCollection::Personal) {
-            player.history_revision();
-            favorites.revision();
-        }
-        async move {
-            let status = match collection {
-                ExternalCollection::WeeklyTop => {
-                    let chart = connection.weekly_top().await?;
-                    CollectionStatus {
-                        notice: (!chart.provider_enabled).then(||
-                            "Ask your server administrator to enable ListenBrainz.".into()
-                        ),
-                        feed: chart.feed,
-                        job: chart.job,
-                    }
+fn CountryPicker() -> Element {
+    let storage_key = "discovery.chart.country";
+    let storage = || web_sys::window()?.local_storage().ok()?;
+    let mut selected = use_signal(|| {
+        storage()
+            .and_then(|store| store.get_item(storage_key).ok().flatten())
+            .map(|value| {
+                if value.len() == 2 {
+                    format!("chart-{value}")
+                } else {
+                    value
                 }
-                ExternalCollection::Personal => {
-                    let picks = connection
-                        .provider_picks(PicksProvider::ListenBrainz)
-                        .await?;
-                    let notice = if !picks.provider_enabled {
-                        Some("Ask your server administrator to enable ListenBrainz.".into())
-                    } else if !picks.has_taste {
-                        Some("Add tracks with genres or linked artists to your library to get your first picks.".into())
-                    } else if picks.needs_artist_link {
-                        Some("Personal Picks needs track genres or a MusicBrainz link for an artist.".into())
-                    } else {
-                        None
-                    };
-                    CollectionStatus {
-                        notice,
-                        feed: picks.feed,
-                        job: picks.job,
+            })
+            .unwrap_or_default()
+    });
+    let select_value = use_memo(move || {
+        let value = selected();
+        (!value.is_empty()).then_some(value)
+    });
+    let query = use_catalog(move |connection, _| async move {
+        connection.chart_countries().await
+    });
+    rsx! {
+        {query_view(query, |options| {
+            let selection = selected();
+            let current = options.iter().find(|country| country.id == selection);
+            let picker = rsx! {
+                if options.is_empty() {
+                    p { "This discovery source is unavailable." }
+                } else {
+                    div { class: "external-mix-select",
+                        Select::<String> {
+                            class: SelectStyles::dx_select,
+                            value: Some(ReadSignal::from(select_value)),
+                            on_value_change: move |value: Option<String>| {
+                                if let Some(value) = value {
+                                    if let Some(store) = storage() {
+                                        let _ = store.set_item(storage_key, &value);
+                                    }
+                                    selected.set(value);
+                                }
+                            },
+                            SelectTrigger {
+                                class: "{SelectStyles::dx_select_trigger} external-mix-trigger",
+                                aria_label: "Country",
+                                {current.map_or("Choose…", |country| country.name.as_str())}
+                                span { aria_hidden: "true", ChevronDown { size: "1rem" } }
+                            }
+                            SelectList {
+                                class: "{SelectStyles::dx_select_list} external-mix-options",
+                                aria_label: "Country",
+                                for (index, country) in options.iter().enumerate() {
+                                    SelectOption::<String> {
+                                        key: "{country.id}", class: SelectStyles::dx_select_option,
+                                        index, value: country.id.clone(), text_value: country.name.clone(),
+                                        "{country.name}"
+                                        SelectItemIndicator {
+                                            span { aria_hidden: "true", Check { size: "1rem" } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             };
-            Ok(status)
-        }
-    });
-    rsx! {
-        {query_view(query, |picks| {
-            let feed = picks.feed.as_ref();
-            let generated = feed.filter(|feed| feed.generated_at.is_some());
             rsx! {
-                CollectionHeading {
-                    collection, notice: picks.notice.clone(),
-                    feed_id: feed.map(|feed| feed.id),
-                    generated: generated.is_some(),
-                    warnings: generated.map(|feed| feed.warnings.clone()).unwrap_or_default(),
-                    job: picks.job.clone(),
-                    on_finish: move |_| query.restart(),
-                }
-                if let Some(feed) = generated {
-                    div { key: "{feed.id}-{feed.version}",
-                        if collection == ExternalCollection::WeeklyTop {
-                            for warning in &feed.warnings {
-                                p { key: "{warning}", class: "muted", "{warning}" }
-                            }
-                        }
-                        Recommendations { feed_id: feed.id, collection }
-                    }
+                if current.is_some() {
+                    SharedMix { key: "{selection}", id: selection,
+                        collection: ExternalCollection::CountryChart, picker }
+                } else {
+                    PublicMixHero { collection: ExternalCollection::CountryChart, picker }
                 }
             }
         })}
@@ -226,8 +328,231 @@ fn CollectionContents(collection: ExternalCollection) -> Element {
 }
 
 #[component]
-fn CollectionHeading(
+fn PublicMixHero(
     collection: ExternalCollection,
+    title: Option<String>,
+    #[props(default = rsx! {})] picker: Element,
+    children: Element,
+) -> Element {
+    rsx! {
+        Card { class: "for-you-wave mix-hero public-mix-hero",
+            div { class: "for-you-wave-copy",
+                h1 { {title.as_deref().unwrap_or(collection.title())} }
+                p { {collection.description()} }
+                div {
+                    class: if collection == ExternalCollection::CountryChart {
+                        "external-mix-controls country-chart-controls"
+                    } else {
+                        "external-mix-controls"
+                    },
+                    {picker}
+                    {children}
+                }
+            }
+            div { class: "for-you-wave-art", aria_hidden: "true",
+                if collection == ExternalCollection::CountryChart {
+                    ChartNoAxesColumn { size: "3.25rem" }
+                } else {
+                    Headphones { size: "3.25rem" }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn SharedMix(
+    id: String,
+    collection: ExternalCollection,
+    title: Option<String>,
+    #[props(default = rsx! {})] picker: Element,
+) -> Element {
+    let app: AppState = use_context();
+    let player: Player = use_context();
+    let selected = id.clone();
+    let mut query = use_catalog(move |connection, _| {
+        let id = selected.clone();
+        async move { connection.shared_collection(&id).await }
+    });
+    let mut refreshing = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    let result = query.read();
+    let status: Option<&SharedCollection> = result
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|result| result.as_ref().ok());
+    let is_running =
+        status.is_some_and(|status| status.refresh_started_at.is_some());
+    let loading = is_running
+        || refreshing()
+        || status.is_none_or(|status| status.version == 0)
+            && query.state()() != UseResourceState::Ready;
+    // The resource completes on every poll, even while the status is running.
+    use_effect(move || {
+        if query.state()() == UseResourceState::Ready
+            && query
+                .read()
+                .as_ref()
+                .and_then(Option::as_ref)
+                .and_then(|value| value.as_ref().ok())
+                .is_some_and(|status| status.refresh_started_at.is_some())
+        {
+            spawn(async move {
+                TimeoutFuture::new(1200).await;
+                query.restart();
+            });
+        }
+    });
+    let connection = app.connection.read();
+    let admin = connection
+        .as_ref()
+        .and_then(|connection| connection.account())
+        .is_some_and(|account| account.role == "admin");
+    let audio_enabled = connection.as_ref().is_some_and(|connection| {
+        connection.capabilities().youtube_imports_enabled
+    });
+    let playing = player.shared_playing(&id);
+    let play_id = id.clone();
+    let refresh_id = id.clone();
+    let chart = collection == ExternalCollection::CountryChart;
+    let (play_label, refresh_label, loading_label) = if chart {
+        ("Play chart", "Refresh chart", "Loading chart…")
+    } else {
+        ("Play mix", "Refresh mix", "Loading mix…")
+    };
+    rsx! {
+        PublicMixHero { collection, title, picker,
+            div { class: "picks-refresh-actions external-mix-actions",
+                if audio_enabled && status.is_some_and(|status| status.version > 0) {
+                    Button { disabled: player.busy(),
+                        onclick: move |_| player.play_shared(app, play_id.clone()),
+                        if playing { Pause { size: "1rem" } "Pause" }
+                        else { Play { size: "1rem" } "{play_label}" }
+                    }
+                }
+                if admin {
+                    Button { disabled: is_running || refreshing(),
+                        onclick: move |_| {
+                            let id = refresh_id.clone();
+                            async move {
+                                let Some((revision, connection)) = app.snapshot() else { return };
+                                refreshing.set(true);
+                                error.set(None);
+                                let result = connection.refresh_shared_collection(&id).await;
+                                refreshing.set(false);
+                                if let Err(failure) = app.check(revision, result) {
+                                    error.set(Some(message(&failure)));
+                                }
+                                query.restart();
+                            }
+                        },
+                        RefreshCw { size: "1rem" }
+                        "{refresh_label}"
+                    }
+                }
+                if let Some(timestamp) = status.and_then(|status| status.updated_at) {
+                    SharedUpdated { timestamp }
+                }
+            }
+            if loading {
+                PicksSpinner { label: loading_label }
+            }
+            if let Some(failure) = error().or_else(|| {
+                status.and_then(|status| status.error_message.clone())
+                    .or_else(|| result.as_ref().and_then(Option::as_ref)
+                        .and_then(|value| value.as_ref().err()).map(message))
+            }) {
+                p { class: "external-mix-error", role: "status", "{failure}" }
+            }
+        }
+        Recommendations {
+            shared_id: id,
+            shared_version: status.map_or(0, |status| status.version),
+            loading_snapshot: loading,
+            collection,
+        }
+    }
+}
+
+#[component]
+fn SharedUpdated(timestamp: i64) -> Element {
+    let (date, datetime) = crate::history::displayed_date(timestamp);
+    rsx! {
+        Tooltip {
+            TooltipTrigger {
+                class: "icon-button", aria_label: "Last updated {date}",
+                CircleQuestionMark { size: "1rem" }
+            }
+            TooltipContent { class: "picks-warning-tooltip",
+                "Last updated "
+                time { datetime, "{date}" }
+            }
+        }
+    }
+}
+
+#[component]
+fn CollectionContents() -> Element {
+    let player: Player = use_context();
+    let favorites: crate::favorites::Favorites = use_context();
+    let mut query = use_catalog(move |connection, _| {
+        player.history_revision();
+        favorites.revision();
+        async move {
+            let picks = connection
+                .provider_picks(PicksProvider::ListenBrainz)
+                .await?;
+            let notice = if !picks.provider_enabled {
+                Some(
+                    "Ask your server administrator to enable ListenBrainz."
+                        .into(),
+                )
+            } else if !picks.has_taste {
+                Some("Add tracks with genres or linked artists to your library to get your first picks.".into())
+            } else if picks.needs_artist_link {
+                Some("Personal Picks needs track genres or a MusicBrainz link for an artist.".into())
+            } else {
+                None
+            };
+            Ok(CollectionStatus {
+                notice,
+                feed: picks.feed,
+                job: picks.job,
+            })
+        }
+    });
+    let heading = query_view(query, |picks| {
+        let feed = picks.feed.as_ref();
+        let generated = feed.filter(|feed| feed.generated_at.is_some());
+        rsx! {
+            CollectionHeading {
+                notice: picks.notice.clone(), feed_id: feed.map(|feed| feed.id),
+                generated: generated.is_some(),
+                warnings: generated.map(|feed| feed.warnings.clone()).unwrap_or_default(),
+                job: picks.job.clone(),
+                on_finish: move |_| query.restart(),
+            }
+        }
+    });
+    let result = query.read();
+    let generated = result
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|result| result.as_ref().ok())
+        .and_then(|status| status.feed.as_ref())
+        .filter(|feed| feed.generated_at.is_some());
+    rsx! {
+        {heading}
+        if let Some(feed) = generated {
+            div { key: "{feed.id}-{feed.version}",
+                Recommendations { feed_id: feed.id, collection: ExternalCollection::Personal }
+            }
+        }
+    }
+}
+
+#[component]
+fn CollectionHeading(
     notice: Option<String>,
     feed_id: Option<i64>,
     generated: bool,
@@ -255,73 +580,64 @@ fn CollectionHeading(
         )
     });
     let enabled = notice.is_none();
-    let title = collection.title();
-    let (button_label, progress) = match (collection, generated) {
-        (ExternalCollection::WeeklyTop, true) => {
-            ("Refresh chart", "Loading chart…")
-        }
-        (ExternalCollection::WeeklyTop, false) => {
-            ("Load chart", "Loading chart…")
-        }
-        (ExternalCollection::Personal, true) => {
-            ("Refresh picks", "Finding new picks…")
-        }
-        (ExternalCollection::Personal, false) => {
-            ("Load picks", "Finding new picks…")
-        }
+    let title = ExternalCollection::Personal.title();
+    let button_label = if generated {
+        "Refresh picks"
+    } else {
+        "Load picks"
     };
-
     let refresh_status = rsx! {
         if let Some(job) = running.as_ref() {
-            RefreshStatus { key: "{job.id}", id: job.id, initial: job.progress, fallback: progress,
-                panel: collection == ExternalCollection::Personal,
+            RefreshStatus { key: "{job.id}", id: job.id, initial: job.progress, fallback: "Finding new picks…",
+                panel: true,
                 on_finish: move |_| {
                     pending.set(None);
                     on_finish.call(());
                 }
             }
         } else if submitting() {
-            if collection == ExternalCollection::Personal {
-                PicksProgressPanel { label: "Starting refresh…" }
-            } else {
-                PicksSpinner { label: "Starting refresh…" }
-            }
+            PicksProgressPanel { label: "Starting refresh…" }
         }
     };
+    let start = use_callback(move |()| {
+        spawn(async move {
+            if *submitting.peek() || pending.peek().is_some() {
+                return;
+            }
+            let Some((revision, connection)) = app.snapshot() else {
+                return;
+            };
+            submitting.set(true);
+            error.set(None);
+            let refreshed = connection
+                .refresh_provider_picks(PicksProvider::ListenBrainz, feed_id)
+                .await;
+            let result = app.check(revision, refreshed);
+            if revision != *app.revision.peek() {
+                return;
+            }
+            submitting.set(false);
+            match result {
+                Ok(job) if job.status == DiscoveryStatus::Running => {
+                    pending.set(Some(job))
+                }
+                Ok(_) => on_finish.call(()),
+                Err(err) if err.is_conflict() => {
+                    error.set(Some("A refresh is running or recently finished. Try again shortly.".into()));
+                }
+                Err(err) => error.set(Some(message(&err))),
+            }
+        });
+    });
     let refresh = rsx! {
-        if collection == ExternalCollection::Personal
-            && (running.is_some() || submitting()) {
+        if running.is_some() || submitting() {
             Button { disabled: true,
                 RefreshCw { size: "1rem" }
                 "{button_label}"
             }
         } else if enabled && running.is_none() && !submitting() {
             Button {
-                onclick: move |_| async move {
-                    if *submitting.peek() || pending.peek().is_some() {
-                        return;
-                    }
-                    let Some((revision, connection)) = app.snapshot() else { return };
-                    submitting.set(true);
-                    error.set(None);
-                    let refreshed = match collection {
-                        ExternalCollection::WeeklyTop => connection.refresh_weekly_top(feed_id).await,
-                        ExternalCollection::Personal => connection.refresh_provider_picks(PicksProvider::ListenBrainz, feed_id).await,
-                    };
-                    let result = app.check(revision, refreshed);
-                    if revision != *app.revision.peek() {
-                        return;
-                    }
-                    submitting.set(false);
-                    match result {
-                        Ok(job) if job.status == DiscoveryStatus::Running => pending.set(Some(job)),
-                        Ok(_) => on_finish.call(()),
-                        Err(err) if err.is_conflict() => {
-                            error.set(Some("A refresh is running or recently finished. Try again shortly.".into()));
-                        }
-                        Err(err) => error.set(Some(message(&err))),
-                    }
-                },
+                onclick: move |_| start.call(()),
                 RefreshCw { size: "1rem" }
                 "{button_label}"
             }
@@ -331,7 +647,7 @@ fn CollectionHeading(
         if let Some(error) = error() {
             p { role: "alert", class: "error", "{error}" }
         } else if enabled && pending().is_none()
-            && let Some(job) = failed
+            && let Some(job) = &failed
         {
             p { role: "status", class: "error",
                 {job.message.as_deref().unwrap_or("The previous refresh did not finish.")}
@@ -339,8 +655,7 @@ fn CollectionHeading(
         }
     };
 
-    match collection {
-        ExternalCollection::Personal => rsx! {
+    rsx! {
             Card { class: "for-you-wave mix-hero picks-hero",
                 div { class: "for-you-wave-copy",
                     h1 { "{title}" }
@@ -379,18 +694,6 @@ fn CollectionHeading(
                 }
             }
             {refresh_status}
-        },
-        ExternalCollection::WeeklyTop => rsx! {
-            header { class: "mix-heading picks-heading",
-                div {
-                    h1 { "{title}" }
-                    p { "{notice.as_deref().unwrap_or(WEEKLY_TOP_DESCRIPTION)}" }
-                }
-                {refresh}
-                {refresh_status}
-            }
-            {alert}
-        },
     }
 }
 
@@ -531,30 +834,54 @@ fn RefreshStatus(
 }
 
 #[component]
-fn Recommendations(feed_id: i64, collection: ExternalCollection) -> Element {
+fn Recommendations(
+    #[props(default)] feed_id: i64,
+    shared_id: Option<String>,
+    #[props(default)] shared_version: i64,
+    #[props(default)] loading_snapshot: bool,
+    collection: ExternalCollection,
+) -> Element {
     let app: AppState = use_context();
     let offset = use_signal(|| 0);
+    let shared = shared_id.is_some();
+    let mut read_version = use_reactive!(|shared_version| shared_version);
     let mut query = use_catalog(move |connection, limit| {
         (app.discovery_revision)();
         let start = offset();
+        let shared_id = shared_id.clone();
+        let version = read_version();
         async move {
-            match collection {
-                ExternalCollection::WeeklyTop => {
-                    connection.feed_items(feed_id, limit, start).await
+            let page = if let Some(id) = shared_id {
+                if version == 0 {
+                    return Ok(None);
                 }
-                ExternalCollection::Personal => {
-                    connection.discovery_items(feed_id, limit, start).await
-                }
-            }
+                connection
+                    .shared_collection_items(&id, limit, start)
+                    .await?
+            } else if collection == ExternalCollection::Personal {
+                connection.discovery_items(feed_id, limit, start).await?
+            } else {
+                connection.feed_items(feed_id, limit, start).await?
+            };
+            Ok(Some((start, page)))
         }
     });
+    // Keep the table mounted while fresh reactions come back from the server.
+    let result = query.read();
+    let page = result
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|result| result.as_ref().ok())
+        .and_then(Option::as_ref)
+        .filter(|(start, _)| *start == offset())
+        .map(|(_, page)| page);
     rsx! {
         section { class: "external-results", aria_label: "Recommended music",
-            {query_view(query, |page| rsx! {
+            if let Some(page) = page {
                 if page.items.is_empty() {
                     p { class: "muted",
-                        if collection == ExternalCollection::WeeklyTop {
-                            "No chart tracks are available."
+                        if collection != ExternalCollection::Personal {
+                            "No tracks are available for this selection."
                         } else {
                             "No recommendations outside your library were found."
                         }
@@ -573,10 +900,13 @@ fn Recommendations(feed_id: i64, collection: ExternalCollection) -> Element {
                                 th { scope: "col", "Actions" }
                             } }
                             tbody { role: "rowgroup",
-                                for item in &page.items {
+                                for (index, item) in page.items.iter().enumerate() {
                                     CandidateRow { key: "{item.id}", item: item.clone(),
+                                        rank: (collection == ExternalCollection::CountryChart)
+                                            .then_some(offset() + index as i64 + 1),
                                         show_reason: collection == ExternalCollection::Personal,
-                                        on_changed: move |_| query.restart(),
+                                        radio_reactions: collection != ExternalCollection::Personal,
+                                        on_imported: move |_| query.restart(),
                                     }
                                 }
                             }
@@ -584,7 +914,57 @@ fn Recommendations(feed_id: i64, collection: ExternalCollection) -> Element {
                     }
                 }
                 Pagination { offset, limit: page.limit, total: page.total }
-            })}
+            } else if shared_version == 0 && shared {
+                if loading_snapshot {
+                    RecommendationSkeleton {}
+                }
+            } else if query.state()() != UseResourceState::Ready
+                || matches!(result.as_ref().and_then(Option::as_ref), Some(Ok(None)))
+            {
+                RecommendationSkeleton {}
+            } else {
+                {query_view(query, |_| rsx! {})}
+            }
+        }
+    }
+}
+
+#[component]
+fn RecommendationSkeleton() -> Element {
+    rsx! {
+        div { class: "table-frame recommendation-frame recommendation-skeleton",
+            role: "status", aria_label: "Loading tracks",
+            table { class: "catalog-table recommendation-table", aria_hidden: "true",
+                thead { tr {
+                    for label in ["Track", "Artist", "Release", "Duration", "Actions"] {
+                        th { "{label}" }
+                    }
+                } }
+                tbody {
+                    for row in 0..5 {
+                        tr { key: "{row}",
+                            th { class: "recommendation-track",
+                                Skeleton { class: "recommendation-skeleton-title" }
+                                div { class: "recommendation-summary",
+                                    Skeleton { class: "recommendation-skeleton-meta" }
+                                }
+                            }
+                            for column in 0..3 {
+                                td { key: "{column}", class: "recommendation-detail",
+                                    Skeleton { class: "recommendation-skeleton-meta" }
+                                }
+                            }
+                            td { class: "recommendation-actions",
+                                div { class: "recommendation-skeleton-actions",
+                                    for icon in 0..3 {
+                                        Skeleton { key: "{icon}", class: "recommendation-skeleton-icon" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -593,11 +973,21 @@ fn Recommendations(feed_id: i64, collection: ExternalCollection) -> Element {
 fn CandidateRow(
     item: Recommendation,
     #[props(default)] show_reason: bool,
-    on_changed: EventHandler<()>,
+    #[props(default)] radio_reactions: bool,
+    #[props(default)] rank: Option<i64>,
+    on_imported: EventHandler<()>,
 ) -> Element {
-    let (saving, error, update) = use_candidate_feedback(&item, on_changed);
-    let reaction = item.feedback.reaction;
-    let wanted = item.feedback.wanted;
+    let CandidateFeedback {
+        saving,
+        error,
+        update,
+        local,
+    } = use_candidate_feedback(&item, EventHandler::new(|()| {}));
+    let feedback = local()
+        .filter(|local| local.version >= item.feedback.version)
+        .unwrap_or_else(|| item.feedback.clone());
+    let reaction = feedback.reaction;
+    let wanted = feedback.wanted;
     let label = if wanted {
         "Remove from wishlist"
     } else {
@@ -606,8 +996,7 @@ fn CandidateRow(
     let in_library = library_route(&item);
     let candidate = item.candidate;
     let app: AppState = use_context();
-    let can_preview = show_reason
-        && candidate.kind == CandidateKind::Recording
+    let can_preview = candidate.kind == CandidateKind::Recording
         && in_library.is_none()
         && app.connection.read().as_ref().is_some_and(|connection| {
             connection.capabilities().youtube_imports_enabled
@@ -623,8 +1012,8 @@ fn CandidateRow(
     let provider = provider_label(&candidate.provider);
     let source = candidate.url.filter(|url| is_source_link(url));
     let actions = [
-        show_reason.then_some(PickAction::Like),
-        show_reason.then_some(PickAction::Dislike),
+        (show_reason || radio_reactions).then_some(PickAction::Like),
+        (show_reason || radio_reactions).then_some(PickAction::Dislike),
         (candidate.kind == CandidateKind::Recording)
             .then_some(PickAction::Copy),
     ];
@@ -634,7 +1023,9 @@ fn CandidateRow(
         } else {
             let selected = action.reaction();
             update.call(CandidateAction::React(
-                if action == PickAction::Like && selected == reaction {
+                if (action == PickAction::Like || radio_reactions)
+                    && selected == reaction
+                {
                     None
                 } else {
                     selected
@@ -642,6 +1033,17 @@ fn CandidateRow(
             ));
         }
     });
+    let action_label = move |action: PickAction| {
+        if radio_reactions && action == PickAction::Dislike {
+            if reaction == Some(Reaction::Dislike) {
+                "Include in future radio queues"
+            } else {
+                "Skip in future radio queues"
+            }
+        } else {
+            action.label()
+        }
+    };
     let length = duration(candidate.duration_ms);
     let release = [
         candidate.release_title.as_deref(),
@@ -664,6 +1066,9 @@ fn CandidateRow(
     rsx! {
         tr { role: "row",
             th { scope: "row", role: "rowheader", class: "recommendation-track",
+                if let Some(rank) = rank {
+                    span { class: "chart-rank muted", "#{rank}" }
+                }
                 strong { "{candidate.title}" }
                 if let Some(reason) = reason {
                     RecommendationReason { reason: reason.clone() }
@@ -692,7 +1097,7 @@ fn CandidateRow(
             td { role: "cell", class: "recommendation-actions",
                 div { class: "external-row-actions",
                     if can_preview {
-                        PickPreview { candidate_id, on_changed }
+                        PickPreview { candidate_id, on_changed: on_imported }
                     }
                     div { class: "external-row-secondary",
                         if let Some(url) = source.clone() {
@@ -713,8 +1118,9 @@ fn CandidateRow(
                             Button {
                                 key: "{action.label()}",
                                 variant: ButtonVariant::Ghost, "data-size": "icon",
-                                aria_label: action.label(), title: action.label(),
+                                aria_label: action_label(action), title: action_label(action),
                                 aria_pressed: action.pressed(reaction),
+                                "data-dislike": action == PickAction::Dislike,
                                 disabled: saving() && action != PickAction::Copy,
                                 onclick: move |_| select.call(action),
                                 {action.icon()}
@@ -740,10 +1146,11 @@ fn CandidateRow(
                                     DropdownMenuItem::<()> {
                                         key: "{action.label()}", class: "track-menu-item", index, value: (),
                                         aria_pressed: action.pressed(reaction),
+                                        "data-dislike": action == PickAction::Dislike,
                                         disabled: saving() && action != PickAction::Copy,
                                         on_select: move |()| select.call(action),
                                         {action.icon()}
-                                        {action.label()}
+                                        {action_label(action)}
                                     }
                                 }
                                 if let Some(url) = source.clone() {
@@ -923,7 +1330,10 @@ fn RadioReaction(
     dislike: bool,
     on_changed: EventHandler<()>,
 ) -> Element {
-    let (saving, _, update) = use_candidate_feedback(&item, on_changed);
+    let player: Player = use_context();
+    let shared = player.shared_radio_active();
+    let CandidateFeedback { saving, update, .. } =
+        use_candidate_feedback(&item, on_changed);
     let action = if dislike {
         PickAction::Dislike
     } else {
@@ -931,14 +1341,23 @@ fn RadioReaction(
     };
     let reaction = action.reaction();
     let pressed = item.feedback.reaction == reaction;
+    let reaction_label = if shared && dislike {
+        if pressed {
+            "Include in future radio queues"
+        } else {
+            "Skip in future radio queues"
+        }
+    } else {
+        action.label()
+    };
     let label = if item.feedback.wanted {
         "Remove from wishlist"
     } else {
         "Add to wishlist"
     };
     rsx! {
-        button { class: "icon-button", aria_label: action.label(), title: action.label(),
-            aria_pressed: pressed, disabled: saving() || (dislike && pressed),
+        button { class: "icon-button", aria_label: reaction_label, title: reaction_label,
+            aria_pressed: pressed, disabled: saving() || (dislike && pressed && !shared),
             onclick: move |_| update.call(CandidateAction::React(if pressed { None } else { reaction })),
             {action.icon()}
         }
@@ -955,6 +1374,7 @@ fn RadioReaction(
 fn provider_label(provider: &str) -> &'static str {
     match provider {
         "listenbrainz" => "ListenBrainz",
+        "apple-music" => "Apple Music",
         "musicbrainz" => "MusicBrainz",
         "manual" => "Open source",
         _ => "External source",
@@ -1011,23 +1431,32 @@ fn use_wanted(
     item: &Recommendation,
     on_changed: EventHandler<()>,
 ) -> (Signal<bool>, Signal<Option<String>>, Callback<()>) {
-    let (saving, error, update) = use_candidate_feedback(item, on_changed);
+    let CandidateFeedback {
+        saving,
+        error,
+        update,
+        ..
+    } = use_candidate_feedback(item, on_changed);
     let toggle =
         use_callback(move |()| update.call(CandidateAction::Wishlist));
     (saving, error, toggle)
 }
 
+struct CandidateFeedback {
+    saving: Signal<bool>,
+    error: Signal<Option<String>>,
+    update: Callback<CandidateAction>,
+    local: Signal<Option<WishlistDecision>>,
+}
+
 fn use_candidate_feedback(
     item: &Recommendation,
     on_changed: EventHandler<()>,
-) -> (
-    Signal<bool>,
-    Signal<Option<String>>,
-    Callback<CandidateAction>,
-) {
+) -> CandidateFeedback {
     let mut app: AppState = use_context();
     let mut saving = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
+    let mut local = use_signal(|| None::<WishlistDecision>);
     let id = item.id;
     let feedback = item.feedback.clone();
     let update = use_callback(move |action| {
@@ -1041,6 +1470,12 @@ fn use_candidate_feedback(
             };
             saving.set(true);
             error.set(None);
+            let previous = local.peek().clone();
+            let feedback = previous
+                .as_ref()
+                .filter(|local| local.version >= feedback.version)
+                .cloned()
+                .unwrap_or(feedback);
             let response = match action {
                 CandidateAction::Wishlist => {
                     connection
@@ -1048,6 +1483,10 @@ fn use_candidate_feedback(
                         .await
                 }
                 CandidateAction::React(reaction) => {
+                    local.set(Some(WishlistDecision {
+                        reaction,
+                        ..feedback.clone()
+                    }));
                     connection
                         .set_discovery_reaction(id, &feedback, reaction)
                         .await
@@ -1058,16 +1497,25 @@ fn use_candidate_feedback(
                 return;
             }
             saving.set(false);
-            if result.is_ok() || result.as_ref().is_err_and(Error::is_conflict)
-            {
-                *app.discovery_revision.write() += 1;
-                on_changed.call(());
-            } else if let Err(err) = result {
-                error.set(Some(message(&err)));
+            match result {
+                Ok(saved) => local.set(Some(saved)),
+                Err(err) if err.is_conflict() => local.set(None),
+                Err(err) => {
+                    local.set(previous);
+                    error.set(Some(message(&err)));
+                    return;
+                }
             }
+            *app.discovery_revision.write() += 1;
+            on_changed.call(());
         });
     });
-    (saving, error, update)
+    CandidateFeedback {
+        saving,
+        error,
+        update,
+        local,
+    }
 }
 
 fn message(error: &Error) -> String {

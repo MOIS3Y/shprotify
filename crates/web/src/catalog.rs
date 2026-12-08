@@ -1837,18 +1837,24 @@ where
     })
 }
 
+/// Preserve the results placeholder while awaiting catalog data.
+#[component]
+pub(crate) fn CatalogLoading() -> Element {
+    rsx! {
+        div { role: "status", aria_label: "Loading catalog", class: "loading",
+            Skeleton {}
+            Skeleton {}
+        }
+    }
+}
+
 /// Render loading and retryable error states shared by the catalog screens.
 pub(crate) fn query_view<T: 'static>(
     mut query: Resource<Option<Result<T, Error>>>,
     render: impl FnOnce(&T) -> Element,
 ) -> Element {
     if query.state()() != UseResourceState::Ready {
-        return rsx! {
-            div { role: "status", aria_label: "Loading catalog", class: "loading",
-                Skeleton {}
-                Skeleton {}
-            }
-        };
+        return rsx! { CatalogLoading {} };
     }
     match query.read().as_ref().and_then(Option::as_ref) {
         Some(Ok(data)) => render(data),

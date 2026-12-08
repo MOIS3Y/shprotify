@@ -153,8 +153,10 @@ pub(crate) enum FeedRequest {
     },
     /// Return favorite recordings not played fully in the last 30 days.
     Rediscover {},
-    /// Weekly ListenBrainz chart ordered by the source's recording ranks.
-    WeeklyTop {},
+    /// Apple Music chart ordered by the source's recording ranks.
+    CountryChart { country: String },
+    /// Public ListenBrainz recordings tagged with a MusicBrainz genre.
+    GenreMix { genre: String },
     /// Recent editions from MusicBrainz for personal artist MBID seeds.
     NewReleases {},
     /// Search public ListenBrainz playlists by title or description.
@@ -163,10 +165,49 @@ pub(crate) enum FeedRequest {
     Playlist { playlist_id: String },
 }
 
+/// Stable collection ID, display name and ListenBrainz tag.
+pub(crate) const GENRE_MIXES: &[(&str, &str, &str)] = &[
+    ("genre-pop", "Pop", "pop"),
+    ("genre-rock", "Rock", "rock"),
+    ("genre-hip-hop", "Hip-Hop", "hip hop"),
+    ("genre-indie-rock", "Indie Rock", "indie rock"),
+    (
+        "genre-alternative-rock",
+        "Alternative Rock",
+        "alternative rock",
+    ),
+    ("genre-metal", "Metal", "metal"),
+    ("genre-electronic", "Electronic", "electronic"),
+    ("genre-house", "House", "house"),
+    ("genre-techno", "Techno", "techno"),
+    ("genre-ambient", "Ambient", "ambient"),
+    ("genre-post-rock", "Post-Rock", "post-rock"),
+    ("genre-classical", "Classical", "classical"),
+    ("genre-jazz", "Jazz", "jazz"),
+    ("genre-blues", "Blues", "blues"),
+    ("genre-soul", "Soul", "soul"),
+    ("genre-rnb", "R&B", "rhythm and blues"),
+    ("genre-folk", "Folk", "folk"),
+    ("genre-reggaeton", "Reggaeton", "reggaeton"),
+];
+
+/// Check the syntax before a storefront code enters a URL or cache key.
+pub(crate) fn valid_country_code(code: &str) -> bool {
+    code.len() == 2 && code.bytes().all(|byte| byte.is_ascii_lowercase())
+}
+
 impl FeedRequest {
     /// Validate and trim before deriving cache/admission keys.
     pub(crate) fn validate(&mut self) -> Result<(), &'static str> {
         match self {
+            Self::CountryChart { country } => {
+                if !valid_country_code(country) {
+                    return Err("Invalid chart country code");
+                }
+            }
+            Self::GenreMix { genre } => {
+                *genre = text(genre, 100)?.to_lowercase();
+            }
             Self::PlaylistSearch { query } => {
                 *query = text(query, 255)?;
                 if query.chars().count() < 3 {

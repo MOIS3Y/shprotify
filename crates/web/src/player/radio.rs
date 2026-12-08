@@ -6,12 +6,19 @@ use shprotify_core::{
     Connection, Error, ImportJob, ImportReview, MediaTicket, Recommendation,
 };
 
-use super::{Action, MediaSource, Player, audio, unix_seconds};
+use super::{Action, MediaSource, Player, Runtime, audio, unix_seconds};
 use crate::session::AppState;
+
+/// Identity of a private feed or a server-wide collection.
+#[derive(PartialEq, Eq)]
+pub(super) enum RadioFeed {
+    Personal(i64),
+    Shared(String),
+}
 
 /// A fixed edition of the recommendations, local to this playback session.
 pub(super) struct Radio {
-    pub(super) feed: i64,
+    feed: RadioFeed,
     pub(super) items: Vec<Recommendation>,
     pub(super) index: usize,
     finished: bool,
@@ -23,18 +30,40 @@ impl Player {
         self.radio.read().is_some()
     }
 
+    /// Whether the current radio queue came from a server-wide collection.
+    pub(crate) fn shared_radio_active(self) -> bool {
+        self.radio
+            .read()
+            .as_ref()
+            .is_some_and(|radio| matches!(&radio.feed, RadioFeed::Shared(_)))
+    }
+
     /// Show pause only for the currently playing feed.
     pub(crate) fn picks_playing(self, feed: Option<i64>) -> bool {
         self.radio
             .read()
             .as_ref()
-            .is_some_and(|radio| Some(radio.feed) == feed)
+            .is_some_and(|radio| matches!(radio.feed, RadioFeed::Personal(id) if Some(id) == feed))
             && (self.playing)()
     }
 
     /// Start or toggle the current Personal Picks radio.
     pub(crate) fn play_picks(self, app: AppState, feed: i64) {
         self.dispatch(app, Action::TogglePicks(feed));
+    }
+
+    /// Whether this shared collection is currently playing.
+    pub(crate) fn shared_playing(self, id: &str) -> bool {
+        self.radio.read().as_ref().is_some_and(|radio| {
+            matches!(&radio.feed, RadioFeed::Shared(current) if current == id)
+        }) && (self.playing)()
+    }
+
+    /// Start or toggle radio for a shared collection.
+    pub(crate) fn play_shared(self, app: AppState, id: String) {
+        Runtime::current().spawn(self.owner, async move {
+            self.run(app, Action::ToggleShared(&id)).await;
+        });
     }
 
     /// Pause radio while its audio is reviewed for library import.
@@ -52,10 +81,10 @@ impl Player {
         radio.items.get(radio.index).cloned()
     }
 
-    pub(super) async fn toggle_picks(
+    pub(super) async fn toggle_discovery(
         mut self,
         connection: &Connection,
-        feed: i64,
+        feed: RadioFeed,
     ) -> Result<(), Error> {
         if self
             .radio
@@ -65,7 +94,14 @@ impl Player {
         {
             return self.toggle_radio_audio(connection).await;
         }
-        let items = connection.start_picks_radio(feed).await?;
+        let items = match &feed {
+            RadioFeed::Personal(id) => {
+                connection.start_picks_radio(*id).await?
+            }
+            RadioFeed::Shared(id) => {
+                connection.shared_collection_radio(id).await?
+            }
+        };
         if items.is_empty() {
             self.notice
                 .set(Some("No recommendations are available to play.".into()));

@@ -78,8 +78,12 @@ enum Route {
     BeyondLibrary {},
     #[route("/for-you/beyond/listenbrainz")]
     ListenBrainzPicks {},
-    #[route("/for-you/beyond/weekly-top")]
-    WeeklyTop {},
+    #[route("/for-you/beyond/charts")]
+    CountryCharts {},
+    #[route("/for-you/beyond/genres")]
+    GenreMixes {},
+    #[route("/for-you/beyond/genres/:id")]
+    GenreMixDetail { id: String },
     #[redirect("/for-you/wishlist", || Route::Wishlist {})]
     #[route("/wishlist")]
     Wishlist {},
@@ -540,8 +544,20 @@ fn ListenBrainzPicks() -> Element {
 
 #[cfg(target_arch = "wasm32")]
 #[component]
-fn WeeklyTop() -> Element {
-    rsx! { external_discovery::WeeklyTopPage {} }
+fn CountryCharts() -> Element {
+    external_discovery::country_charts()
+}
+
+#[component]
+#[cfg(target_arch = "wasm32")]
+fn GenreMixes() -> Element {
+    external_discovery::genre_mixes()
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn GenreMixDetail(id: String) -> Element {
+    rsx! { external_discovery::GenreMixView { id } }
 }
 
 #[cfg(target_arch = "wasm32")]

@@ -4,6 +4,7 @@ use super::{
     error::{ApiError, ErrorResponse},
     pagination::Pagination,
 };
+use crate::db::discovery::collections::{self, CollectionStatus};
 use crate::{
     auth::CurrentUser,
     db::{
@@ -57,7 +58,12 @@ pub(super) fn router(
         .routes(routes!(get_unheard))
         .routes(routes!(get_personal_mix))
         .routes(routes!(get_personal_picks))
-        .routes(routes!(get_weekly_top))
+        .routes(routes!(chart_countries))
+        .routes(routes!(shared_collection))
+        .routes(routes!(shared_collection_items))
+        .routes(routes!(refresh_shared_collection))
+        .routes(routes!(shared_collection_radio))
+        .routes(routes!(genre_catalog))
         .routes(routes!(set_preferences))
         .routes(routes!(create_feed, list_feeds))
         .routes(routes!(get_feed))
@@ -240,40 +246,138 @@ async fn get_personal_picks(
     })))
 }
 
-/// Availability and saved refresh status of the public weekly chart.
+/// One Apple Music storefront.
 #[derive(Serialize, ToSchema)]
-struct WeeklyTop {
-    /// ListenBrainz is configured for external discovery.
-    provider_enabled: bool,
-    /// Saved chart for the signed-in account, if requested.
-    feed: Option<Feed>,
-    /// Latest refresh for that account.
-    job: Option<DiscoveryJob>,
+struct ChartCountry {
+    id: String,
+    code: String,
+    name: String,
 }
 
-/// Read the account's chart state without contacting ListenBrainz.
-#[utoipa::path(get, path = "/me/discovery/weekly-top", tag = "Discovery",
-    operation_id = "get_weekly_top",
-    security(("personal_key" = [])), responses(
-        (status = 200, body = WeeklyTop, description = "Weekly Top status"),
-        (status = 401, response = ErrorResponse),
-        (status = 500, response = ErrorResponse)
-    ))]
-async fn get_weekly_top(
+#[utoipa::path(get, path = "/discovery/charts/countries", tag = "Discovery",
+    security(("personal_key" = [])),
+    responses((status = 200, body = [ChartCountry]), (status = 401)))]
+async fn chart_countries(
+    _: CurrentUser,
+    State(state): State<DiscoveryState>,
+) -> Response {
+    let countries = state
+        .service
+        .chart_countries()
+        .filter(|_| state.service.charts_enabled())
+        .map(|(code, name)| ChartCountry {
+            id: format!("chart-{code}"),
+            code: code.into(),
+            name: name.into(),
+        })
+        .collect::<Vec<_>>();
+    private(Json(countries))
+}
+
+#[utoipa::path(get, path = "/discovery/collections/{id}", tag = "Discovery",
+    params(("id" = String, Path)), security(("personal_key" = [])),
+    responses((status = 200, body = CollectionStatus), (status = 401),
+        (status = 404)))]
+async fn shared_collection(
+    _: CurrentUser,
+    State(state): State<DiscoveryState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    Ok(private(Json(
+        state.service.shared_collection(&id, false).await?,
+    )))
+}
+
+#[utoipa::path(post, path = "/discovery/collections/{id}/refresh",
+    tag = "Discovery", params(("id" = String, Path)),
+    security(("personal_key" = [])), responses((status = 200, body = CollectionStatus),
+        (status = 401), (status = 403), (status = 404)))]
+async fn refresh_shared_collection(
     CurrentUser(user): CurrentUser,
     State(state): State<DiscoveryState>,
+    Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let (feed, job) = db::discovery::feed_status(
-        &state.pool,
-        user.id,
-        &FeedRequest::WeeklyTop {},
-    )
-    .await?;
-    Ok(private(Json(WeeklyTop {
-        provider_enabled: state.service.weekly_top_enabled(),
-        feed,
-        job,
+    if user.role != crate::auth::Role::Admin {
+        return Err(ApiError::Forbidden);
+    }
+    Ok(private(Json(
+        state.service.shared_collection(&id, true).await?,
+    )))
+}
+
+#[utoipa::path(get, path = "/discovery/collections/{id}/items",
+    tag = "Discovery", params(("id" = String, Path), Pagination),
+    security(("personal_key" = [])), responses((status = 200, body = DiscoveryPage),
+        (status = 401), (status = 404)))]
+async fn shared_collection_items(
+    CurrentUser(user): CurrentUser,
+    State(state): State<DiscoveryState>,
+    Path(id): Path<String>,
+    Query(query): Query<Pagination>,
+) -> Result<Response, ApiError> {
+    query.validate()?;
+    let status = state.service.shared_collection(&id, false).await?;
+    let (version, items) =
+        collections::items(&state.pool, user.id, &status.id).await?;
+    let total = items.len();
+    let items = items
+        .into_iter()
+        .skip(query.offset as usize)
+        .take(query.limit as usize)
+        .collect();
+    Ok(private(Json(DiscoveryPage {
+        version,
+        items,
+        total,
+        limit: query.limit,
+        offset: query.offset,
     })))
+}
+
+#[utoipa::path(post, path = "/discovery/collections/{id}/radio",
+    tag = "Discovery", params(("id" = String, Path)),
+    security(("personal_key" = [])), responses((status = 200, body = Vec<Recommendation>),
+        (status = 401), (status = 404)))]
+async fn shared_collection_radio(
+    CurrentUser(user): CurrentUser,
+    State(state): State<DiscoveryState>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    if !state.service.radio_enabled() {
+        return Err(ApiError::Validation(
+            "Recommendation playback is disabled",
+        ));
+    }
+    let status = state.service.shared_collection(&id, false).await?;
+    let (_, items) =
+        collections::items(&state.pool, user.id, &status.id).await?;
+    Ok(private(Json(
+        db::discovery::snapshot_radio(&state.pool, user.id, items).await?,
+    )))
+}
+
+/// A genre on the public Discovery shelf.
+#[derive(Serialize, ToSchema)]
+struct DiscoveryGenre {
+    /// Stable collection ID.
+    id: &'static str,
+    /// Card title.
+    name: &'static str,
+}
+
+#[utoipa::path(get, path = "/discovery/genres", tag = "Discovery",
+    security(("personal_key" = [])),
+    responses((status = 200, body = [DiscoveryGenre]), (status = 401)))]
+async fn genre_catalog(
+    _: CurrentUser,
+    State(state): State<DiscoveryState>,
+) -> Response {
+    let genres = crate::discovery::GENRE_MIXES
+        .iter()
+        .filter(|_| state.service.external_picks_enabled())
+        .map(|&(id, name, _)| DiscoveryGenre { id, name })
+        .collect::<Vec<_>>();
+    private(Json(genres))
 }
 
 /// Query filters apply to the complete collection before pagination.
@@ -659,6 +763,11 @@ async fn get_items(
                                 crate::library::reactions::Reaction::Dislike,
                             ))
             })
+            .collect()
+    } else if matches!(feed.request, FeedRequest::CountryChart { .. }) {
+        items
+            .into_iter()
+            .filter(|item| !query.missing_only || !item.has_registered_audio)
             .collect()
     } else {
         let profile = db::taste::profile(&state.pool, user.id).await?;
@@ -1848,6 +1957,132 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn public_mixes_use_shared_metadata_and_private_feeds() {
+        let mut config = crate::config::DiscoveryConfig {
+            enabled: true,
+            user_agent: "Shprotify tests (test@example.org)".into(),
+            ..Default::default()
+        };
+        config.apple_music = serde_json::from_value(json!({
+            "enabled": true,
+            "countries": {"us": "США"},
+        }))
+        .unwrap();
+        config.listenbrainz.enabled = true;
+        let f = Fixture::with_discovery(config).await;
+        let root = "/api/v1/me/discovery";
+        let track = db::discovery::tests::suggestion(
+            "apple-music",
+            "apple-track",
+            "Chart track",
+            None,
+        );
+        collections::admit(&f.pool, "chart-us", "apple-music", 60, false)
+            .await
+            .unwrap();
+        collections::publish(
+            &f.pool,
+            "chart-us",
+            db::discovery::tests::generated(vec![track]),
+        )
+        .await
+        .unwrap();
+        collections::admit(&f.pool, "genre-pop", "listenbrainz", 60, false)
+            .await
+            .unwrap();
+        collections::publish(
+            &f.pool,
+            "genre-pop",
+            db::discovery::tests::generated(vec![]),
+        )
+        .await
+        .unwrap();
+        let (code, _, countries) = request(
+            &f.app,
+            "GET",
+            "/api/v1/discovery/charts/countries",
+            Some(&f.alice),
+            None,
+        )
+        .await;
+        assert_eq!(code, 200);
+        assert_eq!(
+            countries,
+            json!([{"id":"chart-us","code":"us","name":"США"}])
+        );
+        let (code, _, _) = request(
+            &f.app,
+            "GET",
+            "/api/v1/discovery/collections/chart-jp",
+            Some(&f.alice),
+            None,
+        )
+        .await;
+        assert_eq!(code, 404);
+        let (code, _, _) = request(
+            &f.app,
+            "POST",
+            &format!("{root}/feeds"),
+            Some(&f.alice),
+            Some(json!({"kind":"country_chart","country":"jp"})),
+        )
+        .await;
+        assert_eq!(code, 422);
+        let (code, _, genres) = request(
+            &f.app,
+            "GET",
+            "/api/v1/discovery/genres",
+            Some(&f.alice),
+            None,
+        )
+        .await;
+        assert_eq!(code, 200);
+        assert_eq!(genres.as_array().unwrap().len(), 18);
+        let collection = "/api/v1/discovery/collections/chart-us";
+        let (code, _, _) = request(
+            &f.app,
+            "POST",
+            &format!("{collection}/refresh"),
+            Some(&f.alice),
+            None,
+        )
+        .await;
+        assert_eq!(code, 403);
+        f.service.close().await;
+        let mut shared_candidate = None;
+        for token in [&f.alice, &f.bob] {
+            let (_, _, status) =
+                request(&f.app, "GET", collection, Some(token), None).await;
+            assert_eq!(status["version"], 1);
+            let (_, _, chart) = request(
+                &f.app,
+                "GET",
+                &format!("{collection}/items"),
+                Some(token),
+                None,
+            )
+            .await;
+            let item = &chart["items"][0];
+            assert_eq!(item["candidate"]["title"], "Chart track");
+            let candidate_id = item["id"].as_i64().unwrap();
+            assert_eq!(
+                *shared_candidate.get_or_insert(candidate_id),
+                candidate_id
+            );
+        }
+        let (_, _, mix) = request(
+            &f.app,
+            "GET",
+            "/api/v1/discovery/collections/genre-pop/items",
+            Some(&f.alice),
+            None,
+        )
+        .await;
+        assert_eq!(mix["items"], json!([]));
+        f.pool.close().await;
+    }
+
+    #[tokio::test]
     async fn validates_requests_and_documents_personal_operations() {
         let f = Fixture::new().await;
         let root = "/api/v1/me/discovery";
@@ -1860,7 +2095,6 @@ mod tests {
             ("GET", "/moods"),
             ("GET", "/moods/calm"),
             ("GET", "/personal-picks"),
-            ("GET", "/weekly-top"),
             ("PUT", "/preferences"),
             ("POST", "/feeds"),
             ("GET", "/feeds"),
@@ -1942,7 +2176,20 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 27);
+        assert_eq!(count, 26);
+        for (path, method) in [
+            ("/discovery/charts/countries", "get"),
+            ("/discovery/genres", "get"),
+            ("/discovery/collections/{id}", "get"),
+            ("/discovery/collections/{id}/items", "get"),
+            ("/discovery/collections/{id}/refresh", "post"),
+            ("/discovery/collections/{id}/radio", "post"),
+        ] {
+            assert_eq!(
+                schema["paths"][format!("/api/v1{path}")][method]["security"],
+                json!([{"personal_key":[]}]),
+            );
+        }
         assert_eq!(
             request(
                 &f.app,

@@ -109,6 +109,7 @@ enum Action<'a> {
     Load,
     ToggleWave,
     TogglePicks(i64),
+    ToggleShared(&'a str),
     ToggleMix(Mix, &'a [i64]),
     ToggleFavorites,
     Play {
@@ -329,8 +330,24 @@ impl Player {
         connection: &Connection,
         action: Action<'_>,
     ) -> Result<(), Error> {
-        if let Action::TogglePicks(feed) = action {
-            return self.toggle_picks(connection, feed).await;
+        match action {
+            Action::TogglePicks(feed) => {
+                return self
+                    .toggle_discovery(
+                        connection,
+                        radio::RadioFeed::Personal(feed),
+                    )
+                    .await;
+            }
+            Action::ToggleShared(id) => {
+                return self
+                    .toggle_discovery(
+                        connection,
+                        radio::RadioFeed::Shared(id.into()),
+                    )
+                    .await;
+            }
+            _ => {}
         }
         if self.radio.peek().is_some() {
             match action {
@@ -368,7 +385,9 @@ impl Player {
         }
         let queue = self.queue.peek().clone().unwrap_or_default();
         match action {
-            Action::Load | Action::TogglePicks(_) => Ok(()),
+            Action::Load
+            | Action::TogglePicks(_)
+            | Action::ToggleShared(_) => Ok(()),
             Action::ToggleMix(mix, _)
                 if *self.source.peek() == Some(QueueSource::Mix(mix)) =>
             {

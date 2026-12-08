@@ -13,6 +13,7 @@ pub(crate) use clients::{ClientSettings, PlaybackConfig};
 pub(crate) use palette::WebPalette;
 
 use std::{
+    collections::BTreeMap,
     fs,
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -303,6 +304,8 @@ pub(crate) struct DiscoveryConfig {
     pub(crate) user_agent: String,
     /// ListenBrainz artist radio and public playlists.
     pub(crate) listenbrainz: DiscoveryProviderConfig,
+    /// Public Apple Music storefront charts.
+    pub(crate) apple_music: AppleMusicDiscoveryConfig,
     /// Recent releases for exact MusicBrainz artist IDs.
     pub(crate) musicbrainz: DiscoveryProviderConfig,
     /// Normalized public response lifetime, 60–86400 seconds.
@@ -318,6 +321,7 @@ impl Default for DiscoveryConfig {
             enabled: false,
             user_agent: String::new(),
             listenbrainz: DiscoveryProviderConfig::default(),
+            apple_music: AppleMusicDiscoveryConfig::default(),
             musicbrainz: DiscoveryProviderConfig::default(),
             cache_ttl_seconds: 3600,
             refresh_interval_seconds: 60,
@@ -331,6 +335,51 @@ impl Default for DiscoveryConfig {
 pub(crate) struct DiscoveryProviderConfig {
     /// Allow requests when external discovery is enabled.
     pub(crate) enabled: bool,
+}
+
+/// Public Apple Music charts and their selectable storefronts.
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AppleMusicDiscoveryConfig {
+    /// Allow chart requests when external discovery is enabled.
+    pub(crate) enabled: bool,
+    /// Optional storefront labels. A configured map replaces the defaults.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    countries: Option<BTreeMap<String, String>>,
+}
+
+impl AppleMusicDiscoveryConfig {
+    /// Return the configured storefronts or the built-in selection.
+    pub(crate) fn countries(&self) -> impl Iterator<Item = (&str, &str)> {
+        const DEFAULTS: &[(&str, &str)] =
+            &[("jp", "Japan"), ("ru", "Russia"), ("us", "USA")];
+        self.countries
+            .iter()
+            .flat_map(|countries| countries.iter())
+            .map(|(code, name)| (code.as_str(), name.as_str()))
+            .chain(
+                DEFAULTS
+                    .iter()
+                    .copied()
+                    .filter(|_| self.countries.is_none()),
+            )
+    }
+
+    /// Check syntax locally. The provider determines chart availability.
+    fn validate(&self) -> Result<()> {
+        for (code, name) in self.countries() {
+            ensure!(
+                crate::discovery::valid_country_code(code),
+                "discovery.apple_music.countries.{code}: expected two lowercase ASCII letters"
+            );
+            ensure!(
+                crate::discovery::text(name, 100).is_ok()
+                    && name == name.trim(),
+                "discovery.apple_music.countries.{code}: expected a nonempty label without surrounding whitespace or control characters (max 100 characters)"
+            );
+        }
+        Ok(())
+    }
 }
 
 /// Opt-in external lookups; no network requests occur during normal scans.
@@ -719,6 +768,7 @@ impl Config {
                 "CORS origins must be exact HTTP(S) origins without a path"
             );
         }
+        config.discovery.apple_music.validate()?;
         config.automation.validate()?;
         config.imports.validate()?;
         Ok(config)
@@ -1195,6 +1245,47 @@ mod tests {
     }
 
     /// Provider tables override their own defaults.
+    #[test]
+    fn apple_music_countries_replace_defaults() {
+        let default =
+            from_toml("[discovery.apple_music]\nenabled = true").unwrap();
+        assert_eq!(
+            default
+                .discovery
+                .apple_music
+                .countries()
+                .collect::<Vec<_>>(),
+            [("jp", "Japan"), ("ru", "Russia"), ("us", "USA")]
+        );
+        let custom = from_toml(
+            r#"[discovery.apple_music]
+countries = { de = "Германия", us = "США" }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            custom.discovery.apple_music.countries().collect::<Vec<_>>(),
+            [("de", "Германия"), ("us", "США")]
+        );
+        let empty =
+            from_toml("[discovery.apple_music]\ncountries = {}").unwrap();
+        assert_eq!(empty.discovery.apple_music.countries().count(), 0);
+    }
+
+    #[test]
+    fn apple_music_country_errors_identify_the_bad_entry() {
+        for (code, name) in [("usa", "USA"), ("US", "USA"), ("us", " ")] {
+            let config = format!(
+                "[discovery.apple_music]\ncountries = {{ {code} = {name:?} }}"
+            );
+            let error = from_toml(&config).unwrap_err();
+            assert!(
+                format!("{error:#}").contains(&format!(
+                    "discovery.apple_music.countries.{code}"
+                ))
+            );
+        }
+    }
+
     #[test]
     fn loads_discovery_provider_settings() {
         let config =

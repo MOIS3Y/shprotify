@@ -1,5 +1,7 @@
 //! Durable private discovery feeds, decisions and provider response cache.
 
+pub(crate) mod collections;
+
 use crate::discovery::{
     CandidateData, CandidateKind, Credit, FeedRequest, Feedback,
     GeneratedFeed, Recommendation,
@@ -450,7 +452,7 @@ pub(crate) async fn jobs(
 async fn store(
     c: &mut SqliteConnection,
     data: &mut CandidateData,
-    weekly_top: bool,
+    country_chart: bool,
 ) -> Result<i64, DiscoveryError> {
     data.validate().map_err(DiscoveryError::Invalid)?;
     let alias: Option<(i64, Option<String>)> = sqlx::query_as(
@@ -520,7 +522,7 @@ async fn store(
             .bind(Json(&*data))
             .bind(id)
             // Chart rows can be sparser than the canonical recording.
-            .bind(weekly_top)
+            .bind(country_chart)
             .bind(&data.provider)
             .bind(&data.external_id)
             .execute(&mut *c)
@@ -598,8 +600,9 @@ pub(crate) async fn complete_with_sources(
             .bind(job.feed_id)
             .fetch_one(&mut *tx)
             .await?;
-    let weekly_top = matches!(request, FeedRequest::WeeklyTop {});
-    let scoped = weekly_top
+    let country_chart = matches!(request, FeedRequest::CountryChart { .. });
+    let scoped = country_chart
+        || matches!(request, FeedRequest::GenreMix { .. })
         || matches!(request, FeedRequest::PersonalPicks { provider: Some(_) });
     sqlx::query("DELETE FROM discovery_feed_items WHERE feed_id=?")
         .bind(job.feed_id)
@@ -611,7 +614,7 @@ pub(crate) async fn complete_with_sources(
         .into_iter()
         .take(crate::discovery::MAX_ITEMS)
     {
-        let id = store(&mut tx, &mut item.candidate, weekly_top).await?;
+        let id = store(&mut tx, &mut item.candidate, country_chart).await?;
         if !seen.insert(id) {
             continue;
         }
@@ -709,6 +712,14 @@ pub(crate) async fn recover(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         "UPDATE discovery_jobs SET status='interrupted',progress=NULL, \
         finished_at=unixepoch(),message='Server stopped before completion' \
         WHERE status='running'",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "UPDATE discovery_collections SET refresh_started_at=NULL,
+         error_code='interrupted',
+         error_message='Server stopped before completion'
+         WHERE refresh_started_at IS NOT NULL",
     )
     .execute(pool)
     .await?;
@@ -813,12 +824,26 @@ pub(crate) async fn radio(
     user: i64,
     feed: i64,
 ) -> Result<Vec<Recommendation>, DiscoveryError> {
-    let (feed, mut items) = contents(pool, user, feed).await?;
-    if !matches!(feed.request, FeedRequest::PersonalPicks { .. }) {
+    let (feed, items) = contents(pool, user, feed).await?;
+    if !matches!(
+        feed.request,
+        FeedRequest::PersonalPicks { .. }
+            | FeedRequest::CountryChart { .. }
+            | FeedRequest::GenreMix { .. }
+    ) {
         return Err(DiscoveryError::Invalid(
             "This feed does not support radio",
         ));
     }
+    snapshot_radio(pool, user, items).await
+}
+
+/// Keep the selected candidates accessible throughout a playback session.
+pub(crate) async fn snapshot_radio(
+    pool: &SqlitePool,
+    user: i64,
+    mut items: Vec<Recommendation>,
+) -> Result<Vec<Recommendation>, DiscoveryError> {
     items.retain(|item| {
         item.candidate.kind == CandidateKind::Recording
             && !item.has_registered_audio
@@ -856,16 +881,13 @@ async fn visible(
     let exists: bool = sqlx::query_scalar(
         "SELECT EXISTS( \
         SELECT 1 FROM discovery_feed_items i JOIN discovery_feeds f \
-          ON f.id=i.feed_id WHERE f.user_id=? AND i.candidate_id=? \
+          ON f.id=i.feed_id WHERE f.user_id=?1 AND i.candidate_id=?2 \
+        UNION ALL SELECT 1 FROM discovery_collection_items WHERE candidate_id=?2 \
         UNION ALL SELECT 1 FROM discovery_feedback \
-          WHERE user_id=? AND candidate_id=?
+          WHERE user_id=?1 AND candidate_id=?2
         UNION ALL SELECT 1 FROM discovery_radio_sessions r, json_each(r.candidate_ids) i
-          WHERE r.user_id=? AND r.expires_at>unixepoch() AND i.value=?)",
+          WHERE r.user_id=?1 AND r.expires_at>unixepoch() AND i.value=?2)",
     )
-    .bind(user)
-    .bind(id)
-    .bind(user)
-    .bind(id)
     .bind(user)
     .bind(id)
     .fetch_one(c)
@@ -1346,8 +1368,9 @@ pub(crate) async fn cache(
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query(
         "DELETE FROM discovery_provider_cache \
-        WHERE fetched_at<unixepoch()-?",
+        WHERE provider=? AND fetched_at<unixepoch()-?",
     )
+    .bind(provider)
     .bind(ttl)
     .execute(&mut *tx)
     .await?;
@@ -1610,7 +1633,9 @@ pub(crate) mod tests {
                 "https://listenbrainz.org/track/example/",
             ),
             (
-                FeedRequest::WeeklyTop {},
+                FeedRequest::CountryChart {
+                    country: "us".into(),
+                },
                 "https://listenbrainz.org/track/alternative/",
             ),
         ] {
@@ -1635,7 +1660,7 @@ pub(crate) mod tests {
 
     /// A sparse chart cannot replace richer details saved in Personal Picks.
     #[tokio::test]
-    async fn weekly_top_refresh_preserves_shared_recording_details() {
+    async fn country_chart_refresh_preserves_shared_recording_details() {
         let (_dir, pool) = setup().await;
         let request = FeedRequest::PersonalPicks {
             provider: Some(PicksProvider::ListenBrainz),
@@ -1655,10 +1680,17 @@ pub(crate) mod tests {
         set_wanted(&pool, 1, id, 0, true).await.unwrap();
 
         for release in ["First edition", "Second edition"] {
-            let chart = admit(&pool, 1, &FeedRequest::WeeklyTop {}, 0)
-                .await
-                .unwrap()
-                .job;
+            let chart = admit(
+                &pool,
+                1,
+                &FeedRequest::CountryChart {
+                    country: "us".into(),
+                },
+                0,
+            )
+            .await
+            .unwrap()
+            .job;
             let mut item = suggestion(
                 "listenbrainz",
                 "chart:example",

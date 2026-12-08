@@ -30,6 +30,8 @@ pub(crate) enum DiscoveryResponseError {
     UnexpectedHtml(StatusCode),
     InvalidJson(StatusCode),
     MissingRecordingMetadata,
+    ChartNotFound,
+    ChartRateLimited(u32),
     RateLimited(Option<StatusCode>),
 }
 
@@ -44,6 +46,8 @@ impl DiscoveryResponseError {
                 Some(status)
             }
             Self::MissingRecordingMetadata => None,
+            Self::ChartNotFound => Some(StatusCode::NOT_FOUND),
+            Self::ChartRateLimited(_) => Some(StatusCode::TOO_MANY_REQUESTS),
         }
     }
 
@@ -62,6 +66,8 @@ impl DiscoveryResponseError {
             Self::MissingRecordingMetadata => {
                 "ListenBrainz returned no usable recording metadata"
             }
+            Self::ChartNotFound => "Apple Music has no chart for this country",
+            Self::ChartRateLimited(_) => "Apple Music asked to retry later",
             Self::RateLimited(_) => {
                 "ListenBrainz rate limit reached; wait before refreshing"
             }
@@ -145,6 +151,18 @@ impl DiscoveryProviders {
         self.listenbrainz = base;
     }
 
+    /// Apple charts use the public Discovery transport.
+    pub(crate) fn charts_enabled(&self) -> bool {
+        self.config.enabled && self.config.apple_music.enabled
+    }
+
+    /// Storefronts accepted by chart jobs and exposed through the selector.
+    pub(crate) fn chart_countries(
+        &self,
+    ) -> impl Iterator<Item = (&str, &str)> {
+        self.config.apple_music.countries()
+    }
+
     /// Public ListenBrainz endpoints are available without an account.
     pub(crate) fn listenbrainz_enabled(&self) -> bool {
         self.config.enabled && self.config.listenbrainz.enabled
@@ -165,6 +183,24 @@ impl DiscoveryProviders {
         {
             return Ok(serde_json::from_value(value)?);
         }
+        let ids = self.request_radio_ids(artist, seed).await?;
+        db::discovery::cache(
+            &self.pool,
+            "picks-radio-v1",
+            &key,
+            &json!(ids),
+            ttl,
+        )
+        .await?;
+        Ok(ids)
+    }
+
+    /// Query the upstream source when the shared snapshot needs refreshing.
+    async fn request_radio_ids(
+        &self,
+        artist: bool,
+        seed: &str,
+    ) -> Result<Vec<String>> {
         let timeout = Some(Duration::from_secs(12));
         let radio = if artist {
             let id = mbid(seed).map_err(anyhow::Error::msg)?;
@@ -206,15 +242,45 @@ impl DiscoveryProviders {
         let mut seen = std::collections::HashSet::new();
         ids.retain(|id| seen.insert(id.clone()));
         ids.truncate(30);
-        db::discovery::cache(
-            &self.pool,
-            "picks-radio-v1",
-            &key,
-            &json!(ids),
-            ttl,
-        )
-        .await?;
         Ok(ids)
+    }
+
+    /// Build a genre snapshot using a fresh ListenBrainz tag sample.
+    pub(crate) async fn genre_mix(
+        &self,
+        name: &str,
+        tag: &str,
+    ) -> Result<GeneratedFeed> {
+        let ids = self.request_radio_ids(false, tag).await?;
+        let mut items = self.picks_metadata(&ids).await?;
+        let positions: std::collections::HashMap<_, _> = ids
+            .iter()
+            .enumerate()
+            .map(|(index, id)| (id.as_str(), index))
+            .collect();
+        items.sort_by_key(|item| {
+            item.mbid
+                .as_deref()
+                .and_then(|id| positions.get(id).copied())
+                .unwrap_or(usize::MAX)
+        });
+        let items = crate::discovery::ranking::diversify(items, |item| {
+            item.artists.first().map_or_else(
+                || item.external_id.clone(),
+                |artist| artist.name.to_lowercase(),
+            )
+        });
+        ensure!(
+            ids.is_empty() || !items.is_empty(),
+            "Missing track metadata"
+        );
+        let collection = Collection {
+            title: name.into(),
+            source_url: None,
+            items,
+            truncated: false,
+        };
+        Ok(generated(collection, "From ListenBrainz Tag Radio"))
     }
 
     /// Enrich a deduplicated batch, with metadata cached independently of seeds.
@@ -306,14 +372,25 @@ impl DiscoveryProviders {
             {
                 Ok(())
             }
-            FeedRequest::WeeklyTop {}
+            FeedRequest::GenreMix { .. }
             | FeedRequest::Playlist { .. }
             | FeedRequest::PlaylistSearch { .. }
                 if self.listenbrainz_enabled() =>
             {
                 Ok(())
             }
-            FeedRequest::WeeklyTop {}
+            FeedRequest::CountryChart { country }
+                if !self
+                    .chart_countries()
+                    .any(|(code, _)| code == country) =>
+            {
+                Err("Chart country is not configured on this server")
+            }
+            FeedRequest::CountryChart { .. } if self.charts_enabled() => {
+                Ok(())
+            }
+            FeedRequest::CountryChart { .. }
+            | FeedRequest::GenreMix { .. }
             | FeedRequest::NewReleases {}
             | FeedRequest::Playlist { .. }
             | FeedRequest::PlaylistSearch { .. } => {
@@ -322,18 +399,42 @@ impl DiscoveryProviders {
         }
     }
 
+    /// Fetch a live Apple chart. Shared snapshots own its cache lifetime.
+    pub(crate) async fn country_chart(
+        &self,
+        country: &str,
+    ) -> Result<GeneratedFeed> {
+        let base = "https://rss.marketingtools.apple.com/api/v2";
+        let path = format!("{country}/music/most-played/50/songs.json");
+        let value = self
+            .get_json(&format!("{base}/{path}"), &[], None)
+            .await
+            .map_err(|error| {
+                if error
+                    .downcast_ref::<reqwest::Error>()
+                    .and_then(reqwest::Error::status)
+                    == Some(StatusCode::NOT_FOUND)
+                {
+                    DiscoveryResponseError::ChartNotFound.into()
+                } else {
+                    error
+                }
+            })?;
+        let collection = Collection {
+            title: format!("Apple Music · {country}"),
+            source_url: None,
+            items: apple_tracks(&value)?,
+            truncated: false,
+        };
+        Ok(generated(collection, "From Apple Music"))
+    }
+
     /// Fetch a direct chart/search/playlist request through its own adapter.
     pub(crate) async fn fetch(
         &self,
         request: &FeedRequest,
     ) -> Result<GeneratedFeed> {
         let (provider, params, title, url) = match request {
-            FeedRequest::WeeklyTop {} => (
-                "listenbrainz-chart",
-                json!({"range":"week","count":"100"}),
-                "Weekly Top".into(),
-                None,
-            ),
             FeedRequest::PlaylistSearch { query } => (
                 "listenbrainz-search",
                 json!({"query":query}),
@@ -403,26 +504,6 @@ impl DiscoveryProviders {
             return Ok(serde_json::from_value(value)?);
         }
         let mut collection = match provider {
-            "listenbrainz-chart" => {
-                let range = params["range"].as_str().context("No range")?;
-                let count = params["count"].as_str().context("No count")?;
-                let value = self
-                    .get_json(
-                        &format!(
-                            "{}/stats/sitewide/recordings",
-                            self.listenbrainz
-                        ),
-                        &[("range", range), ("count", count)],
-                        None,
-                    )
-                    .await?;
-                Collection {
-                    title,
-                    source_url,
-                    items: weekly_tracks(&value)?,
-                    truncated: false,
-                }
-            }
             "listenbrainz" => {
                 let id = params["playlist_id"]
                     .as_str()
@@ -585,6 +666,14 @@ impl DiscoveryProviders {
         let response =
             request.send().await.map_err(reqwest::Error::without_url)?;
         let status = response.status();
+        if status == StatusCode::TOO_MANY_REQUESTS
+            && url.starts_with("https://rss.marketingtools.apple.com/")
+        {
+            let delay = numeric_header(response.headers(), "retry-after")
+                .unwrap_or(60)
+                .clamp(1, 86400) as u32;
+            return Err(DiscoveryResponseError::ChartRateLimited(delay).into());
+        }
         if listenbrainz {
             let headers = response.headers();
             tracing::debug!(
@@ -706,62 +795,39 @@ fn radio_ids(tracks: Vec<&Value>) -> impl Iterator<Item = String> {
         .filter_map(|track| mbid(track["recording_mbid"].as_str()?).ok())
 }
 
-/// Keep the first occurrence of each recording in the provider's ranking.
-fn weekly_tracks(value: &Value) -> Result<Vec<CandidateData>> {
-    let rows = value
-        .pointer("/payload/recordings")
-        .and_then(Value::as_array)
-        .context("Missing ListenBrainz chart recordings")?;
+/// Parse Apple rows in chart order and keep the first instance of each ID.
+fn apple_tracks(value: &Value) -> Result<Vec<CandidateData>> {
+    let rows = list(&value["feed"]["results"])?;
     let mut seen = std::collections::HashSet::new();
     let items = rows
         .iter()
-        .take(100)
-        .filter_map(weekly_candidate)
-        .filter(|item| seen.insert(item.identity()))
+        .filter_map(|row| {
+            let id = row["id"].as_str()?;
+            let title =
+                crate::discovery::text(row["name"].as_str()?, 255).ok()?;
+            let name =
+                crate::discovery::text(row["artistName"].as_str()?, 255)
+                    .ok()?;
+            if !seen.insert(id) {
+                return None;
+            }
+            Some(CandidateData {
+                kind: CandidateKind::Recording,
+                title,
+                artists: vec![Credit { name, mbid: None }],
+                mbid: None,
+                provider: "apple-music".into(),
+                external_id: id.into(),
+                url: row["url"].as_str().map(str::to_owned),
+                release_date: row["releaseDate"].as_str().map(str::to_owned),
+                release_title: None,
+                duration_ms: None,
+            })
+        })
         .take(50)
         .collect::<Vec<_>>();
-    ensure!(
-        rows.is_empty() || !items.is_empty(),
-        "Invalid chart recordings"
-    );
+    ensure!(rows.is_empty() || !items.is_empty(), "Invalid Apple chart");
     Ok(items)
-}
-
-/// Keep unresolved recordings searchable by their source title and credit.
-fn weekly_candidate(row: &Value) -> Option<CandidateData> {
-    let title =
-        crate::discovery::text(row["track_name"].as_str()?, 255).ok()?;
-    let name =
-        crate::discovery::text(row["artist_name"].as_str()?, 255).ok()?;
-    let artist_mbid = match row["artist_mbids"].as_array().map(Vec::as_slice) {
-        Some([id]) => id.as_str().and_then(|id| mbid(id).ok()),
-        _ => None,
-    };
-    let recording =
-        row["recording_mbid"].as_str().and_then(|id| mbid(id).ok());
-    let source_id = recording.clone().unwrap_or_else(|| {
-        let names = json!([title.to_lowercase(), name.to_lowercase()]);
-        crate::discovery::digest(&names.to_string())
-    });
-    Some(CandidateData {
-        kind: CandidateKind::Recording,
-        title,
-        artists: vec![Credit {
-            name,
-            mbid: artist_mbid,
-        }],
-        url: recording
-            .as_ref()
-            .map(|id| format!("https://listenbrainz.org/track/{id}/")),
-        mbid: recording,
-        provider: "listenbrainz".into(),
-        external_id: format!("chart:{source_id}"),
-        release_title: row["release_name"]
-            .as_str()
-            .and_then(|name| crate::discovery::text(name, 255).ok()),
-        release_date: None,
-        duration_ms: None,
-    })
 }
 
 /// Normalize a resolved recording while keeping the original credit order.
@@ -924,23 +990,7 @@ mod tests {
         /// Start a mock with Cyrillic, missing-MBID and playlist-search data.
         async fn new() -> Self {
             let (dir, pool) = db::discovery::tests::setup().await;
-            let app = Router::new().route("/lb/stats/sitewide/recordings",get(|uri: OriginalUri|async move {
-                assert_eq!(uri.0.query(), Some("range=week&count=100"));
-                let id = db::discovery::tests::MBID;
-                let first = json!({
-                    "track_name":"Звезда", "artist_name":"Кино",
-                    "recording_mbid":id, "release_name":"Звезда по имени Солнце",
-                });
-                let duplicate = json!({
-                    "track_name":"Звезда (reissue)", "artist_name":"Кино",
-                    "recording_mbid":id, "release_name":"Reissue",
-                });
-                let second = json!({
-                    "track_name":"Без ID", "artist_name":"Исполнитель",
-                    "recording_mbid":null,
-                });
-                Json(json!({"payload":{"recordings":[first, duplicate, second]}}))
-            })).route("/lb/playlist/search",get(|uri: OriginalUri|async move {
+            let app = Router::new().route("/lb/playlist/search",get(|uri: OriginalUri|async move {
                 use axum::response::IntoResponse;
                 let query = uri.0.query().unwrap_or_default();
                 if query.contains("browser-check") {
@@ -1078,29 +1128,22 @@ mod tests {
         f.pool.close().await;
     }
 
-    /// Keep provider order, remove duplicates and retain tracks without IDs.
-    #[tokio::test]
-    async fn weekly_chart_reuses_normalized_results() {
-        let f = Fixture::new().await;
-        let request = FeedRequest::WeeklyTop {};
-        f.client.supports(&request).unwrap();
-        let feed = f.client.fetch(&request).await.unwrap();
-        assert_eq!(feed.items.len(), 2);
-        let first = &feed.items[0].candidate;
-        assert_eq!(first.title, "Звезда");
-        assert_eq!(first.mbid.as_deref(), Some(db::discovery::tests::MBID));
+    #[test]
+    fn apple_chart_keeps_first_rank_and_source_identity() {
+        let chart = apple_tracks(&json!({"feed":{"results":[
+            {"id":"2","name":"First","artistName":"Artist"},
+            {"id":"1","name":"Second","artistName":"Artist"},
+            {"id":"2","name":"Duplicate","artistName":"Artist"}
+        ]}}))
+        .unwrap();
         assert_eq!(
-            first.release_title.as_deref(),
-            Some("Звезда по имени Солнце")
+            chart
+                .iter()
+                .map(|item| item.title.as_str())
+                .collect::<Vec<_>>(),
+            ["First", "Second"]
         );
-        let second = &feed.items[1].candidate;
-        assert_eq!(second.title, "Без ID");
-        assert!(second.mbid.is_none());
-        assert!(second.url.is_none());
-        f.task.abort();
-        let cached = f.client.fetch(&request).await.unwrap();
-        assert_eq!(cached.items[1].candidate.identity(), second.identity());
-        f.pool.close().await;
+        assert_eq!(chart[0].external_id, "2");
     }
 
     /// Fetch normalized radio tracks once and reuse them after upstream stops.

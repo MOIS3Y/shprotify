@@ -66,11 +66,11 @@ pub use catalog::{
     ReleasePage, SearchHit, SearchPage, Track,
 };
 pub use discovery::{
-    CandidateKind, DiscoveryCandidate, DiscoveryCredit, DiscoveryFeed,
-    DiscoveryJob, DiscoveryProgress, DiscoveryStatus, Mood, MoodMix,
-    MoodShelfItem, MoodStatus, PersonalMix, PersonalPicks, PicksProvider,
-    Recommendation, RecommendationPage, WeeklyTop, WishlistDecision,
-    WishlistSave,
+    CandidateKind, ChartCountry, DiscoveryCandidate, DiscoveryCredit,
+    DiscoveryFeed, DiscoveryGenre, DiscoveryJob, DiscoveryProgress,
+    DiscoveryStatus, Mood, MoodMix, MoodShelfItem, MoodStatus, PersonalMix,
+    PersonalPicks, PicksProvider, Recommendation, RecommendationPage,
+    SharedCollection, WishlistDecision, WishlistSave,
 };
 pub use error::{ApiError, Error, RetryAfter};
 pub use favorites::{
