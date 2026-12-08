@@ -1,6 +1,6 @@
 //! Playback decisions and listening measurement independent of the renderer.
 
-use shprotify_sdk::PlaybackReport;
+use shprotify_sdk::{PlaybackReport, PlaybackTarget};
 
 /// How automatic advancement handles the end of a track.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -135,11 +135,26 @@ pub struct Listening {
 impl Listening {
     /// Begin one play with a caller-generated idempotency key.
     pub fn new(id: String, recording: i64, started_at: i64) -> Self {
+        Self::for_target(
+            id,
+            PlaybackTarget::Library {
+                recording_id: recording,
+                release_id: None,
+            },
+            started_at,
+        )
+    }
+
+    /// Begin one play using the queue context supplied by the client.
+    pub fn for_target(
+        id: String,
+        target: PlaybackTarget,
+        started_at: i64,
+    ) -> Self {
         Self {
             report: PlaybackReport {
                 event_id: id,
-                recording_id: recording,
-                release_id: None,
+                target,
                 started_at,
                 listened_ms: 0,
                 duration_ms: None,
@@ -149,8 +164,12 @@ impl Listening {
     }
 
     /// Attach the optional release context from the selected queue entry.
-    pub fn with_release(mut self, release_id: Option<i64>) -> Self {
-        self.report.release_id = release_id;
+    pub fn with_release(mut self, release: Option<i64>) -> Self {
+        if let PlaybackTarget::Library { release_id, .. } =
+            &mut self.report.target
+        {
+            *release_id = release;
+        }
         self
     }
 

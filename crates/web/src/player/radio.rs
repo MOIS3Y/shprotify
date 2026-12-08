@@ -81,6 +81,21 @@ impl Player {
         radio.items.get(radio.index).cloned()
     }
 
+    pub(super) fn radio_playback_target(
+        self,
+    ) -> Option<shprotify_core::PlaybackTarget> {
+        let radio = self.radio.peek();
+        let radio = radio.as_ref()?;
+        let collection_id = match &radio.feed {
+            RadioFeed::Personal(id) => format!("personal:{id}"),
+            RadioFeed::Shared(id) => id.clone(),
+        };
+        Some(shprotify_core::PlaybackTarget::Discovery {
+            candidate_id: radio.items.get(radio.index)?.id,
+            collection_id,
+        })
+    }
+
     pub(super) async fn toggle_discovery(
         mut self,
         connection: &Connection,

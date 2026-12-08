@@ -3,12 +3,17 @@
 use crate::audio::history::{NewPlayback, PlaybackEvent, PlaybackKind};
 use sqlx::{SqliteConnection, SqlitePool};
 
+pub(crate) mod discovery;
+
 /// Expected history conflicts remain distinct from storage diagnostics.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum HistoryError {
     /// The submitted recording is not in the shared catalog.
     #[error("Recording does not exist")]
     MissingRecording,
+    /// A Discovery collection is unavailable to this account.
+    #[error("Discovery collection does not exist")]
+    MissingCollection,
     /// An idempotency key already exists with different playback facts.
     #[error("event_id already identifies a different playback report")]
     Conflict,
@@ -54,6 +59,17 @@ pub(crate) async fn record(
             event,
             created: false,
         });
+    }
+    if sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM discovery_playback_events
+         WHERE user_id = ? AND event_id = ?)",
+    )
+    .bind(user)
+    .bind(&input.event_id)
+    .fetch_one(&mut *tx)
+    .await?
+    {
+        return Err(HistoryError::Conflict);
     }
     let now: i64 = sqlx::query_scalar("SELECT unixepoch()")
         .fetch_one(&mut *tx)
@@ -143,6 +159,21 @@ pub(crate) enum HistoryOrder {
     LeastListened,
 }
 
+impl HistoryOrder {
+    fn sql(self) -> &'static str {
+        match self {
+            Self::Newest => "h.started_at DESC, h.id DESC",
+            Self::Oldest => "h.started_at ASC, h.id ASC",
+            Self::MostListened => {
+                "h.listened_ms DESC, h.started_at DESC, h.id DESC"
+            }
+            Self::LeastListened => {
+                "h.listened_ms ASC, h.started_at DESC, h.id DESC"
+            }
+        }
+    }
+}
+
 /// Read matching history and its total from the same SQLite snapshot.
 pub(crate) async fn list(
     pool: &SqlitePool,
@@ -151,16 +182,7 @@ pub(crate) async fn list(
     offset: i64,
     filter: HistoryFilter<'_>,
 ) -> Result<(Vec<PlaybackEvent>, i64), sqlx::Error> {
-    let order = match filter.order {
-        HistoryOrder::Newest => "h.started_at DESC, h.id DESC",
-        HistoryOrder::Oldest => "h.started_at ASC, h.id ASC",
-        HistoryOrder::MostListened => {
-            "h.listened_ms DESC, h.started_at DESC, h.id DESC"
-        }
-        HistoryOrder::LeastListened => {
-            "h.listened_ms ASC, h.started_at DESC, h.id DESC"
-        }
-    };
+    let order = filter.order.sql();
     let mut tx = pool.begin().await?;
     let search = filter.search.map(search_pattern);
     let total = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(

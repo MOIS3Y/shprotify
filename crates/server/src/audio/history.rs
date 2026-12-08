@@ -46,6 +46,41 @@ pub(crate) struct NewPlayback {
     pub(crate) kind: PlaybackKind,
 }
 
+/// Validate and classify the timing facts shared by both history scopes.
+pub(crate) fn classify(
+    event_id: &str,
+    started_at: i64,
+    listened_ms: i64,
+    duration_ms: Option<i64>,
+) -> Result<PlaybackKind, &'static str> {
+    if event_id.is_empty()
+        || event_id.len() > 128
+        || !event_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        return Err("event_id must be 1–128 ASCII letters, digits or ._-");
+    }
+    if started_at < 0 {
+        return Err("started_at must be nonnegative Unix seconds");
+    }
+    if listened_ms <= 0 {
+        return Err("listened_ms must be positive");
+    }
+    if duration_ms.is_some_and(|d| d <= 0 || listened_ms > d) {
+        return Err("duration_ms must be positive and at least listened_ms");
+    }
+    let threshold = duration_ms.map_or(240_000, |duration| {
+        (duration / 2 + duration % 2).min(240_000)
+    });
+    let kind = if listened_ms >= threshold {
+        PlaybackKind::Full
+    } else {
+        PlaybackKind::Short
+    };
+    Ok(kind)
+}
+
 impl NewPlayback {
     /// Validate reported facts without consulting files or trusting a user ID.
     pub(crate) fn new(
@@ -55,36 +90,10 @@ impl NewPlayback {
         listened_ms: i64,
         duration_ms: Option<i64>,
     ) -> Result<Self, &'static str> {
-        if event_id.is_empty()
-            || event_id.len() > 128
-            || !event_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        {
-            return Err("event_id must be 1–128 ASCII letters, digits or ._-");
-        }
         if recording_id <= 0 {
             return Err("recording_id must be positive");
         }
-        if started_at < 0 {
-            return Err("started_at must be nonnegative Unix seconds");
-        }
-        if listened_ms <= 0 {
-            return Err("listened_ms must be positive");
-        }
-        if duration_ms.is_some_and(|d| d <= 0 || listened_ms > d) {
-            return Err(
-                "duration_ms must be positive and at least listened_ms",
-            );
-        }
-        let threshold = duration_ms.map_or(240_000, |duration| {
-            (duration / 2 + duration % 2).min(240_000)
-        });
-        let kind = if listened_ms >= threshold {
-            PlaybackKind::Full
-        } else {
-            PlaybackKind::Short
-        };
+        let kind = classify(&event_id, started_at, listened_ms, duration_ms)?;
         Ok(Self {
             release_id: None,
             event_id,

@@ -25,10 +25,11 @@ use shprotify_sdk::Client;
 pub use shprotify_sdk::{
     Account, AccountPage, AccountProfile, AccountRole, Artist, ArtistSummary,
     Artwork, AudioFile, AudioTags, BrowseRelease, Capabilities, CatalogSort,
-    Credential, Engagement, EntityKind, Error, FavoritePage, Genre,
-    MediaTicket, Page, PlaybackReport, Queue, Reaction, ReactionBatch,
-    ReactionState, Recording, RecordingBatch, Release, ReleasePage, ScanIssue,
-    ScanJob, ScanPage, ScanStatus, SearchPage, ServerAddress, Track,
+    Credential, DiscoveryPlaybackEvent, Engagement, EntityKind, Error,
+    FavoritePage, Genre, MediaTicket, Page, PlaybackReport, PlaybackTarget,
+    Queue, Reaction, ReactionBatch, ReactionState, Recording, RecordingBatch,
+    Release, ReleasePage, ScanIssue, ScanJob, ScanPage, ScanStatus,
+    SearchPage, ServerAddress, Track,
 };
 pub use shprotify_sdk::{
     AudioAnalysisJob, AudioAnalysisStatus, SimilarStatus, SimilarTracks,
@@ -1939,6 +1940,21 @@ impl Connection {
     ) -> Result<HistoryPage, Error> {
         self.client
             .history(self.require_credential()?, limit, offset)
+            .await
+    }
+
+    /// Read one page of the signed-in account's Discovery Radio history.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns paging or request errors.
+    pub async fn discovery_history(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<HistoryPage<DiscoveryPlaybackEvent>, Error> {
+        self.client
+            .discovery_history(self.require_credential()?, limit, offset)
             .await
     }
 

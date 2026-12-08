@@ -8,7 +8,7 @@ use dioxus::{
 };
 use shprotify_core::{
     Connection, Error, Listening, MediaTicket, PlaybackOrder, PlaybackReport,
-    Queue, Recording, Repeat,
+    PlaybackTarget, Queue, Recording, Repeat,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
@@ -1096,30 +1096,48 @@ impl Player {
 
     fn playing(mut self) {
         self.playing.set(self.loaded.peek().is_some());
-        let Some(MediaSource::Library { recording, .. }) =
-            self.loaded.peek().as_ref().map(|loaded| loaded.source)
-        else {
-            return;
-        };
         if self.listening.peek().is_none() {
+            let Some(source) =
+                self.loaded.peek().as_ref().map(|loaded| loaded.source)
+            else {
+                return;
+            };
+            let target = if self.radio.peek().is_some() {
+                let Some(target) = self.radio_playback_target() else {
+                    return;
+                };
+                target
+            } else if let MediaSource::Library { recording, .. } = source {
+                let release_id = self
+                    .queue
+                    .peek()
+                    .as_ref()
+                    .and_then(|queue| queue.current_position)
+                    .and_then(|position| usize::try_from(position - 1).ok())
+                    .and_then(|index| {
+                        self.release_sources
+                            .peek()
+                            .get(index)
+                            .copied()
+                            .flatten()
+                    });
+                PlaybackTarget::Library {
+                    recording_id: recording,
+                    release_id,
+                }
+            } else {
+                return;
+            };
             let id = format!(
                 "web-{}-{}",
                 js_sys::Date::now() as u64,
                 (js_sys::Math::random() * (1_u64 << 52) as f64) as u64
             );
-            let release = self
-                .queue
-                .peek()
-                .as_ref()
-                .and_then(|queue| queue.current_position)
-                .and_then(|position| usize::try_from(position - 1).ok())
-                .and_then(|index| {
-                    self.release_sources.peek().get(index).copied().flatten()
-                });
-            self.listening.set(Some(
-                Listening::new(id, recording, unix_seconds())
-                    .with_release(release),
-            ));
+            self.listening.set(Some(Listening::for_target(
+                id,
+                target,
+                unix_seconds(),
+            )));
         }
         self.sample();
     }

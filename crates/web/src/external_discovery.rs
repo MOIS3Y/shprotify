@@ -1624,7 +1624,7 @@ fn use_copy_track(artists: &str, title: &str) -> Callback<()> {
 }
 
 #[derive(Clone, Copy)]
-enum CandidateAction {
+pub(super) enum CandidateAction {
     Wishlist,
     React(Option<Reaction>),
 }
@@ -1644,23 +1644,31 @@ fn use_wanted(
     (saving, error, toggle)
 }
 
-struct CandidateFeedback {
-    saving: Signal<bool>,
-    error: Signal<Option<String>>,
-    update: Callback<CandidateAction>,
-    local: Signal<Option<WishlistDecision>>,
+pub(super) struct CandidateFeedback {
+    pub(super) saving: Signal<bool>,
+    pub(super) error: Signal<Option<String>>,
+    pub(super) update: Callback<CandidateAction>,
+    pub(super) local: Signal<Option<WishlistDecision>>,
 }
 
 fn use_candidate_feedback(
     item: &Recommendation,
     on_changed: EventHandler<()>,
 ) -> CandidateFeedback {
+    use_feedback(item.id, item.feedback.clone(), move |_| on_changed.call(()))
+}
+
+/// Update a candidate's versioned feedback and expose optimistic changes.
+pub(super) fn use_feedback(
+    id: i64,
+    feedback: WishlistDecision,
+    on_changed: impl Fn(Option<WishlistDecision>) + 'static,
+) -> CandidateFeedback {
+    let on_changed = use_callback(on_changed);
     let mut app: AppState = use_context();
     let mut saving = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut local = use_signal(|| None::<WishlistDecision>);
-    let id = item.id;
-    let feedback = item.feedback.clone();
     let update = use_callback(move |action| {
         let feedback = feedback.clone();
         spawn(async move {
@@ -1709,7 +1717,7 @@ fn use_candidate_feedback(
                 }
             }
             *app.discovery_revision.write() += 1;
-            on_changed.call(());
+            on_changed.call(local.peek().clone());
         });
     });
     CandidateFeedback {

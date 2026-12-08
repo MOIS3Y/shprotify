@@ -878,24 +878,33 @@ async fn visible(
     user: i64,
     id: i64,
 ) -> Result<(), DiscoveryError> {
-    let exists: bool = sqlx::query_scalar(
+    if !candidate_visible(c, user, id).await? {
+        return Err(DiscoveryError::NotFound);
+    }
+    Ok(())
+}
+
+/// Check whether this account can refer to a Discovery candidate.
+pub(super) async fn candidate_visible(
+    c: &mut SqliteConnection,
+    user: i64,
+    id: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
         "SELECT EXISTS( \
         SELECT 1 FROM discovery_feed_items i JOIN discovery_feeds f \
           ON f.id=i.feed_id WHERE f.user_id=?1 AND i.candidate_id=?2 \
         UNION ALL SELECT 1 FROM discovery_collection_items WHERE candidate_id=?2 \
         UNION ALL SELECT 1 FROM discovery_feedback \
           WHERE user_id=?1 AND candidate_id=?2
+        UNION ALL SELECT 1 FROM discovery_playback_events WHERE user_id=?1 AND candidate_id=?2
         UNION ALL SELECT 1 FROM discovery_radio_sessions r, json_each(r.candidate_ids) i
           WHERE r.user_id=?1 AND r.expires_at>unixepoch() AND i.value=?2)",
     )
     .bind(user)
     .bind(id)
     .fetch_one(c)
-    .await?;
-    if !exists {
-        return Err(DiscoveryError::NotFound);
-    }
-    Ok(())
+    .await
 }
 
 /// Read one candidate only if this account has seen or retained it.

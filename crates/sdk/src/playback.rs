@@ -77,16 +77,35 @@ pub struct QueueItem {
     pub title: String,
 }
 
+/// Identity and source of a play, independent of the selected audio file.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum PlaybackTarget {
+    /// Playback from the library queue.
+    Library {
+        /// Catalog recording identity.
+        recording_id: i64,
+        /// Release context supplied by the library queue.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        release_id: Option<i64>,
+    },
+    /// Playback from a Discovery Radio queue.
+    Discovery {
+        /// Stable recommendation candidate.
+        candidate_id: i64,
+        /// A shared collection ID or `personal:<feed ID>`.
+        collection_id: String,
+    },
+}
+
 /// A finalized listening event. Reuse its ID and body on retry.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct PlaybackReport {
-    /// Release context, when playback started from a release.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub release_id: Option<i64>,
     /// Idempotency key for this play.
     pub event_id: String,
-    /// Catalog recording identity.
-    pub recording_id: i64,
+    /// Queue context retained across submission retries.
+    #[serde(flatten)]
+    pub target: PlaybackTarget,
     /// Time playback began in Unix seconds.
     pub started_at: i64,
     /// Actual listening time in milliseconds, excluding pauses and seeks.
@@ -224,8 +243,13 @@ impl Client {
         session: &Credential,
         report: &PlaybackReport,
     ) -> Result<(), Error> {
-        let body =
+        let mut body =
             serde_json::to_value(report).map_err(|_| Error::EncodeRequest)?;
+        let scope = match &report.target {
+            PlaybackTarget::Library { .. } => "library",
+            PlaybackTarget::Discovery { .. } => "discovery",
+        };
+        body["scope"] = scope.into();
         self.playback_request(Method::POST, "me/history", session, Some(body))
             .await?
             .expect_statuses(&[StatusCode::OK, StatusCode::CREATED])

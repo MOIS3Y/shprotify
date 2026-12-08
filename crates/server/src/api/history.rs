@@ -7,7 +7,12 @@ use super::{
 use crate::{
     audio::history::{NewPlayback, PlaybackEvent, PlaybackKind},
     auth::CurrentUser,
-    db,
+    db::{
+        self,
+        history::discovery::{
+            self, DiscoveryPlayback, DiscoveryPlaybackEvent,
+        },
+    },
 };
 use axum::{
     Json,
@@ -32,6 +37,15 @@ pub(super) fn router(pool: SqlitePool) -> OpenApiRouter {
         .with_state(pool)
 }
 
+/// Select the account history associated with the playback mode.
+#[derive(Clone, Copy, Default, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum HistoryScope {
+    #[default]
+    Library,
+    Discovery,
+}
+
 /// Final facts for one playback; generate a new event ID for each replay.
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -39,9 +53,13 @@ struct ReportPlayback {
     /// Case-sensitive idempotency key; reuse only for identical retries.
     #[schema(min_length = 1, max_length = 128, pattern = "^[A-Za-z0-9._-]+$")]
     event_id: String,
+    #[serde(default)]
+    scope: HistoryScope,
+    candidate_id: Option<i64>,
+    collection_id: Option<String>,
     /// Shared catalog recording identity, independent of file encoding.
     #[schema(minimum = 1)]
-    recording_id: i64,
+    recording_id: Option<i64>,
     /// Optional release context used for release-level counts.
     #[schema(minimum = 1)]
     release_id: Option<i64>,
@@ -58,15 +76,31 @@ struct ReportPlayback {
 
 /// A bounded page of the authenticated account's listening history.
 #[derive(Serialize, ToSchema)]
-struct HistoryPage {
+struct HistoryPage<T = PlaybackEvent> {
     /// Events matching the requested filters and ordering.
-    items: Vec<PlaybackEvent>,
+    items: Vec<T>,
     /// Maximum events returned.
     limit: i64,
     /// Number of events skipped.
     offset: i64,
     /// Total matching events before pagination.
     total: i64,
+}
+
+#[derive(ToSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "OpenAPI response alternatives")]
+enum HistoryItem {
+    Library(PlaybackEvent),
+    Discovery(Box<DiscoveryPlaybackEvent>),
+}
+
+#[derive(ToSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "OpenAPI response alternatives")]
+enum HistoryResult {
+    Library(HistoryPage<PlaybackEvent>),
+    Discovery(HistoryPage<DiscoveryPlaybackEvent>),
 }
 
 /// Report one stopped/finished playback, never an HTTP download or seek.
@@ -76,9 +110,9 @@ struct HistoryPage {
 #[utoipa::path(post, path = "/me/history", tag = "History",
     operation_id = "report_playback", request_body = ReportPlayback,
     security(("personal_key" = [])), responses(
-        (status = 201, body = PlaybackEvent, description = "Playback recorded",
+        (status = 201, body = inline(HistoryItem), description = "Playback recorded",
             headers(("Location" = String, description = "History URL"))),
-        (status = 200, body = PlaybackEvent, description = "Identical retry"),
+        (status = 200, body = inline(HistoryItem), description = "Identical retry"),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
         (status = 409, response = ErrorResponse),
@@ -94,9 +128,18 @@ async fn report_playback(
     input: Result<Json<ReportPlayback>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(input) = input?;
+    if matches!(input.scope, HistoryScope::Discovery) {
+        return report_discovery(&pool, user.id, uri.path(), input).await;
+    }
+    if input.candidate_id.is_some() || input.collection_id.is_some() {
+        return Err(ApiError::Validation("Unexpected Discovery context"));
+    }
+    let recording = input
+        .recording_id
+        .ok_or(ApiError::Validation("recording_id is required"))?;
     let mut report = NewPlayback::new(
         input.event_id,
-        input.recording_id,
+        recording,
         input.started_at,
         input.listened_ms,
         input.duration_ms,
@@ -106,18 +149,9 @@ async fn report_playback(
         return Err(ApiError::Validation("release_id must be positive"));
     }
     report.release_id = input.release_id;
-    let saved = db::history::record(&pool, user.id, report).await
-        .map_err(|error| match error {
-            db::history::HistoryError::MissingRecording =>
-                ApiError::Validation("Recording does not exist"),
-            db::history::HistoryError::FutureTimestamp => ApiError::Validation(
-                "started_at must not be more than five minutes in the future"
-            ),
-            db::history::HistoryError::Conflict => ApiError::Conflict(
-                "event_id already identifies a different playback report"
-            ),
-            db::history::HistoryError::Storage(error) => error.into(),
-        })?;
+    let saved = db::history::record(&pool, user.id, report)
+        .await
+        .map_err(history_error)?;
     let status = if saved.created {
         StatusCode::CREATED
     } else {
@@ -133,6 +167,79 @@ async fn report_playback(
     )))
 }
 
+async fn report_discovery(
+    pool: &SqlitePool,
+    user: i64,
+    path: &str,
+    input: ReportPlayback,
+) -> Result<Response, ApiError> {
+    if input.recording_id.is_some() || input.release_id.is_some() {
+        return Err(ApiError::Validation("Unexpected library context"));
+    }
+    let candidate_id = input
+        .candidate_id
+        .filter(|id| *id > 0)
+        .ok_or(ApiError::Validation("candidate_id must be positive"))?;
+    let collection_id = input
+        .collection_id
+        .filter(|id| !id.is_empty() && id.len() <= 128)
+        .ok_or(ApiError::Validation("Invalid Discovery collection ID"))?;
+    let kind = crate::audio::history::classify(
+        &input.event_id,
+        input.started_at,
+        input.listened_ms,
+        input.duration_ms,
+    )
+    .map_err(ApiError::Validation)?;
+    let (event, created) = discovery::record(
+        pool,
+        user,
+        DiscoveryPlayback {
+            event_id: input.event_id,
+            candidate_id,
+            collection_id,
+            started_at: input.started_at,
+            listened_ms: input.listened_ms,
+            duration_ms: input.duration_ms,
+            kind,
+        },
+    )
+    .await
+    .map_err(history_error)?;
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok(private_response((
+        status,
+        [(
+            header::LOCATION,
+            format!("{path}/{}?scope=discovery", event.id),
+        )],
+        Json(event),
+    )))
+}
+
+fn history_error(error: db::history::HistoryError) -> ApiError {
+    use db::history::HistoryError;
+    match error {
+        HistoryError::MissingRecording => {
+            ApiError::Validation("Recording does not exist")
+        }
+        HistoryError::MissingCollection => {
+            ApiError::Validation("Discovery collection does not exist")
+        }
+        HistoryError::FutureTimestamp => ApiError::Validation(
+            "started_at must not be more than five minutes in the future",
+        ),
+        HistoryError::Conflict => ApiError::Conflict(
+            "event_id already identifies a different playback report",
+        ),
+        HistoryError::Storage(error) => error.into(),
+    }
+}
+
 /// Query options for the personal playback history.
 #[derive(Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
@@ -140,6 +247,7 @@ async fn report_playback(
 struct HistoryQuery {
     #[param(minimum = 1, maximum = 100, default = 50)]
     limit: Option<i64>,
+    scope: Option<HistoryScope>,
     #[param(minimum = 0, default = 0)]
     offset: Option<i64>,
     /// Literal substring of the track, artist or release name.
@@ -156,7 +264,7 @@ struct HistoryQuery {
 #[utoipa::path(get, path = "/me/history", tag = "History",
     operation_id = "list_history", params(HistoryQuery),
     security(("personal_key" = [])), responses(
-        (status = 200, body = HistoryPage, description = "History page"),
+        (status = 200, body = inline(HistoryResult), description = "History page"),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
         (status = 500, response = ErrorResponse)
@@ -192,6 +300,17 @@ async fn list_history(
         kind: query.kind,
         order: query.order.unwrap_or_default(),
     };
+    if matches!(query.scope, Some(HistoryScope::Discovery)) {
+        let (items, total) =
+            discovery::list(&pool, user.id, page.limit, page.offset, filter)
+                .await?;
+        return Ok(private_response(Json(HistoryPage {
+            items,
+            limit: page.limit,
+            offset: page.offset,
+            total,
+        })));
+    }
     let (items, total) =
         db::history::list(&pool, user.id, page.limit, page.offset, filter)
             .await?;
@@ -203,12 +322,20 @@ async fn list_history(
     })))
 }
 
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+struct EventQuery {
+    #[serde(default)]
+    scope: HistoryScope,
+}
+
 /// Read an owned event; another account's identifier receives the same 404.
 #[utoipa::path(get, path = "/me/history/{id}", tag = "History",
     operation_id = "get_history_item",
-    params(("id" = i64, Path, minimum = 1, description = "History event ID")),
+    params(("id" = i64, Path, minimum = 1, description = "History event ID"), EventQuery),
     security(("personal_key" = [])), responses(
-        (status = 200, body = PlaybackEvent, description = "Private event"),
+        (status = 200, body = inline(HistoryItem), description = "Private event"),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
         (status = 404, response = ErrorResponse),
@@ -218,11 +345,20 @@ async fn get_history_item(
     CurrentUser(user): CurrentUser,
     State(pool): State<SqlitePool>,
     id: Result<Path<i64>, PathRejection>,
+    query: Result<Query<EventQuery>, QueryRejection>,
 ) -> Result<Response, ApiError> {
     let Path(id) =
         id.map_err(|_| ApiError::BadRequest("Invalid history ID"))?;
     if id <= 0 {
         return Err(ApiError::BadRequest("History ID must be positive"));
+    }
+    let Query(query) =
+        query.map_err(|_| ApiError::BadRequest("Invalid history scope"))?;
+    if matches!(query.scope, HistoryScope::Discovery) {
+        let event = discovery::find(&pool, user.id, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        return Ok(private_response(Json(event)));
     }
     let event = db::history::find(&pool, user.id, id)
         .await?
@@ -345,6 +481,111 @@ mod tests {
         .await;
         assert_eq!(status, 200);
         assert_eq!(body["total"], 0);
+    }
+
+    #[tokio::test]
+    async fn discovery_history_survives_refresh_and_keeps_counters_separate() {
+        let f = Fixture::new().await;
+        sqlx::raw_sql(
+            r#"INSERT INTO discovery_collections(id, updated_at)
+               VALUES ('genre-pop', 1);
+               INSERT INTO discovery_candidates(id, identity_key, kind, document)
+               VALUES (1, 'candidate', 'recording',
+                 '{"kind":"recording","title":"External track","artists":[],
+                   "provider":"listenbrainz","external_id":"one"}');
+               INSERT INTO discovery_collection_items
+                   (collection_id, candidate_id, position, document)
+               SELECT 'genre-pop', id, 1, document FROM discovery_candidates;"#,
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let body = json!({
+            "scope":"discovery", "event_id":"radio", "candidate_id":1,
+            "collection_id":"genre-pop", "started_at":1000,
+            "listened_ms":90_000, "duration_ms":180_000
+        });
+        let path = "/api/v1/me/history";
+        let (status, headers, event) =
+            request(&f.app, "POST", path, Some(&f.alice), Some(body.clone()))
+                .await;
+        assert_eq!(status, 201);
+        assert_eq!(event["kind"], "full");
+        assert_eq!(event["collection_title"], "Pop");
+        let location = headers[header::LOCATION].to_str().unwrap();
+        assert_eq!(
+            request(&f.app, "GET", location, Some(&f.bob), None).await.0,
+            404
+        );
+
+        sqlx::query("DELETE FROM discovery_collection_items")
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            request(&f.app, "POST", path, Some(&f.alice), Some(body))
+                .await
+                .0,
+            200
+        );
+        let wanted = "/api/v1/me/discovery/candidates/1/wanted";
+        let (status, _, saved) = request(
+            &f.app,
+            "PUT",
+            wanted,
+            Some(&f.alice),
+            Some(json!({"version": 0, "wanted": true})),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(saved["wanted"], true);
+        let path_with_scope = "/api/v1/me/history?scope=discovery&q=Pop";
+        let (_, _, page) =
+            request(&f.app, "GET", path_with_scope, Some(&f.alice), None)
+                .await;
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["items"][0]["candidate"]["title"], "External track");
+        assert_eq!(page["items"][0]["wanted"], true);
+        assert_eq!(page["items"][0]["feedback_version"], saved["version"]);
+        let feedback = "/api/v1/me/discovery/candidates/1/feedback";
+        let mut version = saved["version"].clone();
+        for reaction in [json!("dislike"), json!(null), json!("like")] {
+            let (status, _, changed) = request(
+                &f.app,
+                "PUT",
+                feedback,
+                Some(&f.alice),
+                Some(json!({
+                    "version": version, "reaction": reaction,
+                    "hidden": true, "wanted": true,
+                })),
+            )
+            .await;
+            assert_eq!(status, 200);
+            version = changed["version"].clone();
+            let (status, _, event) =
+                request(&f.app, "GET", location, Some(&f.alice), None).await;
+            assert_eq!(status, 200);
+            assert_eq!(event["reaction"], reaction);
+            assert_eq!(event["wanted"], true);
+            assert_eq!(event["hidden"], true);
+            assert_eq!(event["feedback_version"], version);
+        }
+        let (_, _, library) =
+            request(&f.app, "GET", path, Some(&f.alice), None).await;
+        assert_eq!(library["total"], 0);
+        assert_eq!(
+            request(
+                &f.app,
+                "POST",
+                path,
+                Some(&f.alice),
+                Some(report("radio"))
+            )
+            .await
+            .0,
+            409
+        );
     }
 
     /// Test account identities, without any production authentication bypass.

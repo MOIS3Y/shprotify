@@ -595,8 +595,8 @@ fn DownloadHistory(
             }
             if let Some(page) = page {
                 if page.items.is_empty() {
-                    Card { class: "import-history-empty",
-                        div { class: "import-history-empty-icon", aria_hidden: "true",
+                    Card { class: "history-empty",
+                        div { class: "history-empty-icon", aria_hidden: "true",
                             History { size: "1.25rem" }
                         }
                         div {

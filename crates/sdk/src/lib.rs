@@ -77,7 +77,9 @@ pub use error::{ApiError, Error, RetryAfter};
 pub use favorites::{
     Favorite, FavoritePage, Reaction, ReactionBatch, ReactionState,
 };
-pub use history::{HistoryPage, PlaybackEvent, PlaybackKind};
+pub use history::{
+    DiscoveryPlaybackEvent, HistoryPage, PlaybackEvent, PlaybackKind,
+};
 pub use imports::{
     ImportAudioProperties, ImportCredit, ImportFormat, ImportJob, ImportPage,
     ImportPhase, ImportPlacement, ImportReview, ImportSource, ImportStatus,
@@ -91,7 +93,9 @@ pub use metadata::{
     MetadataJobDetails, MetadataJobStatus, MetadataLookup, MetadataProposal,
     RecordingContext, RecordingPlacement, RecordingRelease, UploadArtwork,
 };
-pub use playback::{AudioFile, MediaTicket, PlaybackReport, Queue, QueueItem};
+pub use playback::{
+    AudioFile, MediaTicket, PlaybackReport, PlaybackTarget, Queue, QueueItem,
+};
 pub use playlists::{
     Playlist, PlaylistPage, PlaylistTrack, PlaylistTrackPage,
 };
