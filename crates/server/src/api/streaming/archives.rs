@@ -19,12 +19,17 @@ use axum::{
 };
 use futures_util::stream;
 use sqlx::SqlitePool;
-use tokio::sync::{Mutex, mpsc};
+use tokio::{
+    io::AsyncReadExt,
+    runtime::Handle,
+    sync::{Mutex, Semaphore, mpsc},
+};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use super::{
-    ApiError, AudioBytes, ErrorResponse, PlaybackTicket, StreamState,
-    TicketQuery, attachment_header, file_extension, filename_part,
+    ApiError, AudioBytes, DownloadParams, DownloadQuery, EncodedOutput,
+    ErrorResponse, PlaybackTicket, StreamState, attachment_header,
+    download_encoding, file_extension, filename_part,
 };
 use crate::{
     audio,
@@ -42,12 +47,14 @@ struct CatalogFile {
     position: i64,
     path: Option<String>,
     format: Option<String>,
+    channels: Option<i64>,
 }
 
 struct ArchiveEntry {
     name: String,
     path: String,
     size: u64,
+    channels: Option<i64>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -88,7 +95,7 @@ impl FromRequestParts<StreamState> for ArchiveAccess {
             CurrentUser::from_request_parts(parts, state).await?;
             return Ok(Self(None));
         }
-        let Query(query) = Query::<TicketQuery>::try_from_uri(&parts.uri)
+        let Query(query) = Query::<DownloadQuery>::try_from_uri(&parts.uri)
             .map_err(|_| ApiError::Unauthorized)?;
         let token = query
             .ticket
@@ -227,10 +234,12 @@ fn archive_id(
 #[utoipa::path(get, path = "/releases/{id}/download", tag = "Downloads",
     operation_id = "download_release",
     params(("id" = i64, Path, minimum = 1),
-        ("ticket" = Option<String>, Query, description = "Scoped download link")),
+        ("ticket" = Option<String>, Query, description = "Scoped download link"),
+        ("format" = Option<String>, Query, description = "mp3, aac, opus or flac; omit for originals"),
+        ("bitrate" = Option<u16>, Query, description = "Target kbit/s for lossy encoding")),
     security(("personal_key" = []), ("media_ticket" = [])),
     responses(
-        (status = 200, description = "Original audio files in a ZIP archive",
+        (status = 200, description = "Original or transcoded audio files in a ZIP archive",
             content((AudioBytes = "application/zip")),
             headers(("Content-Disposition" = String, description = "Attachment filename"))),
         (status = 400, response = ErrorResponse),
@@ -244,12 +253,14 @@ pub(super) async fn download_release(
     State(state): State<StreamState>,
     id: Result<RoutePath<i64>, PathRejection>,
     method: axum::http::Method,
+    query: DownloadParams,
 ) -> Result<Response, ApiError> {
     download(
         access,
         state,
         ArchiveScope::Release(archive_id(id)?),
         method,
+        query,
     )
     .await
 }
@@ -258,10 +269,12 @@ pub(super) async fn download_release(
 #[utoipa::path(get, path = "/artists/{id}/download", tag = "Downloads",
     operation_id = "download_artist",
     params(("id" = i64, Path, minimum = 1),
-        ("ticket" = Option<String>, Query, description = "Scoped download link")),
+        ("ticket" = Option<String>, Query, description = "Scoped download link"),
+        ("format" = Option<String>, Query, description = "mp3, aac, opus or flac; omit for originals"),
+        ("bitrate" = Option<u16>, Query, description = "Target kbit/s for lossy encoding")),
     security(("personal_key" = []), ("media_ticket" = [])),
     responses(
-        (status = 200, description = "Original audio files in a ZIP archive",
+        (status = 200, description = "Original or transcoded audio files in a ZIP archive",
             content((AudioBytes = "application/zip")),
             headers(("Content-Disposition" = String, description = "Attachment filename"))),
         (status = 400, response = ErrorResponse),
@@ -275,9 +288,16 @@ pub(super) async fn download_artist(
     State(state): State<StreamState>,
     id: Result<RoutePath<i64>, PathRejection>,
     method: axum::http::Method,
+    query: DownloadParams,
 ) -> Result<Response, ApiError> {
-    download(access, state, ArchiveScope::Artist(archive_id(id)?), method)
-        .await
+    download(
+        access,
+        state,
+        ArchiveScope::Artist(archive_id(id)?),
+        method,
+        query,
+    )
+    .await
 }
 
 async fn download(
@@ -285,10 +305,12 @@ async fn download(
     state: StreamState,
     scope: ArchiveScope,
     method: axum::http::Method,
+    query: DownloadParams,
 ) -> Result<Response, ApiError> {
     if access.0.is_some_and(|ticket_scope| ticket_scope != scope) {
         return Err(ApiError::Unauthorized);
     }
+    let output = download_encoding(query)?;
     let (catalog, id) = scope.catalog_path();
     let slot = state.archive_slots.try_acquire_owned().map_err(|_| {
         ApiError::Conflict("Too many archive downloads; retry later")
@@ -302,8 +324,10 @@ async fn download(
     }
     let roots = state.roots;
     let preflight_roots = roots.clone();
+    let extension = output.as_ref().map(|output| output.extension);
     let (entries, slot) = tokio::task::spawn_blocking(move || {
-        preflight(&preflight_roots, files).map(|entries| (entries, slot))
+        preflight(&preflight_roots, files, extension)
+            .map(|entries| (entries, slot))
     })
     .await
     .map_err(anyhow::Error::from)??;
@@ -316,10 +340,20 @@ async fn download(
         Body::empty()
     } else {
         let (sender, receiver) = mpsc::channel(4);
+        let runtime = Handle::current();
+        let encoders = state.transcode_slots;
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
-            if let Err(error) = write_archive(&roots, entries, &sender)
-                && !sender.is_closed()
+            if let Err(error) = write_archive(
+                &roots,
+                entries,
+                &sender,
+                output.as_ref().map(|output| ArchiveEncoder {
+                    output,
+                    runtime: &runtime,
+                    slots: &encoders,
+                }),
+            ) && !sender.is_closed()
             {
                 tracing::warn!(catalog, id, %error, "ZIP download interrupted");
                 let _ = sender.blocking_send(Err(io::Error::other(
@@ -367,7 +401,7 @@ async fn release_files(
         .map_or_else(|| title.clone(), |artist| format!("{artist}-{title}"));
     let files = sqlx::query_as(
         "SELECT r.title, rt.disc_number AS disc, rt.position,
-                f.path, f.format
+                f.path, f.format, f.channels
          FROM release_tracks rt
          JOIN recordings r ON r.id = rt.recording_id
          LEFT JOIN audio_files f ON f.id = (
@@ -401,7 +435,7 @@ async fn artist_files(
         "SELECT r.title, 1 AS disc,
                 row_number() OVER (ORDER BY r.title COLLATE NOCASE, r.id)
                     AS position,
-                f.path, f.format
+                f.path, f.format, f.channels
          FROM recording_artists credit
          JOIN recordings r ON r.id = credit.recording_id
          LEFT JOIN audio_files f ON f.id = (
@@ -425,6 +459,7 @@ async fn artist_files(
 fn preflight(
     roots: &[std::path::PathBuf],
     files: Vec<CatalogFile>,
+    output_extension: Option<&str>,
 ) -> Result<Vec<ArchiveEntry>, ApiError> {
     let multidisc = files.iter().any(|file| file.disc != files[0].disc);
     files
@@ -447,7 +482,8 @@ fn preflight(
             let mut title =
                 filename_part(&file.title).unwrap_or_else(|| "Track".into());
             title.truncate(title.floor_char_boundary(180));
-            let extension = file_extension(&path, &format);
+            let extension = output_extension
+                .map_or_else(|| file_extension(&path, &format), str::to_owned);
             let mut name = format!("{:02}-{title}.{extension}", file.position);
             if multidisc {
                 name = format!("Disc_{:02}/{name}", file.disc);
@@ -456,6 +492,7 @@ fn preflight(
                 name,
                 path,
                 size: opened.size,
+                channels: file.channels,
             })
         })
         .collect()
@@ -494,6 +531,7 @@ fn write_archive(
     roots: &[std::path::PathBuf],
     entries: Vec<ArchiveEntry>,
     sender: &mpsc::Sender<Chunk>,
+    encoder: Option<ArchiveEncoder<'_>>,
 ) -> anyhow::Result<()> {
     let aborted = Cell::new(false);
     let mut zip = ZipWriter::new_stream(BodyWriter {
@@ -502,6 +540,7 @@ fn write_archive(
     });
     let result = (|| -> anyhow::Result<()> {
         for entry in entries {
+            anyhow::ensure!(!sender.is_closed(), "Download cancelled");
             let opened = audio::open(roots, Path::new(&entry.path))?;
             anyhow::ensure!(
                 opened.size == entry.size,
@@ -509,7 +548,19 @@ fn write_archive(
             );
             let options = SimpleFileOptions::default()
                 .compression_method(CompressionMethod::Stored)
-                .large_file(entry.size >= u32::MAX.into());
+                .large_file(
+                    encoder.is_some() || entry.size >= u32::MAX.into(),
+                );
+            if let Some(encoder) = &encoder {
+                encoder.write_entry(
+                    &mut zip,
+                    &entry,
+                    opened.file,
+                    options,
+                    sender,
+                )?;
+                continue;
+            }
             zip.start_file(entry.name, options)?;
             let copied =
                 io::copy(&mut opened.file.take(entry.size), &mut zip)?;
@@ -527,4 +578,121 @@ fn write_archive(
     }
     zip.finish()?;
     Ok(())
+}
+
+/// Reuse the server-wide encoder slots, one track at a time.
+struct ArchiveEncoder<'a> {
+    output: &'a EncodedOutput,
+    runtime: &'a Handle,
+    slots: &'a Semaphore,
+}
+
+impl ArchiveEncoder<'_> {
+    fn write_entry(
+        &self,
+        zip: &mut ZipWriter<zip::write::StreamWriter<BodyWriter<'_>>>,
+        entry: &ArchiveEntry,
+        file: std::fs::File,
+        options: SimpleFileOptions,
+        sender: &mpsc::Sender<Chunk>,
+    ) -> anyhow::Result<()> {
+        let _slot = self.runtime.block_on(async {
+            tokio::select! {
+                biased;
+                _ = sender.closed() => anyhow::bail!("Download cancelled"),
+                slot = self.slots.acquire() => Ok(slot?),
+            }
+        })?;
+        let mut child = self.output.encoding.start_opened(
+            "ffmpeg",
+            file,
+            self.output.stereo(entry.channels),
+        )?;
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("Missing FFmpeg stdout"))?;
+        let mut buffer = vec![0; CHUNK_SIZE];
+        let mut started = false;
+        loop {
+            let count = self.runtime.block_on(async {
+                tokio::select! {
+                    biased;
+                    _ = sender.closed() => anyhow::bail!("Download cancelled"),
+                    count = stdout.read(&mut buffer) => Ok(count?),
+                }
+            })?;
+            if count == 0 {
+                break;
+            }
+            if !started {
+                zip.start_file(&entry.name, options)?;
+                started = true;
+            }
+            zip.write_all(&buffer[..count])?;
+        }
+        self.runtime.block_on(async {
+            tokio::select! {
+                biased;
+                _ = sender.closed() => anyhow::bail!("Download cancelled"),
+                result = audio::transcode::finish(child) => Ok(result?),
+            }
+        })?;
+        anyhow::ensure!(started, "FFmpeg produced no audio");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn releasing_response_cancels_an_active_archive_encoder() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let path = root.join("source.wav");
+        let fixture = crate::library::metadata::tests::wave();
+        std::fs::write(&path, &fixture).unwrap();
+        let output =
+            super::super::download_encoding(Ok(Query(DownloadQuery {
+                format: Some("flac".into()),
+                bitrate: None,
+                ticket: None,
+            })))
+            .unwrap()
+            .unwrap();
+        let entry = ArchiveEntry {
+            name: "source.flac".into(),
+            path: path.to_str().unwrap().into(),
+            size: fixture.len() as u64,
+            channels: Some(1),
+        };
+        let (sender, mut receiver) = mpsc::channel(1);
+        let slots = Arc::new(Semaphore::new(1));
+        let worker_slots = slots.clone();
+        let runtime = Handle::current();
+        let worker = tokio::task::spawn_blocking(move || {
+            write_archive(
+                &[root],
+                vec![entry],
+                &sender,
+                Some(ArchiveEncoder {
+                    output: &output,
+                    runtime: &runtime,
+                    slots: &worker_slots,
+                }),
+            )
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            assert!(receiver.recv().await.unwrap().is_ok());
+            assert_eq!(slots.available_permits(), 0);
+            drop(receiver);
+            assert!(worker.await.unwrap().is_err());
+            assert_eq!(slots.available_permits(), 1);
+        })
+        .await
+        .unwrap();
+    }
 }

@@ -1966,6 +1966,27 @@ impl Connection {
             .await
     }
 
+    /// Issue a browser link for a ZIP of transcoded release tracks.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns server or request errors.
+    pub async fn encoded_release_download_ticket(
+        &self,
+        release: i64,
+        format: &str,
+        bitrate: Option<u16>,
+    ) -> Result<MediaTicket, Error> {
+        self.client
+            .encoded_release_download_ticket(
+                self.require_credential()?,
+                release,
+                format,
+                bitrate,
+            )
+            .await
+    }
+
     /// Stream a release ZIP to the native client.
     ///
     /// # Errors
@@ -1992,6 +2013,27 @@ impl Connection {
     ) -> Result<MediaTicket, Error> {
         self.client
             .artist_download_ticket(self.require_credential()?, artist)
+            .await
+    }
+
+    /// Issue a browser link for a ZIP of transcoded artist tracks.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns server or request errors.
+    pub async fn encoded_artist_download_ticket(
+        &self,
+        artist: i64,
+        format: &str,
+        bitrate: Option<u16>,
+    ) -> Result<MediaTicket, Error> {
+        self.client
+            .encoded_artist_download_ticket(
+                self.require_credential()?,
+                artist,
+                format,
+                bitrate,
+            )
             .await
     }
 

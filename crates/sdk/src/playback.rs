@@ -235,16 +235,8 @@ impl Client {
         format: &str,
         bitrate: Option<u16>,
     ) -> Result<MediaTicket, Error> {
-        let mut ticket =
-            self.download_ticket(session, recording, file).await?;
-        let mut url = url::Url::parse(&ticket.url).map_err(|_| {
-            Error::InvalidResponse {
-                status: StatusCode::OK,
-            }
-        })?;
-        set_download_encoding(&mut url, format, bitrate);
-        ticket.url = url.into();
-        Ok(ticket)
+        let ticket = self.download_ticket(session, recording, file).await?;
+        encode_ticket(ticket, format, bitrate)
     }
 
     /// Stream a transcoded audio attachment.
@@ -349,6 +341,44 @@ impl Client {
         })
     }
 
+    /// Issue a browser link for a ZIP of transcoded release tracks.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, lookup or invalid ticket errors.
+    pub async fn encoded_release_download_ticket(
+        &self,
+        session: &Credential,
+        release: i64,
+        format: &str,
+        bitrate: Option<u16>,
+    ) -> Result<MediaTicket, Error> {
+        let ticket = self.release_download_ticket(session, release).await?;
+        encode_ticket(ticket, format, bitrate)
+    }
+
+    /// Stream a ZIP of transcoded release tracks.
+    ///
+    /// # Errors
+    ///
+    /// Returns validation, authorization or transport errors.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn download_encoded_release(
+        &self,
+        session: &Credential,
+        release: i64,
+        format: &str,
+        bitrate: Option<u16>,
+    ) -> Result<crate::AudioDownload, Error> {
+        let mut url = self
+            .address
+            .endpoint(&format!("releases/{release}/download"));
+        set_download_encoding(&mut url, format, bitrate);
+        self.transport
+            .download(url, &session.access_token, None)
+            .await
+    }
+
     /// Stream a release ZIP to a native client without buffering the archive.
     ///
     /// # Errors
@@ -363,6 +393,43 @@ impl Client {
         let url = self
             .address
             .endpoint(&format!("releases/{release}/download"));
+        self.transport
+            .download(url, &session.access_token, None)
+            .await
+    }
+
+    /// Issue a browser link for a ZIP of transcoded artist tracks.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, lookup or invalid ticket errors.
+    pub async fn encoded_artist_download_ticket(
+        &self,
+        session: &Credential,
+        artist: i64,
+        format: &str,
+        bitrate: Option<u16>,
+    ) -> Result<MediaTicket, Error> {
+        let ticket = self.artist_download_ticket(session, artist).await?;
+        encode_ticket(ticket, format, bitrate)
+    }
+
+    /// Stream a ZIP of transcoded artist tracks.
+    ///
+    /// # Errors
+    ///
+    /// Returns validation, authorization or transport errors.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn download_encoded_artist(
+        &self,
+        session: &Credential,
+        artist: i64,
+        format: &str,
+        bitrate: Option<u16>,
+    ) -> Result<crate::AudioDownload, Error> {
+        let mut url =
+            self.address.endpoint(&format!("artists/{artist}/download"));
+        set_download_encoding(&mut url, format, bitrate);
         self.transport
             .download(url, &session.access_token, None)
             .await
@@ -459,6 +526,20 @@ impl Client {
             )
             .await
     }
+}
+
+fn encode_ticket(
+    mut ticket: MediaTicket,
+    format: &str,
+    bitrate: Option<u16>,
+) -> Result<MediaTicket, Error> {
+    let mut url =
+        url::Url::parse(&ticket.url).map_err(|_| Error::InvalidResponse {
+            status: StatusCode::OK,
+        })?;
+    set_download_encoding(&mut url, format, bitrate);
+    ticket.url = url.into();
+    Ok(ticket)
 }
 
 fn set_download_encoding(

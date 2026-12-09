@@ -110,26 +110,16 @@ pub(crate) fn RecordingDownload(
     recording: i64,
     files: Vec<AudioFile>,
 ) -> Element {
-    let mut choosing = use_signal(|| false);
     rsx! {
         if !files.is_empty() {
-            Button { variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                aria_label: "Download audio", title: "Download audio",
-                onclick: move |_| choosing.set(true),
-                Download { size: "1rem" }
-            }
-            if choosing() {
-                DownloadRecordingDialog {
-                    recording, files, on_close: move |_| choosing.set(false),
-                }
-            }
+            DownloadButton { source: DownloadSource::Track(recording), files }
         }
     }
 }
 
 #[component]
-fn DownloadRecordingDialog(
-    recording: i64,
+fn DownloadDialog(
+    source: DownloadSource,
     files: Vec<AudioFile>,
     on_close: EventHandler<()>,
 ) -> Element {
@@ -139,12 +129,12 @@ fn DownloadRecordingDialog(
     let mut busy = use_signal(|| false);
     let toast = use_toast();
     let app: AppState = use_context();
-    let source = files
+    let audio_file = files
         .iter()
         .find(|file| Some(file.id) == selected())
         .or_else(|| files.first());
-    let file = source.map(|file| file.id);
-    let original = source.map_or_else(
+    let file = audio_file.map(|file| file.id);
+    let original = audio_file.map_or_else(
         || "Original".to_owned(),
         |source| format!("Original ({})", download_source_label(source)),
     );
@@ -154,7 +144,7 @@ fn DownloadRecordingDialog(
             on_open_change: move |visible: bool| if !visible { on_close.call(()) },
             DialogContent { class: "metadata-dialog audio-download-dialog", tabindex: "-1",
                 header {
-                    DialogTitle { "Download audio" }
+                    DialogTitle { {source.label()} }
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
                         aria_label: "Close", onclick: move |_| on_close.call(()),
@@ -206,20 +196,40 @@ fn DownloadRecordingDialog(
                     Button { variant: ButtonVariant::Ghost,
                         onclick: move |_| on_close.call(()), "Cancel" }
                     Button { variant: ButtonVariant::Primary,
-                        disabled: busy() || file.is_none(),
+                        disabled: busy() || matches!(source, DownloadSource::Track(_)) && file.is_none(),
                         onclick: move |_| async move {
                             if *busy.peek() { return; }
-                            let Some(file) = file else { return; };
                             let Some((revision, connection)) = app.snapshot() else { return; };
                             let format = format();
                             let bitrate = (format != "flac").then(|| bitrate());
                             busy.set(true);
-                            let result = if format.is_empty() {
-                                connection.download_ticket(recording, file).await
-                            } else {
-                                connection.encoded_download_ticket(
-                                    recording, file, &format, bitrate,
-                                ).await
+                            let original = format.is_empty();
+                            let result = match source {
+                                DownloadSource::Track(id) => {
+                                    let Some(file) = file else {
+                                        busy.set(false);
+                                        return;
+                                    };
+                                    if original {
+                                        connection.download_ticket(id, file).await
+                                    } else {
+                                        connection.encoded_download_ticket(
+                                            id, file, &format, bitrate,
+                                        ).await
+                                    }
+                                }
+                                DownloadSource::Release(id) if original =>
+                                    connection.release_download_ticket(id).await,
+                                DownloadSource::Artist(id) if original =>
+                                    connection.artist_download_ticket(id).await,
+                                DownloadSource::Release(id) =>
+                                    connection.encoded_release_download_ticket(
+                                        id, &format, bitrate,
+                                    ).await,
+                                DownloadSource::Artist(id) =>
+                                    connection.encoded_artist_download_ticket(
+                                        id, &format, bitrate,
+                                    ).await,
                             };
                             let ticket = app.check(revision, result);
                             busy.set(false);
@@ -308,7 +318,7 @@ fn download_source_label(file: &AudioFile) -> String {
     parts.join(" · ")
 }
 
-/// Download a release's original files as one archive.
+/// Download a release's audio files as one archive.
 #[component]
 pub(crate) fn ReleaseDownload(id: i64) -> Element {
     rsx! { DownloadButton { source: DownloadSource::Release(id) } }
@@ -322,47 +332,39 @@ pub(crate) fn ArtistDownload(id: i64) -> Element {
 
 #[derive(Clone, Copy, PartialEq)]
 enum DownloadSource {
+    Track(i64),
     Release(i64),
     Artist(i64),
 }
 
+impl DownloadSource {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Track(_) => "Download audio",
+            Self::Release(_) => "Download release",
+            Self::Artist(_) => "Download artist",
+        }
+    }
+}
+
 #[component]
-fn DownloadButton(source: DownloadSource) -> Element {
-    let label = match source {
-        DownloadSource::Release(_) => "Download release",
-        DownloadSource::Artist(_) => "Download artist",
-    };
-    let app: AppState = use_context();
-    let toast = use_toast();
-    let mut busy = use_signal(|| false);
+fn DownloadButton(
+    source: DownloadSource,
+    #[props(default)] files: Vec<AudioFile>,
+) -> Element {
+    let mut choosing = use_signal(|| false);
+    let label = source.label();
     rsx! {
         Button {
             variant: ButtonVariant::Ghost, "data-size": "icon-sm",
             aria_label: label, title: label,
-            disabled: busy(),
-            onclick: move |_| async move {
-                if *busy.peek() {
-                    return;
-                }
-                let Some((revision, connection)) = app.snapshot() else { return };
-                busy.set(true);
-                let result = match source {
-                    DownloadSource::Release(id) =>
-                        connection.release_download_ticket(id).await,
-                    DownloadSource::Artist(id) =>
-                        connection.artist_download_ticket(id).await,
-                };
-                let ticket = app.check(revision, result);
-                busy.set(false);
-                if let Ok(ticket) = ticket
-                    && let Some(window) = web_sys::window()
-                    && window.location().set_href(&ticket.url).is_ok()
-                {
-                    return;
-                }
-                toast.error("Could not start download".into(), ToastOptions::new());
-            },
+            onclick: move |_| choosing.set(true),
             Download { size: "1rem" }
+        }
+        if choosing() {
+            DownloadDialog {
+                source, files, on_close: move |_| choosing.set(false),
+            }
         }
     }
 }
