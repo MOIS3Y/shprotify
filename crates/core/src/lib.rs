@@ -1914,6 +1914,38 @@ impl Connection {
             .await
     }
 
+    /// Issue a short-lived URL for saving the original audio file.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns file lookup or request errors.
+    pub async fn download_ticket(
+        &self,
+        recording: i64,
+        file: i64,
+    ) -> Result<MediaTicket, Error> {
+        self.client
+            .download_ticket(self.require_credential()?, recording, file)
+            .await
+    }
+
+    /// Stream a catalog audio attachment, optionally starting at a byte offset.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns server or transport errors.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn download_audio(
+        &self,
+        recording: i64,
+        file: i64,
+        start: Option<u64>,
+    ) -> Result<shprotify_sdk::AudioDownload, Error> {
+        self.client
+            .download_audio(self.require_credential()?, recording, file, start)
+            .await
+    }
+
     /// Submit a finalized listening report for the signed-in account.
     ///
     /// # Errors

@@ -25,7 +25,7 @@ use shprotify_core::{
 
 use crate::{
     Route,
-    audio_details::{audio_details, quality_badge},
+    audio_details::{RecordingDownload, audio_details, quality_badge},
     browser::ImageUrl,
     controls::{
         button::{Button, ButtonVariant},
@@ -1535,6 +1535,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                                     show_labels: true,
                                 }
                                 AddToPlaylist { id }
+                                RecordingDownload { recording: id, files: recording.files.clone() }
                                 if editable {
                                     Button {
                                         class: "track-edit-action",

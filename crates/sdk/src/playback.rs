@@ -205,6 +205,54 @@ impl Client {
         recording: i64,
         file: i64,
     ) -> Result<MediaTicket, Error> {
+        self.file_ticket(session, recording, file, "stream").await
+    }
+
+    /// Issue a browser link that saves the original audio as an attachment.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, file lookup or invalid ticket response errors.
+    pub async fn download_ticket(
+        &self,
+        session: &Credential,
+        recording: i64,
+        file: i64,
+    ) -> Result<MediaTicket, Error> {
+        self.file_ticket(session, recording, file, "download").await
+    }
+
+    /// Stream an original catalog file to a native client's chosen destination.
+    ///
+    /// Supply `start` to request bytes from that offset. Use the response
+    /// status and headers to check the range before appending it to a file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an API error if the file is unavailable or access is denied.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn download_audio(
+        &self,
+        session: &Credential,
+        recording: i64,
+        file: i64,
+        start: Option<u64>,
+    ) -> Result<crate::AudioDownload, Error> {
+        let url = self.address.endpoint(&format!(
+            "recordings/{recording}/files/{file}/download"
+        ));
+        self.transport
+            .download(url, &session.access_token, start)
+            .await
+    }
+
+    async fn file_ticket(
+        &self,
+        session: &Credential,
+        recording: i64,
+        file: i64,
+        action: &str,
+    ) -> Result<MediaTicket, Error> {
         let base = format!("recordings/{recording}/files/{file}");
         let ticket: TicketResponse = self
             .playback_request(
@@ -221,7 +269,7 @@ impl Client {
                 status: StatusCode::OK,
             },
         )?;
-        let mut url = self.address.endpoint(&media_path);
+        let mut url = self.address.endpoint(&format!("{base}/{action}"));
         url.set_query(Some(query));
         Ok(MediaTicket {
             url: url.into(),

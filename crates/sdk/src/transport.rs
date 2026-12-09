@@ -11,6 +11,8 @@ mod native;
 mod web;
 
 #[cfg(not(target_arch = "wasm32"))]
+pub use native::AudioDownload;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::Transport;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use web::Transport;

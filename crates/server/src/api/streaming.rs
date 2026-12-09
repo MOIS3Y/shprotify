@@ -1,6 +1,7 @@
 //! Authenticated, bounded-memory delivery of registered local audio files.
 
 use std::{
+    fmt::Write,
     io::SeekFrom,
     path::{Path as FilePath, PathBuf},
     sync::Arc,
@@ -34,6 +35,7 @@ pub(super) fn router(
 ) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(stream_audio))
+        .routes(routes!(download_audio))
         .routes(routes!(issue_ticket))
         .with_state(StreamState {
             pool,
@@ -125,6 +127,52 @@ async fn stream_audio(
     method: Method,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    deliver_audio(access, state, ids, method, headers, false).await
+}
+
+/// Deliver the same original audio as an attachment with a catalog filename.
+#[utoipa::path(get,
+    path = "/recordings/{id}/files/{file_id}/download", tag = "Downloads",
+    operation_id = "download_audio_file",
+    security(("personal_key" = []), ("media_ticket" = [])),
+    params(
+        ("id" = i64, Path, minimum = 1),
+        ("file_id" = i64, Path, minimum = 1),
+        ("ticket" = Option<String>, Query, description = "Scoped media ticket"),
+        ("Range" = Option<String>, Header, description = "Single byte range")
+    ), responses(
+        (status = 200, description = "Original audio attachment",
+            content((AudioBytes = "audio/*"),
+                (AudioBytes = "application/octet-stream")),
+            headers(("Content-Disposition" = String, description = "Attachment filename"))),
+        (status = 206, description = "Part of the original audio attachment",
+            content((AudioBytes = "audio/*"),
+                (AudioBytes = "application/octet-stream")),
+            headers(("Content-Disposition" = String, description = "Attachment filename"))),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 404, response = ErrorResponse),
+        (status = 416, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn download_audio(
+    access: MediaAccess,
+    State(state): State<StreamState>,
+    ids: Result<Path<(i64, i64)>, PathRejection>,
+    method: Method,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    deliver_audio(access, state, ids, method, headers, true).await
+}
+
+async fn deliver_audio(
+    access: MediaAccess,
+    state: StreamState,
+    ids: Result<Path<(i64, i64)>, PathRejection>,
+    method: Method,
+    headers: HeaderMap,
+    attachment: bool,
+) -> Result<Response, ApiError> {
     let Path((recording_id, file_id)) =
         ids.map_err(|_| ApiError::BadRequest("Invalid recording or file ID"))?;
     if recording_id <= 0 || file_id <= 0 {
@@ -139,6 +187,19 @@ async fn stream_audio(
     let metadata = db::audio_files::find(&state.pool, recording_id, file_id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    let filename = if attachment {
+        Some(
+            attachment_name(
+                &state.pool,
+                recording_id,
+                &metadata.path,
+                &metadata.format,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
     let opened = tokio::task::spawn_blocking(move || {
         audio::open(&state.roots, FilePath::new(&metadata.path))
     })
@@ -148,7 +209,116 @@ async fn stream_audio(
         audio::OpenError::Unavailable => ApiError::NotFound,
         audio::OpenError::Io(error) => ApiError::Internal(error.into()),
     })?;
-    serve_opened(opened, &metadata.format, method, headers).await
+    let mut response =
+        serve_opened(opened, &metadata.format, method, headers).await?;
+    if response.status().is_success()
+        && let Some(filename) = filename
+    {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_DISPOSITION, filename);
+    }
+    Ok(response)
+}
+
+/// Build the attachment name from current metadata, independent of disk names.
+async fn attachment_name(
+    pool: &SqlitePool,
+    id: i64,
+    path: &str,
+    format: &str,
+) -> Result<axum::http::HeaderValue, ApiError> {
+    let (title, artists, release): (String, Option<String>, Option<String>) =
+        sqlx::query_as(
+            "SELECT r.title,
+                (SELECT group_concat(name, ' & ') FROM (
+                    SELECT a.name FROM recording_artists ra
+                    JOIN artists a ON a.id = ra.artist_id
+                    WHERE ra.recording_id = r.id ORDER BY ra.position
+                )),
+                (SELECT min(rel.title) FROM release_tracks rt
+                    JOIN releases rel ON rel.id = rt.release_id
+                    WHERE rt.recording_id = r.id
+                    HAVING count(DISTINCT rel.id) = 1)
+            FROM recordings r WHERE r.id = ?",
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let title = filename_part(&title).unwrap_or_else(|| format!("Track_{id}"));
+    let stem = [artists.as_deref(), release.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter_map(filename_part)
+        .chain(std::iter::once(title))
+        .collect::<Vec<_>>()
+        .join("-");
+    let extension = FilePath::new(path)
+        .extension()
+        .and_then(|value| value.to_str())
+        .filter(|value| safe_extension(value))
+        .unwrap_or(if safe_extension(format) {
+            format
+        } else {
+            "bin"
+        })
+        .to_ascii_lowercase();
+    let mut stem = stem;
+    let cutoff = stem.floor_char_boundary(180);
+    stem.truncate(cutoff);
+    let stem = stem.trim_end_matches(['_', '-']);
+    let stem = if stem.is_empty() || reserved_filename(stem) {
+        format!("Track_{id}-{stem}")
+            .trim_end_matches('-')
+            .to_owned()
+    } else {
+        stem.to_owned()
+    };
+    let fallback = if stem.is_ascii() {
+        stem.clone()
+    } else {
+        format!("Track_{id}")
+    };
+    let mut encoded = String::new();
+    for byte in stem.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_') {
+            encoded.push(char::from(byte));
+        } else {
+            write!(encoded, "%{byte:02X}").map_err(anyhow::Error::from)?;
+        }
+    }
+    format!(
+        r#"attachment; filename="{fallback}.{extension}"; filename*=UTF-8''{encoded}.{extension}"#
+    )
+        .parse()
+        .map_err(|error| ApiError::Internal(anyhow::Error::from(error)))
+}
+
+fn filename_part(text: &str) -> Option<String> {
+    let mut result = String::new();
+    for character in text.chars() {
+        if character.is_alphanumeric() || character == '-' {
+            result.push(character);
+        } else if !result.is_empty() && !result.ends_with('_') {
+            result.push('_');
+        }
+    }
+    let result = result.trim_matches(['_', '-']);
+    (!result.is_empty()).then(|| result.to_owned())
+}
+
+fn safe_extension(value: &str) -> bool {
+    (1..=10).contains(&value.len())
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn reserved_filename(value: &str) -> bool {
+    let upper = value.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (upper.len() == 4
+            && (upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.as_bytes()[3].is_ascii_digit())
 }
 
 /// Respond to a head request or stream the requested byte range.
@@ -568,6 +738,64 @@ mod tests {
                 .await
                 .unwrap()
         }
+    }
+
+    /// Attach original bytes and catalog-derived names without losing Range.
+    #[tokio::test]
+    async fn downloads_registered_audio_with_a_normalized_filename() {
+        let f = Fixture::new().await;
+        sqlx::raw_sql(
+            "UPDATE recordings SET title='Первый снег / Live' WHERE id=1;
+             INSERT INTO artists (id,name) VALUES (1,'Band & Co');
+             INSERT INTO recording_artists VALUES (1,1,0);
+             INSERT INTO releases (id,title,kind) VALUES (1,'Album 1','album');
+             INSERT INTO release_tracks
+                 (release_id,recording_id,disc_number,position)
+                 VALUES (1,1,1,1);",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let path = "/api/v1/recordings/1/files/1/download";
+        assert_eq!(f.request("GET", path, None, &[]).await.status(), 401);
+        let response = f
+            .request("GET", path, Some(&f.token), &[("range", "bytes=2-5")])
+            .await;
+        assert_eq!(response.status(), 206);
+        assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 2-5/10");
+        let disposition = response.headers()[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap();
+        assert!(disposition.starts_with(
+            "attachment; filename=\"Track_1.flac\"; filename*=UTF-8''Band_Co-Album_1-%D0%9F"
+        ));
+        assert!(disposition.ends_with("_Live.flac"));
+        assert_eq!(
+            &to_bytes(response.into_body(), 10).await.unwrap()[..],
+            b"2345"
+        );
+
+        let ticket = f
+            .request(
+                "POST",
+                "/api/v1/recordings/1/files/1/playback-ticket",
+                Some(&f.token),
+                &[],
+            )
+            .await;
+        assert_eq!(ticket.status(), 200);
+        let ticket: Value = serde_json::from_slice(
+            &to_bytes(ticket.into_body(), 4096).await.unwrap(),
+        )
+        .unwrap();
+        let url = ticket["stream_url"]
+            .as_str()
+            .unwrap()
+            .replace("/stream?", "/download?");
+        let response = f.request("HEAD", &url, None, &[]).await;
+        assert_eq!(response.status(), 200);
+        assert!(response.headers().contains_key(header::CONTENT_DISPOSITION));
+        assert_eq!(response.headers()[header::CONTENT_LENGTH], "10");
     }
 
     /// Full/partial delivery and HEAD report current bytes without mutations.

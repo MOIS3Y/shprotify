@@ -2,9 +2,9 @@
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
-    ArrowRight, Bookmark, BookmarkCheck, Compass, Copy, Download,
-    EllipsisVertical, ExternalLink, Library, LoaderCircle, Plus, RotateCw,
-    Upload, X,
+    ArrowRight, Bookmark, BookmarkCheck, Compass, Copy, EllipsisVertical,
+    ExternalLink, Library, LibraryBig, LoaderCircle, Plus, RotateCw, Upload,
+    X,
 };
 use dioxus_primitives::{
     dialog::{DialogContent, DialogRoot, DialogTitle},
@@ -405,7 +405,7 @@ enum WishAction {
 impl WishAction {
     fn label(self) -> &'static str {
         match self {
-            Self::Download => "Download from YouTube",
+            Self::Download => "Import from YouTube",
             Self::Retry(_) => "Retry download",
             Self::Upload => "Upload audio file",
             Self::Review => "Review import",
@@ -416,7 +416,7 @@ impl WishAction {
 
     fn icon(self) -> Element {
         match self {
-            Self::Download => rsx! { Download { size: "1rem" } },
+            Self::Download => rsx! { LibraryBig { size: "1rem" } },
             Self::Retry(_) => rsx! { RotateCw { size: "1rem" } },
             Self::Upload => rsx! { Upload { size: "1rem" } },
             Self::Review => rsx! { ArrowRight { size: "1rem" } },

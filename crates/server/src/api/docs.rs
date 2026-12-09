@@ -71,6 +71,8 @@ HEAD responses have no body, including error responses."
             "Catalog covers and cache validators; catalog policy applies."),
         (name = "Playback", description =
             "Authenticated audio delivery and byte-range seeking."),
+        (name = "Downloads", description =
+            "Download original audio files from the library."),
         (name = "Queue", description =
             "Personal persistent queue and playback position."),
         (name = "Favorites", description =

@@ -13,6 +13,34 @@ use crate::{Error, RetryAfter};
 #[derive(Clone)]
 pub(crate) struct Transport(Client);
 
+/// An audio attachment whose bytes can be consumed without buffering the file.
+pub struct AudioDownload(reqwest::Response);
+
+impl AudioDownload {
+    /// Actual status. Check for HTTP 206 before appending a resumed download.
+    pub fn status(&self) -> StatusCode {
+        self.0.status()
+    }
+
+    /// Headers describing the attachment name, size and optional byte range.
+    pub fn headers(&self) -> &http::HeaderMap {
+        self.0.headers()
+    }
+
+    /// Read the next network chunk or return None at the end of the body.
+    ///
+    /// # Errors
+    ///
+    /// Returns a transport error if the server disconnects or times out.
+    pub async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, Error> {
+        self.0
+            .chunk()
+            .await
+            .map(|chunk| chunk.map(|bytes| bytes.to_vec()))
+            .map_err(transport_error)
+    }
+}
+
 impl Transport {
     /// Initialize the target transport without sending a request.
     pub(crate) fn new() -> Result<Self, Error> {
@@ -70,10 +98,44 @@ impl Transport {
         Self::response(request).await
     }
 
+    /// Open an original audio attachment with optional byte-range resumption.
+    pub(crate) async fn download(
+        &self,
+        url: Url,
+        bearer: &str,
+        start: Option<u64>,
+    ) -> Result<AudioDownload, Error> {
+        let mut request = self
+            .0
+            .get(url)
+            .timeout(Duration::from_secs(UPLOAD_TIMEOUT_SECONDS.into()))
+            .bearer_auth(bearer);
+        if let Some(start) = start {
+            request = request.header(header::RANGE, format!("bytes={start}-"));
+        }
+        let response = request.send().await.map_err(transport_error)?;
+        if matches!(
+            response.status(),
+            StatusCode::OK | StatusCode::PARTIAL_CONTENT
+        ) {
+            return Ok(AudioDownload(response));
+        }
+        Self::decode_response(response)
+            .await?
+            .expect_status(StatusCode::OK)?;
+        Err(Error::Transport)
+    }
+
     async fn response(
         request: reqwest::RequestBuilder,
     ) -> Result<Response, Error> {
-        let response = request.send().await.map_err(transport_error)?;
+        Self::decode_response(request.send().await.map_err(transport_error)?)
+            .await
+    }
+
+    async fn decode_response(
+        response: reqwest::Response,
+    ) -> Result<Response, Error> {
         let status = response.status();
         let retry_after = response
             .headers()

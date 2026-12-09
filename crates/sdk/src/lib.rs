@@ -101,6 +101,8 @@ pub use playlists::{
     Playlist, PlaylistPage, PlaylistTrack, PlaylistTrackPage,
 };
 pub use scans::{ScanIssue, ScanJob, ScanPage, ScanStatus};
+#[cfg(not(target_arch = "wasm32"))]
+pub use transport::AudioDownload;
 pub use users::{AccountPage, AccountProfile, AccountRole};
 pub use wave::{WaveRequest, WaveTrack};
 

@@ -1,8 +1,11 @@
 //! Compact source quality labels and read-only audio file information.
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{ChevronDown, Copy, Replace};
-use dioxus_primitives::toast::{ToastOptions, use_toast};
+use dioxus_icons::lucide::{ChevronDown, Copy, Download, Replace, X};
+use dioxus_primitives::{
+    dialog::{DialogContent, DialogRoot, DialogTitle},
+    toast::{ToastOptions, use_toast},
+};
 use shprotify_core::{AudioFile, ImportAudioProperties};
 use wasm_bindgen_futures::JsFuture;
 
@@ -13,6 +16,7 @@ use crate::{
         button::{Button, ButtonVariant},
         card::{Card, CardHeader},
     },
+    session::AppState,
 };
 
 /// Show the format of the first registered file without extra API requests.
@@ -90,6 +94,99 @@ pub(crate) fn audio_details(
                     SourceTags { recording_id, file_id: file.id }
                 }
             }
+        }
+    }
+}
+
+/// Download a specific original, or let the user choose among its versions.
+#[component]
+pub(crate) fn RecordingDownload(
+    recording: i64,
+    files: Vec<AudioFile>,
+) -> Element {
+    let mut choosing = use_signal(|| false);
+    match files.as_slice() {
+        [] => rsx! {},
+        [file] => {
+            rsx! { DownloadAudioFile { recording, file: file.id } }
+        }
+        _ => rsx! {
+            Button { variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                aria_label: "Download original audio", title: "Download original audio",
+                onclick: move |_| choosing.set(true),
+                Download { size: "1rem" }
+            }
+            if choosing() {
+                DownloadRecordingDialog {
+                    recording, files, on_close: move |_| choosing.set(false),
+                }
+            }
+        },
+    }
+}
+
+#[component]
+fn DownloadRecordingDialog(
+    recording: i64,
+    files: Vec<AudioFile>,
+    on_close: EventHandler<()>,
+) -> Element {
+    rsx! {
+        DialogRoot {
+            class: "metadata-overlay", open: true,
+            on_open_change: move |visible: bool| if !visible { on_close.call(()) },
+            DialogContent { class: "metadata-dialog", tabindex: "-1",
+                header {
+                    DialogTitle { "Download original audio" }
+                    Button {
+                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                        aria_label: "Close", onclick: move |_| on_close.call(()),
+                        X { size: "1rem" }
+                    }
+                }
+                div { class: "audio-download-list",
+                    for (index, file) in files.iter().enumerate() {
+                        div { class: "audio-download-option", key: "{file.id}",
+                            span { "File {index + 1}" }
+                            {audio_quality_badge(&file.format, file.bitrate_bps,
+                                file.sample_rate_hz, file.bit_depth)}
+                            DownloadAudioFile { recording, file: file.id }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn DownloadAudioFile(recording: i64, file: i64) -> Element {
+    let app: AppState = use_context();
+    let toast = use_toast();
+    let mut busy = use_signal(|| false);
+    rsx! {
+        Button {
+            variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+            aria_label: "Download original audio", title: "Download original audio",
+            disabled: busy(),
+            onclick: move |_| async move {
+                if *busy.peek() {
+                    return;
+                }
+                let Some((revision, connection)) = app.snapshot() else { return };
+                busy.set(true);
+                let result = connection.download_ticket(recording, file).await;
+                let ticket = app.check(revision, result);
+                busy.set(false);
+                if let Ok(ticket) = ticket
+                    && let Some(window) = web_sys::window()
+                    && window.location().set_href(&ticket.url).is_ok()
+                {
+                    return;
+                }
+                toast.error("Could not start download".into(), ToastOptions::new());
+            },
+            Download { size: "1rem" }
         }
     }
 }

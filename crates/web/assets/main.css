@@ -1489,6 +1489,20 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   gap: .45rem;
   flex: none;
 }
+.audio-download-list {
+  min-block-size: 0;
+  overflow: auto;
+}
+.audio-download-option {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  padding: .5rem 0;
+}
+.audio-download-option + .audio-download-option {
+  border-block-start: 1px solid var(--color-border);
+}
+.audio-download-option > span:first-child { margin-inline-end: auto; }
 [data-audio-file] h3 {
   margin: 0;
   font-size: .9375rem;

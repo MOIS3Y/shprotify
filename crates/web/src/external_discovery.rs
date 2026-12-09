@@ -6,9 +6,9 @@ pub(crate) use wishlist::WishlistPage;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, ArrowRight, Bookmark, BookmarkCheck, ChartNoAxesColumn, Check,
-    ChevronDown, CircleAlert, CircleQuestionMark, Compass, Copy, Download,
-    EllipsisVertical, ExternalLink, Headphones, Heart, HeartOff, ListMusic,
-    LoaderCircle, Music2, Pause, Play, RefreshCw,
+    ChevronDown, CircleAlert, CircleQuestionMark, Compass, Copy,
+    EllipsisVertical, ExternalLink, Headphones, Heart, HeartOff, LibraryBig,
+    ListMusic, LoaderCircle, Music2, Pause, Play, RefreshCw,
 };
 use dioxus_primitives::{
     dropdown_menu::{
@@ -1489,7 +1489,7 @@ pub(crate) fn PickPreview(
                     }
                 }
             },
-            if save { Download { size: "1rem" } } else { Headphones { size: "1rem" } }
+            if save { LibraryBig { size: "1rem" } } else { Headphones { size: "1rem" } }
         }
         if open() {
             ReviewFlow {
