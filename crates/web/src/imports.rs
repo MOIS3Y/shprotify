@@ -4,7 +4,7 @@ use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, Check, ChevronDown, ChevronRight, ClipboardCheck,
     CloudDownload, Download, FileMusic, History, Link2, LoaderCircle,
-    RotateCw, Search, SquarePlay, X,
+    RotateCw, Search, SquarePlay, Trash2, X,
 };
 use dioxus_primitives::{
     dialog::{DialogContent, DialogRoot, DialogTitle},
@@ -659,6 +659,8 @@ fn HistoryRow(
             connection.capabilities().link_imports_enabled
         });
     let mut review_id = use_signal(|| None::<i64>);
+    let mut discarding = use_signal(|| false);
+    let mut discard_error = use_signal(|| None::<String>);
     let (local, utc) = displayed_date(job.created_at);
     let id = job.id;
     let credits = [job.artist_names.as_deref(), job.release_title.as_deref()]
@@ -710,6 +712,9 @@ fn HistoryRow(
                     } else {
                         ImportState { status: job.status, source: job.source }
                     }
+                    if let Some(error) = discard_error() {
+                        small { class: "error", role: "alert", "{error}" }
+                    }
                 }
             }
             td { role: "cell", class: "download-source-cell",
@@ -717,7 +722,7 @@ fn HistoryRow(
             }
             td { role: "cell", class: "download-actions-cell",
                 if active || job.status == ImportStatus::Ready {
-                    ImportAction { label: review_label, on_press: move |_| review_id.set(Some(id)),
+                    ImportAction { label: review_label, disabled: discarding(), on_press: move |_| review_id.set(Some(id)),
                         if active {
                             span { class: "picks-spinner", aria_hidden: "true",
                                 LoaderCircle { size: "1rem" }
@@ -730,6 +735,25 @@ fn HistoryRow(
                     || (links_enabled && job.source == ImportSource::Direct)
                 {
                     RetryDownload { id, completed: job.status == ImportStatus::Completed, on_changed }
+                }
+                if job.status == ImportStatus::Ready && job.source == ImportSource::Upload {
+                    ImportAction {
+                        label: "Discard import", disabled: discarding(),
+                        on_press: move |_| async move {
+                            if *discarding.peek() { return; }
+                            let Some((revision, connection)) = app.snapshot() else { return; };
+                            discarding.set(true);
+                            discard_error.set(None);
+                            let result = app.check(revision, connection.cancel_import(id).await);
+                            if revision != *app.revision.peek() { return; }
+                            discarding.set(false);
+                            match result {
+                                Ok(_) => on_changed.call(()),
+                                Err(error) => discard_error.set(Some(error_message(&error))),
+                            }
+                        },
+                        Trash2 { size: "1rem" }
+                    }
                 }
                 if review_id().is_some() {
                     review::ReviewFlow { job_id: review_id, on_changed: move |_| {
@@ -882,7 +906,7 @@ fn ImportState(status: ImportStatus, source: ImportSource) -> Element {
         }
         ImportStatus::Running => ("Downloading", "running"),
         ImportStatus::Verifying => ("Verifying", "running"),
-        ImportStatus::Ready => ("Ready to review", "completed"),
+        ImportStatus::Ready => ("Ready to review", "ready"),
         ImportStatus::Importing => ("Importing", "running"),
         ImportStatus::Completed => ("Completed", "completed"),
         ImportStatus::Failed => ("Failed", "failed"),

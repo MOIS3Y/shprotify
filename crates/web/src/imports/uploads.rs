@@ -1,7 +1,11 @@
 //! Local file imports and their entry point from the Wishlist.
 
+mod batch;
+
 use dioxus::{html::FileData, prelude::*};
-use dioxus_icons::lucide::{ArrowLeft, CloudUpload, Download, Upload, X};
+use dioxus_icons::lucide::{
+    ArrowLeft, CloudUpload, Download, Link2, Upload, X,
+};
 use dioxus_primitives::dialog::{DialogContent, DialogRoot, DialogTitle};
 use shprotify_core::{ImportFormat, ImportSource, UploadTarget};
 
@@ -56,9 +60,13 @@ pub(crate) fn UploadPage(
                 if direct && links_enabled {
                     DirectForm { on_changed: move |_| refresh += 1 }
                 } else if !direct && let Some(limit) = limit {
-                    UploadForm {
-                        limit, target: candidate.map(UploadTarget::Candidate),
-                        on_queued: move |_| refresh += 1,
+                    if let Some(id) = candidate {
+                        UploadForm {
+                            limit, target: Some(UploadTarget::Candidate(id)),
+                            on_queued: move |_| refresh += 1,
+                        }
+                    } else {
+                        batch::BatchUpload { limit, on_changed: move |_| refresh += 1 }
                     }
                 } else {
                     UploadCard { direct, candidate: candidate.is_some(),
@@ -88,18 +96,19 @@ fn UploadCard(
     rsx! {
         Card { class: "for-you-wave download-card upload-card",
             div { class: "for-you-wave-copy",
-                h2 { if direct { "Import audio from a link" } else { "Import an audio file" } }
+                h2 { if direct { "Import audio from a link" } else if candidate { "Import an audio file" } else { "Import audio files" } }
                 if direct {
                     p { "Paste a direct audio link and review the track before saving." }
                 } else if candidate {
                     p { "Choose the audio file for your selected wishlist track." }
                 } else {
-                    p { "Add music from your device and review the track before saving." }
+                    p { "Add music from your device and review the files before saving." }
                 }
                 {children}
             }
             div { class: "for-you-wave-art", aria_hidden: "true",
-                CloudUpload { size: "3.25rem" }
+                if direct { Link2 { size: "3.25rem" } }
+                else { CloudUpload { size: "3.25rem" } }
             }
         }
     }

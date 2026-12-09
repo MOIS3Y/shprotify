@@ -207,8 +207,8 @@ fn Shell() -> Element {
 fn Library() -> Element {
     use controls::sidebar::*;
     use dioxus_icons::lucide::{
-        Bookmark, Disc3, Download, Heart, History as HistoryIcon, Link2,
-        ListMusic, LogIn, Music2, Radio, Upload, Users,
+        Bookmark, CloudDownload, CloudUpload, Disc3, Heart,
+        History as HistoryIcon, Link2, ListMusic, LogIn, Music2, Radio, Users,
     };
     let state: AppState = use_context();
     let account = state
@@ -316,13 +316,13 @@ fn Library() -> Element {
                                 SidebarMenu {
                                     if youtube_imports_enabled {
                                         SidebarLink { to: Route::YoutubeImports {}, label: "YouTube",
-                                            Download { size: "1rem" }
+                                            CloudDownload { size: "1rem" }
                                             span { "YouTube" }
                                         }
                                     }
                                     if uploads_enabled {
                                         SidebarLink { to: Route::UploadFiles { candidate: None }, label: "Upload files",
-                                            Upload { size: "1rem" }
+                                            CloudUpload { size: "1rem" }
                                             span { "Upload files" }
                                         }
                                     }

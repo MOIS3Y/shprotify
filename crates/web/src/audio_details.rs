@@ -201,7 +201,7 @@ fn DownloadDialog(
                             if *busy.peek() { return; }
                             let Some((revision, connection)) = app.snapshot() else { return; };
                             let format = format();
-                            let bitrate = (format != "flac").then(|| bitrate());
+                            let bitrate = (format != "flac").then_some(bitrate());
                             busy.set(true);
                             let original = format.is_empty();
                             let result = match source {
