@@ -1489,20 +1489,29 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   gap: .45rem;
   flex: none;
 }
+.metadata-dialog.audio-download-dialog {
+  overflow: visible;
+}
 .audio-download-list {
-  min-block-size: 0;
+  display: grid;
+  gap: .5rem;
+}
+.audio-download-field {
+  display: grid;
+  gap: .35rem;
+}
+.audio-download-trigger {
+  inline-size: 100%;
+}
+.audio-download-options {
+  max-block-size: min(12rem, 27dvh);
   overflow: auto;
 }
-.audio-download-option {
+.audio-download-actions {
   display: flex;
-  align-items: center;
-  gap: .55rem;
-  padding: .5rem 0;
+  justify-content: flex-end;
+  gap: .5rem;
 }
-.audio-download-option + .audio-download-option {
-  border-block-start: 1px solid var(--color-border);
-}
-.audio-download-option > span:first-child { margin-inline-end: auto; }
 [data-audio-file] h3 {
   margin: 0;
   font-size: .9375rem;

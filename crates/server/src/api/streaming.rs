@@ -7,6 +7,8 @@ use std::{
     sync::Arc,
 };
 
+use futures_util::StreamExt;
+
 use super::error::{ApiError, ErrorResponse};
 use crate::{
     audio,
@@ -49,6 +51,7 @@ pub(super) fn router(
             ticket_ttl,
             archive_slots: Arc::new(tokio::sync::Semaphore::new(4)),
             archive_tickets: Default::default(),
+            transcode_slots: Arc::new(tokio::sync::Semaphore::new(2)),
         })
 }
 
@@ -63,6 +66,7 @@ struct StreamState {
     ticket_ttl: u32,
     archive_slots: Arc<tokio::sync::Semaphore>,
     archive_tickets: archives::Tickets,
+    transcode_slots: Arc<tokio::sync::Semaphore>,
 }
 
 impl FromRef<StreamState> for SqlitePool {
@@ -137,7 +141,8 @@ async fn stream_audio(
     method: Method,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    deliver_audio(access, state, ids, method, headers, false).await
+    deliver_audio(access, state, ids, method, headers, Delivery::Playback)
+        .await
 }
 
 /// Deliver the same original audio as an attachment with a catalog filename.
@@ -149,9 +154,11 @@ async fn stream_audio(
         ("id" = i64, Path, minimum = 1),
         ("file_id" = i64, Path, minimum = 1),
         ("ticket" = Option<String>, Query, description = "Scoped media ticket"),
-        ("Range" = Option<String>, Header, description = "Single byte range")
+        ("format" = Option<String>, Query, description = "mp3, aac, opus or flac; omit for original"),
+        ("bitrate" = Option<u16>, Query, description = "Target kbit/s for lossy encoding"),
+        ("Range" = Option<String>, Header, description = "Single byte range for originals")
     ), responses(
-        (status = 200, description = "Original audio attachment",
+        (status = 200, description = "Original or transcoded audio attachment",
             content((AudioBytes = "audio/*"),
                 (AudioBytes = "application/octet-stream")),
             headers(("Content-Disposition" = String, description = "Attachment filename"))),
@@ -162,6 +169,7 @@ async fn stream_audio(
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
         (status = 404, response = ErrorResponse),
+        (status = 409, response = ErrorResponse),
         (status = 416, response = ErrorResponse),
         (status = 500, response = ErrorResponse)
     ))]
@@ -171,8 +179,41 @@ async fn download_audio(
     ids: Result<Path<(i64, i64)>, PathRejection>,
     method: Method,
     headers: HeaderMap,
+    query: Result<
+        Query<DownloadQuery>,
+        axum::extract::rejection::QueryRejection,
+    >,
 ) -> Result<Response, ApiError> {
-    deliver_audio(access, state, ids, method, headers, true).await
+    let Query(query) = query
+        .map_err(|_| ApiError::BadRequest("Invalid download parameters"))?;
+    let delivery = match (query.format.as_deref(), query.bitrate) {
+        (None, None) => Delivery::Original,
+        (Some("flac"), None) => Delivery::Encoded("flac", None),
+        (Some("mp3"), Some(rate)) => Delivery::Encoded("mp3", Some(rate)),
+        (Some("aac"), Some(rate)) => Delivery::Encoded("aac", Some(rate)),
+        (Some("opus"), Some(rate)) => Delivery::Encoded("opus", Some(rate)),
+        _ => {
+            return Err(ApiError::BadRequest(
+                "Invalid download format or bitrate",
+            ));
+        }
+    };
+    deliver_audio(access, state, ids, method, headers, delivery).await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DownloadQuery {
+    #[serde(rename = "ticket")]
+    _ticket: Option<String>,
+    format: Option<String>,
+    bitrate: Option<u16>,
+}
+
+enum Delivery {
+    Playback,
+    Original,
+    Encoded(&'static str, Option<u16>),
 }
 
 async fn deliver_audio(
@@ -181,7 +222,7 @@ async fn deliver_audio(
     ids: Result<Path<(i64, i64)>, PathRejection>,
     method: Method,
     headers: HeaderMap,
-    attachment: bool,
+    delivery: Delivery,
 ) -> Result<Response, ApiError> {
     let Path((recording_id, file_id)) =
         ids.map_err(|_| ApiError::BadRequest("Invalid recording or file ID"))?;
@@ -197,13 +238,32 @@ async fn deliver_audio(
     let metadata = db::audio_files::find(&state.pool, recording_id, file_id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let filename = if attachment {
+    let output = match delivery {
+        Delivery::Encoded(format, bitrate) => {
+            let encoding = audio::transcode::Encoding::new(format, bitrate)
+                .map_err(|_| {
+                    ApiError::BadRequest("Invalid download bitrate")
+                })?;
+            let (extension, content_type) = match format {
+                "mp3" => ("mp3", "audio/mpeg"),
+                "aac" => ("m4a", "audio/mp4"),
+                "opus" => ("opus", "audio/ogg"),
+                _ => ("flac", "audio/flac"),
+            };
+            Some((encoding, extension, content_type))
+        }
+        _ => None,
+    };
+    let roots = state.roots.clone();
+    let filename = if !matches!(delivery, Delivery::Playback) {
         Some(
             attachment_name(
                 &state.pool,
                 recording_id,
-                &metadata.path,
-                &metadata.format,
+                &output.as_ref().map_or_else(
+                    || file_extension(&metadata.path, &metadata.format),
+                    |(_, extension, _)| (*extension).into(),
+                ),
             )
             .await?,
         )
@@ -211,7 +271,7 @@ async fn deliver_audio(
         None
     };
     let opened = tokio::task::spawn_blocking(move || {
-        audio::open(&state.roots, FilePath::new(&metadata.path))
+        audio::open(&roots, FilePath::new(&metadata.path))
     })
     .await
     .map_err(anyhow::Error::from)?
@@ -219,8 +279,22 @@ async fn deliver_audio(
         audio::OpenError::Unavailable => ApiError::NotFound,
         audio::OpenError::Io(error) => ApiError::Internal(error.into()),
     })?;
-    let mut response =
-        serve_opened(opened, &metadata.format, method, headers).await?;
+    let mut response = if let Some((encoding, _, content_type)) = output {
+        let stereo =
+            metadata.properties.channels.is_some_and(|count| count > 2)
+                && matches!(delivery, Delivery::Encoded("mp3" | "opus", _));
+        serve_encoded(
+            state,
+            opened.file,
+            encoding,
+            content_type,
+            method,
+            stereo,
+        )
+        .await?
+    } else {
+        serve_opened(opened, &metadata.format, method, headers).await?
+    };
     if response.status().is_success()
         && let Some(filename) = filename
     {
@@ -231,12 +305,79 @@ async fn deliver_audio(
     Ok(response)
 }
 
+/// Keep the process and its slot owned by the response body.
+async fn serve_encoded(
+    state: StreamState,
+    input: std::fs::File,
+    encoding: audio::transcode::Encoding,
+    content_type: &'static str,
+    method: Method,
+    stereo: bool,
+) -> Result<Response, ApiError> {
+    let body = if method == Method::HEAD {
+        Body::empty()
+    } else {
+        let slot =
+            state.transcode_slots.try_acquire_owned().map_err(|_| {
+                ApiError::Conflict(
+                    "Too many transcoded downloads; retry later",
+                )
+            })?;
+        let mut child = encoding
+            .start_opened("ffmpeg", input, stereo)
+            .map_err(|error| ApiError::Internal(error.into()))?;
+        let stdout = child.stdout.take().ok_or_else(|| {
+            ApiError::Internal(anyhow::anyhow!("Missing FFmpeg stdout"))
+        })?;
+        let mut chunks = ReaderStream::new(stdout);
+        let first = chunks
+            .next()
+            .await
+            .transpose()
+            .map_err(|error| ApiError::Internal(error.into()))?;
+        let Some(first) = first else {
+            audio::transcode::finish(child)
+                .await
+                .map_err(|error| ApiError::Internal(error.into()))?;
+            return Err(ApiError::Internal(anyhow::anyhow!(
+                "FFmpeg produced no audio"
+            )));
+        };
+        let tail = futures_util::stream::unfold(
+            Some((chunks, child, slot)),
+            |state| async move {
+                let (mut chunks, child, slot) = state?;
+                match chunks.next().await {
+                    Some(Ok(bytes)) => Some((Ok(bytes), Some((chunks, child, slot)))),
+                    Some(Err(error)) => Some((Err(error), None)),
+                    None => audio::transcode::finish(child).await.err().map(|error| {
+                        tracing::warn!(%error, "Transcoded download interrupted");
+                        (Err(std::io::Error::other("Audio conversion failed")), None)
+                    }),
+                }
+            },
+        );
+        Body::from_stream(
+            futures_util::stream::once(async { Ok(first) }).chain(tail),
+        )
+    };
+    Ok((
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::ACCEPT_RANGES, "none"),
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        body,
+    )
+        .into_response())
+}
+
 /// Build the attachment name from current metadata, independent of disk names.
 async fn attachment_name(
     pool: &SqlitePool,
     id: i64,
-    path: &str,
-    format: &str,
+    extension: &str,
 ) -> Result<axum::http::HeaderValue, ApiError> {
     let (title, artists, release): (String, Option<String>, Option<String>) =
         sqlx::query_as(
@@ -264,11 +405,7 @@ async fn attachment_name(
         .chain(std::iter::once(title))
         .collect::<Vec<_>>()
         .join("-");
-    attachment_header(
-        stem,
-        &file_extension(path, format),
-        &format!("Track_{id}"),
-    )
+    attachment_header(stem, extension, &format!("Track_{id}"))
 }
 
 fn file_extension(path: &str, format: &str) -> String {
@@ -522,9 +659,18 @@ impl FromRequestParts<StreamState> for MediaAccess {
             CurrentUser::from_request_parts(parts, state).await?;
             return Ok(Self(None));
         }
-        let Query(query) = Query::<TicketQuery>::try_from_uri(&parts.uri)
-            .map_err(|_| ApiError::Unauthorized)?;
-        let token = query.ticket.ok_or(ApiError::Unauthorized)?;
+        let token = if parts.uri.path().ends_with("/download") {
+            Query::<DownloadQuery>::try_from_uri(&parts.uri)
+                .map_err(|_| ApiError::Unauthorized)?
+                .0
+                ._ticket
+        } else {
+            Query::<TicketQuery>::try_from_uri(&parts.uri)
+                .map_err(|_| ApiError::Unauthorized)?
+                .0
+                .ticket
+        }
+        .ok_or(ApiError::Unauthorized)?;
         if token.len() != 68
             || !token.starts_with("shm_")
             || !token[4..].bytes().all(|b| b.is_ascii_hexdigit())
@@ -879,6 +1025,62 @@ mod tests {
             .request("GET", "/api/v1/artists/2/download", Some(&f.token), &[])
             .await;
         assert_eq!(empty.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn downloads_transcoded_audio_with_a_scoped_ticket() {
+        let f = Fixture::new().await;
+        fs::write(&f.path, crate::library::metadata::tests::wave()).unwrap();
+        let base = "/api/v1/recordings/1/files/1";
+        let ticket = f
+            .request(
+                "POST",
+                &format!("{base}/playback-ticket"),
+                Some(&f.token),
+                &[],
+            )
+            .await;
+        assert_eq!(ticket.status(), StatusCode::OK);
+        let body = to_bytes(ticket.into_body(), 4096).await.unwrap();
+        let link: Value = serde_json::from_slice(&body).unwrap();
+        let link = link["stream_url"].as_str().unwrap();
+        let url = link.replace("/stream?", "/download?");
+        let response = f
+            .request(
+                "GET",
+                &format!("{url}&format=opus&bitrate=128"),
+                None,
+                &[("range", "bytes=0-9")],
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "audio/ogg");
+        assert_eq!(response.headers()[header::ACCEPT_RANGES], "none");
+        assert!(
+            response.headers()[header::CONTENT_DISPOSITION]
+                .to_str()
+                .unwrap()
+                .contains("Source.opus")
+        );
+        let body = to_bytes(response.into_body(), 128 * 1024).await.unwrap();
+        assert!(body.starts_with(b"OggS"));
+
+        let invalid = f
+            .request(
+                "GET",
+                &format!("{url}&format=flac&bitrate=128"),
+                None,
+                &[],
+            )
+            .await;
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+
+        let original = f
+            .request("GET", link, None, &[("range", "bytes=0-3")])
+            .await;
+        assert_eq!(original.status(), StatusCode::PARTIAL_CONTENT);
+        let body = to_bytes(original.into_body(), 4).await.unwrap();
+        assert_eq!(&body[..], b"RIFF");
     }
 
     /// Attach original bytes and catalog-derived names without losing Range.

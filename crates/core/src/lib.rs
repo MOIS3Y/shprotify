@@ -1929,6 +1929,29 @@ impl Connection {
             .await
     }
 
+    /// Issue a browser link for a transcoded audio attachment.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns file lookup or request errors.
+    pub async fn encoded_download_ticket(
+        &self,
+        recording: i64,
+        file: i64,
+        format: &str,
+        bitrate: Option<u16>,
+    ) -> Result<MediaTicket, Error> {
+        self.client
+            .encoded_download_ticket(
+                self.require_credential()?,
+                recording,
+                file,
+                format,
+                bitrate,
+            )
+            .await
+    }
+
     /// Issue a short-lived URL for saving a release ZIP.
     ///
     /// # Errors

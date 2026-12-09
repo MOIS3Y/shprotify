@@ -222,6 +222,54 @@ impl Client {
         self.file_ticket(session, recording, file, "download").await
     }
 
+    /// Issue a browser link for a transcoded audio attachment.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, file lookup or invalid ticket errors.
+    pub async fn encoded_download_ticket(
+        &self,
+        session: &Credential,
+        recording: i64,
+        file: i64,
+        format: &str,
+        bitrate: Option<u16>,
+    ) -> Result<MediaTicket, Error> {
+        let mut ticket =
+            self.download_ticket(session, recording, file).await?;
+        let mut url = url::Url::parse(&ticket.url).map_err(|_| {
+            Error::InvalidResponse {
+                status: StatusCode::OK,
+            }
+        })?;
+        set_download_encoding(&mut url, format, bitrate);
+        ticket.url = url.into();
+        Ok(ticket)
+    }
+
+    /// Stream a transcoded audio attachment.
+    ///
+    /// # Errors
+    ///
+    /// Returns validation, authorization or transport errors.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn download_encoded_audio(
+        &self,
+        session: &Credential,
+        recording: i64,
+        file: i64,
+        format: &str,
+        bitrate: Option<u16>,
+    ) -> Result<crate::AudioDownload, Error> {
+        let mut url = self.address.endpoint(&format!(
+            "recordings/{recording}/files/{file}/download"
+        ));
+        set_download_encoding(&mut url, format, bitrate);
+        self.transport
+            .download(url, &session.access_token, None)
+            .await
+    }
+
     /// Stream an original catalog file to a native client's chosen destination.
     ///
     /// Supply `start` to request bytes from that offset. Use the response
@@ -410,6 +458,18 @@ impl Client {
                 body.map(|body| body.to_string()),
             )
             .await
+    }
+}
+
+fn set_download_encoding(
+    url: &mut url::Url,
+    format: &str,
+    bitrate: Option<u16>,
+) {
+    let mut query = url.query_pairs_mut();
+    query.append_pair("format", format);
+    if let Some(bitrate) = bitrate {
+        query.append_pair("bitrate", &bitrate.to_string());
     }
 }
 

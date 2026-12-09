@@ -68,6 +68,33 @@ impl Encoding {
         output: Option<&Path>,
         stereo: bool,
     ) -> Result<Child, Error> {
+        let mut command = self.command(ffmpeg);
+        command
+            .args(["-protocol_whitelist", "file", "-i"])
+            .arg(input);
+        self.spawn(command, output, stereo)
+    }
+
+    /// Stream from an already-open regular file without reopening its path.
+    pub(crate) fn start_opened(
+        &self,
+        ffmpeg: &str,
+        input: std::fs::File,
+        stereo: bool,
+    ) -> Result<Child, Error> {
+        let mut command = self.command(ffmpeg);
+        command.stdin(Stdio::from(input)).args([
+            "-protocol_whitelist",
+            "fd",
+            "-fd",
+            "0",
+            "-i",
+            "fd:",
+        ]);
+        self.spawn(command, None, stereo)
+    }
+
+    fn command(&self, ffmpeg: &str) -> Command {
         let mut command = Command::new(ffmpeg);
         command
             .kill_on_drop(true)
@@ -82,14 +109,19 @@ impl Encoding {
                 "error",
                 "-xerror",
                 "-n",
-                "-protocol_whitelist",
-                "file",
                 "-format_whitelist",
                 "aac,aiff,ape,flac,mov,mp3,mpc,mpc8,ogg,wav,wv",
-                "-i",
-            ])
-            .arg(input)
-            .args(["-map", "0:a:0", "-map_metadata", "0"]);
+            ]);
+        command
+    }
+
+    fn spawn(
+        &self,
+        mut command: Command,
+        output: Option<&Path>,
+        stereo: bool,
+    ) -> Result<Child, Error> {
+        command.args(["-map", "0:a:0", "-map_metadata", "0"]);
         if output.is_some() && matches!(self.muxer, "mp3" | "flac") {
             command.args(["-map", "0:v:disp:attached_pic?", "-c:v", "copy"]);
         }
