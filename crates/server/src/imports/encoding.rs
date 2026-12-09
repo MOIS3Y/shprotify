@@ -1,14 +1,15 @@
-//! Shared FFmpeg encoding for verified local import artifacts.
+//! Import adapter for the shared FFmpeg encoder.
 
-use std::{path::Path, process::Stdio};
+use std::path::Path;
 
-use tokio::process::Command;
-
-use crate::library::metadata::ScannedFile;
+use crate::{
+    audio::transcode::{self, Encoding},
+    library::metadata::ScannedFile,
+};
 
 use super::{ImportError, ImportFormat, Result};
 
-/// Encode the first audio stream and copy tags and any attached cover.
+/// Preserve the existing import profiles, tags and attached cover.
 pub(crate) async fn convert(
     ffmpeg: &str,
     input: &Path,
@@ -16,56 +17,24 @@ pub(crate) async fn convert(
     source: &ScannedFile,
     format: ImportFormat,
 ) -> Result<()> {
-    // Restrict input to the audio containers accepted by the catalog probe.
-    let mut command = Command::new(ffmpeg);
-    command
-        .kill_on_drop(true)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .args([
-            "-nostdin",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-xerror",
-            "-n",
-            "-protocol_whitelist",
-            "file",
-            "-format_whitelist",
-            "aac,aiff,ape,flac,mov,mp3,mpc,mpc8,ogg,wav,wv",
-            "-i",
-        ])
-        .arg(input)
-        .args([
-            "-map",
-            "0:a:0",
-            "-map",
-            "0:v:disp:attached_pic?",
-            "-map_metadata",
-            "0",
-            "-c:v",
-            "copy",
-        ]);
-    match format {
-        ImportFormat::Mp3 => {
-            command.args(["-c:a", "libmp3lame", "-q:a", "0"]);
-            if source.properties.channels.is_some_and(|count| count > 2) {
-                command.args(["-ac", "2"]);
-            }
-        }
-        ImportFormat::Flac => {
-            command.args(["-c:a", "flac"]);
-        }
-        ImportFormat::Original => return Ok(()),
+    if format == ImportFormat::Original {
+        return Ok(());
     }
-    let status = command.arg(output).status().await.map_err(|_| {
-        ImportError::Failed("Cannot start FFmpeg; check server tool paths")
-    })?;
-    if !status.success() {
-        return Err(ImportError::Failed("Could not convert audio"));
+    let stereo = format == ImportFormat::Mp3
+        && source.properties.channels.is_some_and(|count| count > 2);
+    let result = async {
+        let encoding = Encoding::new(format.audio_format(), None)?;
+        let child = encoding.start(ffmpeg, input, Some(output), stereo)?;
+        transcode::finish(child).await
     }
-    Ok(())
+    .await;
+    result.map_err(|error| {
+        tracing::debug!(%error, "Import audio conversion failed");
+        match error {
+            transcode::Error::Start(_) => ImportError::Failed(
+                "Cannot start FFmpeg; check server tool paths",
+            ),
+            _ => ImportError::Failed("Could not convert audio"),
+        }
+    })
 }

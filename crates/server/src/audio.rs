@@ -6,6 +6,7 @@
 
 pub(crate) mod history;
 pub(crate) mod queue;
+pub(crate) mod transcode;
 
 use std::{
     fs::File,
