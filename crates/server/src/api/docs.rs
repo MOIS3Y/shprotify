@@ -280,7 +280,7 @@ mod tests {
             response.headers()[header::CONTENT_TYPE],
             "application/json"
         );
-        let body = to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         let schema: Value = serde_json::from_slice(&body).unwrap();
         assert!(schema["openapi"].as_str().unwrap().starts_with("3."));
         assert_eq!(schema["info"]["title"], "Shprotify API");
@@ -321,7 +321,7 @@ mod tests {
         use std::collections::HashSet;
 
         let response = get("/openapi.json", true).await;
-        let bytes = to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         let schema: Value = serde_json::from_slice(&bytes).unwrap();
         let sections: Vec<_> = schema["tags"]
             .as_array()
@@ -403,7 +403,7 @@ mod tests {
     #[tokio::test]
     async fn schema_contains_artist_contracts() {
         let response = get("/openapi.json", true).await;
-        let body = to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         let schema: Value = serde_json::from_slice(&body).unwrap();
         let paths = &schema["paths"];
         let create = &paths["/api/v1/artists"]["post"];
@@ -441,7 +441,7 @@ mod tests {
     #[tokio::test]
     async fn schema_contains_release_contracts() {
         let response = get("/openapi.json", true).await;
-        let body = to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         let schema: Value = serde_json::from_slice(&body).unwrap();
         let paths = &schema["paths"];
         let create = &paths["/api/v1/releases"]["post"];
@@ -481,7 +481,7 @@ mod tests {
     #[tokio::test]
     async fn schema_contains_independent_recording_contracts() {
         let response = get("/openapi.json", true).await;
-        let body = to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         let schema: Value = serde_json::from_slice(&body).unwrap();
         let paths = &schema["paths"];
         let create = &paths["/api/v1/recordings"]["post"];
@@ -514,7 +514,7 @@ mod tests {
     #[tokio::test]
     async fn schema_contains_release_track_contracts() {
         let response = get("/openapi.json", true).await;
-        let body = to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         let schema: Value = serde_json::from_slice(&body).unwrap();
         let paths = &schema["paths"];
         let collection = &paths["/api/v1/releases/{id}/tracks"];
@@ -559,7 +559,7 @@ mod tests {
     #[tokio::test]
     async fn schema_contains_audio_file_metadata_contracts() {
         let response = get("/openapi.json", true).await;
-        let body = to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         let schema: Value = serde_json::from_slice(&body).unwrap();
         let paths = &schema["paths"];
         let collection = &paths["/api/v1/recordings/{id}/files"];

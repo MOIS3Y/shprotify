@@ -65,10 +65,10 @@ pub(crate) fn EditMetadata(
 
     rsx! {
         Button {
-            variant: ButtonVariant::Outline,
+            variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+            aria_label: "Edit metadata", title: "Edit metadata",
             onclick: move |_| open.set(true),
             Pencil { size: "1rem" }
-            "Edit metadata"
         }
         MetadataDialog { kind, id, artists, open, on_changed }
     }

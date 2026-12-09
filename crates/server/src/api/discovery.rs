@@ -1216,7 +1216,7 @@ mod tests {
             .unwrap();
         let status = response.status().as_u16();
         let headers = response.headers().clone();
-        let bytes = to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         let body = if bytes.is_empty() {
             Value::Null
         } else {

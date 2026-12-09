@@ -1929,6 +1929,64 @@ impl Connection {
             .await
     }
 
+    /// Issue a short-lived URL for saving a release ZIP.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns server or request errors.
+    pub async fn release_download_ticket(
+        &self,
+        release: i64,
+    ) -> Result<MediaTicket, Error> {
+        self.client
+            .release_download_ticket(self.require_credential()?, release)
+            .await
+    }
+
+    /// Stream a release ZIP to the native client.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns server or request errors.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn download_release(
+        &self,
+        release: i64,
+    ) -> Result<shprotify_sdk::AudioDownload, Error> {
+        self.client
+            .download_release(self.require_credential()?, release)
+            .await
+    }
+
+    /// Issue a short-lived URL for saving a artist ZIP.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns server or request errors.
+    pub async fn artist_download_ticket(
+        &self,
+        artist: i64,
+    ) -> Result<MediaTicket, Error> {
+        self.client
+            .artist_download_ticket(self.require_credential()?, artist)
+            .await
+    }
+
+    /// Stream a artist ZIP to the native client.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns server or request errors.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn download_artist(
+        &self,
+        artist: i64,
+    ) -> Result<shprotify_sdk::AudioDownload, Error> {
+        self.client
+            .download_artist(self.require_credential()?, artist)
+            .await
+    }
+
     /// Stream a catalog audio attachment, optionally starting at a byte offset.
     ///
     /// # Errors

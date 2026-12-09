@@ -39,6 +39,7 @@ utoipa = "6.0.0"
 utoipa-axum = "0.3.0"
 utoipa-swagger-ui = { version = "10.0.2", features = ["axum", "vendored"] }
 zeroize = "1.9.2"
+zip = { version = "9.8.1", default-features = false }
 
 [dependencies.figment]
 package = "figment2"

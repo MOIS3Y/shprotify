@@ -25,7 +25,10 @@ use shprotify_core::{
 
 use crate::{
     Route,
-    audio_details::{RecordingDownload, audio_details, quality_badge},
+    audio_details::{
+        ArtistDownload, RecordingDownload, ReleaseDownload, audio_details,
+        quality_badge,
+    },
     browser::ImageUrl,
     controls::{
         button::{Button, ButtonVariant},
@@ -889,6 +892,7 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
                     actions: rsx! {
                         div { class: "recording-actions",
                             PlayCollection { group: CatalogGroup::Artist(id), available: artist.recording_count > 0 }
+                            if artist.recording_count > 0 { ArtistDownload { id } }
                             EditMetadata { kind: EntityKind::Artist, id, on_changed: move |_| query.restart() }
                         }
                     },
@@ -1369,6 +1373,7 @@ pub(crate) fn Detail(id: i64) -> Element {
                     actions: rsx! {
                         div { class: "recording-actions",
                             PlayCollection { group: CatalogGroup::Release(id), available: release.track_count > 0 }
+                            if release.track_count > 0 { ReleaseDownload { id } }
                             EditMetadata { kind: EntityKind::Release, id,
                                 artists: release.artists.clone(),
                                 on_changed: move |_| query.restart(),

@@ -36,7 +36,7 @@ async fn request(
         .unwrap();
     let status = response.status().as_u16();
     let headers = response.headers().clone();
-    let bytes = to_bytes(response.into_body(), 256 * 1024).await.unwrap();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     let body = if bytes.is_empty() {
         Value::Null
     } else {
@@ -265,7 +265,8 @@ async fn schema_documents_every_administrative_operation() {
                     .any(|prefix| path.starts_with(prefix));
             if (method != "get"
                 && catalog
-                && !path.ends_with("/playback-ticket"))
+                && !path.ends_with("/playback-ticket")
+                && !path.ends_with("/download-ticket"))
                 || path.starts_with("/api/v1/library/scans")
                 || path.starts_with("/api/v1/library/audio-analysis")
                 || path.starts_with("/api/v1/library/file-removals")

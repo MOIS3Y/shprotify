@@ -3932,6 +3932,7 @@ dependencies = [
  "utoipa-axum",
  "utoipa-swagger-ui",
  "zeroize",
+ "zip",
 ]
 
 [[package]]

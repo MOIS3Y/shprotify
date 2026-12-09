@@ -108,7 +108,7 @@ pub(crate) fn RecordingDownload(
     match files.as_slice() {
         [] => rsx! {},
         [file] => {
-            rsx! { DownloadAudioFile { recording, file: file.id } }
+            rsx! { DownloadButton { source: DownloadSource::File { recording, file: file.id } } }
         }
         _ => rsx! {
             Button { variant: ButtonVariant::Ghost, "data-size": "icon-sm",
@@ -150,7 +150,7 @@ fn DownloadRecordingDialog(
                             span { "File {index + 1}" }
                             {audio_quality_badge(&file.format, file.bitrate_bps,
                                 file.sample_rate_hz, file.bit_depth)}
-                            DownloadAudioFile { recording, file: file.id }
+                            DownloadButton { source: DownloadSource::File { recording, file: file.id } }
                         }
                     }
                 }
@@ -159,15 +159,39 @@ fn DownloadRecordingDialog(
     }
 }
 
+/// Download a release's original files as one archive.
 #[component]
-fn DownloadAudioFile(recording: i64, file: i64) -> Element {
+pub(crate) fn ReleaseDownload(id: i64) -> Element {
+    rsx! { DownloadButton { source: DownloadSource::Release(id) } }
+}
+
+/// Download the credited recordings from an artist detail card.
+#[component]
+pub(crate) fn ArtistDownload(id: i64) -> Element {
+    rsx! { DownloadButton { source: DownloadSource::Artist(id) } }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum DownloadSource {
+    File { recording: i64, file: i64 },
+    Release(i64),
+    Artist(i64),
+}
+
+#[component]
+fn DownloadButton(source: DownloadSource) -> Element {
+    let label = match source {
+        DownloadSource::File { .. } => "Download original audio",
+        DownloadSource::Release(_) => "Download release",
+        DownloadSource::Artist(_) => "Download artist",
+    };
     let app: AppState = use_context();
     let toast = use_toast();
     let mut busy = use_signal(|| false);
     rsx! {
         Button {
             variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-            aria_label: "Download original audio", title: "Download original audio",
+            aria_label: label, title: label,
             disabled: busy(),
             onclick: move |_| async move {
                 if *busy.peek() {
@@ -175,7 +199,14 @@ fn DownloadAudioFile(recording: i64, file: i64) -> Element {
                 }
                 let Some((revision, connection)) = app.snapshot() else { return };
                 busy.set(true);
-                let result = connection.download_ticket(recording, file).await;
+                let result = match source {
+                    DownloadSource::File { recording, file } =>
+                        connection.download_ticket(recording, file).await,
+                    DownloadSource::Release(id) =>
+                        connection.release_download_ticket(id).await,
+                    DownloadSource::Artist(id) =>
+                        connection.artist_download_ticket(id).await,
+                };
                 let ticket = app.check(revision, result);
                 busy.set(false);
                 if let Ok(ticket) = ticket

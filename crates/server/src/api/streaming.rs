@@ -27,6 +27,8 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
+mod archives;
+
 /// Register file streaming with the same canonical roots used by the scanner.
 pub(super) fn router(
     pool: SqlitePool,
@@ -36,11 +38,17 @@ pub(super) fn router(
     OpenApiRouter::new()
         .routes(routes!(stream_audio))
         .routes(routes!(download_audio))
+        .routes(routes!(archives::download_release))
+        .routes(routes!(archives::issue_release_ticket))
+        .routes(routes!(archives::download_artist))
+        .routes(routes!(archives::issue_artist_ticket))
         .routes(routes!(issue_ticket))
         .with_state(StreamState {
             pool,
             roots,
             ticket_ttl,
+            archive_slots: Arc::new(tokio::sync::Semaphore::new(4)),
+            archive_tickets: Default::default(),
         })
 }
 
@@ -53,6 +61,8 @@ struct StreamState {
     roots: Arc<Vec<PathBuf>>,
     /// Maximum lifetime, additionally limited by parent session expiry.
     ticket_ttl: u32,
+    archive_slots: Arc<tokio::sync::Semaphore>,
+    archive_tickets: archives::Tickets,
 }
 
 impl FromRef<StreamState> for SqlitePool {
@@ -254,7 +264,15 @@ async fn attachment_name(
         .chain(std::iter::once(title))
         .collect::<Vec<_>>()
         .join("-");
-    let extension = FilePath::new(path)
+    attachment_header(
+        stem,
+        &file_extension(path, format),
+        &format!("Track_{id}"),
+    )
+}
+
+fn file_extension(path: &str, format: &str) -> String {
+    FilePath::new(path)
         .extension()
         .and_then(|value| value.to_str())
         .filter(|value| safe_extension(value))
@@ -263,13 +281,20 @@ async fn attachment_name(
         } else {
             "bin"
         })
-        .to_ascii_lowercase();
-    let mut stem = stem;
+        .to_ascii_lowercase()
+}
+
+/// Normalize an attachment header with an ASCII fallback for older clients.
+fn attachment_header(
+    mut stem: String,
+    extension: &str,
+    ascii_fallback: &str,
+) -> Result<axum::http::HeaderValue, ApiError> {
     let cutoff = stem.floor_char_boundary(180);
     stem.truncate(cutoff);
     let stem = stem.trim_end_matches(['_', '-']);
     let stem = if stem.is_empty() || reserved_filename(stem) {
-        format!("Track_{id}-{stem}")
+        format!("{ascii_fallback}-{stem}")
             .trim_end_matches('-')
             .to_owned()
     } else {
@@ -278,7 +303,7 @@ async fn attachment_name(
     let fallback = if stem.is_ascii() {
         stem.clone()
     } else {
-        format!("Track_{id}")
+        ascii_fallback.to_owned()
     };
     let mut encoded = String::new();
     for byte in stem.bytes() {
@@ -740,6 +765,122 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn downloads_release_zip_in_disc_order() {
+        let f = Fixture::new().await;
+        sqlx::raw_sql(
+            "INSERT INTO releases (id,title,kind) VALUES
+                (1,'Release','album'),(2,'Empty','album');
+             INSERT INTO release_tracks
+                 (release_id,recording_id,disc_number,position)
+                 VALUES (1,1,2,2),(1,1,1,1);",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let path = "/api/v1/releases/1/download";
+        let denied = f.request("GET", path, None, &[]).await;
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+
+        let ticket = f
+            .request(
+                "POST",
+                "/api/v1/releases/1/download-ticket",
+                Some(&f.token),
+                &[],
+            )
+            .await;
+        assert_eq!(ticket.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(ticket.into_body(), 4096)
+            .await
+            .unwrap();
+        let link: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let link = link["stream_url"].as_str().unwrap();
+        let wrong_release = link.replace("/releases/1/", "/releases/2/");
+        let denied = f.request("GET", &wrong_release, None, &[]).await;
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+
+        let response = f.request("GET", link, None, &[]).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/zip"
+        );
+        assert!(!response.headers().contains_key(header::CONTENT_LENGTH));
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let mut archive =
+            zip::ZipArchive::new(std::io::Cursor::new(body)).unwrap();
+        assert_eq!(archive.len(), 2);
+        for (index, name) in
+            ["Disc_01/01-Source.flac", "Disc_02/02-Source.flac"]
+                .into_iter()
+                .enumerate()
+        {
+            let mut file = archive.by_index(index).unwrap();
+            assert_eq!(file.name().unwrap(), name);
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut bytes).unwrap();
+            assert_eq!(bytes, b"0123456789");
+        }
+
+        fs::remove_file(&f.path).unwrap();
+        let missing = f.request("GET", path, Some(&f.token), &[]).await;
+        assert_eq!(missing.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn downloads_only_credited_artist_recordings() {
+        let f = Fixture::new().await;
+        sqlx::raw_sql(
+            "INSERT INTO artists (id,name) VALUES (1,'Сова'),(2,'Other');
+             INSERT INTO recording_artists (recording_id,artist_id,position)
+                 VALUES (1,1,0);
+             INSERT INTO releases (id,title,kind) VALUES (1,'Release','album');
+             INSERT INTO release_tracks
+                 (release_id,recording_id,disc_number,position)
+                 VALUES (1,1,1,1),(1,1,1,2);
+             UPDATE recordings SET title='Первый снег' WHERE id=1;",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let ticket = f
+            .request(
+                "POST",
+                "/api/v1/artists/1/download-ticket",
+                Some(&f.token),
+                &[],
+            )
+            .await;
+        assert_eq!(ticket.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(ticket.into_body(), 4096)
+            .await
+            .unwrap();
+        let link: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let link = link["stream_url"].as_str().unwrap();
+        let release_link = link.replace("/artists/", "/releases/");
+        let denied = f.request("GET", &release_link, None, &[]).await;
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+
+        let response = f.request("GET", link, None, &[]).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let mut archive =
+            zip::ZipArchive::new(std::io::Cursor::new(body)).unwrap();
+        assert_eq!(archive.len(), 1);
+        let file = archive.by_index(0).unwrap();
+        assert_eq!(file.name().unwrap(), "01-Первый_снег.flac");
+
+        let empty = f
+            .request("GET", "/api/v1/artists/2/download", Some(&f.token), &[])
+            .await;
+        assert_eq!(empty.status(), StatusCode::CONFLICT);
+    }
+
     /// Attach original bytes and catalog-derived names without losing Range.
     #[tokio::test]
     async fn downloads_registered_audio_with_a_normalized_filename() {
@@ -1123,7 +1264,7 @@ mod tests {
         let response =
             fixture.request("GET", "/openapi.json", None, &[]).await;
         let schema: Value = serde_json::from_slice(
-            &to_bytes(response.into_body(), 256 * 1024).await.unwrap(),
+            &to_bytes(response.into_body(), 1024 * 1024).await.unwrap(),
         )
         .unwrap();
         let path = "/api/v1/recordings/{id}/files/{file_id}/stream";

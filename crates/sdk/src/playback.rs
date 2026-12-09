@@ -246,6 +246,97 @@ impl Client {
             .await
     }
 
+    /// Issue a short-lived URL for a browser to save a release ZIP.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, release lookup or invalid ticket errors.
+    pub async fn release_download_ticket(
+        &self,
+        session: &Credential,
+        release: i64,
+    ) -> Result<MediaTicket, Error> {
+        self.archive_ticket(session, format!("releases/{release}/download"))
+            .await
+    }
+
+    /// Issue a short-lived URL for a browser to save an artist ZIP.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, artist lookup or invalid ticket errors.
+    pub async fn artist_download_ticket(
+        &self,
+        session: &Credential,
+        artist: i64,
+    ) -> Result<MediaTicket, Error> {
+        self.archive_ticket(session, format!("artists/{artist}/download"))
+            .await
+    }
+
+    async fn archive_ticket(
+        &self,
+        session: &Credential,
+        path: String,
+    ) -> Result<MediaTicket, Error> {
+        let ticket: TicketResponse = self
+            .playback_request(
+                Method::POST,
+                &format!("{path}-ticket"),
+                session,
+                None,
+            )
+            .await?
+            .json()?;
+        let query = ticket_query(&ticket.stream_url, &path).ok_or(
+            Error::InvalidResponse {
+                status: StatusCode::OK,
+            },
+        )?;
+        let mut url = self.address.endpoint(&path);
+        url.set_query(Some(query));
+        Ok(MediaTicket {
+            url: url.into(),
+            expires_at: ticket.expires_at,
+        })
+    }
+
+    /// Stream a release ZIP to a native client without buffering the archive.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, release lookup or transport errors.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn download_release(
+        &self,
+        session: &Credential,
+        release: i64,
+    ) -> Result<crate::AudioDownload, Error> {
+        let url = self
+            .address
+            .endpoint(&format!("releases/{release}/download"));
+        self.transport
+            .download(url, &session.access_token, None)
+            .await
+    }
+
+    /// Stream a artist ZIP to a native client without buffering the archive.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, artist lookup or transport errors.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn download_artist(
+        &self,
+        session: &Credential,
+        artist: i64,
+    ) -> Result<crate::AudioDownload, Error> {
+        let url = self.address.endpoint(&format!("artists/{artist}/download"));
+        self.transport
+            .download(url, &session.access_token, None)
+            .await
+    }
+
     async fn file_ticket(
         &self,
         session: &Credential,
