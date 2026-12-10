@@ -50,10 +50,11 @@ pub use shprotify_sdk::{
     WaveTrack,
 };
 pub use shprotify_sdk::{
-    ImportAudioProperties, ImportCredit, ImportFormat, ImportJob, ImportPage,
-    ImportPhase, ImportPlacement, ImportReview, ImportSource, ImportStatus,
-    ReplacementAudio, SaveImport, UploadAudio, UploadTarget, YoutubeSearch,
-    YoutubeSource,
+    ImportAudioProperties, ImportCredit, ImportFormat, ImportHistoryDirection,
+    ImportHistoryFilter, ImportHistorySort, ImportHistoryStatus, ImportJob,
+    ImportPage, ImportPhase, ImportPlacement, ImportReview, ImportSource,
+    ImportStatus, ReplacementAudio, SaveImport, UploadAudio, UploadTarget,
+    YoutubeSearch, YoutubeSource,
 };
 
 pub use shprotify_sdk::{
@@ -1728,6 +1729,30 @@ impl Connection {
                 offset,
                 None,
                 source,
+            )
+            .await
+    }
+
+    /// Read import history with server-side search, state filter and sorting.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns server or request errors.
+    pub async fn import_history_filtered(
+        &self,
+        limit: i64,
+        offset: i64,
+        source: Option<ImportSource>,
+        filter: &ImportHistoryFilter,
+    ) -> Result<ImportPage, Error> {
+        self.client
+            .import_history_filtered(
+                self.require_credential()?,
+                limit,
+                offset,
+                None,
+                source,
+                filter,
             )
             .await
     }

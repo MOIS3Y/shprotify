@@ -82,10 +82,11 @@ pub use history::{
     PlaybackEvent, PlaybackKind,
 };
 pub use imports::{
-    ImportAudioProperties, ImportCredit, ImportFormat, ImportJob, ImportPage,
-    ImportPhase, ImportPlacement, ImportReview, ImportSource, ImportStatus,
-    ReplacementAudio, SaveImport, UploadAudio, UploadTarget, YoutubeSearch,
-    YoutubeSource,
+    ImportAudioProperties, ImportCredit, ImportFormat, ImportHistoryDirection,
+    ImportHistoryFilter, ImportHistorySort, ImportHistoryStatus, ImportJob,
+    ImportPage, ImportPhase, ImportPlacement, ImportReview, ImportSource,
+    ImportStatus, ReplacementAudio, SaveImport, UploadAudio, UploadTarget,
+    YoutubeSearch, YoutubeSource,
 };
 pub use lyrics::{LyricLine, Lyrics, LyricsSource};
 pub use metadata::{

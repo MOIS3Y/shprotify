@@ -4104,6 +4104,9 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 
 /* Job history and empty state. */
 
+.import-history-toolbar { margin-block-end: 0; }
+.import-history-mobile-sort { display: none; }
+
 .download-history-table :is(th, td):last-child {
   inline-size: 1%;
   text-align: end;
@@ -4464,6 +4467,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
     min-inline-size: 0;
     overflow-wrap: anywhere;
   }
+  .import-history-mobile-sort { display: block; }
   .catalog-table thead {
     position: absolute;
     inline-size: 1px;

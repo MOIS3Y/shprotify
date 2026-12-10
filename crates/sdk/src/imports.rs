@@ -98,6 +98,57 @@ pub enum ImportFormat {
     Flac,
 }
 
+/// Optional criteria for browsing import history before pagination.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct ImportHistoryFilter {
+    /// Literal text matched against titles, artists, and releases.
+    pub query: String,
+    /// Field used for sorting.
+    pub sort: ImportHistorySort,
+    /// Explicit sort direction, when set.
+    pub direction: Option<ImportHistoryDirection>,
+    /// Public lifecycle filter, when set.
+    pub status: Option<ImportHistoryStatus>,
+}
+
+/// Sortable import history columns.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum ImportHistorySort {
+    /// Display title.
+    Track,
+    /// Start timestamp.
+    #[default]
+    Started,
+    /// Audio acquisition channel.
+    Source,
+}
+
+/// Direction for import history sorting.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ImportHistoryDirection {
+    /// Ascending.
+    Asc,
+    /// Descending.
+    Desc,
+}
+
+/// Filter on public import states.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ImportHistoryStatus {
+    /// Verified audio awaiting review.
+    Ready,
+    /// Queued or active work.
+    InProgress,
+    /// Successful import.
+    Completed,
+    /// Failed or interrupted work.
+    Failed,
+    /// User-cancelled work.
+    Cancelled,
+    /// Draft removed after its retention period.
+    Expired,
+}
+
 /// Lifecycle of an owned source lookup or download.
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -817,6 +868,31 @@ impl Client {
         candidate: Option<i64>,
         source: Option<ImportSource>,
     ) -> Result<ImportPage, Error> {
+        self.import_history_filtered(
+            session,
+            limit,
+            offset,
+            candidate,
+            source,
+            &ImportHistoryFilter::default(),
+        )
+        .await
+    }
+
+    /// Read history with optional search, state filter, and ordering.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, invalid query or request errors.
+    pub async fn import_history_filtered(
+        &self,
+        session: &Credential,
+        limit: i64,
+        offset: i64,
+        candidate: Option<i64>,
+        source: Option<ImportSource>,
+        filter: &ImportHistoryFilter,
+    ) -> Result<ImportPage, Error> {
         let mut url = self.address.endpoint(IMPORTS);
         url.query_pairs_mut()
             .append_pair("limit", &limit.to_string())
@@ -833,6 +909,46 @@ impl Client {
             Some(ImportSource::Other) | None => None,
         } {
             url.query_pairs_mut().append_pair("source", filter);
+        }
+        {
+            let mut query = url.query_pairs_mut();
+            if !filter.query.is_empty() {
+                query.append_pair("q", &filter.query);
+            }
+            if filter.sort != ImportHistorySort::Started
+                || filter.direction.is_some()
+            {
+                query.append_pair(
+                    "sort",
+                    match filter.sort {
+                        ImportHistorySort::Track => "track",
+                        ImportHistorySort::Started => "started",
+                        ImportHistorySort::Source => "source",
+                    },
+                );
+            }
+            if let Some(direction) = filter.direction {
+                query.append_pair(
+                    "direction",
+                    match direction {
+                        ImportHistoryDirection::Asc => "asc",
+                        ImportHistoryDirection::Desc => "desc",
+                    },
+                );
+            }
+            if let Some(status) = filter.status {
+                query.append_pair(
+                    "status",
+                    match status {
+                        ImportHistoryStatus::Ready => "ready",
+                        ImportHistoryStatus::InProgress => "in_progress",
+                        ImportHistoryStatus::Completed => "completed",
+                        ImportHistoryStatus::Failed => "failed",
+                        ImportHistoryStatus::Cancelled => "cancelled",
+                        ImportHistoryStatus::Expired => "expired",
+                    },
+                );
+            }
         }
         self.transport
             .send(Method::GET, url, Some(&session.access_token), None)

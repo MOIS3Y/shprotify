@@ -863,9 +863,18 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        let hidden = db::imports::jobs(&f.pool, 1, 10, 0, true, None, None)
-            .await
-            .unwrap();
+        let hidden = db::imports::jobs(
+            &f.pool,
+            1,
+            10,
+            0,
+            db::imports::ImportHistoryFilter {
+                transfers_only: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
         assert!(hidden.is_empty());
 
         let refreshed = db::discovery::admit(&f.pool, 1, &request, 0)
@@ -891,9 +900,18 @@ mod tests {
             .unwrap();
         assert_eq!(preview.status, "ready");
         assert_eq!(preview.id, audio[0].job_id);
-        let history = db::imports::jobs(&f.pool, 1, 10, 0, true, None, None)
-            .await
-            .unwrap();
+        let history = db::imports::jobs(
+            &f.pool,
+            1,
+            10,
+            0,
+            db::imports::ImportHistoryFilter {
+                transfers_only: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].id, preview.id);
         let total: i64 =

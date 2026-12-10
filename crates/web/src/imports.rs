@@ -18,8 +18,8 @@ use dioxus_primitives::{
 };
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    Error, ImportFormat, ImportJob, ImportSource, ImportStatus, YoutubeSearch,
-    YoutubeSource,
+    Error, ImportFormat, ImportHistoryFilter, ImportHistorySort, ImportJob,
+    ImportSource, ImportStatus, YoutubeSearch, YoutubeSource,
 };
 
 use crate::{
@@ -34,6 +34,7 @@ use crate::{
     session::AppState,
 };
 
+mod history_filters;
 pub(crate) mod review;
 pub(crate) mod uploads;
 
@@ -546,6 +547,7 @@ fn DownloadHistory(
     source: Option<ImportSource>,
 ) -> Element {
     let mut offset = use_signal(|| 0);
+    let filter = use_signal(ImportHistoryFilter::default);
     let mut query = use_catalog(move |connection, limit| {
         let start = offset();
         let _ = refresh();
@@ -554,7 +556,12 @@ fn DownloadHistory(
         } else {
             limit.min(RECENT_LIMIT)
         };
-        async move { connection.import_history(limit, start, source).await }
+        let filter = filter();
+        async move {
+            connection
+                .import_history_filtered(limit, start, source, &filter)
+                .await
+        }
     });
     let mut polling = use_signal(|| false);
     use_future(move || async move {
@@ -585,7 +592,9 @@ fn DownloadHistory(
         .filter(|page| page.offset == offset());
     rsx! {
         section { class: "scan-history",
-            if !history_only {
+            if history_only {
+                history_filters::HistoryControls { filter, offset }
+            } else {
                 header { class: "scan-history-header",
                     h2 { if source == Some(ImportSource::Upload) { "Recent uploads" } else { "Recent downloads" } }
                     Link { to: Route::ImportHistory {}, class: "scan-history-link",
@@ -601,12 +610,15 @@ fn DownloadHistory(
                         }
                         div {
                             h3 {
-                                if offset() > 0 { "No imports on this page" }
+                                if !filter.read().query.is_empty() || filter.read().status.is_some() {
+                                    "No matching imports"
+                                }
+                                else if offset() > 0 { "No imports on this page" }
                                 else if source == Some(ImportSource::Upload) { "No uploads yet" }
                                 else if source.is_some() { "No downloads yet" }
                                 else { "No imports yet" }
                             }
-                            if offset() == 0 {
+                            if offset() == 0 && filter.read().query.is_empty() && filter.read().status.is_none() {
                                 p { "Your activity will appear here when you start an import." }
                             }
                         }
@@ -616,8 +628,16 @@ fn DownloadHistory(
                         aria_label: "Import history",
                         table { class: "catalog-table download-history-table", role: "table",
                             thead { role: "rowgroup", tr { role: "row",
-                                for label in ["Track", "Started", "Status", "Source", "Actions"] {
-                                    th { scope: "col", "{label}" }
+                                if history_only {
+                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Track, label: "Track" }
+                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Started, label: "Started" }
+                                    th { scope: "col", "Status" }
+                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Source, label: "Source" }
+                                    th { scope: "col", "Actions" }
+                                } else {
+                                    for label in ["Track", "Started", "Status", "Source", "Actions"] {
+                                        th { scope: "col", "{label}" }
+                                    }
                                 }
                             } }
                             tbody { role: "rowgroup",

@@ -151,6 +151,15 @@ struct JobFilter {
     candidate_id: Option<i64>,
     /// Limit history to one acquisition channel.
     source: Option<ImportSource>,
+    /// Case-insensitive literal search over titles and credits.
+    #[param(max_length = 255)]
+    q: Option<String>,
+    /// Column used for sorting.
+    sort: Option<db::imports::ImportHistorySort>,
+    /// Sort direction. Defaults to newest first or ascending text.
+    direction: Option<db::imports::ImportHistoryDirection>,
+    /// Filter on displayed import state.
+    status: Option<db::imports::ImportHistoryStatus>,
 }
 
 /// Optional catalog association for an incoming audio file.
@@ -286,8 +295,9 @@ async fn list_jobs(
     State(state): State<ImportState>,
     query: Result<Query<JobFilter>, QueryRejection>,
 ) -> Result<Response, ApiError> {
-    let Query(filter) =
-        query.map_err(|_| ApiError::BadRequest("Invalid pagination"))?;
+    let Query(filter) = query.map_err(|_| {
+        ApiError::BadRequest("Invalid import history parameters")
+    })?;
     let defaults = Pagination::default();
     let page = Pagination {
         limit: filter.limit.unwrap_or(defaults.limit),
@@ -297,14 +307,30 @@ async fn list_jobs(
     if filter.candidate_id.is_some_and(|id| id <= 0) {
         return Err(ApiError::BadRequest("Invalid candidate ID"));
     }
+    let query = filter
+        .q
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty());
+    if query
+        .as_ref()
+        .is_some_and(|text| text.chars().count() > 255)
+    {
+        return Err(ApiError::BadRequest("Import history search is too long"));
+    }
     let mut items = db::imports::jobs(
         &state.pool,
         user.id,
         page.limit + 1,
         page.offset,
-        filter.transfers_only,
-        filter.candidate_id,
-        filter.source,
+        db::imports::ImportHistoryFilter {
+            transfers_only: filter.transfers_only,
+            candidate_id: filter.candidate_id,
+            source: filter.source,
+            query,
+            sort: filter.sort.unwrap_or_default(),
+            direction: filter.direction,
+            status: filter.status,
+        },
     )
     .await?;
     let has_more = items.len() as i64 > page.limit;
@@ -1854,6 +1880,72 @@ mod tests {
 
     /// The original URL and encoding survive history lookup and explicit retry.
     #[tokio::test]
+    async fn filters_and_sorts_owned_imports_before_pagination() {
+        let f = Fixture::new().await;
+        let (app, alice, _) = app(&f).await;
+        sqlx::raw_sql(
+            r#"INSERT INTO download_jobs
+               (id,user_id,operation,status,target,source,draft_expired,created_at)
+               VALUES
+               (11,1,'download','verifying','{"title":"Январь","artists":["Сова"]}','upload',0,10),
+               (12,1,'download','verifying','{"title":"Апрель","artists":["СОВА"]}','upload',0,20),
+               (13,1,'download','cancelled','{"title":"Альбом","artists":["Сова"]}','upload',1,30),
+               (14,1,'download','verifying','{"title":"Август","artists":["Сова"]}','upload',0,40),
+               (15,2,'download','verifying','{"title":"Аардварк","artists":["Сова"]}','upload',0,50);
+               INSERT INTO import_drafts (job_id,sha256,format,draft)
+               VALUES (11,'test','flac','{}'),(12,'test','flac','{}'),(15,'test','flac','{}');"#,
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+
+        let path = "/api/v1/me/imports?status=ready&sort=track&direction=asc";
+        let search = "%D1%81%D0%BE%D0%B2%D0%B0";
+        let (status, _, page) = call(
+            &app,
+            "GET",
+            &format!("{path}&q={search}&limit=1"),
+            &alice,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["items"][0]["id"], 12);
+        assert_eq!(page["items"][0]["status"], "ready");
+        assert_eq!(page["has_more"], true);
+        let (_, _, next) = call(
+            &app,
+            "GET",
+            &format!("{path}&q={search}&limit=1&offset=1"),
+            &alice,
+            None,
+        )
+        .await;
+        assert_eq!(next["items"][0]["id"], 11);
+        assert_eq!(next["has_more"], false);
+
+        for (filter, id, expected) in
+            [("expired", 13, "expired"), ("in_progress", 14, "verifying")]
+        {
+            let (_, _, page) = call(
+                &app,
+                "GET",
+                &format!("/api/v1/me/imports?status={filter}"),
+                &alice,
+                None,
+            )
+            .await;
+            assert_eq!(page["items"].as_array().unwrap().len(), 1);
+            assert_eq!(page["items"][0]["id"], id);
+            assert_eq!(page["items"][0]["status"], expected);
+        }
+
+        let (_, _, literal) =
+            call(&app, "GET", "/api/v1/me/imports?q=.%2A", &alice, None).await;
+        assert_eq!(literal["items"], json!([]));
+    }
+
+    #[tokio::test]
     async fn direct_link_history_keeps_source_url_and_format_for_retry() {
         let f = Fixture::new().await;
         let (app, alice, bob) = app(&f).await;
@@ -2234,7 +2326,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
         assert!(
-            db::imports::jobs(&f.pool, 1, 50, 0, false, None, None)
+            db::imports::jobs(&f.pool, 1, 50, 0, Default::default())
                 .await
                 .unwrap()
                 .is_empty()

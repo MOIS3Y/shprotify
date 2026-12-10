@@ -159,18 +159,61 @@ pub(crate) async fn job(
     Ok(display_job(job))
 }
 
+/// Column used for ordering the account's import history.
+#[derive(Clone, Copy, Default, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ImportHistorySort {
+    Track,
+    #[default]
+    Started,
+    Source,
+}
+
+/// Direction applied to the selected history column.
+#[derive(Clone, Copy, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ImportHistoryDirection {
+    Asc,
+    Desc,
+}
+
+/// Filter on public job states, grouping active stages together.
+#[derive(Clone, Copy, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ImportHistoryStatus {
+    Ready,
+    InProgress,
+    Completed,
+    Failed,
+    Cancelled,
+    Expired,
+}
+
+#[derive(Default)]
+pub(crate) struct ImportHistoryFilter {
+    pub(crate) transfers_only: bool,
+    pub(crate) candidate_id: Option<i64>,
+    pub(crate) source: Option<ImportSource>,
+    pub(crate) query: Option<String>,
+    pub(crate) sort: ImportHistorySort,
+    pub(crate) direction: Option<ImportHistoryDirection>,
+    pub(crate) status: Option<ImportHistoryStatus>,
+}
+
 /// Page an account's job history newest first, including terminal failures.
 pub(crate) async fn jobs(
     pool: &SqlitePool,
     user: i64,
     limit: i64,
     offset: i64,
-    transfers_only: bool,
-    candidate_id: Option<i64>,
-    source: Option<ImportSource>,
+    filter: ImportHistoryFilter,
 ) -> Result<Vec<ImportJob>> {
-    let jobs = sqlx::query_as(
-        "SELECT *, EXISTS(SELECT 1 FROM import_drafts d WHERE d.job_id=download_jobs.id) AS review_ready, COALESCE(CASE WHEN json_extract(target,'$.lookup_source') AND \
+    use ImportHistoryDirection::{Asc, Desc};
+    use ImportHistorySort::{Source, Started, Track};
+    use ImportHistoryStatus::*;
+    let mut query = sqlx::QueryBuilder::new(
+        "WITH owned AS (
+        SELECT *, EXISTS(SELECT 1 FROM import_drafts d WHERE d.job_id=download_jobs.id) AS review_ready, COALESCE(CASE WHEN json_extract(target,'$.lookup_source') AND \
               json_extract(target,'$.candidate_id') IS NULL THEN \
               (SELECT title FROM recordings WHERE id=recording_id) END, \
               json_extract(target,'$.title')) AS title, \
@@ -196,25 +239,65 @@ pub(crate) async fn jobs(
              FROM import_drafts WHERE job_id=download_jobs.id),
             json_extract(target,'$.candidate.release_title')
         ) AS release_title
-        FROM download_jobs WHERE user_id=? \
-        AND ((prewarmed=0 AND json_extract(target,'$.radio') IS NOT 1) OR status='completed') \
-        AND (json_extract(target,'$.stage_audio') IS NOT 1 OR status='completed' \
-             OR json_extract(target,'$.pick_preview')=1) \
-        AND (NOT ? OR operation='download') \
-        AND (? IS NULL OR source=?) \
-        AND (? IS NULL OR json_extract(target,'$.candidate_id')=?) \
-        ORDER BY id DESC LIMIT ? OFFSET ?",
-    )
-    .bind(user)
-    .bind(transfers_only)
-    .bind(source)
-    .bind(source)
-    .bind(candidate_id)
-    .bind(candidate_id)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(pool)
-    .await?;
+        FROM download_jobs WHERE user_id=",
+    );
+    query.push_bind(user).push(
+        " AND ((prewarmed=0 AND json_extract(target,'$.radio') IS NOT 1)
+               OR status='completed')
+          AND (json_extract(target,'$.stage_audio') IS NOT 1
+               OR status='completed'
+               OR json_extract(target,'$.pick_preview')=1)",
+    );
+    if filter.transfers_only {
+        query.push(" AND operation='download'");
+    }
+    if let Some(source) = filter.source {
+        query.push(" AND source=").push_bind(source);
+    }
+    if let Some(candidate) = filter.candidate_id {
+        query
+            .push(" AND json_extract(target,'$.candidate_id')=")
+            .push_bind(candidate);
+    }
+    query.push(") SELECT * FROM owned WHERE 1");
+    if let Some(text) = filter.query {
+        let pattern = format!("(?i){}", regex::escape(&text));
+        query.push(" AND (title REGEXP ").push_bind(pattern.clone())
+            .push(" OR artist_names REGEXP ").push_bind(pattern.clone())
+            .push(" OR release_title REGEXP ").push_bind(pattern.clone())
+            .push(" OR (source='upload' AND json_extract(target,'$.request.title') REGEXP ")
+            .push_bind(pattern).push("))");
+    }
+    if let Some(status) = filter.status {
+        query.push(match status {
+            Ready => " AND status='verifying' AND review_ready AND NOT draft_expired",
+            InProgress => " AND NOT draft_expired AND (status IN
+                ('queued','running','importing') OR (status='verifying' AND NOT review_ready))",
+            Completed => " AND status='completed'",
+            Failed => " AND status IN ('failed','interrupted')",
+            Cancelled => " AND status='cancelled' AND NOT draft_expired",
+            Expired => " AND draft_expired",
+        });
+    }
+    query.push(match (filter.sort, filter.direction) {
+        (Track, None | Some(Asc)) => {
+            " ORDER BY title COLLATE catalog_name ASC,id DESC"
+        }
+        (Track, Some(Desc)) => {
+            " ORDER BY title COLLATE catalog_name DESC,id DESC"
+        }
+        (Source, None | Some(Asc)) => " ORDER BY source ASC,id DESC",
+        (Source, Some(Desc)) => " ORDER BY source DESC,id DESC",
+        (Started, None) => " ORDER BY id DESC",
+        (Started, Some(Asc)) => " ORDER BY created_at ASC,id ASC",
+        (Started, Some(Desc)) => " ORDER BY created_at DESC,id DESC",
+    });
+    query
+        .push(" LIMIT ")
+        .push_bind(limit)
+        .push(" OFFSET ")
+        .push_bind(offset);
+    let jobs = query.build_query_as().fetch_all(pool).await?;
     Ok(jobs.into_iter().map(display_job).collect())
 }
 

@@ -2128,7 +2128,7 @@ pub(crate) mod tests {
             assert_eq!(count, 0);
         }
         f.mode("ok");
-        let jobs = db::imports::jobs(&f.pool, 1, 1, 0, false, None, None)
+        let jobs = db::imports::jobs(&f.pool, 1, 1, 0, Default::default())
             .await
             .unwrap();
         let job = f.service.retry(1, jobs[0].id).await.unwrap();
