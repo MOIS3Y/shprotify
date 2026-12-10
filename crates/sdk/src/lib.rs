@@ -42,7 +42,9 @@ mod audio_analysis;
 mod catalog;
 mod discovery;
 mod engagement;
-pub use achievements::{AchievementLevel, AchievementSeries};
+pub use achievements::{
+    AchievementLevel, AchievementSeries, SecretAchievement, SecretUnlock,
+};
 pub use engagement::Engagement;
 mod error;
 mod favorites;

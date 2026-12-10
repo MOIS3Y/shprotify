@@ -18,6 +18,7 @@ use crate::{
 mod achievements;
 mod avatar;
 use achievements::Achievements;
+pub(crate) use achievements::use_achievement_notifications;
 pub(crate) use avatar::AccountAvatar;
 use avatar::AvatarPreference;
 

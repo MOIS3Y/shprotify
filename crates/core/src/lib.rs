@@ -32,7 +32,9 @@ pub use shprotify_sdk::{
     Release, ReleasePage, ScanIssue, ScanJob, ScanPage, ScanStatus,
     SearchPage, ServerAddress, Track,
 };
-pub use shprotify_sdk::{AchievementLevel, AchievementSeries};
+pub use shprotify_sdk::{
+    AchievementLevel, AchievementSeries, SecretAchievement, SecretUnlock,
+};
 pub use shprotify_sdk::{
     AudioAnalysisJob, AudioAnalysisStatus, SimilarStatus, SimilarTracks,
 };
@@ -108,6 +110,32 @@ impl Connection {
     /// Requires sign-in and returns server or request errors.
     pub async fn achievements(&self) -> Result<Vec<AchievementSeries>, Error> {
         self.client.achievements(self.require_credential()?).await
+    }
+
+    /// Read the current account's secret achievement slots.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns server or request errors.
+    pub async fn secret_achievements(
+        &self,
+    ) -> Result<Vec<SecretAchievement>, Error> {
+        self.client
+            .secret_achievements(self.require_credential()?)
+            .await
+    }
+
+    /// Claim pending secret unlock notifications once across clients.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns server or request errors.
+    pub async fn claim_achievement_notifications(
+        &self,
+    ) -> Result<Vec<SecretUnlock>, Error> {
+        self.client
+            .claim_achievement_notifications(self.require_credential()?)
+            .await
     }
 
     /// Read avatar settings for the current account.

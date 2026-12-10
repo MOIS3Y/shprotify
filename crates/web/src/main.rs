@@ -231,6 +231,7 @@ fn Library() -> Element {
     let player = use_context_provider(|| {
         player::Player::new(account.as_ref().map(|account| account.id))
     });
+    session::use_achievement_notifications(player);
     favorites::provide_favorites(player);
     playlists::provide_playlist_ui(player);
     let is_admin = account

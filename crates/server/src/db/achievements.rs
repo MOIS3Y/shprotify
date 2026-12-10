@@ -2,6 +2,8 @@
 
 use sqlx::{SqliteConnection, SqlitePool};
 
+pub(crate) mod secrets;
+
 /// One milestone. IDs stay stable when labels or thresholds change.
 pub(crate) struct Level {
     pub(crate) id: &'static str,

@@ -695,6 +695,134 @@ mod tests {
         assert!(cards[2]["levels"][0]["unlocked_at"].is_i64());
     }
 
+    #[tokio::test]
+    async fn secret_details_and_notifications_are_private_and_claimed_once() {
+        let f = Fixture::new().await;
+        let cards = "/api/v1/me/achievements/secrets";
+        let claim = "/api/v1/me/achievements/notifications/claim";
+        let history = "/api/v1/me/history";
+
+        for (method, path) in [("GET", cards), ("POST", claim)] {
+            assert_eq!(request(&f.app, method, path, None, None).await.0, 401);
+        }
+        let (_, headers, locked) =
+            request(&f.app, "GET", cards, Some(&f.alice), None).await;
+        assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+        assert_eq!(
+            locked,
+            json!([
+                {"slot":0,"available":true,"unlocked":null},
+                {"slot":1,"available":true,"unlocked":null},
+                {"slot":2,"available":true,"unlocked":null},
+            ])
+        );
+
+        for (key, duration, listened) in [
+            ("short", 900_001, 1000),
+            ("exactly-fifteen", 900_000, 240_000),
+            ("long", 900_001, 240_000),
+        ] {
+            let mut playback = report(key);
+            playback["duration_ms"] = json!(duration);
+            playback["listened_ms"] = json!(listened);
+            assert_eq!(
+                request(
+                    &f.app,
+                    "POST",
+                    history,
+                    Some(&f.alice),
+                    Some(playback)
+                )
+                .await
+                .0,
+                201,
+            );
+            let (_, _, revealed) =
+                request(&f.app, "GET", cards, Some(&f.alice), None).await;
+            assert_eq!(revealed[0]["unlocked"].is_object(), key == "long");
+        }
+        assert_eq!(
+            request(&f.app, "GET", cards, Some(&f.bob), None).await.2,
+            locked,
+        );
+
+        let (first, second) = tokio::join!(
+            request(&f.app, "POST", claim, Some(&f.alice), None),
+            request(&f.app, "POST", claim, Some(&f.alice), None),
+        );
+        assert_eq!(first.0, 200);
+        assert_eq!(second.0, 200);
+        let notices = first
+            .2
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(second.2.as_array().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0]["title"], "Made it through");
+        assert_eq!(
+            notices[0]["requirement"],
+            "Log a counted play of a library track over 15 minutes long.",
+        );
+        assert_eq!(
+            request(&f.app, "POST", claim, Some(&f.alice), None).await.2,
+            json!([]),
+        );
+        assert_eq!(
+            request(&f.app, "GET", cards, Some(&f.alice), None).await.2[0]["unlocked"],
+            *notices[0],
+        );
+    }
+
+    #[tokio::test]
+    async fn secrets_respect_current_like_and_chronological_playback() {
+        let f = Fixture::new().await;
+        let history = "/api/v1/me/history";
+        let cards = "/api/v1/me/achievements/secrets";
+        let reaction = "/api/v1/me/recordings/1/reaction";
+        let alice = Some(f.alice.as_str());
+        assert_eq!(
+            request(
+                &f.app,
+                "PUT",
+                reaction,
+                alice,
+                Some(json!({"reaction":"like"}))
+            )
+            .await
+            .0,
+            200,
+        );
+        for play in 0..10 {
+            let mut playback = report(&format!("listen-{play}"));
+            playback["started_at"] = json!(20_000_000 + play);
+            assert_eq!(
+                request(&f.app, "POST", history, alice, Some(playback))
+                    .await
+                    .0,
+                201,
+            );
+        }
+        let (_, _, locked) = request(&f.app, "GET", cards, alice, None).await;
+        assert!(locked[1]["unlocked"].is_null());
+        assert!(locked[2]["unlocked"].is_null());
+        assert_eq!(
+            request(&f.app, "DELETE", reaction, alice, None).await.0,
+            200
+        );
+
+        let mut earlier = report("offline-listen");
+        earlier["started_at"] = json!(20_000_000 - 90 * 24 * 60 * 60);
+        let older =
+            || request(&f.app, "POST", history, alice, Some(earlier.clone()));
+        assert_eq!(older().await.0, 201);
+        assert_eq!(older().await.0, 200);
+        let (_, _, earned) = request(&f.app, "GET", cards, alice, None).await;
+        assert_eq!(earned[1]["unlocked"]["title"], "Still no heart");
+        assert_eq!(earned[2]["unlocked"]["title"], "Where were we?");
+    }
+
     /// Test account identities, without any production authentication bypass.
     struct Fixture {
         /// Retain the file-backed SQLite directory until the test finishes.

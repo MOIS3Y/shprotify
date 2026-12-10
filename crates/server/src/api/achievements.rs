@@ -16,6 +16,7 @@ use crate::{
     auth::CurrentUser,
     db::achievements::{
         COLLECTING, DISCOVERY, FAVORITES, LISTENING, progress,
+        secrets::{self, SECRETS, Secret},
     },
 };
 
@@ -39,6 +40,8 @@ pub(super) fn router(
 ) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(list))
+        .routes(routes!(secret_cards))
+        .routes(routes!(claim_notifications))
         .with_state(AchievementsState {
             pool,
             imports_enabled,
@@ -124,4 +127,94 @@ async fn list(
         });
     }
     Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(cards)))
+}
+
+#[derive(Serialize, ToSchema)]
+struct SecretCard {
+    /// Position in the secret awards shelf, stable as new slots are added.
+    slot: usize,
+    /// Whether this account can currently earn the secret.
+    available: bool,
+    /// Details are private until the secret is earned.
+    unlocked: Option<SecretUnlock>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct SecretUnlock {
+    title: &'static str,
+    description: &'static str,
+    /// User-facing criterion, revealed only after the award is earned.
+    requirement: &'static str,
+    icon: &'static str,
+    /// Unix time in seconds.
+    unlocked_at: i64,
+}
+
+fn reveal(secret: &Secret, date: i64) -> SecretUnlock {
+    SecretUnlock {
+        title: secret.title,
+        description: secret.description,
+        requirement: secret.requirement,
+        icon: secret.icon,
+        unlocked_at: date,
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/me/achievements/secrets",
+    tag = "Account",
+    security(("personal_key" = [])),
+    responses(
+        (status = 200, body = Vec<SecretCard>),
+        (status = 401, response = ErrorResponse)
+    )
+)]
+async fn secret_cards(
+    CurrentUser(user): CurrentUser,
+    State(state): State<AchievementsState>,
+) -> Result<impl IntoResponse, ApiError> {
+    let earned = secrets::unlocks(&state.pool, user.id).await?;
+    let cards = SECRETS
+        .iter()
+        .enumerate()
+        .map(|(slot, secret)| SecretCard {
+            slot,
+            available: true,
+            unlocked: earned.iter().find_map(|(id, date)| {
+                (id == secret.id).then(|| reveal(secret, *date))
+            }),
+        })
+        .collect::<Vec<_>>();
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(cards)))
+}
+
+/// Pending secrets are claimed once across all of the account's clients.
+#[utoipa::path(
+    post,
+    path = "/me/achievements/notifications/claim",
+    tag = "Account",
+    security(("personal_key" = [])),
+    responses(
+        (status = 200, body = Vec<SecretUnlock>),
+        (status = 401, response = ErrorResponse)
+    )
+)]
+async fn claim_notifications(
+    CurrentUser(user): CurrentUser,
+    State(state): State<AchievementsState>,
+) -> Result<impl IntoResponse, ApiError> {
+    let claimed = secrets::claim(&state.pool, user.id).await?;
+    let notifications = SECRETS
+        .iter()
+        .filter_map(|secret| {
+            claimed.iter().find_map(|(id, date)| {
+                (id == secret.id).then(|| reveal(secret, *date))
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(notifications),
+    ))
 }

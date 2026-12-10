@@ -2480,6 +2480,37 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   border-radius: 999px;
 }
 
+.account-secret-grid {
+  display: grid;
+  grid-template-columns:
+    repeat(auto-fit, minmax(min(100%, max(15rem, 30%)), 1fr));
+  gap: 1rem;
+}
+.account-secret-card[data-slot="card"] {
+  min-height: 6rem;
+  gap: .75rem;
+}
+.secret-achievement-copy {
+  display: grid;
+  gap: .35rem;
+  min-width: 0;
+  font-size: .875rem;
+}
+.secret-achievement-copy p { margin: 0; }
+.secret-achievement-requirement { color: var(--color-muted-text); }
+.account-secret-card[data-slot="card"][data-unlocked="false"] {
+  justify-content: center;
+}
+.account-secret-card[data-unlocked="false"] .achievement-card-header {
+  justify-content: center;
+}
+.account-secret-card[data-unlocked="false"] h3 { flex: none; }
+.account-secret-card[data-unlocked="false"]
+:is(.achievement-icon, h3) {
+  color: var(--color-muted-text);
+}
+
+
 .user-management {
   display: grid;
   min-width: 0;

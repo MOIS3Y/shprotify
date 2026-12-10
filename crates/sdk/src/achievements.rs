@@ -1,5 +1,6 @@
 //! Account achievement series returned by the public API.
 
+use http::Method;
 use serde::Deserialize;
 
 use crate::{Client, Credential, Error};
@@ -38,6 +39,32 @@ pub struct AchievementLevel {
     pub unlocked_at: Option<i64>,
 }
 
+/// A stable profile slot with details only after the account earns the award.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct SecretAchievement {
+    /// Position in the profile.
+    pub slot: usize,
+    /// Whether the account can currently earn the award.
+    pub available: bool,
+    /// Details of the earned award.
+    pub unlocked: Option<SecretUnlock>,
+}
+
+/// An earned secret and its reveal metadata.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct SecretUnlock {
+    /// User-facing achievement title.
+    pub title: String,
+    /// Short caption.
+    pub description: String,
+    /// Why the award was earned.
+    pub requirement: String,
+    /// Icon identifier.
+    pub icon: String,
+    /// Unix timestamp in seconds.
+    pub unlocked_at: i64,
+}
+
 impl Client {
     /// Read achievement progress for the authenticated account.
     ///
@@ -49,5 +76,39 @@ impl Client {
         session: &Credential,
     ) -> Result<Vec<AchievementSeries>, Error> {
         self.get("me/achievements", Some(session)).await?.json()
+    }
+
+    /// Read the account's public slots and earned secret details.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, transport, or response decoding errors.
+    pub async fn secret_achievements(
+        &self,
+        session: &Credential,
+    ) -> Result<Vec<SecretAchievement>, Error> {
+        self.get("me/achievements/secrets", Some(session))
+            .await?
+            .json()
+    }
+
+    /// Claim unpublished secret achievement notifications for this account.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, transport, or response decoding errors.
+    pub async fn claim_achievement_notifications(
+        &self,
+        session: &Credential,
+    ) -> Result<Vec<SecretUnlock>, Error> {
+        self.transport
+            .send(
+                Method::POST,
+                self.address.endpoint("me/achievements/notifications/claim"),
+                Some(&session.access_token),
+                None,
+            )
+            .await?
+            .json()
     }
 }

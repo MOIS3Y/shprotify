@@ -2,9 +2,11 @@
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
-    Award, Check, Compass, Headphones, Heart, LibraryBig,
+    Award, Check, CircleQuestionMark, Compass, Headphones, Heart, HeartOff,
+    History, Hourglass, LibraryBig,
 };
-use shprotify_core::AchievementSeries;
+use dioxus_primitives::toast::{ToastOptions, use_toast};
+use shprotify_core::{AchievementSeries, SecretAchievement};
 
 use crate::{
     catalog::{query_view, use_catalog},
@@ -27,6 +29,11 @@ pub(super) fn Achievements() -> Element {
         favorites.revision();
         async move { connection.achievements().await }
     });
+    let secrets = use_catalog(move |connection, _| {
+        (app.revision)();
+        player.history_revision();
+        async move { connection.secret_achievements().await }
+    });
     rsx! {
         section { class: "account-achievements", aria_labelledby: "achievement-heading",
             h2 { id: "achievement-heading", "Achievements" }
@@ -37,6 +44,80 @@ pub(super) fn Achievements() -> Element {
                     }
                 }
             })}
+        }
+        section { class: "account-achievements", aria_labelledby: "secret-achievement-heading",
+            h2 { id: "secret-achievement-heading", "Secret achievements" }
+            {query_view(secrets, |cards| rsx! {
+                div { class: "account-secret-grid",
+                    for card in cards {
+                        SecretCard { key: "{card.slot}", card: card.clone() }
+                    }
+                }
+            })}
+        }
+    }
+}
+
+/// Claim a toast after sign-in or a batch of accepted playback reports.
+pub(crate) fn use_achievement_notifications(player: Player) {
+    let app: AppState = use_context();
+    let toast = use_toast();
+    use_effect(move || {
+        (app.revision)();
+        player.history_revision();
+        let Some((revision, connection)) = app.snapshot() else {
+            return;
+        };
+        if connection.account().is_none() {
+            return;
+        }
+        spawn(async move {
+            let result = connection.claim_achievement_notifications().await;
+            if revision != *app.revision.peek() {
+                return;
+            }
+            if let Ok(unlocks) = app.check(revision, result) {
+                for unlock in unlocks {
+                    toast.success(
+                        "Secret achievement unlocked".into(),
+                        ToastOptions::new().description(unlock.title),
+                    );
+                }
+            }
+        });
+    });
+}
+
+#[component]
+fn SecretCard(card: SecretAchievement) -> Element {
+    let earned = card.unlocked.as_ref();
+    rsx! {
+        Card { class: "account-panel account-secret-card",
+            "data-unlocked": earned.is_some().to_string(),
+            header { class: "achievement-card-header",
+                span { class: "achievement-icon", aria_hidden: "true",
+                    match earned.map(|unlock| unlock.icon.as_str()) {
+                        Some("hourglass") => rsx! { Hourglass { size: "1.25rem" } },
+                        Some("heart-off") => rsx! { HeartOff { size: "1.25rem" } },
+                        Some("history") => rsx! { History { size: "1.25rem" } },
+                        Some(_) => rsx! { Award { size: "1.25rem" } },
+                        None => rsx! { CircleQuestionMark { size: "1.25rem" } },
+                    }
+                }
+                if let Some(unlock) = earned {
+                    h3 { "{unlock.title}" }
+                } else if card.available {
+                    h3 { "Locked" }
+                } else {
+                    h3 { "Unavailable" }
+                }
+            }
+            if let Some(unlock) = earned {
+                div { class: "secret-achievement-copy",
+                    p { "{unlock.description}" }
+                    p { class: "secret-achievement-requirement", "{unlock.requirement}" }
+                }
+            }
         }
     }
 }
