@@ -1405,6 +1405,17 @@ mod tests {
         .await
         .unwrap()
         .id;
+        sqlx::query(
+            "INSERT INTO discovery_playback_events
+             (user_id,event_id,candidate_id,collection_id,collection_title,document,
+              started_at,listened_ms,duration_ms,kind)
+             SELECT 1,'heard',id,'genre-pop','Pop',document,1000,90000,180000,'full'
+             FROM discovery_candidates WHERE id=?",
+        )
+        .bind(candidate)
+        .execute(&f.pool)
+        .await
+        .unwrap();
         let job = f
             .service
             .preview_candidate(1, candidate, Some(ImportFormat::Original))
@@ -1463,6 +1474,10 @@ mod tests {
                 .status,
             "ready"
         );
+        let (_, _, before) =
+            call(&app, "GET", "/api/v1/me/achievements/secrets", &alice, None)
+                .await;
+        assert!(before[3]["unlocked"].is_null());
         let (status, _, done) = call(
             &app,
             "POST",
@@ -1479,6 +1494,14 @@ mod tests {
             "SELECT recording_id FROM discovery_download_links WHERE candidate_id=?"
         ).bind(candidate).fetch_one(&f.pool).await.unwrap();
         assert_eq!(done["recording_id"], associated);
+        let (_, _, after) =
+            call(&app, "GET", "/api/v1/me/achievements/secrets", &alice, None)
+                .await;
+        assert_eq!(
+            after[3]["unlocked"]["title"],
+            "Came to listen, stayed for good"
+        );
+
         assert_eq!(
             db::imports::job(&f.pool, 1, original.id)
                 .await

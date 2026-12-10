@@ -2,8 +2,8 @@
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
-    Award, Check, CircleQuestionMark, Compass, Headphones, Heart, HeartOff,
-    History, Hourglass, LibraryBig,
+    Award, Bookmark, Check, CircleQuestionMark, Clock, Compass, Headphones,
+    Heart, HeartOff, History, Hourglass, LibraryBig,
 };
 use dioxus_primitives::toast::{ToastOptions, use_toast};
 use shprotify_core::{AchievementSeries, SecretAchievement};
@@ -32,6 +32,7 @@ pub(super) fn Achievements() -> Element {
     let secrets = use_catalog(move |connection, _| {
         (app.revision)();
         player.history_revision();
+        (app.discovery_revision)();
         async move { connection.secret_achievements().await }
     });
     rsx! {
@@ -58,13 +59,14 @@ pub(super) fn Achievements() -> Element {
     }
 }
 
-/// Claim a toast after sign-in or a batch of accepted playback reports.
+/// Claim pending unlocks after sign-in or relevant account activity.
 pub(crate) fn use_achievement_notifications(player: Player) {
     let app: AppState = use_context();
     let toast = use_toast();
     use_effect(move || {
         (app.revision)();
         player.history_revision();
+        (app.discovery_revision)();
         let Some((revision, connection)) = app.snapshot() else {
             return;
         };
@@ -100,6 +102,9 @@ fn SecretCard(card: SecretAchievement) -> Element {
                         Some("hourglass") => rsx! { Hourglass { size: "1.25rem" } },
                         Some("heart-off") => rsx! { HeartOff { size: "1.25rem" } },
                         Some("history") => rsx! { History { size: "1.25rem" } },
+                        Some("library") => rsx! { LibraryBig { size: "1.25rem" } },
+                        Some("bookmark") => rsx! { Bookmark { size: "1.25rem" } },
+                        Some("clock") => rsx! { Clock { size: "1.25rem" } },
                         Some(_) => rsx! { Award { size: "1.25rem" } },
                         None => rsx! { CircleQuestionMark { size: "1.25rem" } },
                     }

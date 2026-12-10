@@ -540,6 +540,16 @@ mod tests {
         .await;
         assert_eq!(status, 200);
         assert_eq!(saved["wanted"], true);
+        let (_, _, secrets) = request(
+            &f.app,
+            "GET",
+            "/api/v1/me/achievements/secrets",
+            Some(&f.alice),
+            None,
+        )
+        .await;
+        assert_eq!(secrets[4]["unlocked"]["title"], "Let me write that down");
+        assert!(secrets[3]["unlocked"].is_null());
         let path_with_scope = "/api/v1/me/history?scope=discovery&q=Pop";
         let (_, _, page) =
             request(&f.app, "GET", path_with_scope, Some(&f.alice), None)
@@ -714,6 +724,9 @@ mod tests {
                 {"slot":0,"available":true,"unlocked":null},
                 {"slot":1,"available":true,"unlocked":null},
                 {"slot":2,"available":true,"unlocked":null},
+                {"slot":3,"available":false,"unlocked":null},
+                {"slot":4,"available":false,"unlocked":null},
+                {"slot":5,"available":true,"unlocked":null},
             ])
         );
 
@@ -821,6 +834,47 @@ mod tests {
         let (_, _, earned) = request(&f.app, "GET", cards, alice, None).await;
         assert_eq!(earned[1]["unlocked"]["title"], "Still no heart");
         assert_eq!(earned[2]["unlocked"]["title"], "Where were we?");
+    }
+
+    #[tokio::test]
+    async fn patience_requires_a_first_counted_play_and_an_old_like() {
+        let f = Fixture::new().await;
+        let history = "/api/v1/me/history";
+        let cards = "/api/v1/me/achievements/secrets";
+        let alice = Some(f.alice.as_str());
+        sqlx::raw_sql(
+            "INSERT INTO recordings (id, title) VALUES (2,'Another track');
+             INSERT INTO recording_reactions VALUES
+                 (1,1,'like','1970-01-02T00:00:00Z'),
+                 (1,2,'like','1970-01-02T00:00:00Z');",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let boundary = 31 * 24 * 60 * 60;
+        for (key, recording, started, listened) in [
+            ("too-soon", 1, boundary - 1, 90_000),
+            ("replay", 1, boundary + 1, 90_000),
+            ("skip", 2, boundary - 1, 1000),
+            ("first-counted-play", 2, boundary, 90_000),
+        ] {
+            let mut playback = report(key);
+            playback["recording_id"] = json!(recording);
+            playback["started_at"] = json!(started);
+            playback["listened_ms"] = json!(listened);
+            assert_eq!(
+                request(&f.app, "POST", history, alice, Some(playback))
+                    .await
+                    .0,
+                201,
+            );
+            let (_, _, secrets) =
+                request(&f.app, "GET", cards, alice, None).await;
+            assert_eq!(
+                secrets[5]["unlocked"].is_object(),
+                key == "first-counted-play",
+            );
+        }
     }
 
     /// Test account identities, without any production authentication bypass.

@@ -307,7 +307,7 @@ fn ReviewForm(
     on_cancel: Callback<i64>,
     #[props(default)] replace_file: Option<i64>,
 ) -> Element {
-    let app: AppState = use_context();
+    let mut app: AppState = use_context();
     let toast = dioxus_primitives::toast::use_toast();
     let mut metadata = use_signal(|| {
         let mut metadata = review.metadata.clone();
@@ -415,7 +415,12 @@ fn ReviewForm(
             }
             saving.set(false);
             match result {
-                Ok(_) => {
+                Ok(job) => {
+                    if replace_file.is_none()
+                        && job.status == ImportStatus::Completed
+                    {
+                        *app.discovery_revision.write() += 1;
+                    }
                     toast.success(
                         if replace_file.is_some() {
                             "Audio replaced"

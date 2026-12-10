@@ -327,6 +327,9 @@ pub(crate) async fn set_wanted(
     } else {
         version
     };
+    if wanted && !saved {
+        super::achievements::secrets::wishlisted(&mut tx, user, id).await?;
+    }
     tx.commit().await?;
     Ok(Feedback {
         version,
@@ -1235,6 +1238,9 @@ pub(crate) async fn feedback(
             .execute(&mut *tx)
             .await?;
         }
+    }
+    if input.wanted && !wanted {
+        super::achievements::secrets::wishlisted(&mut tx, user, id).await?;
     }
     tx.commit().await?;
     Ok(Feedback {

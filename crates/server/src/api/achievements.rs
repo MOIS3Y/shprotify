@@ -180,7 +180,7 @@ async fn secret_cards(
         .enumerate()
         .map(|(slot, secret)| SecretCard {
             slot,
-            available: true,
+            available: state.radio_enabled || !secret.requires_radio,
             unlocked: earned.iter().find_map(|(id, date)| {
                 (id == secret.id).then(|| reveal(secret, *date))
             }),

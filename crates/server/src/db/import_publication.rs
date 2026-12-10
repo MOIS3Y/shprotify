@@ -453,8 +453,11 @@ pub(crate) async fn commit(
         .execute(&mut *tx)
         .await?;
     if duplicate.is_none() && replaced.is_none() {
-        use super::achievements::{COLLECTING, advance};
+        use super::achievements::{COLLECTING, advance, secrets};
         advance(&mut tx, work.user_id, &COLLECTING, 1).await?;
+        if let Some(candidate) = work.target.candidate_id {
+            secrets::imported(&mut tx, work.user_id, candidate).await?;
+        }
     }
     tx.commit().await?;
     Ok(())
