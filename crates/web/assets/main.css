@@ -3374,7 +3374,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   flex: 1;
   min-width: 0;
 }
-.mix-preview > button[data-size="icon"] {
+.mix-preview > button:is([data-size="icon"], .catalog-card-play) {
   min-width: 44px;
   min-height: 44px;
   border-radius: 50%;
