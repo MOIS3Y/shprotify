@@ -83,22 +83,137 @@ pub(crate) async fn set(
     Ok(result)
 }
 
+/// Sort field for the account's favorites.
+#[derive(Clone, Copy, Default, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FavoriteSort {
+    #[default]
+    AddedAt,
+    Title,
+    Artist,
+    Release,
+}
+
+/// Sort direction for the selected favorites column.
+#[derive(Clone, Copy, serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FavoriteDirection {
+    Asc,
+    Desc,
+}
+
+/// Query settings for a page of favorites.
+#[derive(Default)]
+pub(crate) struct FavoriteBrowse {
+    pub(crate) search: Option<String>,
+    pub(crate) sort: FavoriteSort,
+    pub(crate) direction: Option<FavoriteDirection>,
+}
+
+fn favorites_filter(
+    query: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
+    user: i64,
+    pattern: Option<&str>,
+) {
+    query
+        .push(
+            " FROM recording_reactions p
+        JOIN recordings r ON r.id=p.recording_id
+        WHERE p.reaction='like' AND p.user_id=",
+        )
+        .push_bind(user);
+    if let Some(pattern) = pattern {
+        query
+            .push(" AND (r.title REGEXP ")
+            .push_bind(pattern.to_owned())
+            .push(
+                " OR EXISTS (
+                SELECT 1 FROM recording_artists credit
+                JOIN artists a ON a.id=credit.artist_id
+                WHERE credit.recording_id=r.id AND a.name REGEXP ",
+            )
+            .push_bind(pattern.to_owned())
+            .push(
+                ") OR EXISTS (
+                SELECT 1 FROM release_tracks slot
+                JOIN releases album ON album.id=slot.release_id
+                WHERE slot.recording_id=r.id AND album.title REGEXP ",
+            )
+            .push_bind(pattern.to_owned())
+            .push("))");
+    }
+}
+
 /// Read a page of likes and its total from a single snapshot.
 pub(crate) async fn favorites_page(
     pool: &SqlitePool,
     user: i64,
     limit: i64,
     offset: i64,
+    browse: &FavoriteBrowse,
 ) -> Result<(Vec<Favorite>, i64), sqlx::Error> {
+    use FavoriteDirection::{Asc, Desc};
+    use FavoriteSort::{AddedAt, Artist, Release, Title};
+
     let mut tx = pool.begin().await?;
-    let total = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM recording_reactions \
-         WHERE user_id = ? AND reaction = 'like'",
-    )
-    .bind(user)
-    .fetch_one(&mut *tx)
-    .await?;
-    let items = favorites(&mut *tx, user, limit, offset).await?;
+    let pattern = browse
+        .search
+        .as_ref()
+        .map(|text| format!("(?i){}", regex::escape(text)));
+    let mut count = sqlx::QueryBuilder::new("SELECT count(*)");
+    favorites_filter(&mut count, user, pattern.as_deref());
+    let total = count.build_query_scalar().fetch_one(&mut *tx).await?;
+
+    if pattern.is_none()
+        && matches!(browse.sort, AddedAt)
+        && matches!(browse.direction, None | Some(Desc))
+    {
+        let items = favorites(&mut *tx, user, limit, offset).await?;
+        tx.commit().await?;
+        return Ok((items, total));
+    }
+
+    let mut page = sqlx::QueryBuilder::new(
+        "SELECT r.id AS recording_id,r.title,p.changed_at AS added_at",
+    );
+    let order = match browse.sort {
+        AddedAt => "p.changed_at",
+        Title => "r.title COLLATE catalog_name",
+        Artist => {
+            page.push(
+                ", (SELECT a.name FROM recording_artists credit
+                JOIN artists a ON a.id=credit.artist_id
+                WHERE credit.recording_id=r.id ORDER BY credit.position LIMIT 1
+            ) AS lead_artist",
+            );
+            "lead_artist COLLATE catalog_name"
+        }
+        Release => {
+            page.push(
+                ", (SELECT album.title FROM release_tracks slot
+                JOIN releases album ON album.id=slot.release_id
+                WHERE slot.recording_id=r.id ORDER BY album.id LIMIT 1
+            ) AS release_title",
+            );
+            "release_title COLLATE catalog_name"
+        }
+    };
+    favorites_filter(&mut page, user, pattern.as_deref());
+    let direction = browse.direction.unwrap_or(match browse.sort {
+        AddedAt => Desc,
+        _ => Asc,
+    });
+    page.push(" ORDER BY ")
+        .push(order)
+        .push(match direction {
+            Asc => " ASC NULLS LAST",
+            Desc => " DESC NULLS LAST",
+        })
+        .push(",p.recording_id DESC LIMIT ")
+        .push_bind(limit)
+        .push(" OFFSET ")
+        .push_bind(offset);
+    let items = page.build_query_as().fetch_all(&mut *tx).await?;
     tx.commit().await?;
     Ok((items, total))
 }

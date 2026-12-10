@@ -26,10 +26,11 @@ pub use shprotify_sdk::{
     Account, AccountPage, AccountProfile, AccountRole, Artist, ArtistSummary,
     Artwork, AudioFile, AudioTags, BrowseRelease, Capabilities, CatalogSort,
     Credential, DiscoveryPlaybackEvent, Engagement, EntityKind, Error,
-    FavoritePage, Genre, MediaTicket, Page, PlaybackReport, PlaybackTarget,
-    Queue, Reaction, ReactionBatch, ReactionState, Recording, RecordingBatch,
-    Release, ReleasePage, ScanIssue, ScanJob, ScanPage, ScanStatus,
-    SearchPage, ServerAddress, Track,
+    FavoriteDirection, FavoriteFilter, FavoritePage, FavoriteSort, Genre,
+    MediaTicket, Page, PlaybackReport, PlaybackTarget, Queue, Reaction,
+    ReactionBatch, ReactionState, Recording, RecordingBatch, Release,
+    ReleasePage, ScanIssue, ScanJob, ScanPage, ScanStatus, SearchPage,
+    ServerAddress, Track,
 };
 pub use shprotify_sdk::{
     AudioAnalysisJob, AudioAnalysisStatus, SimilarStatus, SimilarTracks,
@@ -715,6 +716,27 @@ impl Connection {
     ) -> Result<FavoritePage, Error> {
         self.client
             .favorites(self.require_credential()?, limit, offset)
+            .await
+    }
+
+    /// Read favorites with search and ordering applied before pagination.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns server or request errors.
+    pub async fn favorites_filtered(
+        &self,
+        limit: i64,
+        offset: i64,
+        filter: &FavoriteFilter,
+    ) -> Result<FavoritePage, Error> {
+        self.client
+            .favorites_filtered(
+                self.require_credential()?,
+                limit,
+                offset,
+                filter,
+            )
             .await
     }
 

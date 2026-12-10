@@ -3,19 +3,35 @@
 use std::collections::{HashMap, HashSet};
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{Heart, HeartOff, Pause, Play};
-use dioxus_primitives::toast::{ToastOptions, use_toast};
-use shprotify_core::{Error, Page, Reaction};
+use dioxus_icons::lucide::{
+    ArrowDown, ArrowUp, Check, ChevronDown, Heart, HeartOff, Pause, Play,
+    Search,
+};
+use dioxus_primitives::{
+    select::{
+        Select, SelectItemIndicator, SelectList, SelectOption, SelectTrigger,
+    },
+    toast::{ToastOptions, use_toast},
+};
+use gloo_timers::future::TimeoutFuture;
+use shprotify_core::{
+    Error,
+    FavoriteDirection::{self, Asc, Desc},
+    FavoriteFilter,
+    FavoriteSort::{self, AddedAt, Artist, Release, Title},
+    Page, Reaction,
+};
 
 use crate::{
     Route,
     catalog::{
-        LayoutPicker, LayoutSection, Pagination, query_view, recording_grid,
-        recording_table, use_catalog,
+        LayoutPicker, LayoutSection, Pagination, favorite_recording_table,
+        query_view, recording_grid, use_catalog,
     },
     controls::{
         button::{Button, ButtonVariant},
         card::Card,
+        input::Input,
     },
     player::Player,
     session::AppState,
@@ -304,18 +320,187 @@ pub(crate) fn FavoritesPage() -> Element {
     }
 }
 
+#[css_module("/src/controls/select/style.css")]
+struct SelectStyles;
+
+const FAVORITE_ORDERS: [((FavoriteSort, FavoriteDirection), &str); 8] = [
+    ((AddedAt, Desc), "Recently added"),
+    ((AddedAt, Asc), "Oldest added"),
+    ((Title, Asc), "Title A–Z"),
+    ((Title, Desc), "Title Z–A"),
+    ((Artist, Asc), "Artist A–Z"),
+    ((Artist, Desc), "Artist Z–A"),
+    ((Release, Asc), "Release A–Z"),
+    ((Release, Desc), "Release Z–A"),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct FavoriteBrowse {
+    filter: Signal<FavoriteFilter>,
+    offset: Signal<i64>,
+}
+
+impl FavoriteBrowse {
+    fn set_order(mut self, sort: FavoriteSort, direction: FavoriteDirection) {
+        self.offset.set(0);
+        let mut filter = self.filter.write();
+        filter.sort = sort;
+        filter.direction = Some(direction);
+    }
+}
+
+fn default_direction(sort: FavoriteSort) -> FavoriteDirection {
+    if sort == AddedAt { Desc } else { Asc }
+}
+
+/// Render a sortable favorites column header.
+#[component]
+pub(crate) fn FavoriteSortHeader(
+    browse: FavoriteBrowse,
+    sort: FavoriteSort,
+    label: &'static str,
+    class: &'static str,
+) -> Element {
+    let current = browse.filter.read();
+    let active = current.sort == sort;
+    let direction = current
+        .direction
+        .filter(|_| active)
+        .unwrap_or_else(|| default_direction(sort));
+    let aria_sort = if direction == Desc {
+        "descending"
+    } else {
+        "ascending"
+    };
+    rsx! {
+        th { scope: "col", class, aria_sort: active.then_some(aria_sort),
+            button { r#type: "button", class: "catalog-sort",
+                onclick: move |_| browse.set_order(sort, if active {
+                    if direction == Desc { Asc } else { Desc }
+                } else { direction }),
+                "{label}"
+                span { class: "catalog-sort-arrow", aria_hidden: "true",
+                    if direction == Desc { ArrowDown { size: ".85rem" } }
+                    else { ArrowUp { size: ".85rem" } }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn FavoriteControls(mut browse: FavoriteBrowse, grid: bool) -> Element {
+    let mut text = use_signal(String::new);
+    use_effect(move || {
+        let term = text();
+        spawn(async move {
+            TimeoutFuture::new(250).await;
+            if *text.peek() == term
+                && browse.filter.peek().query != term.trim()
+            {
+                browse.offset.set(0);
+                browse.filter.write().query = term.trim().to_owned();
+            }
+        });
+    });
+    rsx! {
+        div { class: "history-toolbar favorites-toolbar",
+            div { class: "history-search", role: "search",
+                span { class: "history-search-icon", aria_hidden: "true", Search { size: "1rem" } }
+                Input { r#type: "search", placeholder: "Search favorites",
+                    aria_label: "Search favorites", maxlength: "255",
+                    autocomplete: "off", value: text(),
+                    oninput: move |event: FormEvent| text.set(event.value()),
+                }
+            }
+            if grid {
+                FavoriteOrderSelect { browse }
+            } else {
+                div { class: "favorites-date-sort",
+                    FavoriteOrderSelect { browse, date_only: true }
+                }
+                div { class: "favorites-compact-sort",
+                    FavoriteOrderSelect { browse }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn FavoriteOrderSelect(
+    browse: FavoriteBrowse,
+    #[props(default)] date_only: bool,
+) -> Element {
+    let options = if date_only {
+        &FAVORITE_ORDERS[..2]
+    } else {
+        &FAVORITE_ORDERS
+    };
+    let selected = use_memo(move || {
+        let current = browse.filter.read();
+        let direction = current
+            .direction
+            .unwrap_or_else(|| default_direction(current.sort));
+        options
+            .iter()
+            .position(|(order, _)| *order == (current.sort, direction))
+    });
+    let label = selected().map_or("Added date", |index| options[index].1);
+    rsx! {
+        Select::<usize> {
+            class: SelectStyles::dx_select,
+            value: Some(ReadSignal::from(selected)),
+            on_value_change: move |value| {
+                if let Some(index) = value {
+                    let ((sort, direction), _) = options[index];
+                    browse.set_order(sort, direction);
+                }
+            },
+            SelectTrigger {
+                class: SelectStyles::dx_select_trigger, aria_label: "Sort favorites: {label}",
+                span { "{label}" }
+                span { aria_hidden: "true", ChevronDown { size: "1rem" } }
+            }
+            SelectList { class: SelectStyles::dx_select_list, aria_label: "Sort favorites",
+                for (index, (_, label)) in options.iter().copied().enumerate() {
+                    SelectOption::<usize> {
+                        key: "{index}", class: SelectStyles::dx_select_option,
+                        index, value: index, text_value: label,
+                        "{label}"
+                        SelectItemIndicator {
+                            span { aria_hidden: "true", Check { size: "1rem" } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 fn FavoriteTracks() -> Element {
     let grid = LayoutSection::Favorites.is_grid();
     let mut favorites: Favorites = use_context();
     let mut offset = use_signal(|| 0);
+    let filter = use_signal(FavoriteFilter::default);
+    let browse = FavoriteBrowse { filter, offset };
     let query = use_catalog(move |connection, limit| {
         let start = offset();
         let revision = (favorites.revision)();
         let batch_limit = connection.capabilities().batch_limit.clamp(1, 100);
         let limit = limit.min(batch_limit as i64);
+        let filter = filter();
         async move {
-            let page = connection.favorites(limit, start).await?;
+            let page =
+                connection.favorites_filtered(limit, start, &filter).await?;
+            let has_matches =
+                page.total.map_or(!page.items.is_empty(), |n| n > 0);
+            let has_favorites = if has_matches || filter.query.is_empty() {
+                has_matches
+            } else {
+                !connection.favorites(1, 0).await?.items.is_empty()
+            };
             let ids: Vec<_> =
                 page.items.iter().map(|item| item.recording_id).collect();
             let recordings = if ids.is_empty() {
@@ -328,13 +513,13 @@ fn FavoriteTracks() -> Element {
                     ids.into_iter().map(|id| (id, Some(Reaction::Like))),
                 );
             }
-            Ok((page, recordings))
+            Ok((page, recordings, has_favorites))
         }
     });
 
     use_effect(move || {
         let response = query.read();
-        if let Some(Some(Ok((page, _)))) = response.as_ref() {
+        if let Some(Some(Ok((page, _, _)))) = response.as_ref() {
             let start = *offset.peek();
             if page.offset == start && start > 0 && page.items.is_empty() {
                 let limit = page.limit.max(1);
@@ -351,19 +536,22 @@ fn FavoriteTracks() -> Element {
         .as_ref()
         .and_then(Option::as_ref)
         .and_then(|result| {
-            let (page, _) = result.as_ref().ok()?;
-            Some(page.total.map_or(!page.items.is_empty(), |n| n > 0))
+            let (_, _, has_favorites) = result.as_ref().ok()?;
+            Some(*has_favorites)
         });
 
     rsx! {
         FavoritesCard { has_favorites }
-        {query_view(query, |(page, recordings)| rsx! {
+        FavoriteControls { browse, grid }
+        {query_view(query, |(page, recordings, _)| rsx! {
             if !recordings.is_empty() {
                 if grid {
                     {recording_grid(recordings, false)}
                 } else {
-                    {recording_table(recordings, "Favorites", true)}
+                    {favorite_recording_table(recordings, browse)}
                 }
+            } else if !filter.read().query.is_empty() {
+                p { class: "muted", "No matching favorites." }
             }
             Pagination {
                 offset,

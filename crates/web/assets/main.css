@@ -1072,6 +1072,15 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   gap: .6rem;
   margin-block-end: -.75rem;
 }
+.favorites-toolbar {
+  margin-block-end: .75rem;
+  container: favorites-toolbar / inline-size;
+}
+.favorites-compact-sort { display: none; }
+@container favorites-toolbar (max-width: 46rem) {
+  .favorites-compact-sort { display: block; }
+  .favorites-date-sort { display: none; }
+}
 .history-search {
   position: relative;
   inline-size: min(100%, 20rem);

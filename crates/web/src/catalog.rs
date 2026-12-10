@@ -1024,7 +1024,7 @@ pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
                 } else {
                     {render_recordings(
                         page.items.iter().map(|r| (r.id, r)),
-                        "Tracks", None, Some(browse), true,
+                        "Tracks", None, Some(browse), true, None,
                     )}
                 }
                 BrowsePagination { browse, limit: page.limit, total: page.total }
@@ -1139,6 +1139,7 @@ pub(crate) fn recording_table(
         None,
         None,
         show_release,
+        None,
     )
 }
 
@@ -1157,8 +1158,24 @@ pub(crate) fn playlist_recordings<'a>(
             Some(playlist),
             None,
             true,
+            None,
         )
     }
+}
+
+/// Render the favorites table using the common recording rows.
+pub(crate) fn favorite_recording_table(
+    recordings: &[Recording],
+    browse: crate::favorites::FavoriteBrowse,
+) -> Element {
+    render_recordings(
+        recordings.iter().map(|recording| (recording.id, recording)),
+        "Favorites",
+        None,
+        None,
+        true,
+        Some(browse),
+    )
 }
 
 fn render_recordings<'a>(
@@ -1167,6 +1184,7 @@ fn render_recordings<'a>(
     playlist: Option<(i64, i64)>,
     browse: Option<BrowseQuery>,
     show_release: bool,
+    favorites: Option<crate::favorites::FavoriteBrowse>,
 ) -> Element {
     let app: AppState = consume_context();
     let show_status = browse.is_some() && can_edit(app);
@@ -1190,6 +1208,15 @@ fn render_recordings<'a>(
                         for &(field, label, class) in TRACK_COLUMNS {
                             SortHeader { label, field, browse, class }
                         }
+                    } else if let Some(browse) = favorites {
+                        for (sort, label, class) in [
+                            (shprotify_core::FavoriteSort::Title, "Title", ""),
+                            (shprotify_core::FavoriteSort::Artist, "Artist", "track-artist-cell"),
+                            (shprotify_core::FavoriteSort::Release, "Release", "track-release-cell"),
+                        ] {
+                            crate::favorites::FavoriteSortHeader { browse, sort, label, class }
+                        }
+                        th { scope: "col", class: "table-number track-duration-cell", "Duration" }
                     } else {
                         th { scope: "col", "Title" }
                         th { scope: "col", class: "track-artist-cell", "Artist" }

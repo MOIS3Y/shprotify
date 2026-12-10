@@ -60,6 +60,40 @@ pub struct FavoritePage {
     pub total: Option<i64>,
 }
 
+/// Server-side search and ordering for a page of favorites.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct FavoriteFilter {
+    /// Literal search term for titles, artists, and releases.
+    pub query: String,
+    /// Field used for sorting.
+    pub sort: FavoriteSort,
+    /// Explicit sort direction, when supplied.
+    pub direction: Option<FavoriteDirection>,
+}
+
+/// Sortable fields in favorites.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum FavoriteSort {
+    /// Time the track was added.
+    #[default]
+    AddedAt,
+    /// Track title.
+    Title,
+    /// First credited artist.
+    Artist,
+    /// Displayed release.
+    Release,
+}
+
+/// Sort direction for favorites.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FavoriteDirection {
+    /// Ascending.
+    Asc,
+    /// Descending.
+    Desc,
+}
+
 impl Client {
     /// Read one page of favorites for an authenticated account.
     ///
@@ -72,10 +106,59 @@ impl Client {
         limit: i64,
         offset: i64,
     ) -> Result<FavoritePage, Error> {
+        self.favorites_filtered(
+            session,
+            limit,
+            offset,
+            &FavoriteFilter::default(),
+        )
+        .await
+    }
+
+    /// Read one page of favorites with search and ordering.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, invalid query or request errors.
+    pub async fn favorites_filtered(
+        &self,
+        session: &Credential,
+        limit: i64,
+        offset: i64,
+        filter: &FavoriteFilter,
+    ) -> Result<FavoritePage, Error> {
         let mut url = self.address.endpoint("me/favorites");
         url.query_pairs_mut()
             .append_pair("limit", &limit.to_string())
             .append_pair("offset", &offset.to_string());
+        {
+            let mut query = url.query_pairs_mut();
+            if !filter.query.is_empty() {
+                query.append_pair("q", &filter.query);
+            }
+            if filter.sort != FavoriteSort::AddedAt
+                || filter.direction.is_some()
+            {
+                query.append_pair(
+                    "sort",
+                    match filter.sort {
+                        FavoriteSort::AddedAt => "added_at",
+                        FavoriteSort::Title => "title",
+                        FavoriteSort::Artist => "artist",
+                        FavoriteSort::Release => "release",
+                    },
+                );
+            }
+            if let Some(direction) = filter.direction {
+                query.append_pair(
+                    "direction",
+                    match direction {
+                        FavoriteDirection::Asc => "asc",
+                        FavoriteDirection::Desc => "desc",
+                    },
+                );
+            }
+        }
         self.transport
             .send(Method::GET, url, Some(&session.access_token), None)
             .await?

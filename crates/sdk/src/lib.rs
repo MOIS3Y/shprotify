@@ -75,7 +75,8 @@ pub use discovery::{
 };
 pub use error::{ApiError, Error, RetryAfter};
 pub use favorites::{
-    Favorite, FavoritePage, Reaction, ReactionBatch, ReactionState,
+    Favorite, FavoriteDirection, FavoriteFilter, FavoritePage, FavoriteSort,
+    Reaction, ReactionBatch, ReactionState,
 };
 pub use history::{
     DiscoveryPlaybackEvent, HistoryFilter, HistoryOrder, HistoryPage,

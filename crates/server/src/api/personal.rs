@@ -20,7 +20,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 /// Register routes whose account is derived only from bearer authentication.
@@ -160,9 +160,24 @@ async fn clear_reaction(
     ))
 }
 
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+struct FavoriteFilter {
+    #[param(minimum = 1, maximum = 100, default = 50)]
+    limit: Option<i64>,
+    #[param(minimum = 0, default = 0)]
+    offset: Option<i64>,
+    /// Case-insensitive literal search over titles, artists, and releases.
+    #[param(max_length = 255)]
+    q: Option<String>,
+    sort: Option<db::reactions::FavoriteSort>,
+    direction: Option<db::reactions::FavoriteDirection>,
+}
+
 /// Read this user's current likes, with catalog titles and bounded pagination.
 #[utoipa::path(get, path = "/me/favorites", tag = "Favorites",
-    security(("personal_key" = [])), params(Pagination), responses(
+    security(("personal_key" = [])), params(FavoriteFilter), responses(
         (status = 200, body = FavoritePage, description = "Favorites"),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
@@ -171,14 +186,39 @@ async fn clear_reaction(
 async fn favorites(
     CurrentUser(user): CurrentUser,
     State(pool): State<SqlitePool>,
-    query: Result<Query<Pagination>, QueryRejection>,
+    query: Result<Query<FavoriteFilter>, QueryRejection>,
 ) -> Result<Json<FavoritePage>, ApiError> {
-    let Query(page) =
+    let Query(filter) =
         query.map_err(|_| ApiError::BadRequest("Invalid query"))?;
+    let defaults = Pagination::default();
+    let page = Pagination {
+        limit: filter.limit.unwrap_or(defaults.limit),
+        offset: filter.offset.unwrap_or(defaults.offset),
+    };
     page.validate()?;
-    let (items, total) =
-        db::reactions::favorites_page(&pool, user.id, page.limit, page.offset)
-            .await?;
+    let search = filter
+        .q
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty());
+    if search
+        .as_ref()
+        .is_some_and(|text| text.chars().count() > 255)
+    {
+        return Err(ApiError::BadRequest("Favorites search is too long"));
+    }
+    let browse = db::reactions::FavoriteBrowse {
+        search,
+        sort: filter.sort.unwrap_or_default(),
+        direction: filter.direction,
+    };
+    let (items, total) = db::reactions::favorites_page(
+        &pool,
+        user.id,
+        page.limit,
+        page.offset,
+        &browse,
+    )
+    .await?;
     Ok(Json(FavoritePage {
         items,
         limit: page.limit,
@@ -285,6 +325,72 @@ mod tests {
         }
         let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
         (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn filters_and_sorts_favorites_before_pagination() {
+        let directory = tempfile::tempdir().unwrap();
+        let pool = db::connect(&directory.path().join("catalog.db"))
+            .await
+            .unwrap();
+        let token = crate::auth::token().unwrap();
+        db::users::create(&pool, "alice", &crate::auth::digest(&token))
+            .await
+            .unwrap();
+        let bob = crate::auth::token().unwrap();
+        db::users::create(&pool, "bob", &crate::auth::digest(&bob))
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO recordings (id,title) VALUES
+                (1,'Январь'),(2,'Апрель'),(3,'Аардварк');
+             INSERT INTO artists (id,name) VALUES (1,'Сова');
+             INSERT INTO recording_artists (recording_id,artist_id,position)
+                VALUES (1,1,0),(3,1,0);
+             INSERT INTO releases (id,title,kind) VALUES (1,'СОВА','album');
+             INSERT INTO release_tracks
+                 (release_id,recording_id,disc_number,position)
+                 VALUES (1,2,1,1);
+             INSERT INTO recording_reactions
+                (user_id,recording_id,reaction,changed_at) VALUES
+                (1,1,'like','2026-01-01T00:00:00Z'),
+                (1,2,'like','2026-01-02T00:00:00Z'),
+                (2,3,'like','2026-01-03T00:00:00Z');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let app = crate::api::router(
+            &crate::config::AuthConfig::default(),
+            &crate::config::DocsConfig { enabled: true },
+            &pool,
+            crate::jobs::ScanService::new(pool.clone(), vec![]),
+        );
+        let q = "%D1%81%D0%BE%D0%B2%D0%B0";
+        let path = format!("/api/v1/me/favorites?q={q}&sort=title&limit=1");
+        let (status, page) =
+            request(&app, "GET", &path, Some(&token), None).await;
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(page["total"], 2);
+        assert_eq!(page["items"][0]["recording_id"], 2);
+        let (_, next) = request(
+            &app,
+            "GET",
+            &format!("{path}&offset=1"),
+            Some(&token),
+            None,
+        )
+        .await;
+        assert_eq!(next["items"][0]["recording_id"], 1);
+        let (_, reversed) = request(
+            &app,
+            "GET",
+            &format!("{path}&direction=desc"),
+            Some(&token),
+            None,
+        )
+        .await;
+        assert_eq!(reversed["items"][0]["recording_id"], 1);
     }
 
     /// Accounts have isolated preferences and cannot duplicate favorites.
