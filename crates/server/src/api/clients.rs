@@ -26,6 +26,8 @@ struct Capabilities {
     server_version: &'static str,
     /// Whether catalog reads work without authentication.
     public_catalog: bool,
+    /// Whether accounts may opt into Gravatar.
+    gravatar_enabled: bool,
     /// Default and maximum catalog page sizes.
     pagination: PageLimits,
     /// Maximum distinct IDs in either recording or reaction batch reads.
@@ -73,6 +75,7 @@ pub(super) fn router(
             api_version: "v1",
             server_version: env!("CARGO_PKG_VERSION"),
             public_catalog: settings.public_catalog,
+            gravatar_enabled: settings.gravatar_enabled,
             pagination: PageLimits {
                 default: 50,
                 maximum: 100,

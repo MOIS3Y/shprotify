@@ -127,6 +127,7 @@ async fn setup(public: bool) -> Fixture {
             automation: crate::config::AutomationConfig::default(),
             clients: ClientSettings {
                 public_catalog: public,
+                gravatar_enabled: false,
                 cors_origins: vec!["https://player.example".into()],
                 ticket_ttl_seconds: 300,
             },

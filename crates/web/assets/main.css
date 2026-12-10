@@ -168,6 +168,7 @@ a:focus-visible {
   flex: none;
   place-items: center;
   border-radius: .5rem;
+  overflow: hidden;
   background: var(--color-active-surface);
   font-weight: 650;
 }
@@ -2300,6 +2301,41 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .account-page h1, .account-panel h2 { margin: 0; }
 .account-hero .for-you-wave-copy { overflow-wrap: anywhere; }
+.account-profile-avatar {
+  display: grid;
+  place-items: center;
+  width: clamp(3rem, 11vw, 8rem);
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 50%;
+}
+.sidebar-avatar img, .account-profile-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.account-avatar-setting {
+  display: grid;
+  gap: .35rem;
+}
+.account-avatar-setting p {
+  margin: 0;
+  color: var(--color-muted-text);
+  font-size: .875rem;
+}
+.account-avatar-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+.account-avatar-help {
+  position: relative;
+  display: inline-flex;
+}
+.account-avatar-help .account-avatar-tooltip {
+  max-width: min(13rem, 55vw);
+}
 .account-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));

@@ -275,6 +275,35 @@ pub(crate) async fn profile(
     .await
 }
 
+/// Read the optional email and private avatar preference.
+pub(crate) async fn avatar(
+    pool: &SqlitePool,
+    id: i64,
+) -> Result<Option<(Option<String>, bool)>, sqlx::Error> {
+    sqlx::query_as("SELECT email,gravatar_enabled FROM users WHERE id=?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+}
+
+/// Change avatar consent only while the intended account has an email.
+pub(crate) async fn set_gravatar(
+    pool: &SqlitePool,
+    id: i64,
+    enabled: bool,
+) -> Result<Option<(Option<String>, bool)>, sqlx::Error> {
+    sqlx::query_as(
+        "UPDATE users SET gravatar_enabled=?
+         WHERE id=? AND (NOT ? OR length(trim(email))>0)
+         RETURNING email,gravatar_enabled",
+    )
+    .bind(enabled)
+    .bind(id)
+    .bind(enabled)
+    .fetch_optional(pool)
+    .await
+}
+
 /// Save one edit atomically, including optional permissions and password.
 pub(crate) async fn update_profile(
     pool: &SqlitePool,

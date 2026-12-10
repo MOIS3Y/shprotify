@@ -21,3 +21,7 @@ enabled = true
 local = true
 # Enable external lookup with ["lrclib"].
 providers = []
+
+[profile.gravatar]
+# Allow users to opt in to Gravatar from their account page.
+enabled = false

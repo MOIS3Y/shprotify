@@ -9,7 +9,7 @@ pub(crate) mod clients;
 mod palette;
 pub(crate) mod recommendations;
 pub(crate) use automation::AutomationConfig;
-pub(crate) use clients::{ClientSettings, PlaybackConfig};
+pub(crate) use clients::{ClientSettings, PlaybackConfig, ProfileConfig};
 pub(crate) use palette::WebPalette;
 
 use std::{
@@ -32,6 +32,8 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct Config {
     /// Scoped browser/media credentials.
     pub(crate) playback: PlaybackConfig,
+    /// Optional avatar providers.
+    pub(crate) profile: ProfileConfig,
     /// Opt-in recurring work and interval policy.
     pub(crate) automation: AutomationConfig,
     /// Audio import sources and managed storage.
@@ -611,6 +613,7 @@ impl Config {
     pub(crate) fn client_settings(&self) -> ClientSettings {
         ClientSettings {
             public_catalog: self.library.public_catalog,
+            gravatar_enabled: self.profile.gravatar.enabled,
             cors_origins: self.http.cors_origins.clone(),
             ticket_ttl_seconds: self.playback.ticket_ttl_seconds,
         }
@@ -1148,6 +1151,13 @@ mod tests {
                 .is_none()
         );
         assert!(from_toml(&format!("{enabled}\nthreads=0")).is_err());
+    }
+
+    #[test]
+    fn configures_optional_gravatar() {
+        let config = from_toml("[profile.gravatar]\nenabled = true").unwrap();
+        assert!(config.client_settings().gravatar_enabled);
+        assert!(!from_toml("").unwrap().client_settings().gravatar_enabled);
     }
 
     #[test]

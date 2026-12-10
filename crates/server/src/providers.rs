@@ -3,6 +3,7 @@
 pub(crate) mod acoustid;
 pub(crate) mod artwork_url;
 pub(crate) mod discovery;
+pub(crate) mod gravatar;
 pub(crate) mod lyrics;
 pub(crate) mod musicbrainz;
 pub(crate) mod youtube;

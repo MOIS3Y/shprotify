@@ -24,13 +24,13 @@ pub use shprotify_sdk::{
 use shprotify_sdk::Client;
 pub use shprotify_sdk::{
     Account, AccountPage, AccountProfile, AccountRole, Artist, ArtistSummary,
-    Artwork, AudioFile, AudioTags, BrowseRelease, Capabilities, CatalogSort,
-    Credential, DiscoveryPlaybackEvent, Engagement, EntityKind, Error,
-    FavoriteDirection, FavoriteFilter, FavoritePage, FavoriteSort, Genre,
-    MediaTicket, Page, PlaybackReport, PlaybackTarget, Queue, Reaction,
-    ReactionBatch, ReactionState, Recording, RecordingBatch, Release,
-    ReleasePage, ScanIssue, ScanJob, ScanPage, ScanStatus, SearchPage,
-    ServerAddress, Track,
+    Artwork, AudioFile, AudioTags, AvatarSettings, BrowseRelease,
+    Capabilities, CatalogSort, Credential, DiscoveryPlaybackEvent, Engagement,
+    EntityKind, Error, FavoriteDirection, FavoriteFilter, FavoritePage,
+    FavoriteSort, Genre, MediaTicket, Page, PlaybackReport, PlaybackTarget,
+    Queue, Reaction, ReactionBatch, ReactionState, Recording, RecordingBatch,
+    Release, ReleasePage, ScanIssue, ScanJob, ScanPage, ScanStatus,
+    SearchPage, ServerAddress, Track,
 };
 pub use shprotify_sdk::{
     AudioAnalysisJob, AudioAnalysisStatus, SimilarStatus, SimilarTracks,
@@ -98,6 +98,40 @@ impl Connection {
     /// Server policy learned when establishing the connection.
     pub fn capabilities(&self) -> &Capabilities {
         &self.capabilities
+    }
+
+    /// Read avatar settings for the current account.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns server or request errors.
+    pub async fn avatar_settings(&self) -> Result<AvatarSettings, Error> {
+        self.client
+            .avatar_settings(self.require_credential()?)
+            .await
+    }
+
+    /// Set the current account's Gravatar preference.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns server or request errors.
+    pub async fn set_gravatar(
+        &self,
+        enabled: bool,
+    ) -> Result<AvatarSettings, Error> {
+        self.client
+            .set_gravatar(self.require_credential()?, enabled)
+            .await
+    }
+
+    /// Read the current account's avatar from the server.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. A missing avatar returns HTTP 404.
+    pub async fn account_avatar(&self) -> Result<Artwork, Error> {
+        self.client.account_avatar(self.require_credential()?).await
     }
 
     /// Report whether local policy and session state allow catalog requests.

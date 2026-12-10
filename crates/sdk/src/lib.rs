@@ -105,7 +105,7 @@ pub use playlists::{
 pub use scans::{ScanIssue, ScanJob, ScanPage, ScanStatus};
 #[cfg(not(target_arch = "wasm32"))]
 pub use transport::AudioDownload;
-pub use users::{AccountPage, AccountProfile, AccountRole};
+pub use users::{AccountPage, AccountProfile, AccountRole, AvatarSettings};
 pub use wave::{WaveRequest, WaveTrack};
 
 use http::Method;
@@ -126,6 +126,9 @@ pub struct Client {
 pub struct Capabilities {
     /// Allow catalog reads without a session.
     pub public_catalog: bool,
+    /// Whether accounts may opt into Gravatar.
+    #[serde(default)]
+    pub gravatar_enabled: bool,
     /// Advertised API namespace.
     pub api_version: String,
     /// Server release version.

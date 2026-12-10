@@ -46,6 +46,11 @@ enabled = false
 # Environment: SHPROTIFY_AUTH__SESSION_TTL_SECONDS=86400 (one day).
 session_ttl_seconds = 2592000
 
+[profile.gravatar]
+# Allow users to opt in to Gravatar from their account page.
+# The server sends a SHA-256 hash of the email only after opt-in.
+enabled = false
+
 [playback]
 # Browser <audio> uses scoped URLs issued with an authenticated POST to
 # /api/v1/recordings/{id}/files/{file_id}/playback-ticket.

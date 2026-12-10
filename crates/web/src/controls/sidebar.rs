@@ -14,7 +14,7 @@ use dioxus_primitives::{
     merge_attributes,
 };
 
-use crate::Route;
+use crate::{Route, session::AccountAvatar};
 
 #[css_module("/src/controls/sidebar/style.css")]
 struct Styles;
@@ -249,13 +249,6 @@ pub(crate) fn SidebarAccount(
             | Route::ServerAudioAnalysis {}
             | Route::ServerAnalysisHistory {}
     );
-    let initial = name
-        .chars()
-        .next()
-        .unwrap_or('?')
-        .to_uppercase()
-        .to_string();
-
     // The drawer handles Escape on the document. Close the nested menu first.
     let mut escape = use_hook(|| {
         document::eval(
@@ -298,7 +291,7 @@ pub(crate) fn SidebarAccount(
                     "data-active": active.to_string(),
                     aria_label: "Account menu for {name}",
                     title: "{name}",
-                    span { class: "sidebar-avatar", aria_hidden: "true", "{initial}" }
+                    AccountAvatar { name: Some(name.clone()), class: "sidebar-avatar" }
                     span { class: "sidebar-account", strong { "{name}" } }
                     ChevronUp { class: "sidebar-account-chevron", size: "1rem" }
                 }

@@ -4,6 +4,7 @@ mod artists;
 mod audio_analysis;
 mod audio_files;
 mod automation;
+mod avatar;
 mod clients;
 mod discovery;
 mod docs;
@@ -196,6 +197,10 @@ pub(crate) fn router_with_services(
         ))
         .merge(sessions::router(pool.clone(), *auth))
         .merge(personal::router(pool.clone()))
+        .merge(avatar::router(
+            pool.clone(),
+            client_settings.gravatar_enabled,
+        ))
         .merge(history::router(pool.clone()))
         .merge(engagement::router(pool.clone()))
         .merge(queue::router(pool.clone()))

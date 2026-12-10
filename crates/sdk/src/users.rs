@@ -50,7 +50,65 @@ pub struct AccountPage {
     pub limit: i64,
 }
 
+/// Current account's consent and provider availability.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct AvatarSettings {
+    /// Whether the server allows remote avatars.
+    pub available: bool,
+    /// Whether this account has an email.
+    pub has_email: bool,
+    /// Whether the account opted into Gravatar.
+    pub enabled: bool,
+}
+
 impl Client {
+    /// Read private avatar settings for the signed-in account.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication or request errors.
+    pub async fn avatar_settings(
+        &self,
+        session: &Credential,
+    ) -> Result<AvatarSettings, Error> {
+        self.get("me/avatar/settings", Some(session)).await?.json()
+    }
+
+    /// Set consent to fetch the account's avatar from Gravatar.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication or request errors, including disabled providers.
+    pub async fn set_gravatar(
+        &self,
+        session: &Credential,
+        enabled: bool,
+    ) -> Result<AvatarSettings, Error> {
+        self.transport
+            .send(
+                Method::PUT,
+                self.address.endpoint("me/avatar/settings"),
+                Some(&session.access_token),
+                Some(json!({"enabled": enabled}).to_string()),
+            )
+            .await?
+            .json()
+    }
+
+    /// Read the current avatar through the authenticated server.
+    ///
+    /// # Errors
+    ///
+    /// Returns HTTP 404 if unavailable, or auth, transport and image errors.
+    pub async fn account_avatar(
+        &self,
+        session: &Credential,
+    ) -> Result<crate::Artwork, Error> {
+        crate::Artwork::from_response(
+            self.get("me/avatar", Some(session)).await?,
+        )
+    }
+
     /// List accounts visible to the administrator.
     ///
     /// # Errors

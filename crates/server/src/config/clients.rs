@@ -25,6 +25,8 @@ pub(crate) struct ClientSettings {
     /// Preserve public catalog reads unless the operator explicitly closes
     /// them.
     pub(crate) public_catalog: bool,
+    /// Whether accounts may opt into Gravatar.
+    pub(crate) gravatar_enabled: bool,
     /// Exact browser origins; empty means no cross-origin browser access.
     pub(crate) cors_origins: Vec<String>,
     /// Scoped media ticket lifetime.
@@ -36,8 +38,25 @@ impl Default for ClientSettings {
     fn default() -> Self {
         Self {
             public_catalog: true,
+            gravatar_enabled: false,
             cors_origins: vec![],
             ticket_ttl_seconds: 300,
         }
     }
+}
+
+/// Optional external services for account profiles.
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct ProfileConfig {
+    /// Gravatar provider settings.
+    pub(crate) gravatar: GravatarConfig,
+}
+
+/// Server-wide policy for the optional Gravatar provider.
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct GravatarConfig {
+    /// Allow users to opt in to remote avatars.
+    pub(crate) enabled: bool,
 }

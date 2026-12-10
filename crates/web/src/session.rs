@@ -1,7 +1,7 @@
 //! Session actions and presentation for the current browser tab.
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{ArrowRight, LogOut, UserRound};
+use dioxus_icons::lucide::{ArrowRight, LogOut};
 use shprotify_core::{Connection, Error};
 
 use crate::{
@@ -14,6 +14,10 @@ use crate::{
     history::displayed_date,
     player::Player,
 };
+
+mod avatar;
+pub(crate) use avatar::AccountAvatar;
+use avatar::AvatarPreference;
 
 /// Share logout and its pending state with the page and sidebar.
 #[derive(Clone, Copy)]
@@ -31,6 +35,8 @@ pub(crate) struct AppState {
     pub(crate) connection: Signal<Option<Connection>>,
     /// Changes with the session so late results cannot affect a new login.
     pub(crate) revision: Signal<u64>,
+    /// Changes after a saved avatar preference.
+    pub(crate) avatar_revision: Signal<u64>,
     /// Changes after artwork edits so the player can refresh in place.
     pub(crate) artwork_revision: Signal<u64>,
     /// Changes after edits to recommendation reactions or wishlist state.
@@ -45,6 +51,7 @@ impl AppState {
         Self {
             connection: Signal::new(None),
             revision: Signal::new(0),
+            avatar_revision: Signal::new(0),
             artwork_revision: Signal::new(0),
             discovery_revision: Signal::new(0),
             expired: Signal::new(false),
@@ -234,7 +241,7 @@ pub(crate) fn AccountPage() -> Element {
                     p { "{role}" }
                 }
                 div { class: "for-you-wave-art", aria_hidden: "true",
-                    UserRound { size: "3.25rem" }
+                    AccountAvatar { class: "account-profile-avatar" }
                 }
             }
             div { class: "account-grid",
@@ -251,6 +258,9 @@ pub(crate) fn AccountPage() -> Element {
                             dt { "Member since" }
                             dd { AccountTime { timestamp: created } }
                         }
+                    }
+                    if connection.capabilities().gravatar_enabled {
+                        AvatarPreference {}
                     }
                     if is_admin {
                         Link { class: "account-link", to: Route::Users {},
