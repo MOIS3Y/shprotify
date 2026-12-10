@@ -699,7 +699,7 @@ async fn reconcile(
     .bind(recording)
     .execute(&mut *c)
     .await?;
-    sqlx::query(
+    let changes: Vec<(i64, String)> = sqlx::query_as(
         "INSERT INTO recording_reactions \
         (user_id,recording_id,reaction,changed_at) \
         SELECT f.user_id,?,f.reaction,f.changed_at FROM discovery_feedback f \
@@ -708,13 +708,19 @@ async fn reconcile(
         WHERE f.candidate_id=? AND f.reaction IS NOT NULL \
             AND (d.changed_at IS NULL OR d.changed_at<f.changed_at) \
         ON CONFLICT(user_id,recording_id) DO UPDATE SET \
-            reaction=excluded.reaction,changed_at=excluded.changed_at",
+            reaction=excluded.reaction,changed_at=excluded.changed_at
+        RETURNING user_id,reaction",
     )
     .bind(recording)
     .bind(recording)
     .bind(candidate)
-    .execute(&mut *c)
+    .fetch_all(&mut *c)
     .await?;
+    for (user, reaction) in changes {
+        if reaction == "like" {
+            super::achievements::favorite_added(c, user).await?;
+        }
+    }
     // Keep wishlist intent as a user's retained decision; live availability
     // changes independently and prevents unnecessary repeated downloads.
     Ok(())

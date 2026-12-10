@@ -2387,7 +2387,8 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 .achievement-card p { margin: 0; }
 .account-achievement-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  grid-template-columns:
+    repeat(auto-fit, minmax(min(100%, max(20rem, 45%)), 1fr));
   gap: 1rem;
 }
 .achievement-card-header {

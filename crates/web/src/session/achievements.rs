@@ -1,12 +1,15 @@
 //! Server-defined milestone cards displayed in the signed-in profile.
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{Award, Check, Headphones, LibraryBig};
+use dioxus_icons::lucide::{
+    Award, Check, Compass, Headphones, Heart, LibraryBig,
+};
 use shprotify_core::AchievementSeries;
 
 use crate::{
     catalog::{query_view, use_catalog},
     controls::card::Card,
+    favorites::Favorites,
     player::Player,
 };
 
@@ -16,10 +19,12 @@ use super::AppState;
 #[component]
 pub(super) fn Achievements() -> Element {
     let player: Player = use_context();
+    let favorites: Favorites = use_context();
     let app: AppState = use_context();
     let query = use_catalog(move |connection, _| {
         (app.revision)();
         player.history_revision();
+        favorites.revision();
         async move { connection.achievements().await }
     });
     rsx! {
@@ -65,6 +70,8 @@ fn AchievementCard(series: AchievementSeries) -> Element {
                     match series.id.as_str() {
                         "listening" => rsx! { Headphones { size: "1.25rem" } },
                         "collecting" => rsx! { LibraryBig { size: "1.25rem" } },
+                        "favorites" => rsx! { Heart { size: "1.25rem" } },
+                        "discovery" => rsx! { Compass { size: "1.25rem" } },
                         _ => rsx! { Award { size: "1.25rem" } },
                     }
                 }
@@ -136,6 +143,7 @@ fn amount(value: i64, unit: &str) -> String {
         "milliseconds" => format!("{} s", value / 1000),
         "files" if value == 1 => "1 file".into(),
         "files" => format!("{value} files"),
+        "tracks" if value == 1 => "1 track".into(),
         _ => format!("{value} {unit}"),
     }
 }

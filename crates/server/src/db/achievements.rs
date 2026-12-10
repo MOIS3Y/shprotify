@@ -72,6 +72,89 @@ pub(crate) const COLLECTING: Series = Series {
     ],
 };
 
+pub(crate) const FAVORITES: Series = Series {
+    id: "favorites",
+    title: "Connoisseur",
+    unit: "tracks",
+    levels: &[
+        Level {
+            id: "favorites.heart",
+            threshold: 5,
+            title: "The heart knows",
+            description: "Five tracks you already want to hear again.",
+        },
+        Level {
+            id: "favorites.few",
+            threshold: 25,
+            title: "Just a few favorites",
+            description: "It's a very short list. Really.",
+        },
+        Level {
+            id: "favorites.many",
+            threshold: 100,
+            title: "Too many to pick one",
+            description: "Pick a favorite? You've got a hundred.",
+        },
+    ],
+};
+
+pub(crate) const DISCOVERY: Series = Series {
+    id: "discovery",
+    title: "Off the Grid",
+    unit: "tracks",
+    levels: &[
+        Level {
+            id: "discovery.first",
+            threshold: 1,
+            title: "Just dropped by",
+            description: "Turns out there's music out here too.",
+        },
+        Level {
+            id: "discovery.whos-that",
+            threshold: 50,
+            title: "Who's that playing?",
+            description: "Fifty new answers to one good question.",
+        },
+        Level {
+            id: "discovery.regular",
+            threshold: 500,
+            title: "A familiar face",
+            description: "Out here, they know you by name.",
+        },
+    ],
+};
+
+async fn favorite_count(
+    conn: &mut SqliteConnection,
+    user: i64,
+    limit: i64,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM (SELECT 1 FROM recording_reactions
+          WHERE user_id = ? AND reaction = 'like' LIMIT ?)",
+    )
+    .bind(user)
+    .bind(limit)
+    .fetch_one(conn)
+    .await
+}
+
+/// Persist newly reached favorite milestones before committing a new like.
+pub(crate) async fn favorite_added(
+    conn: &mut SqliteConnection,
+    user: i64,
+) -> Result<(), sqlx::Error> {
+    let Some(last) = FAVORITES.levels.last() else {
+        return Ok(());
+    };
+    let count = favorite_count(conn, user, last.threshold + 1).await?;
+    if let Some(level) = FAVORITES.levels.iter().find(|l| l.threshold == count)
+    {
+        grant(conn, user, level.id).await?;
+    }
+    Ok(())
+}
+
 /// Advance within the activity's transaction and grant crossed levels.
 pub(crate) async fn advance(
     conn: &mut SqliteConnection,
@@ -134,15 +217,19 @@ pub(crate) async fn progress(
     series: &Series,
 ) -> Result<(i64, Vec<Option<i64>>), sqlx::Error> {
     let mut conn = pool.acquire().await?;
-    let value: i64 = sqlx::query_scalar(
-        "SELECT value FROM achievement_progress
+    let value = if series.id == FAVORITES.id {
+        favorite_count(&mut conn, user, i64::MAX).await?
+    } else {
+        sqlx::query_scalar(
+            "SELECT value FROM achievement_progress
          WHERE user_id = ? AND series_id = ?",
-    )
-    .bind(user)
-    .bind(series.id)
-    .fetch_optional(&mut *conn)
-    .await?
-    .unwrap_or(0);
+        )
+        .bind(user)
+        .bind(series.id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .unwrap_or(0)
+    };
     let unlocks: Vec<(String, i64)> = sqlx::query_as(
         "SELECT achievement_id, unlocked_at FROM achievement_unlocks
          WHERE user_id = ?",

@@ -187,7 +187,11 @@ pub(crate) fn router_with_services(
             automation_config,
             import_policy,
         ))
-        .merge(achievements::router(pool.clone(), imports_enabled))
+        .merge(achievements::router(
+            pool.clone(),
+            imports_enabled,
+            discovery_service.radio_enabled(),
+        ))
         .merge(imports::router(pool.clone(), imports_service))
         .merge(discovery::router(pool.clone(), discovery_service))
         .merge(metadata::router(

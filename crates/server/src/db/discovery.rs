@@ -1222,6 +1222,9 @@ pub(crate) async fn feedback(
             .bind(reaction)
             .execute(&mut *tx)
             .await?;
+            if reaction == Reaction::Like {
+                super::achievements::favorite_added(&mut tx, user).await?;
+            }
         } else {
             sqlx::query(
                 "DELETE FROM recording_reactions \

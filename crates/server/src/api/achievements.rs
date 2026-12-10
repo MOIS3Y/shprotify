@@ -14,13 +14,16 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use super::error::{ApiError, ErrorResponse};
 use crate::{
     auth::CurrentUser,
-    db::achievements::{COLLECTING, LISTENING, progress},
+    db::achievements::{
+        COLLECTING, DISCOVERY, FAVORITES, LISTENING, progress,
+    },
 };
 
 #[derive(Clone)]
 struct AchievementsState {
     pool: SqlitePool,
     imports_enabled: bool,
+    radio_enabled: bool,
 }
 
 impl FromRef<AchievementsState> for SqlitePool {
@@ -32,12 +35,14 @@ impl FromRef<AchievementsState> for SqlitePool {
 pub(super) fn router(
     pool: SqlitePool,
     imports_enabled: bool,
+    radio_enabled: bool,
 ) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(list))
         .with_state(AchievementsState {
             pool,
             imports_enabled,
+            radio_enabled,
         })
 }
 
@@ -87,6 +92,12 @@ async fn list(
             &COLLECTING,
             (!state.imports_enabled)
                 .then_some("Audio imports are disabled on this server."),
+        ),
+        (&FAVORITES, None),
+        (
+            &DISCOVERY,
+            (!state.radio_enabled)
+                .then_some("Discovery Radio is disabled on this server."),
         ),
     ] {
         let (value, dates) = progress(&state.pool, user.id, series).await?;

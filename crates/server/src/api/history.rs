@@ -595,6 +595,106 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn discovery_achievement_counts_candidate_once_across_collections() {
+        let f = Fixture::new().await;
+        sqlx::raw_sql(
+            r#"INSERT INTO discovery_collections(id, updated_at)
+               VALUES ('genre-pop', 1), ('genre-rock', 1);
+               INSERT INTO discovery_candidates(id, identity_key, kind, document)
+               VALUES (1, 'candidate', 'recording',
+                 '{"kind":"recording","title":"Track","artists":[],
+                   "provider":"listenbrainz","external_id":"one"}');
+               INSERT INTO discovery_collection_items
+                   (collection_id, candidate_id, position, document)
+               SELECT collections.id, candidates.id, 1, candidates.document
+               FROM discovery_collections collections
+               CROSS JOIN discovery_candidates candidates;"#,
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        for (key, collection, listened) in [
+            ("short", "genre-pop", 1_000),
+            ("first", "genre-pop", 90_000),
+            ("replay", "genre-rock", 90_000),
+        ] {
+            let (status, _, body) = request(
+                &f.app,
+                "POST",
+                "/api/v1/me/history",
+                Some(&f.alice),
+                Some(json!({
+                    "scope":"discovery", "event_id":key, "candidate_id":1,
+                    "collection_id":collection, "started_at":1000,
+                    "listened_ms":listened, "duration_ms":180_000
+                })),
+            )
+            .await;
+            assert_eq!(status, 201, "{body}");
+        }
+        let (_, _, cards) = request(
+            &f.app,
+            "GET",
+            "/api/v1/me/achievements",
+            Some(&f.alice),
+            None,
+        )
+        .await;
+        assert_eq!(cards[0]["progress"], 0);
+        assert_eq!(cards[3]["id"], "discovery");
+        assert_eq!(cards[3]["progress"], 1);
+        assert_eq!(cards[3]["available"], false);
+        assert!(cards[3]["levels"][0]["unlocked_at"].is_i64());
+        assert_eq!(cards[3]["levels"][2]["threshold"], 500);
+    }
+
+    #[tokio::test]
+    async fn favorite_unlocked_before_unlike_survives_without_profile_visit() {
+        let f = Fixture::new().await;
+        sqlx::query(
+            "INSERT INTO recordings (id, title) VALUES
+             (2,'Two'), (3,'Three'), (4,'Four'), (5,'Five')",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        for id in 1..=5 {
+            let (status, _, body) = request(
+                &f.app,
+                "PUT",
+                &format!("/api/v1/me/recordings/{id}/reaction"),
+                Some(&f.alice),
+                Some(json!({"reaction":"like"})),
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+        }
+        assert_eq!(
+            request(
+                &f.app,
+                "DELETE",
+                "/api/v1/me/recordings/1/reaction",
+                Some(&f.alice),
+                None,
+            )
+            .await
+            .0,
+            200,
+        );
+        let (_, _, cards) = request(
+            &f.app,
+            "GET",
+            "/api/v1/me/achievements",
+            Some(&f.alice),
+            None,
+        )
+        .await;
+        assert_eq!(cards[2]["id"], "favorites");
+        assert_eq!(cards[2]["progress"], 4);
+        assert!(cards[2]["levels"][0]["unlocked_at"].is_i64());
+    }
+
     /// Test account identities, without any production authentication bypass.
     struct Fixture {
         /// Retain the file-backed SQLite directory until the test finishes.

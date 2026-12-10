@@ -41,7 +41,7 @@ pub(crate) async fn set(
         return Ok(None);
     }
     if let Some(reaction) = reaction {
-        sqlx::query(
+        let changed = sqlx::query(
             "INSERT INTO recording_reactions \
             (user_id, recording_id, reaction, changed_at) \
             VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) \
@@ -55,6 +55,9 @@ pub(crate) async fn set(
         .bind(reaction)
         .execute(&mut *tx)
         .await?;
+        if reaction == Reaction::Like && changed.rows_affected() != 0 {
+            super::achievements::favorite_added(&mut tx, user).await?;
+        }
     } else {
         sqlx::query(
             "DELETE FROM recording_reactions \

@@ -125,6 +125,22 @@ pub(crate) async fn record(
     let event = read(&mut tx, user, &report.event_id)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
+    if report.kind == PlaybackKind::Full {
+        let previously_counted: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM discovery_playback_events
+             WHERE user_id = ? AND candidate_id = ?
+               AND kind = 'full' AND id < ?)",
+        )
+        .bind(user)
+        .bind(report.candidate_id)
+        .bind(event.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !previously_counted {
+            use crate::db::achievements::{DISCOVERY, advance};
+            advance(&mut tx, user, &DISCOVERY, 1).await?;
+        }
+    }
     tx.commit().await?;
     Ok((event, true))
 }
