@@ -73,11 +73,11 @@ pub(crate) fn HistoryPage() -> Element {
                         "Beyond your library"
                     }
                 }
-                TabContent { value: "library", index: 0usize, class: "for-you-panel",
+                TabContent { value: "library", index: 0usize, class: "for-you-panel listening-history-panel",
                     aria_labelledby: "history-library-tab",
                     ListeningHistory { browse: library }
                 }
-                TabContent { value: "discovery", index: 1usize, class: "for-you-panel",
+                TabContent { value: "discovery", index: 1usize, class: "for-you-panel listening-history-panel",
                     aria_labelledby: "history-discovery-tab",
                     DiscoveryHistory { browse: discovery }
                 }

@@ -1070,7 +1070,6 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   align-items: center;
   flex-wrap: wrap;
   gap: .6rem;
-  margin-block-end: -.75rem;
 }
 .favorites-toolbar {
   margin-block-end: .75rem;
@@ -3227,6 +3226,9 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   gap: clamp(1.5rem, 3vw, 2.25rem);
 }
 
+.listening-history-panel:not([hidden]) { gap: .75rem; }
+.listening-history-panel > .history-card { margin-block-end: .75rem; }
+
 .for-you-wave[data-slot="card"] {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(8rem, 32%);
@@ -4113,7 +4115,6 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 
 /* Job history and empty state. */
 
-.import-history-toolbar { margin-block-end: 0; }
 .import-history-mobile-sort { display: none; }
 
 .download-history-table :is(th, td):last-child {

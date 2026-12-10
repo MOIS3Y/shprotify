@@ -74,7 +74,7 @@ pub(super) fn HistoryControls(
         .position(|(value, _)| *value == order)
         .unwrap_or_default();
     rsx! {
-        div { class: "history-toolbar import-history-toolbar",
+        div { class: "history-toolbar",
             div { class: "history-search", role: "search",
                 span { class: "history-search-icon", aria_hidden: "true",
                     Search { size: "1rem" }
