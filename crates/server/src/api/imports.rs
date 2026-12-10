@@ -933,6 +933,8 @@ mod tests {
         let (app, admin, member) = app(&f).await;
         let bytes = crate::library::metadata::tests::wave();
         let original = staged_upload(&f, bytes.clone(), 0).await;
+        use db::achievements::{COLLECTING, progress};
+        assert_eq!(progress(&f.pool, 1, &COLLECTING).await.unwrap().0, 0);
         let metadata = json!({"title":"Curated title","artists":[]});
         let (_, _, saved) = call(
             &app,
@@ -942,6 +944,9 @@ mod tests {
             Some(metadata.clone()),
         )
         .await;
+        let earned = progress(&f.pool, 1, &COLLECTING).await.unwrap();
+        assert_eq!(earned.0, 1);
+        assert!(earned.1[0].is_some());
         let old = saved["file_id"].as_i64().unwrap();
         let recording = saved["recording_id"].as_i64().unwrap();
         let old_path = db::audio_files::find(&f.pool, recording, old)
@@ -1100,6 +1105,7 @@ mod tests {
                 .title,
             "Curated title"
         );
+        assert_eq!(progress(&f.pool, 1, &COLLECTING).await.unwrap(), earned);
         f.service.close().await;
         f.pool.close().await;
     }
@@ -1825,6 +1831,8 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(count, 1);
+        use db::achievements::{COLLECTING, progress};
+        assert_eq!(progress(&f.pool, 1, &COLLECTING).await.unwrap().0, 1);
         f.pool.close().await;
     }
 

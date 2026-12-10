@@ -1,0 +1,116 @@
+//! Private achievement cards and milestones for the signed-in account.
+
+use axum::{
+    Json,
+    extract::{FromRef, State},
+    http::header,
+    response::IntoResponse,
+};
+use serde::Serialize;
+use sqlx::SqlitePool;
+use utoipa::ToSchema;
+use utoipa_axum::{router::OpenApiRouter, routes};
+
+use super::error::{ApiError, ErrorResponse};
+use crate::{
+    auth::CurrentUser,
+    db::achievements::{COLLECTING, LISTENING, progress},
+};
+
+#[derive(Clone)]
+struct AchievementsState {
+    pool: SqlitePool,
+    imports_enabled: bool,
+}
+
+impl FromRef<AchievementsState> for SqlitePool {
+    fn from_ref(state: &AchievementsState) -> Self {
+        state.pool.clone()
+    }
+}
+
+pub(super) fn router(
+    pool: SqlitePool,
+    imports_enabled: bool,
+) -> OpenApiRouter {
+    OpenApiRouter::new()
+        .routes(routes!(list))
+        .with_state(AchievementsState {
+            pool,
+            imports_enabled,
+        })
+}
+
+#[derive(Serialize, ToSchema)]
+struct AchievementSeries {
+    /// Stable identifier for this series.
+    id: &'static str,
+    title: &'static str,
+    /// Unit shared by progress and all thresholds in the series.
+    unit: &'static str,
+    /// Whether this account can currently advance this series.
+    available: bool,
+    unavailable_reason: Option<&'static str>,
+    progress: i64,
+    levels: Vec<AchievementLevel>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct AchievementLevel {
+    /// Stable milestone identifier, independent of its threshold.
+    id: &'static str,
+    title: &'static str,
+    description: &'static str,
+    threshold: i64,
+    /// Unix time in seconds, or null until this achievement is unlocked.
+    unlocked_at: Option<i64>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/me/achievements",
+    tag = "Account",
+    security(("personal_key" = [])),
+    responses(
+        (status = 200, body = Vec<AchievementSeries>),
+        (status = 401, response = ErrorResponse)
+    )
+)]
+async fn list(
+    CurrentUser(user): CurrentUser,
+    State(state): State<AchievementsState>,
+) -> Result<impl IntoResponse, ApiError> {
+    let mut cards = Vec::new();
+    for (series, unavailable_reason) in [
+        (&LISTENING, None),
+        (
+            &COLLECTING,
+            (!state.imports_enabled)
+                .then_some("Audio imports are disabled on this server."),
+        ),
+    ] {
+        let (value, dates) = progress(&state.pool, user.id, series).await?;
+        let levels = series
+            .levels
+            .iter()
+            .zip(dates)
+            .map(|(level, unlocked_at)| AchievementLevel {
+                id: level.id,
+                title: level.title,
+                description: level.description,
+                threshold: level.threshold,
+                unlocked_at,
+            })
+            .collect();
+        cards.push(AchievementSeries {
+            id: series.id,
+            title: series.title,
+            unit: series.unit,
+            available: unavailable_reason.is_none(),
+            unavailable_reason,
+            progress: value,
+            levels,
+        });
+    }
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(cards)))
+}

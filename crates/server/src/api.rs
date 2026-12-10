@@ -1,5 +1,6 @@
 //! Versioned HTTP routing and process health endpoint.
 
+mod achievements;
 mod artists;
 mod audio_analysis;
 mod audio_files;
@@ -134,6 +135,9 @@ pub(crate) fn router_with_services(
         clients: client_settings,
         removals: removal_service,
     } = services;
+    let imports_enabled = imports_service.youtube_enabled()
+        || imports_service.links_enabled()
+        || imports_service.upload_limit().is_some();
     let import_policy = imports_service.import_policy().clone();
     let mut media_roots = scans.roots().as_ref().clone();
     if let Some(root) = imports_service.media_root() {
@@ -183,6 +187,7 @@ pub(crate) fn router_with_services(
             automation_config,
             import_policy,
         ))
+        .merge(achievements::router(pool.clone(), imports_enabled))
         .merge(imports::router(pool.clone(), imports_service))
         .merge(discovery::router(pool.clone(), discovery_service))
         .merge(metadata::router(

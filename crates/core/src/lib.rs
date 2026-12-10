@@ -32,6 +32,7 @@ pub use shprotify_sdk::{
     Release, ReleasePage, ScanIssue, ScanJob, ScanPage, ScanStatus,
     SearchPage, ServerAddress, Track,
 };
+pub use shprotify_sdk::{AchievementLevel, AchievementSeries};
 pub use shprotify_sdk::{
     AudioAnalysisJob, AudioAnalysisStatus, SimilarStatus, SimilarTracks,
 };
@@ -98,6 +99,15 @@ impl Connection {
     /// Server policy learned when establishing the connection.
     pub fn capabilities(&self) -> &Capabilities {
         &self.capabilities
+    }
+
+    /// Read milestone progress for the current account.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns server or request errors.
+    pub async fn achievements(&self) -> Result<Vec<AchievementSeries>, Error> {
+        self.client.achievements(self.require_credential()?).await
     }
 
     /// Read avatar settings for the current account.

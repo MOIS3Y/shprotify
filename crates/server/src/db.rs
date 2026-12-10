@@ -4,6 +4,7 @@
 //! must exist. Every connection enables foreign keys and waits up to five
 //! seconds for a SQLite write lock; WAL allows concurrent readers.
 
+pub(crate) mod achievements;
 pub(crate) mod artists;
 pub(crate) mod audio_analysis;
 pub(crate) mod audio_files;

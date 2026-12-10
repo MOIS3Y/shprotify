@@ -2379,6 +2379,106 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .account-link:hover { text-decoration: underline; }
 
+.account-achievements {
+  display: grid;
+  gap: .75rem;
+}
+.account-achievements h2, .achievement-card h3,
+.achievement-card p { margin: 0; }
+.account-achievement-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 1rem;
+}
+.achievement-card-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .7rem;
+  width: 100%;
+}
+.achievement-card-header h3 {
+  flex: 1;
+  font-size: .95rem;
+}
+.achievement-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.4rem;
+  aspect-ratio: 1;
+  border-radius: .6rem;
+  background: var(--color-active-surface);
+  color: var(--color-accent);
+}
+.achievement-featured {
+  display: grid;
+  gap: .25rem;
+}
+.achievement-featured strong { font-size: 1.15rem; }
+.achievement-featured[data-unlocked="false"] strong {
+  color: var(--color-muted-text);
+}
+.achievement-featured p, .achievement-status {
+  color: var(--color-muted-text);
+  font-size: .875rem;
+}
+.achievement-track {
+  align-self: stretch;
+  margin-block-start: auto;
+}
+.achievement-levels {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: .4rem;
+  padding: 0;
+  margin: 0 0 .55rem;
+  list-style: none;
+}
+.achievement-levels li {
+  display: grid;
+  gap: .35rem;
+  min-width: 0;
+}
+.achievement-levels progress {
+  appearance: none;
+  width: 100%;
+  height: .33rem;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--color-border);
+  color: var(--color-accent);
+}
+.achievement-levels progress::-webkit-progress-bar {
+  background: var(--color-border);
+}
+.achievement-levels progress::-webkit-progress-value {
+  background: var(--color-accent);
+}
+.achievement-levels progress::-moz-progress-bar {
+  background: var(--color-accent);
+}
+.achievement-goal, .achievement-unavailable {
+  color: var(--color-muted-text);
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+}
+.achievement-goal {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+}
+.achievement-levels [data-unlocked="true"] .achievement-goal {
+  color: var(--color-accent);
+}
+.achievement-unavailable {
+  padding: .2rem .5rem;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+}
+
 .user-management {
   display: grid;
   min-width: 0;

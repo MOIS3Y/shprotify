@@ -15,7 +15,9 @@ use crate::{
     player::Player,
 };
 
+mod achievements;
 mod avatar;
+use achievements::Achievements;
 pub(crate) use avatar::AccountAvatar;
 use avatar::AvatarPreference;
 
@@ -288,6 +290,7 @@ pub(crate) fn AccountPage() -> Element {
                 }
                 ServerInfo { is_admin }
             }
+            Achievements {}
         }
     }
 }

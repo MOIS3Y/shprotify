@@ -645,6 +645,67 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn achievements_count_only_new_qualifying_library_events() {
+        let f = Fixture::new().await;
+        let achievements = "/api/v1/me/achievements";
+        let history = "/api/v1/me/history";
+        assert_eq!(
+            request(&f.app, "GET", achievements, None, None).await.0,
+            401
+        );
+
+        let mut full = report("first-hour");
+        full["duration_ms"] = json!(3_600_000);
+        full["listened_ms"] = json!(3_600_000);
+        for expected in [201, 200] {
+            assert_eq!(
+                request(
+                    &f.app,
+                    "POST",
+                    history,
+                    Some(&f.alice),
+                    Some(full.clone())
+                )
+                .await
+                .0,
+                expected
+            );
+        }
+        let mut short = report("skip");
+        short["listened_ms"] = json!(5000);
+        assert_eq!(
+            request(&f.app, "POST", history, Some(&f.alice), Some(short))
+                .await
+                .0,
+            201
+        );
+        let (_, headers, alice) =
+            request(&f.app, "GET", achievements, Some(&f.alice), None).await;
+        assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+        assert_eq!(alice[0]["progress"], 3_600_000);
+        assert_eq!(alice[0]["levels"][2]["threshold"], 1_800_000_000);
+        assert!(alice[0]["levels"][0]["unlocked_at"].is_i64());
+        assert!(alice[0]["levels"][1]["unlocked_at"].is_null());
+        assert_eq!(alice[1]["available"], false);
+        assert_eq!(alice[1]["levels"][2]["threshold"], 250);
+
+        sqlx::query("DELETE FROM playback_events")
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            request(&f.app, "GET", achievements, Some(&f.alice), None)
+                .await
+                .2,
+            alice
+        );
+        let (_, _, bob) =
+            request(&f.app, "GET", achievements, Some(&f.bob), None).await;
+        assert_eq!(bob[0]["progress"], 0);
+        assert!(bob[0]["levels"][0]["unlocked_at"].is_null());
+    }
+
     /// Replays, retries and private IDs behave consistently for every account.
     #[tokio::test]
     async fn reports_retry_safe_events_and_keeps_history_private() {

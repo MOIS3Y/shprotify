@@ -36,11 +36,13 @@
 
 #![deny(missing_docs)]
 
+mod achievements;
 mod address;
 mod audio_analysis;
 mod catalog;
 mod discovery;
 mod engagement;
+pub use achievements::{AchievementLevel, AchievementSeries};
 pub use engagement::Engagement;
 mod error;
 mod favorites;

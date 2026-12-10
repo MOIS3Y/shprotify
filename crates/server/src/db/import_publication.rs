@@ -452,6 +452,10 @@ pub(crate) async fn commit(
         .bind(work.job.id)
         .execute(&mut *tx)
         .await?;
+    if duplicate.is_none() && replaced.is_none() {
+        use super::achievements::{COLLECTING, advance};
+        advance(&mut tx, work.user_id, &COLLECTING, 1).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
