@@ -6,10 +6,15 @@ mod picker;
 pub(crate) mod placements;
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{ExternalLink, Pencil, Search, Trash2, X};
+use dioxus_icons::lucide::{
+    Check, ChevronDown, ExternalLink, Pencil, Search, Trash2, X,
+};
 use dioxus_primitives::{
     checkbox::CheckboxState,
     dialog::{DialogContent, DialogRoot, DialogTitle},
+    select::{
+        Select, SelectItemIndicator, SelectList, SelectOption, SelectTrigger,
+    },
     tabs::{TabContent, TabList, TabTrigger, Tabs},
     toast::{ToastOptions, use_toast},
 };
@@ -32,6 +37,64 @@ use crate::{
     },
     session::AppState,
 };
+
+#[css_module("/src/controls/select/style.css")]
+struct SelectStyles;
+
+#[component]
+fn ReleaseTypeSelect(
+    mut draft: Signal<CatalogMetadata>,
+    disabled: ReadSignal<bool>,
+) -> Element {
+    const OPTIONS: [(&str, &str); 5] = [
+        ("album", "Album"),
+        ("single", "Single"),
+        ("ep", "EP"),
+        ("compilation", "Compilation"),
+        ("other", "Other"),
+    ];
+    let selected = use_memo(move || draft.read().release_kind.clone());
+    let current = selected.read();
+    let label = OPTIONS
+        .iter()
+        .find(|(value, _)| Some(*value) == current.as_deref())
+        .map_or("Select release type", |(_, label)| *label);
+
+    rsx! {
+        Select::<String> {
+            class: SelectStyles::dx_select,
+            value: Some(selected.into()),
+            disabled,
+            on_value_change: move |value| draft.write().release_kind = value,
+            SelectTrigger {
+                id: "metadata-release-kind",
+                class: format!(
+                    "{} metadata-release-type-trigger",
+                    SelectStyles::dx_select_trigger,
+                ),
+                span { "{label}" }
+                span { aria_hidden: "true", ChevronDown { size: "1rem" } }
+            }
+            SelectList {
+                class: format!(
+                    "{} metadata-release-type-options",
+                    SelectStyles::dx_select_list,
+                ),
+                aria_label: "Release type",
+                for (index, (value, label)) in OPTIONS.into_iter().enumerate() {
+                    SelectOption::<String> {
+                        key: "{value}", class: SelectStyles::dx_select_option,
+                        index, value: value.to_owned(), text_value: label,
+                        "{label}"
+                        SelectItemIndicator {
+                            span { aria_hidden: "true", Check { size: "1rem" } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// Render consistent catalog genre badges without empty space.
 pub(crate) fn genre_badges(genres: &[Genre]) -> Element {
@@ -437,15 +500,7 @@ fn ManualMetadata(
                 }
                 if kind == EntityKind::Release {
                     label { r#for: "metadata-release-kind", "Release type" }
-                    select { id: "metadata-release-kind", class: "metadata-select",
-                        disabled: saving(), value: draft.read().release_kind.clone().unwrap_or_default(),
-                        onchange: move |event: FormEvent| draft.write().release_kind = Some(event.value()),
-                        option { value: "album", "Album" }
-                        option { value: "single", "Single" }
-                        option { value: "ep", "EP" }
-                        option { value: "compilation", "Compilation" }
-                        option { value: "other", "Other" }
-                    }
+                    ReleaseTypeSelect { draft, disabled: saving }
                 }
                 if kind == EntityKind::Artist {
                     {description()}
