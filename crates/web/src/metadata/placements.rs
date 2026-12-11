@@ -1,9 +1,13 @@
 //! Draft release positions for the recording metadata editor.
 
 use dioxus::prelude::*;
-use shprotify_core::{EntityKind, ImportPlacement, RecordingPlacement};
+use dioxus_icons::lucide::Pencil;
+use shprotify_core::{ImportPlacement, RecordingPlacement};
 
-use super::{CatalogChoice, CatalogChoicePicker};
+use super::{
+    CatalogChoice,
+    picker::{ChoiceKind, ChoicePicker, RemoveChoice},
+};
 use crate::controls::{
     button::{Button, ButtonVariant},
     input::Input,
@@ -48,66 +52,77 @@ pub(super) fn PlacementEditor(
 ) -> Element {
     let mut replacing = use_signal(|| None::<usize>);
     rsx! {
-        fieldset { class: "metadata-fields placement-editor", disabled,
+        fieldset { class: "metadata-fields placement-editor metadata-release-placements", disabled,
             legend { "Releases" }
             for (index, placement) in placements().into_iter().enumerate() {
                 div { class: "metadata-fields placement-entry",
-                    strong { "{placement.release.name}" }
-                    if placement.release.id.is_none() {
-                        small { class: "muted", "New release" }
-                    }
-                    div { class: "placement-numbers",
-                        label { "Disc"
-                            Input { r#type: "number", min: "1", required: true,
-                                value: placement.disc.to_string(),
-                                oninput: move |event: FormEvent| {
-                                    placements.write()[index].disc = event.value().parse().unwrap_or(0);
+                    div { class: "metadata-placement-row",
+                        div { class: "metadata-placement-header",
+                            strong { "{placement.release.name}" }
+                            if placement.release.id.is_none() {
+                                small { class: "muted", "New" }
+                            }
+                            Button { r#type: "button", variant: ButtonVariant::Ghost,
+                                "data-size": "icon-xs", disabled,
+                                aria_label: "Change release {placement.release.name}",
+                                aria_expanded: replacing() == Some(index),
+                                title: "Change release",
+                                onclick: move |_| {
+                                    replacing.set((replacing() != Some(index)).then_some(index));
+                                },
+                                Pencil { size: ".85rem" }
+                            }
+                        }
+                        div { class: "placement-numbers",
+                            label { "Disc"
+                                Input { r#type: "number", min: "1", required: true,
+                                    aria_label: "Disc for {placement.release.name}",
+                                    value: placement.disc.to_string(),
+                                    oninput: move |event: FormEvent| {
+                                        placements.write()[index].disc = event.value().parse().unwrap_or(0);
+                                    },
+                                }
+                            }
+                            label { "Track"
+                                Input { r#type: "number", min: "1", required: true,
+                                    aria_label: "Track number for {placement.release.name}",
+                                    value: placement.position.to_string(),
+                                    oninput: move |event: FormEvent| {
+                                        placements.write()[index].position = event.value().parse().unwrap_or(0);
+                                    },
+                                }
+                            }
+                        }
+                        div { class: "metadata-placement-remove",
+                            RemoveChoice {
+                                name: placement.release.name.clone(), disabled,
+                                on_remove: move |_| {
+                                    placements.write().remove(index);
+                                    replacing.set(None);
                                 },
                             }
                         }
-                        label { "Track number"
-                            Input { r#type: "number", min: "1", required: true,
-                                value: placement.position.to_string(),
-                                oninput: move |event: FormEvent| {
-                                    placements.write()[index].position = event.value().parse().unwrap_or(0);
-                                },
-                            }
-                        }
                     }
-                    div { class: "download-form-actions",
-                        Button { r#type: "button", variant: ButtonVariant::Ghost,
-                            onclick: move |_| replacing.set(Some(index)), "Change release"
-                        }
-                        Button { r#type: "button", variant: ButtonVariant::Ghost,
-                            onclick: move |_| {
-                                placements.write().remove(index);
+                    if replacing() == Some(index) {
+                        ChoicePicker {
+                            kind: ChoiceKind::Release, disabled,
+                            on_pick: move |release: CatalogChoice| {
+                                placements.write()[index].release = release;
                                 replacing.set(None);
                             },
-                            "Remove"
+                        }
+                        Button { class: "genre-mode-action", r#type: "button", variant: ButtonVariant::Ghost,
+                            onclick: move |_| replacing.set(None), "Cancel replacement"
                         }
                     }
                 }
             }
-            label { r#for: "metadata-release-search",
-                if replacing().is_some() { "Choose a replacement release" } else { "Add a release" }
-            }
-            CatalogChoicePicker {
-                key: "{replacing():?}",
-                input_id: "metadata-release-search",
-                kind: EntityKind::Release, disabled, can_create: true,
-                on_pick: move |release: CatalogChoice| {
-                    let mut list = placements.write();
-                    if let Some(position) = replacing().and_then(|index| list.get_mut(index)) {
-                        position.release = release;
-                    } else {
-                        list.push(PlacementDraft { release, disc: 1, position: 1 });
-                    }
-                    replacing.set(None);
-                }
-            }
-            if replacing().is_some() {
-                Button { r#type: "button", variant: ButtonVariant::Ghost,
-                    onclick: move |_| replacing.set(None), "Cancel replacement"
+            if replacing().is_none() {
+                ChoicePicker {
+                    kind: ChoiceKind::Release, disabled: disabled || placements.read().len() >= 1000,
+                    on_pick: move |release: CatalogChoice| {
+                        placements.write().push(PlacementDraft { release, disc: 1, position: 1 });
+                    },
                 }
             }
         }

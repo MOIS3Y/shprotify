@@ -363,6 +363,9 @@ pub(crate) struct RecordingDetail {
 /// Discography summary with track/audio counts and ready display credits.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct ReleaseSummary {
+    /// Linked MusicBrainz ID, when available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) mbid: Option<String>,
     /// Optional editorial description.
     pub(crate) description: Option<String>,
     /// Stable release ID.
@@ -399,6 +402,9 @@ pub(crate) struct ReleaseSummary {
 /// Artist cards expose counts without requiring a full catalog download.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct ArtistSummary {
+    /// Linked MusicBrainz ID, when available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) mbid: Option<String>,
     /// Optional editorial description.
     pub(crate) description: Option<String>,
     /// Stable artist ID.

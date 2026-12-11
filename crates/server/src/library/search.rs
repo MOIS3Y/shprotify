@@ -25,6 +25,12 @@ pub(crate) struct SearchHit {
     pub(crate) id: i64,
     /// Artist name or release/recording title, preserving catalog spelling.
     pub(crate) title: String,
+    /// Lead artist for a release match, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) artist: Option<String>,
+    /// Year of a matching release edition, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) release_year: Option<i64>,
 }
 
 /// Validate text and quote it as a literal FTS phrase with a final prefix.

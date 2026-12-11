@@ -897,9 +897,8 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
                         }
                     },
                     metadata: rsx! {
-                        if !artist.genres.is_empty() {
-                            div { class: "catalog-detail-metadata", {genre_badges(&artist.genres)} }
-                        }
+                        DetailMetadata { kind: EntityKind::Artist,
+                            genres: artist.genres.clone(), mbid: artist.mbid.clone() }
                     },
                 }
                 if artist.recording_count > 0 {
@@ -1373,6 +1372,29 @@ pub(crate) fn recording_actions(
     }
 }
 
+#[component]
+fn DetailMetadata(
+    kind: EntityKind,
+    genres: Vec<shprotify_core::Genre>,
+    mbid: Option<String>,
+) -> Element {
+    let url = mbid.as_deref().and_then(|mbid| musicbrainz_url(kind, mbid));
+    rsx! {
+        if !genres.is_empty() || url.is_some() {
+            div { class: "catalog-detail-metadata",
+                {genre_badges(&genres)}
+                if let Some(url) = url {
+                    a { class: "recording-musicbrainz-link",
+                        href: url, target: "_blank", rel: "noopener noreferrer",
+                        "MusicBrainz"
+                        span { aria_hidden: "true", ExternalLink { size: ".875rem" } }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Show a release, its credited artists, and its ordered track occurrences.
 #[component]
 pub(crate) fn Detail(id: i64) -> Element {
@@ -1408,9 +1430,8 @@ pub(crate) fn Detail(id: i64) -> Element {
                         }
                     },
                     metadata: rsx! {
-                        if !release.genres.is_empty() {
-                            div { class: "catalog-detail-metadata", {genre_badges(&release.genres)} }
-                        }
+                        DetailMetadata { kind: EntityKind::Release,
+                            genres: release.genres.clone(), mbid: release.mbid.clone() }
                     },
                 }
                 TrackList { id }
@@ -1529,8 +1550,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
             {query_view(query, |recording| {
                 let artwork = recording.artwork_url.as_deref();
                 let release_artwork_id = artwork.and_then(artwork_release);
-                let mb_url = recording.mbid.as_deref()
-                    .and_then(|mbid| musicbrainz_url(EntityKind::Recording, mbid));
+
                 rsx! {
                     CatalogDetailCard {
                         kind: EntityKind::Recording, id,
@@ -1585,18 +1605,8 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                             }
                         },
                         metadata: rsx! {
-                            if !recording.genres.is_empty() || mb_url.is_some() {
-                                div { class: "catalog-detail-metadata",
-                                    {genre_badges(&recording.genres)}
-                                    if let Some(url) = mb_url {
-                                        a { class: "recording-musicbrainz-link",
-                                            href: url, target: "_blank", rel: "noopener noreferrer",
-                                            "MusicBrainz"
-                                            span { aria_hidden: "true", ExternalLink { size: ".875rem" } }
-                                        }
-                                    }
-                                }
-                            }
+                            DetailMetadata { kind: EntityKind::Recording,
+                                genres: recording.genres.clone(), mbid: recording.mbid.clone() }
                         },
                     }
                     if editable {

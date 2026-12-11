@@ -98,7 +98,7 @@ pub(crate) struct Correction {
     pub(crate) name: String,
     /// Complete ordered local artist credits, at most 100 distinct IDs.
     pub(crate) artist_ids: Vec<i64>,
-    /// Optional ordered existing or named credits for a recording.
+    /// Optional ordered existing or named credits for a recording or release.
     /// Use an empty artist_ids list when supplying these credits.
     pub(crate) artist_credits: Option<Vec<ImportCredit>>,
     /// Optional replacement placements by existing ID or new release title.
@@ -161,10 +161,11 @@ impl Correction {
                 );
             }
         }
-        if (self.artist_credits.is_some() || self.release_edits.is_some())
-            && kind != EntityKind::Recording
-        {
-            return Err("Named catalog edits require a recording");
+        if self.artist_credits.is_some() && kind == EntityKind::Artist {
+            return Err("Artist credits require a release or recording");
+        }
+        if self.release_edits.is_some() && kind != EntityKind::Recording {
+            return Err("Release placements require a recording");
         }
         if let Some(credits) = &mut self.artist_credits {
             if !self.artist_ids.is_empty() || credits.len() > 100 {

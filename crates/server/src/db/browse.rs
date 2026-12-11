@@ -181,7 +181,7 @@ pub(crate) async fn releases(
     .await?;
     let items = sqlx::query_as(
         "WITH candidates AS (
-            SELECT r.*, c.release_year, c.description,
+            SELECT r.*, c.release_year, c.description, m.mbid,
                 CASE WHEN ?5='artist' THEN (
                     SELECT a.name FROM release_artists credit
                     JOIN artists a ON a.id=credit.artist_id
@@ -192,6 +192,8 @@ pub(crate) async fn releases(
                     ELSE r.kind END AS kind_label
             FROM client_releases r
             JOIN releases c ON c.id=r.id
+            LEFT JOIN catalog_metadata m
+                ON m.entity_type='release' AND m.entity_id=r.id
             WHERE (?1 IS NULL OR EXISTS(SELECT 1 FROM release_artists a
                 WHERE a.release_id=r.id AND a.artist_id=?1))
             AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t
@@ -234,8 +236,11 @@ pub(crate) async fn release(
     id: i64,
 ) -> Result<Option<ReleaseSummary>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT r.*, c.release_year, c.description FROM client_releases r \
-         JOIN releases c ON c.id=r.id WHERE r.id=?",
+        "SELECT r.*, c.release_year, c.description, m.mbid FROM client_releases r
+         JOIN releases c ON c.id=r.id
+         LEFT JOIN catalog_metadata m
+            ON m.entity_type='release' AND m.entity_id=r.id
+         WHERE r.id=?",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -252,8 +257,11 @@ pub(crate) async fn artists(
         .fetch_one(&mut *tx)
         .await?;
     let items = sqlx::query_as(
-        "SELECT a.*, c.description FROM client_artists a
-        JOIN artists c ON c.id=a.id ORDER BY \
+        "SELECT a.*, c.description, m.mbid FROM client_artists a
+        JOIN artists c ON c.id=a.id
+        LEFT JOIN catalog_metadata m
+            ON m.entity_type='artist' AND m.entity_id=a.id
+        ORDER BY \
         CASE WHEN ?1='name' AND ?2=0 THEN a.name END COLLATE catalog_name ASC, \
         CASE WHEN ?1='name' AND ?2=1 THEN a.name END COLLATE catalog_name DESC, \
         CASE WHEN ?2=0 THEN CASE ?1 WHEN 'release_count' THEN release_count
@@ -279,8 +287,11 @@ pub(crate) async fn artist(
     id: i64,
 ) -> Result<Option<ArtistSummary>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT a.*, c.description FROM client_artists a
-         JOIN artists c ON c.id=a.id WHERE a.id=?",
+        "SELECT a.*, c.description, m.mbid FROM client_artists a
+         JOIN artists c ON c.id=a.id
+         LEFT JOIN catalog_metadata m
+            ON m.entity_type='artist' AND m.entity_id=a.id
+         WHERE a.id=?",
     )
     .bind(id)
     .fetch_optional(pool)

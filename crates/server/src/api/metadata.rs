@@ -902,6 +902,51 @@ mod tests {
         assert_eq!(list.2["items"][0]["id"], id);
     }
 
+    #[tokio::test]
+    async fn release_editor_creates_credits_and_exposes_search_context() {
+        let f = Fixture::new().await;
+        sqlx::raw_sql(
+            "INSERT INTO artists (id,name) VALUES (1,'Original artist');
+             INSERT INTO releases (id,title,kind) VALUES (1,'Album','album');",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let release_id = "bb40e70e-4d3e-45bd-a2cd-4a2af8fa11f0";
+        let saved = request(
+            &f.app,
+            "PUT",
+            "/api/v1/metadata/release/1",
+            Some(&f.alice),
+            Some(json!({
+                "version": 1, "name": "Album", "artist_ids": [],
+                "artist_credits": [{"name": "New artist"}, {"id": 1}],
+                "release_kind": "album", "release_year": 2021,
+                "mbid": release_id
+            })),
+        )
+        .await;
+        assert_eq!(saved.0, 200, "{:?}", saved.2);
+        let release =
+            request(&f.app, "GET", "/api/v1/releases/1", Some(&f.alice), None)
+                .await;
+        assert_eq!(release.0, 200, "{:?}", release.2);
+        assert_eq!(release.2["mbid"], release_id);
+        assert_eq!(release.2["artists"][0]["name"], "New artist");
+        assert_eq!(release.2["artists"][1]["id"], 1);
+        let found = request(
+            &f.app,
+            "GET",
+            "/api/v1/search?q=Albu&kind=release",
+            Some(&f.alice),
+            None,
+        )
+        .await;
+        assert_eq!(found.0, 200, "{:?}", found.2);
+        assert_eq!(found.2["items"][0]["artist"], "New artist");
+        assert_eq!(found.2["items"][0]["release_year"], 2021);
+    }
+
     /// Create missing credits and editions in the same versioned edit.
     #[tokio::test]
     async fn recording_edits_create_and_link_missing_catalog_entries() {

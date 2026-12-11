@@ -2,10 +2,11 @@
 
 mod artwork;
 mod genres;
+mod picker;
 mod placements;
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{ExternalLink, Pencil, Plus, Search, Trash2, X};
+use dioxus_icons::lucide::{ExternalLink, Pencil, Search, Trash2, X};
 use dioxus_primitives::{
     checkbox::CheckboxState,
     dialog::{DialogContent, DialogRoot, DialogTitle},
@@ -13,6 +14,7 @@ use dioxus_primitives::{
     toast::{ToastOptions, use_toast},
 };
 use gloo_timers::future::TimeoutFuture;
+use picker::{ChoiceKind, ChoicePicker, RemoveChoice};
 use shprotify_core::{
     ApplyMetadata, Artist, AudioFile, CatalogMetadata, EntityKind, Error,
     Genre, GenreEdit, GenreMode, ImportCredit, MetadataCandidate,
@@ -228,11 +230,9 @@ fn DeleteCatalogEntity(
     let app: AppState = use_context();
     let navigator = use_navigator();
     let toast = use_toast();
-    let mut confirmation = use_signal(String::new);
     let mut error = use_signal(|| None::<(String, bool)>);
     let conflict =
         error.read().as_ref().is_some_and(|(_, conflict)| *conflict);
-    let can_delete = confirmation() == metadata.name && !conflict;
     rsx! {
         div { class: "metadata-panel",
             div { class: "metadata-panel-body",
@@ -241,12 +241,9 @@ fn DeleteCatalogEntity(
                         onmounted: move |event: MountedEvent| async move {
                             let _ = event.set_focus(true).await;
                         },
-                        "Delete from the library"
+                        "Delete “{metadata.name}” from the library?"
                     }
-                    p { "Audio files stay on disk. Type “{metadata.name}” to confirm." }
-                    Input { aria_label: "Confirm catalog name", value: confirmation(), disabled: saving(),
-                        oninput: move |event: FormEvent| confirmation.set(event.value()),
-                    }
+                    p { "Audio files stay on disk." }
                     if let Some((text, conflict)) = error() {
                         EditError { text, conflict, on_reload }
                     }
@@ -258,9 +255,9 @@ fn DeleteCatalogEntity(
                     "Cancel"
                 }
                 Button { r#type: "button", variant: ButtonVariant::Destructive,
-                    disabled: saving() || !can_delete,
+                    disabled: saving() || conflict,
                     onclick: move |_| async move {
-                        if *saving.peek() || !can_delete { return; }
+                        if *saving.peek() || conflict { return; }
                         let Some((revision, connection)) = app.snapshot() else { return; };
                         saving.set(true);
                         error.set(None);
@@ -281,7 +278,7 @@ fn DeleteCatalogEntity(
                             Err(failure) => error.set(Some(edit_error(&failure))),
                         }
                     },
-                    "Delete"
+                    "Delete from library"
                 }
             }
         }
@@ -356,12 +353,6 @@ fn ManualMetadata(
                 .collect(),
         );
     }
-    change.mbid = change
-        .mbid
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned);
     let genres_changed = *selected_genres.read() != original_genres;
     change.genre_edit = if restore_genres() {
         (metadata.genre_mode == GenreMode::Manual)
@@ -383,6 +374,19 @@ fn ManualMetadata(
         error.read().as_ref().is_some_and(|(_, conflict)| *conflict);
     let can_save = change != baseline && !change.name.is_empty() && !conflict;
 
+    let description = || {
+        rsx! {
+            label { r#for: "catalog-description", "Description" }
+            textarea {
+                id: "catalog-description", rows: "4", maxlength: "4000",
+                disabled: saving(),
+                value: draft.read().description.clone().unwrap_or_default(),
+                oninput: move |event: FormEvent| {
+                    draft.write().description = Some(event.value());
+                },
+            }
+        }
+    };
     rsx! {
         div { class: "metadata-panel-body",
             form { id: "metadata-details-form", class: "metadata-fields",
@@ -403,10 +407,33 @@ fn ManualMetadata(
                         }
                     });
                 },
-                label { r#for: "metadata-name", if kind == EntityKind::Artist { "Name" } else { "Title" } }
-                Input { id: "metadata-name", value: draft.read().name.clone(),
-                    disabled: saving(), required: true, maxlength: "255",
-                    oninput: move |event: FormEvent| draft.write().name = event.value(),
+                div { class: "metadata-title-row",
+                    div { class: "metadata-fields",
+                        label { r#for: "metadata-name", if kind == EntityKind::Artist { "Name" } else { "Title" } }
+                        Input { id: "metadata-name", value: draft.read().name.clone(),
+                            disabled: saving(), required: true, maxlength: "255",
+                            oninput: move |event: FormEvent| draft.write().name = event.value(),
+                        }
+                    }
+                    if kind == EntityKind::Recording {
+                        div { class: "metadata-fields metadata-title-year",
+                            label { r#for: "metadata-first-release-year", "First release year" }
+                            Input { id: "metadata-first-release-year", r#type: "number", min: "1", max: "9999",
+                                disabled: saving(),
+                                value: draft.read().first_release_year.map(|year| year.to_string()).unwrap_or_default(),
+                                oninput: move |event: FormEvent| draft.write().first_release_year = event.value().parse().ok(),
+                            }
+                        }
+                    } else if kind == EntityKind::Release {
+                        div { class: "metadata-fields metadata-title-year",
+                            label { r#for: "metadata-release-year", "Release year" }
+                            Input { id: "metadata-release-year", r#type: "number", min: "1", max: "9999",
+                                disabled: saving(),
+                                value: draft.read().release_year.map(|year| year.to_string()).unwrap_or_default(),
+                                oninput: move |event: FormEvent| draft.write().release_year = event.value().parse().ok(),
+                            }
+                        }
+                    }
                 }
                 if kind == EntityKind::Release {
                     label { r#for: "metadata-release-kind", "Release type" }
@@ -420,49 +447,14 @@ fn ManualMetadata(
                         option { value: "other", "Other" }
                     }
                 }
-                if kind != EntityKind::Recording {
-                    label { r#for: "catalog-description", "Description" }
-                    textarea {
-                        id: "catalog-description", rows: "4", maxlength: "4000",
-                        disabled: saving(),
-                        value: draft.read().description.clone().unwrap_or_default(),
-                        oninput: move |event: FormEvent| {
-                            draft.write().description = Some(event.value());
-                        },
-                    }
-                }
-                if kind == EntityKind::Release {
-                    label { r#for: "metadata-release-year", "Release year" }
-                    Input { id: "metadata-release-year", r#type: "number", min: "1", max: "9999",
-                        disabled: saving(),
-                        value: draft.read().release_year.map(|year| year.to_string()).unwrap_or_default(),
-                        oninput: move |event: FormEvent| draft.write().release_year = event.value().parse().ok(),
-                    }
-                }
-                if kind == EntityKind::Recording {
-                    div { class: "user-role-switch",
-                        span { id: "metadata-confirmed-label", "Confirmed" }
-                        Switch {
-                            aria_labelledby: "metadata-confirmed-label",
-                            checked: Some(draft.read().confirmed.unwrap_or(false)),
-                            disabled: saving(),
-                            on_checked_change: move |checked| {
-                                draft.write().confirmed = Some(checked);
-                            },
-                        }
-                    }
+                if kind == EntityKind::Artist {
+                    {description()}
                 }
                 if kind != EntityKind::Artist {
-                    ArtistCredits { credits, disabled: saving(), can_create: kind == EntityKind::Recording }
+                    ArtistCredits { credits, disabled: saving() }
                 }
                 if kind == EntityKind::Recording {
                     placements::PlacementEditor { placements: release_draft, disabled: saving() }
-                    label { r#for: "metadata-first-release-year", "First release year" }
-                    Input { id: "metadata-first-release-year", r#type: "number", min: "1", max: "9999",
-                        disabled: saving(),
-                        value: draft.read().first_release_year.map(|year| year.to_string()).unwrap_or_default(),
-                        oninput: move |event: FormEvent| draft.write().first_release_year = event.value().parse().ok(),
-                    }
                 }
                 genres::GenreEditor {
                     selected: selected_genres, restore: restore_genres,
@@ -471,11 +463,27 @@ fn ManualMetadata(
                         && (metadata.genre_mode == GenreMode::Manual || genres_changed),
                     disabled: saving(),
                 }
-                label { r#for: "metadata-mbid", "MusicBrainz ID" }
-                Input { id: "metadata-mbid", autocomplete: "off", "spellcheck": "false",
-                    value: draft.read().mbid.clone().unwrap_or_default(), disabled: saving(),
-                    maxlength: "36",
-                    oninput: move |event: FormEvent| draft.write().mbid = Some(event.value()),
+                if kind == EntityKind::Release {
+                    {description()}
+                }
+                if kind == EntityKind::Recording {
+                    div { class: "metadata-review-status",
+                        div {
+                            strong { "Review status" }
+                            span { class: "muted",
+                                if draft.read().confirmed.unwrap_or(false) { "Confirmed" }
+                                else { "Needs review" }
+                            }
+                        }
+                        Switch {
+                            aria_label: "Mark as confirmed",
+                            checked: Some(draft.read().confirmed.unwrap_or(false)),
+                            disabled: saving(),
+                            on_checked_change: move |checked| {
+                                draft.write().confirmed = Some(checked);
+                            },
+                        }
+                    }
                 }
                 if let Some((text, conflict)) = error() {
                     EditError { text, conflict, on_reload }
@@ -512,130 +520,28 @@ impl CatalogChoice {
 fn ArtistCredits(
     mut credits: Signal<Vec<CatalogChoice>>,
     disabled: bool,
-    can_create: bool,
 ) -> Element {
     rsx! {
-        div { class: "metadata-credits",
-            label { r#for: "metadata-artist-query", "Artists" }
+        fieldset { class: "metadata-fields placement-editor", disabled,
+            legend { "Artists" }
             if !credits.read().is_empty() {
                 ul { class: "metadata-credit-list",
                     for (index, artist) in credits.read().iter().enumerate() {
                         li {
                             span { "{artist.name}" }
                             if artist.id.is_none() { small { class: "muted", "New" } }
-                            Button { r#type: "button", variant: ButtonVariant::Ghost,
-                                "data-size": "icon-xs", disabled,
-                                aria_label: "Remove {artist.name}",
-                                onclick: move |_| { credits.write().remove(index); },
-                                X { size: ".85rem" }
+                            RemoveChoice {
+                                name: artist.name.clone(),
+                                on_remove: move |_| { credits.write().remove(index); },
                             }
                         }
                     }
                 }
             }
-            CatalogChoicePicker {
-                input_id: "metadata-artist-query",
-                kind: EntityKind::Artist, disabled, can_create,
-                on_pick: move |artist: CatalogChoice| {
-                    if !credits.peek().contains(&artist) {
-                        credits.write().push(artist);
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn CatalogChoicePicker(
-    input_id: &'static str,
-    kind: EntityKind,
-    disabled: bool,
-    can_create: bool,
-    on_pick: EventHandler<CatalogChoice>,
-) -> Element {
-    let mut input = use_signal(String::new);
-    let mut phrase = use_signal(String::new);
-    let query = use_catalog(move |connection, _| {
-        let phrase = phrase();
-        async move {
-            if phrase.is_empty() {
-                return Ok((phrase, Vec::new()));
-            }
-            let page = connection.search_kind(kind, &phrase, 12, 0).await?;
-            Ok((phrase, page.items))
-        }
-    });
-    let entity = if kind == EntityKind::Artist {
-        "artist"
-    } else {
-        "release"
-    };
-    let pick = move |choice| {
-        input.set(String::new());
-        phrase.set(String::new());
-        on_pick.call(choice);
-    };
-    rsx! {
-        div { class: "metadata-fields",
-            div { class: "metadata-input-action",
-                Input { id: input_id, r#type: "search",
-                    placeholder: if can_create { "Search or enter a name" } else { "Search the library" },
-                    maxlength: "255", disabled, value: input(),
-                    oninput: move |event: FormEvent| {
-                        input.set(event.value());
-                        phrase.set(String::new());
-                    },
-                    onkeydown: move |event: KeyboardEvent| {
-                        if event.key() == Key::Enter {
-                            event.prevent_default();
-                            phrase.set(input.read().trim().to_owned());
-                        }
-                    },
-                }
-                Button { r#type: "button", variant: ButtonVariant::Outline,
-                    disabled: disabled || input.read().trim().is_empty(),
-                    onclick: move |_| phrase.set(input.read().trim().to_owned()),
-                    Search { size: "1rem" }
-                    "Find"
-                }
-            }
-            if !phrase.read().is_empty() {
-                {query_view(query, |(searched, matches)| rsx! {
-                    if *searched == phrase() {
-                        if matches.is_empty() {
-                            p { class: "muted", "No matches in the library." }
-                        }
-                        ul { class: "metadata-artist-results",
-                            for hit in matches {
-                                li { key: "{hit.id}",
-                                    Button {
-                                        r#type: "button", variant: ButtonVariant::Ghost, disabled,
-                                        onclick: {
-                                            let choice = CatalogChoice { id: Some(hit.id), name: hit.title.clone() };
-                                            let mut pick = pick;
-                                            move |_| pick(choice.clone())
-                                        },
-                                        "{hit.title}"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                })}
-            }
-            if can_create && !input.read().trim().is_empty() {
-                Button {
-                    class: "metadata-create-choice",
-                    r#type: "button", variant: ButtonVariant::Outline, disabled,
-                    onclick: move |_| {
-                        let name = input.read().trim().to_owned();
-                        let mut pick = pick;
-                        pick(CatalogChoice { id: None, name });
-                    },
-                    Plus { size: "1rem" }
-                    "Create {entity}"
-                }
+            ChoicePicker {
+                kind: ChoiceKind::Artist, disabled: disabled || credits.read().len() >= 100,
+                selected: credits(),
+                on_pick: move |artist: CatalogChoice| credits.write().push(artist),
             }
         }
     }
@@ -653,7 +559,10 @@ fn LookupMetadata(
     on_delete: EventHandler<()>,
 ) -> Element {
     let app: AppState = use_context();
-    let mut input = use_signal(|| metadata.name.clone());
+    let saved_id = metadata.mbid.clone();
+    let mut input = use_signal(|| {
+        saved_id.clone().unwrap_or_else(|| metadata.name.clone())
+    });
     let mut artist = use_signal(move || artist_name);
     let mut searching = use_signal(|| false);
     let mut found = use_signal(|| None::<Vec<MetadataCandidate>>);
@@ -662,6 +571,43 @@ fn LookupMetadata(
     let mut import_credits = use_signal(|| false);
     let mut import_year = use_signal(|| false);
     let mut error = use_signal(|| None::<(String, bool)>);
+    let candidate_id = input.read().trim().to_owned();
+    let can_unlink = saved_id.is_some() && candidate_id.is_empty();
+    let can_link = looks_like_mbid(&candidate_id)
+        && saved_id.as_deref() != Some(candidate_id.as_str());
+    let saved_link =
+        saved_id.as_deref().and_then(|id| musicbrainz_url(kind, id));
+    let mut correction = metadata.clone();
+    correction.placements = None;
+    let save_id = use_callback(move |mbid: Option<String>| {
+        if *saving.peek()
+            || *searching.peek()
+            || error.peek().as_ref().is_some_and(|(_, conflict)| *conflict)
+        {
+            return;
+        }
+        let Some((revision, connection)) = app.snapshot() else {
+            return;
+        };
+        let mut correction = correction.clone();
+        correction.mbid = mbid;
+        saving.set(true);
+        error.set(None);
+        spawn(async move {
+            let result = app.check(
+                revision,
+                connection.correct_metadata(kind, id, &correction).await,
+            );
+            if revision != *app.revision.peek() {
+                return;
+            }
+            saving.set(false);
+            match result {
+                Ok(_) => on_saved.call(()),
+                Err(error_value) => error.set(Some(edit_error(&error_value))),
+            }
+        });
+    });
     let selection = selected();
     let can_import_credits = kind != EntityKind::Artist
         && found.read().as_ref().is_some_and(|items| {
@@ -676,6 +622,28 @@ fn LookupMetadata(
     });
     rsx! {
         div { class: "metadata-panel-body metadata-fields",
+            if can_unlink {
+                p { class: "muted", role: "status",
+                    "The MusicBrainz link will be removed when you save."
+                }
+            } else if let Some(url) = saved_link {
+                div { class: "metadata-musicbrainz-link",
+                    a { class: "recording-musicbrainz-link", href: url,
+                        target: "_blank", rel: "noopener noreferrer",
+                        "Open on MusicBrainz"
+                        ExternalLink { size: ".875rem" }
+                    }
+                    Button { r#type: "button", variant: ButtonVariant::Ghost,
+                        disabled: searching() || saving(),
+                        onclick: move |_| {
+                            input.set(String::new());
+                            selected.set(None);
+                            found.set(None);
+                        },
+                        "Clear link"
+                    }
+                }
+            }
             form { class: "metadata-fields",
                 onsubmit: move |event: FormEvent| {
                     event.prevent_default();
@@ -730,7 +698,11 @@ fn LookupMetadata(
                 label { r#for: "metadata-lookup-query", "Name or MusicBrainz ID" }
                 Input { id: "metadata-lookup-query", r#type: "search", maxlength: "255",
                     value: input(), disabled: searching() || saving(),
-                    oninput: move |event: FormEvent| input.set(event.value()),
+                    oninput: move |event: FormEvent| {
+                        input.set(event.value());
+                        selected.set(None);
+                        found.set(None);
+                    },
                 }
                 if kind == EntityKind::Recording {
                     label { r#for: "metadata-lookup-artist", "Artist (optional)" }
@@ -742,7 +714,8 @@ fn LookupMetadata(
                 Button { class: "metadata-lookup-submit", r#type: "submit",
                     disabled: searching() || saving(),
                     Search { size: "1rem" }
-                    "Search"
+                    if looks_like_mbid(input.read().trim()) { "Look up ID" }
+                    else { "Search" }
                 }
             }
             if searching() {
@@ -816,6 +789,14 @@ fn LookupMetadata(
             }
         }
         MetadataFooter { saving: saving(), on_delete,
+            if (can_link || can_unlink) && selection.is_none() {
+                Button { r#type: "button",
+                    disabled: searching() || saving()
+                        || error.read().as_ref().is_some_and(|(_, conflict)| *conflict),
+                    onclick: move |_| save_id.call(can_link.then(|| candidate_id.clone())),
+                    if can_unlink { "Save changes" } else { "Save ID" }
+                }
+            } else {
             Button { r#type: "button",
                 disabled: selection.is_none() || searching() || saving()
                     || error.read().as_ref().is_some_and(|(_, conflict)| *conflict),
@@ -840,6 +821,7 @@ fn LookupMetadata(
                     }
                 },
                 "Save changes"
+            }
             }
         }
     }

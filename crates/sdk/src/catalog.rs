@@ -40,6 +40,8 @@ pub struct Genre {
 /// A release and its display metadata.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Release {
+    /// Linked MusicBrainz ID, when available.
+    pub mbid: Option<String>,
     /// Optional editorial description.
     pub description: Option<String>,
     /// Stable release identifier.
@@ -126,6 +128,8 @@ pub type ReleasePage = Page<Release>;
 /// Artist detail shared by the artist list and detail endpoints.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct ArtistSummary {
+    /// Linked MusicBrainz ID, when available.
+    pub mbid: Option<String>,
     /// Optional editorial description.
     pub description: Option<String>,
     /// Stable artist identifier.
@@ -318,6 +322,10 @@ pub struct SearchHit {
     pub kind: EntityKind,
     /// Artist name or release or recording title.
     pub title: String,
+    /// Lead artist for a release match, when known.
+    pub artist: Option<String>,
+    /// Year of a matching release edition, when known.
+    pub release_year: Option<u16>,
 }
 
 /// One page of ranked results. Search does not return a total count.

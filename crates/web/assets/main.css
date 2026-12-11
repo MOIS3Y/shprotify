@@ -2851,6 +2851,18 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 /* Manual fields, credits, releases, and genres. */
 
 .metadata-fields > label { margin-block-start: .2rem; }
+.metadata-title-row {
+  display: grid;
+  gap: .55rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 35rem) {
+  .metadata-title-row:has(.metadata-title-year) {
+    grid-template-columns: minmax(0, 3fr) minmax(8.5rem, 1fr);
+    align-items: end;
+    gap: .75rem;
+  }
+}
 #catalog-description {
   box-sizing: border-box;
   width: 100%;
@@ -2874,7 +2886,51 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   gap: .5rem;
 }
 .metadata-input-action input { min-width: 0; }
-.metadata-create-choice { justify-self: start; }
+.metadata-choice-options {
+  border: 1px solid var(--color-border);
+  border-radius: .5rem;
+  background: var(--color-control-surface);
+}
+.metadata-choice-picker .metadata-artist-results {
+  max-height: 15rem;
+  overflow-y: auto;
+  padding: .2rem;
+}
+.metadata-choice-create { padding: .2rem; }
+.metadata-artist-results + .metadata-choice-create {
+  border-block-start: 1px solid var(--color-border);
+}
+.metadata-choice-picker .metadata-choice-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: .15rem;
+  width: 100%;
+  padding: .45rem .65rem;
+  line-height: 1.3;
+  min-height: 2rem;
+  text-align: start;
+}
+.metadata-choice-result span { display: flex; align-items: center; gap: .45rem; }
+.metadata-choice-empty { margin: 0; font-size: .875rem; }
+.metadata-placement-header,
+.metadata-review-status,
+.metadata-musicbrainz-link {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+}
+.metadata-placement-header { min-width: 0; gap: .3rem; }
+.metadata-placement-header strong { min-width: 0; }
+.metadata-review-status {
+  justify-content: space-between;
+  padding: .65rem .75rem;
+  border: 1px solid var(--color-border);
+  border-radius: .5rem;
+}
+.metadata-review-status div { display: grid; gap: .15rem; }
+.metadata-review-status .muted { font-size: .875rem; }
+.metadata-musicbrainz-link { flex-wrap: wrap; }
 .metadata-lookup-submit { justify-self: end; }
 .metadata-select {
   min-height: 2.25rem;
@@ -2906,12 +2962,52 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   overflow-wrap: anywhere;
 }
 
-.placement-editor, .placement-entry {
+.placement-editor {
   min-width: 0;
   border: 1px solid var(--color-border);
   border-radius: .5rem;
 }
-.placement-entry { padding: .75rem; }
+.metadata-release-placements { container: metadata-placements / inline-size; }
+.metadata-release-placements .placement-entry {
+  padding: .35rem 0 .6rem;
+  border-block-end: 1px solid var(--color-border);
+}
+.metadata-placement-row {
+  --placement-control-height: 2rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "release numbers remove";
+  align-items: end;
+  gap: .55rem;
+}
+.metadata-placement-row .metadata-placement-header { grid-area: release; }
+.metadata-placement-remove {
+  display: flex;
+  align-items: center;
+  grid-area: remove;
+}
+.metadata-placement-row :is(.metadata-placement-header, .metadata-placement-remove) {
+  min-block-size: var(--placement-control-height);
+}
+.metadata-placement-row .placement-numbers {
+  grid-area: numbers;
+  grid-template-columns: repeat(2, 4rem);
+  gap: .4rem;
+  font-size: .75rem;
+  color: var(--color-muted-text);
+}
+.metadata-placement-row .placement-numbers input {
+  block-size: var(--placement-control-height);
+  padding-block: 0;
+  color: var(--color-text);
+}
+@container metadata-placements (max-width: 26rem) {
+  .metadata-placement-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "release remove" "numbers numbers";
+    row-gap: .35rem;
+  }
+}
 .placement-numbers {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 6.75rem));
@@ -2999,15 +3095,21 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 .metadata-footer > :last-child { margin-inline-start: auto; }
 .metadata-delete-footer { justify-content: flex-end; }
 .metadata-delete-footer > :last-child { margin-inline-start: 0; }
-.metadata-footer .metadata-delete-trigger {
-  border-color: color-mix(in srgb, var(--color-danger) 40%, var(--color-border));
+.metadata-footer .metadata-delete-trigger[data-style="outline"] {
+  border-color: color-mix(in srgb, var(--color-danger) 65%, var(--color-border));
+  background: color-mix(in srgb, var(--color-danger) 8%, var(--color-surface));
   color: var(--color-danger);
 }
-.metadata-footer .metadata-delete-trigger:not(:disabled):hover,
-.metadata-danger-zone {
-  background: color-mix(in srgb, var(--color-danger) 10%, var(--color-surface));
+.metadata-footer .metadata-delete-trigger[data-style="outline"]:hover:not(:disabled) {
+  border-color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger) 16%, var(--color-surface));
+  color: var(--color-danger);
+}
+.metadata-footer .metadata-delete-trigger[data-style="outline"]:focus-visible {
+  outline-color: var(--color-danger);
 }
 .metadata-danger-zone {
+  background: color-mix(in srgb, var(--color-danger) 10%, var(--color-surface));
   display: grid;
   gap: .65rem;
   padding: .85rem;

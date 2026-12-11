@@ -16,10 +16,19 @@ pub(crate) async fn find(
     offset: i64,
 ) -> Result<Vec<SearchHit>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT kind, CAST(entity_id AS INTEGER) AS id, text AS title \
-         FROM catalog_search WHERE catalog_search MATCH ? \
-         AND (? IS NULL OR kind = ?) \
-         ORDER BY rank, kind, CAST(entity_id AS INTEGER) LIMIT ? OFFSET ?",
+        "WITH page AS (
+            SELECT kind, CAST(entity_id AS INTEGER) AS id, text AS title, rank
+            FROM catalog_search WHERE catalog_search MATCH ?
+              AND (? IS NULL OR kind = ?)
+            ORDER BY rank, kind, id LIMIT ? OFFSET ?
+         )
+         SELECT p.kind, p.id, p.title, r.release_year,
+             (SELECT a.name FROM release_artists credit
+              JOIN artists a ON a.id=credit.artist_id
+              WHERE credit.release_id=r.id ORDER BY credit.position LIMIT 1)
+              AS artist
+         FROM page p LEFT JOIN releases r ON p.kind='release' AND r.id=p.id
+         ORDER BY p.rank, p.kind, p.id",
     )
     .bind(phrase)
     .bind(kind)
