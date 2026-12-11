@@ -23,7 +23,7 @@ pub(crate) struct Genre {
 }
 
 /// One selected genre, by ID or by a name to register at save time.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub(crate) enum GenreSelection {
     Existing { id: i64 },
@@ -39,7 +39,7 @@ pub(crate) enum GenreMode {
 }
 
 /// How a correction should replace the existing genre associations.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum GenreEdit {
     Manual { genres: Vec<GenreSelection> },

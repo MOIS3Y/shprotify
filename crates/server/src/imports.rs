@@ -7,7 +7,10 @@ pub(crate) mod encoding;
 pub(crate) mod policy;
 pub(crate) mod storage;
 
-use crate::{discovery::CandidateData, library::audio_files::AudioProperties};
+use crate::{
+    discovery::CandidateData,
+    library::{audio_files::AudioProperties, genres::GenreEdit},
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -242,6 +245,15 @@ pub(crate) struct SaveImport {
     /// MusicBrainz recording ID explicitly chosen for a new catalog track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) mbid: Option<String>,
+    /// Year the recording was first released, when explicitly known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) first_release_year: Option<u16>,
+    /// Optional manual genre selection. Omission keeps genres from file tags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) genre_edit: Option<GenreEdit>,
+    /// Administrator confirmation for a newly published recording.
+    #[serde(default)]
+    pub(crate) confirmed: bool,
 }
 
 /// Current values suggested from tags or the selected source.
@@ -252,6 +264,9 @@ pub(crate) struct ImportDraft {
     /// Measured properties of the staged output after any conversion.
     #[serde(default)]
     pub(crate) audio_properties: AudioProperties,
+    /// Normalized genres observed in the staged audio.
+    #[serde(default)]
+    pub(crate) file_genres: Vec<String>,
 }
 
 /// Owned draft and short-lived link scoped to its staged audio.
@@ -268,6 +283,8 @@ pub(crate) struct ImportReview {
     pub(crate) replaceable_preview: bool,
     /// Recording ID supplied by the recommendation, pending user confirmation.
     pub(crate) suggested_mbid: Option<String>,
+    /// Current title of the existing recording, if this import is linked.
+    pub(crate) recording_title: Option<String>,
 }
 
 impl SaveImport {
@@ -278,6 +295,17 @@ impl SaveImport {
         if let Some(value) = &mut self.mbid {
             *value = crate::library::enrichment::mbid(value)
                 .map_err(ImportError::Invalid)?;
+        }
+        if self
+            .first_release_year
+            .is_some_and(|year| !(1..=9999).contains(&year))
+        {
+            return Err(ImportError::Invalid(
+                "First release year must be 1–9999",
+            ));
+        }
+        if let Some(edit) = &mut self.genre_edit {
+            edit.validate(true).map_err(ImportError::Invalid)?;
         }
         if self.artists.len() > 100 {
             return Err(ImportError::Invalid("Too many artist credits"));

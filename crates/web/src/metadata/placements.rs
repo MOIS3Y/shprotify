@@ -15,10 +15,10 @@ use crate::controls::{
 
 /// An existing release or a title to register when saving the recording.
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct PlacementDraft {
+pub(crate) struct PlacementDraft {
     release: CatalogChoice,
-    disc: u32,
-    position: u32,
+    disc: Option<u32>,
+    position: Option<u32>,
 }
 
 impl From<&RecordingPlacement> for PlacementDraft {
@@ -28,7 +28,17 @@ impl From<&RecordingPlacement> for PlacementDraft {
                 id: Some(value.release_id),
                 name: value.title.clone(),
             },
-            disc: value.disc_number,
+            disc: Some(value.disc_number),
+            position: Some(value.position),
+        }
+    }
+}
+
+impl From<&ImportPlacement> for PlacementDraft {
+    fn from(value: &ImportPlacement) -> Self {
+        Self {
+            release: CatalogChoice::from_import(&value.release, "Release"),
+            disc: value.disc,
             position: value.position,
         }
     }
@@ -36,21 +46,23 @@ impl From<&RecordingPlacement> for PlacementDraft {
 
 impl PlacementDraft {
     /// Build the versioned correction's placement selection.
-    pub(super) fn edit(&self) -> ImportPlacement {
+    pub(crate) fn edit(&self) -> ImportPlacement {
         ImportPlacement {
             release: self.release.credit(),
-            disc: Some(self.disc),
-            position: Some(self.position),
+            disc: self.disc,
+            position: self.position,
         }
     }
 }
 
 #[component]
-pub(super) fn PlacementEditor(
+pub(crate) fn PlacementEditor(
     mut placements: Signal<Vec<PlacementDraft>>,
     disabled: bool,
+    #[props(default)] append_missing: bool,
 ) -> Element {
     let mut replacing = use_signal(|| None::<usize>);
+    let max = if append_missing { 100 } else { 1000 };
     rsx! {
         fieldset { class: "metadata-fields placement-editor metadata-release-placements", disabled,
             legend { "Releases" }
@@ -60,7 +72,7 @@ pub(super) fn PlacementEditor(
                         div { class: "metadata-placement-header",
                             strong { "{placement.release.name}" }
                             if placement.release.id.is_none() {
-                                small { class: "muted", "New" }
+                                small { class: "metadata-new-label", "New" }
                             }
                             Button { r#type: "button", variant: ButtonVariant::Ghost,
                                 "data-size": "icon-xs", disabled,
@@ -75,20 +87,21 @@ pub(super) fn PlacementEditor(
                         }
                         div { class: "placement-numbers",
                             label { "Disc"
-                                Input { r#type: "number", min: "1", required: true,
+                                Input { r#type: "number", min: "1", required: !append_missing,
                                     aria_label: "Disc for {placement.release.name}",
-                                    value: placement.disc.to_string(),
+                                    value: placement.disc.map(|value| value.to_string()),
                                     oninput: move |event: FormEvent| {
-                                        placements.write()[index].disc = event.value().parse().unwrap_or(0);
+                                        placements.write()[index].disc = event.value().parse().ok();
                                     },
                                 }
                             }
                             label { "Track"
-                                Input { r#type: "number", min: "1", required: true,
+                                Input { r#type: "number", min: "1", required: !append_missing,
                                     aria_label: "Track number for {placement.release.name}",
-                                    value: placement.position.to_string(),
+                                    value: placement.position.map(|value| value.to_string()),
+                                    placeholder: if append_missing { "Auto" } else { "" },
                                     oninput: move |event: FormEvent| {
-                                        placements.write()[index].position = event.value().parse().unwrap_or(0);
+                                        placements.write()[index].position = event.value().parse().ok();
                                     },
                                 }
                             }
@@ -119,9 +132,9 @@ pub(super) fn PlacementEditor(
             }
             if replacing().is_none() {
                 ChoicePicker {
-                    kind: ChoiceKind::Release, disabled: disabled || placements.read().len() >= 1000,
+                    kind: ChoiceKind::Release, disabled: disabled || placements.read().len() >= max,
                     on_pick: move |release: CatalogChoice| {
-                        placements.write().push(PlacementDraft { release, disc: 1, position: 1 });
+                        placements.write().push(PlacementDraft { release, disc: Some(1), position: (!append_missing).then_some(1) });
                     },
                 }
             }

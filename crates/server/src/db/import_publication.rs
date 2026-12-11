@@ -543,12 +543,34 @@ async fn resolve(
             "Import policy requires an explicitly selected existing recording",
         ));
     }
+    let review = target.review.as_ref();
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO recordings (title) VALUES (?) RETURNING id",
+        "INSERT INTO recordings (title, first_release_year, confirmed)
+         VALUES (?, ?, ?) RETURNING id",
     )
     .bind(&target.title)
+    .bind(review.and_then(|review| review.first_release_year))
+    .bind(review.is_some_and(|review| review.confirmed))
     .fetch_one(&mut *c)
     .await?;
+    if let Some(edit) = review.and_then(|review| review.genre_edit.as_ref()) {
+        super::genres::edit(
+            c,
+            crate::library::enrichment::EntityKind::Recording,
+            id,
+            edit,
+        )
+        .await
+        .map_err(|error| match error {
+            super::metadata::MetadataError::Storage(error) => {
+                ImportError::Storage(error)
+            }
+            super::metadata::MetadataError::Invalid(message) => {
+                ImportError::Conflict(message)
+            }
+            _ => ImportError::Conflict("Catalog genres changed during review"),
+        })?;
+    }
     if let Some(mbid) = target
         .review
         .as_ref()

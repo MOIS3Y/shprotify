@@ -205,7 +205,7 @@ pub(super) fn ChoicePicker(
                                             Button {
                                                 r#type: "button", variant: ButtonVariant::Ghost,
                                                 class: "metadata-choice-result", "data-size": "content",
-                                                disabled: selected.iter().any(|entry| same_choice(entry, choice)),
+                                                disabled: selected.iter().any(|entry| entry.id.is_some() && same_choice(entry, choice)),
                                                 onclick: {
                                                     let choice = choice.clone();
                                                     let mut pick = pick;

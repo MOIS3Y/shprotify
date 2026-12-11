@@ -14,7 +14,7 @@ const MAX_GENRES: usize = 32;
 
 /// A selected existing genre or a new name in an unsaved draft.
 #[derive(Clone, PartialEq, Eq)]
-pub(super) enum Choice {
+pub(crate) enum Choice {
     Existing(Genre),
     New(String),
 }
@@ -28,7 +28,7 @@ impl Choice {
     }
 
     /// Convert a draft entry to its correction payload.
-    pub(super) fn selection(&self) -> GenreSelection {
+    pub(crate) fn selection(&self) -> GenreSelection {
         match self {
             Self::Existing(genre) => GenreSelection::Existing { id: genre.id },
             Self::New(name) => GenreSelection::Named { name: name.clone() },
@@ -37,7 +37,7 @@ impl Choice {
 }
 
 #[component]
-pub(super) fn GenreEditor(
+pub(crate) fn GenreEditor(
     mut selected: Signal<Vec<Choice>>,
     automatic: bool,
     mut restore: Signal<bool>,
@@ -61,8 +61,8 @@ pub(super) fn GenreEditor(
                         for (index, genre) in selected.read().iter().enumerate() {
                             li {
                                 GenreBadge { name: genre.name().to_owned() }
-                                if matches!(genre, Choice::New(_)) {
-                                    small { class: "muted", "New" }
+                                if !automatic && matches!(genre, Choice::New(_)) {
+                                    small { class: "metadata-new-label", "New" }
                                 }
                                 RemoveChoice {
                                     name: genre.name().to_owned(),
@@ -80,10 +80,19 @@ pub(super) fn GenreEditor(
                         name: genre.name().to_owned(),
                     }).collect::<Vec<_>>(),
                     on_pick: move |choice: CatalogChoice| {
-                        selected.write().push(match choice.id {
+                        let mut selected = selected.write();
+                        let name = choice.name.clone();
+                        let next = match choice.id {
                             Some(id) => Choice::Existing(Genre { id, name: choice.name }),
                             None => Choice::New(choice.name),
-                        });
+                        };
+                        if let Some(suggested) = selected.iter_mut().find(|entry| {
+                            matches!(entry, Choice::New(original) if original.to_lowercase() == name.to_lowercase())
+                        }) {
+                            *suggested = next;
+                        } else {
+                            selected.push(next);
+                        }
                     },
                 }
                 if can_restore {

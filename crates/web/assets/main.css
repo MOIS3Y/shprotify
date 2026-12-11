@@ -2837,7 +2837,8 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   gap: .55rem;
   min-width: 0;
 }
-.catalog-metadata-dialog :is(.metadata-fields, .metadata-credits) {
+.catalog-metadata-dialog .metadata-fields,
+.import-review-form .metadata-fields {
   grid-template-columns: minmax(0, 1fr);
 }
 .catalog-metadata-dialog :is(
@@ -2945,6 +2946,12 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   list-style: none;
   margin: 0;
   padding: 0;
+}
+.metadata-new-label {
+  flex: none;
+  color: var(--color-success);
+  font-size: .75rem;
+  font-weight: 650;
 }
 .metadata-credit-list {
   display: flex;
@@ -4669,16 +4676,10 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   padding: 0;
   border: 0;
 }
-.import-review-form .import-review-group,
-.import-release-entry {
+.import-review-form .import-review-group {
   padding: .65rem;
   border: 1px solid var(--color-border);
   border-radius: .5rem;
-}
-.import-release-entry {
-  display: grid;
-  min-width: 0;
-  gap: .55rem;
 }
 .import-review-group legend {
   margin-block-end: .35rem;
@@ -4686,16 +4687,6 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .import-review-form .import-review-group legend { padding-inline: .25rem; }
 .import-review-group > button { justify-self: start; }
-.import-credit-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: .25rem;
-}
-.import-remove-credit {
-  align-self: start;
-  margin-block-start: .15rem;
-}
 .import-replacement-progress {
   position: sticky;
   inset-block-start: 0;

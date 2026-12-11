@@ -657,8 +657,17 @@ async fn review(
             .filter(|video| crate::imports::video_id(video))
             .map(|video| format!("https://www.youtube.com/watch?v={video}"))
     });
+    let recording_title = if let Some(recording) = draft.recording_id {
+        sqlx::query_scalar("SELECT title FROM recordings WHERE id=?")
+            .bind(recording)
+            .fetch_optional(&state.pool)
+            .await?
+    } else {
+        None
+    };
     Ok(private(Json(ImportReview {
         draft,
+        recording_title,
         replaceable_preview,
         suggested_mbid,
         source_url,
@@ -717,6 +726,9 @@ async fn confirm(
         return Err(ApiError::BadRequest("Choose one replacement target"));
     }
     let Json(input) = input?;
+    if input.confirmed && user.role != Role::Admin {
+        return Err(ApiError::Forbidden);
+    }
     let job = match (query.replace_file, query.previous) {
         (None, None) => state.service.confirm(user.id, id, input).await?,
         (file, previous) => {
@@ -1693,6 +1705,8 @@ mod tests {
         let mbid = crate::db::discovery::tests::MBID;
         let input = json!({"title":"Intro","artists":[{"id":10}],
             "mbid":mbid.to_uppercase(),
+            "first_release_year": 2009,
+            "genre_edit": {"mode":"manual","genres":[{"name":"Dream Pop"}]},
         "releases":[
             {"release":{"id":10},"disc":1,"position":1},
             {"release":{"name":"Compilation"},"disc":2,"position":3}
@@ -1700,6 +1714,12 @@ mod tests {
         assert_eq!(
             call(&app, "POST", &path, &bob, Some(input.clone())).await.0,
             404
+        );
+        let mut confirmed = input.clone();
+        confirmed["confirmed"] = json!(true);
+        assert_eq!(
+            call(&app, "POST", &path, &alice, Some(confirmed)).await.0,
+            StatusCode::FORBIDDEN,
         );
         let mut invalid = input.clone();
         invalid["mbid"] = json!("invalid");
@@ -1733,6 +1753,16 @@ mod tests {
             "SELECT mbid FROM catalog_metadata WHERE entity_type='recording' AND entity_id=?",
         ).bind(result["recording_id"].as_i64().unwrap()).fetch_one(&f.pool).await.unwrap();
         assert_eq!(stored, mbid);
+        let (_, _, saved) = call(
+            &app,
+            "GET",
+            &format!("/api/v1/recordings/{}", result["recording_id"]),
+            &alice,
+            None,
+        )
+        .await;
+        assert_eq!(saved["first_release_year"], 2009);
+        assert_eq!(saved["genres"][0]["name"], "Dream Pop");
 
         assert_eq!(
             result,
@@ -1759,6 +1789,74 @@ mod tests {
         assert_eq!(call(&app, "GET", preview, "", None).await.0, 404);
         f.service.close().await;
         f.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn admin_can_confirm_a_new_track_without_editing_an_existing_one() {
+        let f = Fixture::new().await;
+        sqlx::raw_sql(
+            "UPDATE users SET role='admin' WHERE id=1;
+             INSERT INTO recordings (id,title,first_release_year,confirmed)
+             VALUES (9,'Existing track',1999,1);
+             INSERT INTO audio_files (recording_id,path,format)
+             VALUES (9,'/external/existing.flac','flac');",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let (app, admin, _) = app(&f).await;
+        let bytes = crate::library::metadata::tests::wave();
+        let draft = staged_upload(&f, bytes.clone(), 1).await;
+        let (status, _, created) = call(
+            &app, "POST", &format!("/api/v1/me/imports/{}/review", draft.id),
+            &admin, Some(json!({
+                "title":"New track", "confirmed":true, "first_release_year":2010,
+            })),
+        ).await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        let mut distinct = bytes;
+        *distinct.last_mut().unwrap() = 2;
+        let bound = f
+            .service
+            .upload(
+                1,
+                SearchRequest::Recording { id: 9 },
+                Some(ImportFormat::Original),
+                true,
+                std::io::Cursor::new(distinct),
+            )
+            .await
+            .unwrap();
+        let bound = f.service.wait_for_preview(1, bound).await.unwrap();
+        assert_eq!(bound.status, "ready", "{:?}", bound.message);
+        let path = format!("/api/v1/me/imports/{}/review", bound.id);
+        let (_, _, review) = call(&app, "GET", &path, &admin, None).await;
+        assert_eq!(review["recording_id"], 9);
+        assert_eq!(review["recording_title"], "Existing track");
+        let (status, _, attached) = call(
+            &app, "POST", &path, &admin, Some(json!({
+                "title":"Unexpected edit", "confirmed":false, "first_release_year":2026,
+                "genre_edit":{"mode":"manual","genres":[{"name":"Should not exist"}]},
+            })),
+        ).await;
+        assert_eq!(status, StatusCode::OK, "{attached}");
+        assert_eq!(attached["recording_id"], 9);
+        let rows: Vec<(String, i64, bool)> = sqlx::query_as(
+            "SELECT title, first_release_year, confirmed FROM recordings ORDER BY id",
+        ).fetch_all(&f.pool).await.unwrap();
+        assert_eq!(
+            rows,
+            [
+                ("Existing track".into(), 1999, true),
+                ("New track".into(), 2010, true)
+            ]
+        );
+        let (files, genres): (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM audio_files WHERE recording_id=9),
+                    (SELECT count(*) FROM genres WHERE name='Should not exist')",
+        ).fetch_one(&f.pool).await.unwrap();
+        assert_eq!((files, genres), (2, 0));
+        f.service.close().await;
     }
 
     #[tokio::test]

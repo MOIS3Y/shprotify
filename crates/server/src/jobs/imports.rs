@@ -1692,8 +1692,19 @@ impl ImportService {
                     .track_number
                     .filter(|n| *n > 0 && recommended_release.is_none()),
             });
+        use crate::library::genres::{MAX_GENRES, name_key, normalized_name};
+        let mut genre_keys = std::collections::HashSet::new();
+        let file_genres = source
+            .tags
+            .genres
+            .iter()
+            .filter_map(|name| normalized_name(name).ok())
+            .filter(|name| genre_keys.insert(name_key(name)))
+            .take(MAX_GENRES)
+            .collect();
         let draft = ImportDraft {
             audio_properties: source.properties,
+            file_genres,
             recording_id: work.target.recording_id,
             metadata: SaveImport {
                 title: work.target.title.clone(),
@@ -1705,6 +1716,9 @@ impl ImportService {
                     .collect(),
                 releases: release.into_iter().collect(),
                 mbid: None,
+                first_release_year: None,
+                genre_edit: None,
+                confirmed: false,
             },
         };
         tokio::fs::File::open(&path).await?.sync_all().await?;

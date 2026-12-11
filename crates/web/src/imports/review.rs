@@ -6,17 +6,15 @@ mod replacement;
 pub(crate) use replacement::ReplaceManagedAudio;
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{
-    ExternalLink, Headphones, Plus, RotateCcw, Search, X,
-};
+use dioxus_icons::lucide::{ExternalLink, Headphones, RotateCcw, X};
 use dioxus_primitives::{
     dialog::{DialogContent, DialogRoot, DialogTitle},
     tabs::{TabContent, TabList, TabTrigger, Tabs},
 };
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    EntityKind, ImportCredit, ImportFormat, ImportJob, ImportPhase,
-    ImportPlacement, ImportReview, ImportSource, ImportStatus,
+    EntityKind, GenreEdit, ImportFormat, ImportJob, ImportPhase, ImportReview,
+    ImportSource, ImportStatus,
 };
 
 use crate::{
@@ -27,6 +25,11 @@ use crate::{
         button::{Button, ButtonVariant},
         input::Input,
         skeleton::Skeleton,
+    },
+    metadata::{
+        ArtistCredits, CatalogChoice, ReviewStatus, can_edit,
+        genres::{Choice as GenreChoice, GenreEditor},
+        placements::{PlacementDraft, PlacementEditor},
     },
     session::AppState,
 };
@@ -316,9 +319,32 @@ fn ReviewForm(
         }
         metadata
     });
-    let mut artist_keys =
-        use_signal(|| (0..review.metadata.artists.len()).collect::<Vec<_>>());
-    let mut next_artist_key = use_signal(|| review.metadata.artists.len());
+    let credits = use_signal(|| {
+        review
+            .metadata
+            .artists
+            .iter()
+            .map(|credit| CatalogChoice::from_import(credit, "Artist"))
+            .collect::<Vec<_>>()
+    });
+    let releases = use_signal(|| {
+        review
+            .metadata
+            .releases
+            .iter()
+            .map(PlacementDraft::from)
+            .collect::<Vec<_>>()
+    });
+    let mut file_genres = use_signal(|| suggested_genres(&review));
+    let mut selected_genres = use_signal(|| suggested_genres(&review));
+    let restore_genres = use_signal(|| false);
+    let update_source_genres = use_callback(move |next: Vec<GenreChoice>| {
+        if *selected_genres.peek() == *file_genres.peek() {
+            selected_genres.set(next.clone());
+        }
+        file_genres.set(next);
+    });
+    let is_admin = can_edit(app);
     let mut failure = use_signal(|| None::<String>);
     let mut stream = use_signal(|| Some(review.stream_url.clone()));
     let mut alternative = use_signal(|| None::<(i64, ImportReview)>);
@@ -339,14 +365,17 @@ fn ReviewForm(
                 || caps.youtube_imports_enabled
                 || caps.link_imports_enabled
         });
-    let credits = metadata.read().artists.clone();
-    let releases = metadata.read().releases.clone();
-    let mut release_keys =
-        use_signal(|| (0..releases.len()).collect::<Vec<_>>());
-    let mut next_release_key = use_signal(|| releases.len());
+    let genres_changed = *selected_genres.read() != *file_genres.read();
+    let artist_search = credits
+        .read()
+        .iter()
+        .map(CatalogChoice::name)
+        .collect::<Vec<_>>()
+        .join(", ");
     let audio = current.audio_properties.as_ref();
     let original_stream = original.stream_url.clone();
     let cancel_stream = original_stream.clone();
+    let original_genres = suggested_genres(&original);
     let show_replace = can_choose && replace_file.is_none();
     let mbid_index = if show_replace { 3usize } else { 2usize };
     let mbid = metadata.read().mbid.clone().unwrap_or_default();
@@ -393,10 +422,21 @@ fn ReviewForm(
                 let value = value.trim();
                 (!value.is_empty()).then(|| value.to_owned())
             });
-            values.releases.retain(|placement| {
-                !matches!(&placement.release, ImportCredit::Named { name }
-                if name.trim().is_empty())
-            });
+            if !locked {
+                values.artists =
+                    credits.read().iter().map(CatalogChoice::credit).collect();
+                values.releases =
+                    releases.read().iter().map(PlacementDraft::edit).collect();
+                values.genre_edit = (!restore_genres()
+                    && *selected_genres.read() != *file_genres.read())
+                .then(|| GenreEdit::Manual {
+                    genres: selected_genres
+                        .read()
+                        .iter()
+                        .map(GenreChoice::selection)
+                        .collect(),
+                });
+            }
             saving.set(true);
             failure.set(None);
             let result = app.check(
@@ -566,20 +606,14 @@ fn ReviewForm(
                     class: "import-review-panel",
                     replacement::SourceChooser {
                         title: metadata.read().title.clone(),
-                        artist: credits
-                            .iter()
-                            .filter_map(|credit| match credit {
-                                ImportCredit::Named { name } => Some(name.as_str()),
-                                ImportCredit::Existing { .. } => None,
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", "),
+                        artist: artist_search,
                         busy: preparing,
                         on_ready: move |(next, review): (i64, ImportReview)| {
                             if let Some((old, _)) = alternative.peek().as_ref() {
                                 discard_staged(app, *old);
                             }
                             stream.set(Some(review.stream_url.clone()));
+                            update_source_genres.call(suggested_genres(&review));
                             alternative.set(Some((next, review)));
                             tab.set(Some("review".into()));
                         },
@@ -597,137 +631,49 @@ fn ReviewForm(
                         event.prevent_default();
                         save.call(());
                     },
-                    if replace_file.is_none() {
-                        label { class: "import-field",
-                            "Track title"
-                            Input {
-                                id: "import-review-title-{id}",
-                                value: metadata.read().title.clone(),
-                                maxlength: "255",
-                                disabled: disabled || locked,
-                                required: true,
-                                oninput: move |event: FormEvent| metadata.write().title = event.value(),
-                            }
-                        }
-                        if locked {
-                            p { class: "muted", "This file will be attached to the existing track." }
-                        } else {
-                            fieldset { class: "import-review-group", disabled,
-                                legend { "Artists" }
-                                for (index, (key, credit)) in artist_keys().into_iter().zip(&credits).enumerate() {
-                                    div {
-                                        key: "{key}",
-                                        class: "import-credit-row",
-                                        ImportEntity {
-                                            kind: EntityKind::Artist,
-                                            label: "Artist",
-                                            current: Some(credit.clone()),
-                                            on_change: move |credit: Option<ImportCredit>| {
-                                                if let Some(entry) = metadata.write().artists.get_mut(index) {
-                                                    *entry = credit
-                                                        .unwrap_or(ImportCredit::Named {
-                                                            name: String::new(),
-                                                        });
-                                                }
-                                            },
-                                        }
-                                        Button {
-                                            class: "import-remove-credit",
-                                            variant: ButtonVariant::Ghost,
-                                            "data-size": "icon-sm",
-                                            aria_label: "Remove artist",
-                                            title: "Remove artist",
-                                            r#type: "button",
-                                            onclick: move |_| {
-                                                metadata.write().artists.remove(index);
-                                                artist_keys.write().remove(index);
-                                            },
-                                            X { size: "1rem" }
-                                        }
-                                    }
-                                }
-                                Button {
-                                    variant: ButtonVariant::Outline,
-                                    r#type: "button",
-                                    onclick: move |_| {
-                                        metadata
-                                            .write()
-                                            .artists
-                                            .push(ImportCredit::Named {
-                                                name: String::new(),
-                                            });
-                                        artist_keys.write().push(next_artist_key());
-                                        next_artist_key += 1;
-                                    },
-                                    Plus { size: "1rem" }
-                                    "Add artist"
-                                }
-                            }
-                            fieldset { class: "import-review-group", disabled,
-                                legend { "Releases" }
-                                for (index, (key, placement)) in release_keys().into_iter().zip(releases).enumerate() {
-                                    div { key: "{key}", class: "import-release-entry",
-                                        div { class: "import-credit-row",
-                                            ImportEntity {
-                                                kind: EntityKind::Release, label: "Release",
-                                                current: Some(placement.release.clone()),
-                                                on_change: move |credit: Option<ImportCredit>| {
-                                                    metadata.write().releases[index].release =
-                                                        credit.unwrap_or(ImportCredit::Named { name: String::new() });
-                                                },
-                                            }
-                                            Button {
-                                                class: "import-remove-credit", variant: ButtonVariant::Ghost,
-                                                "data-size": "icon-sm", aria_label: "Remove release",
-                                                title: "Remove release", r#type: "button",
-                                                onclick: move |_| {
-                                                    metadata.write().releases.remove(index);
-                                                    release_keys.write().remove(index);
-                                                },
-                                                X { size: "1rem" }
-                                            }
-                                        }
-                                        div { class: "placement-numbers",
-                                            label { "Disc"
-                                                Input { r#type: "number", min: "1",
-                                                    value: placement.disc.map(|n| n.to_string()),
-                                                    oninput: move |event: FormEvent| {
-                                                        metadata.write().releases[index].disc = event.value().parse().ok();
-                                                    },
-                                                }
-                                            }
-                                            label { "Track number"
-                                                Input { r#type: "number", min: "1",
-                                                    value: placement.position.map(|n| n.to_string()),
-                                                    oninput: move |event: FormEvent| {
-                                                        metadata.write().releases[index].position = event.value().parse().ok();
-                                                    },
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                Button { variant: ButtonVariant::Outline, r#type: "button",
-                                    disabled: release_keys.read().len() >= 100,
-                                    onclick: move |_| {
-                                        metadata.write().releases.push(ImportPlacement {
-                                            release: ImportCredit::Named { name: String::new() },
-                                            disc: None, position: None,
-                                        });
-                                        release_keys.write().push(next_release_key());
-                                        next_release_key += 1;
-                                    },
-                                    Plus { size: "1rem" }
-                                    "Add release"
-                                }
-                            }
-                        }
-                    } else {
+                    if replace_file.is_some() {
                         p { class: "muted",
                             "This replaces the selected file for everyone. The track details stay the same."
                         }
+                    } else if let Some(recording) = review.recording_id {
+                        div { class: "metadata-fields",
+                            strong { "Add audio to an existing track" }
+                            Link { class: "for-you-link", to: Route::RecordingDetail { id: recording },
+                                {review.recording_title.as_deref().unwrap_or(&review.metadata.title)}
+                            }
+                            p { class: "muted", "The track keeps its current metadata and review status." }
+                        }
+                    } else {
+                        div { class: "metadata-title-row",
+                            label { class: "import-field", "Title"
+                                Input {
+                                    id: "import-review-title-{id}", value: metadata.read().title.clone(),
+                                    maxlength: "255", disabled, required: true,
+                                    oninput: move |event: FormEvent| metadata.write().title = event.value(),
+                                }
+                            }
+                            label { class: "import-field metadata-title-year", "First release year"
+                                Input { r#type: "number", min: "1", max: "9999", disabled,
+                                    value: metadata.read().first_release_year.map(|year| year.to_string()),
+                                    oninput: move |event: FormEvent| metadata.write().first_release_year = event.value().parse().ok(),
+                                }
+                            }
+                        }
+                        ArtistCredits { credits, disabled }
+                        PlacementEditor { placements: releases, disabled, append_missing: true }
+                        GenreEditor {
+                            selected: selected_genres, restore: restore_genres,
+                            automatic: !genres_changed && !file_genres.read().is_empty(),
+                            can_restore: genres_changed, disabled,
+                        }
+                        ReviewStatus {
+                            confirmed: metadata.read().confirmed,
+                            disabled: disabled || !is_admin,
+                            on_change: move |checked| {
+                                if is_admin { metadata.write().confirmed = checked; }
+                            },
+                        }
                     }
-
                 }
             }
         }
@@ -746,6 +692,7 @@ fn ReviewForm(
                     if confirm_preview {
                         alternative.set(None);
                         stream.set(Some(cancel_stream.clone()));
+                        update_source_genres.call(original_genres.clone());
                         failure.set(None);
                     } else {
                         on_cancel.call(current_id);
@@ -789,118 +736,11 @@ fn discard_staged(app: AppState, id: i64) {
     }
 }
 
-#[component]
-fn ImportEntity(
-    kind: EntityKind,
-    label: &'static str,
-    current: Option<ImportCredit>,
-    on_change: EventHandler<Option<ImportCredit>>,
-) -> Element {
-    let mut name = use_signal(|| match &current {
-        Some(ImportCredit::Named { name }) => name.clone(),
-        _ => String::new(),
-    });
-    let mut search = use_signal(String::new);
-    let query = use_catalog(move |connection, _| {
-        let phrase = search();
-        async move {
-            if phrase.is_empty() {
-                return Ok(Vec::new());
-            }
-            let page = connection.search(&phrase, 24, 0).await?;
-            Ok(page
-                .items
-                .into_iter()
-                .filter(|hit| hit.kind == kind)
-                .collect())
-        }
-    });
-    let chosen = matches!(current, Some(ImportCredit::Existing { .. }));
-    let initial_link = use_hook(|| match current {
-        Some(ImportCredit::Existing { id }) => Some(id),
-        _ => None,
-    });
-    let linked_name = use_catalog(move |connection, _| async move {
-        let Some(id) = initial_link else {
-            return Ok(String::new());
-        };
-        match kind {
-            EntityKind::Artist => {
-                connection.artist(id).await.map(|artist| artist.name)
-            }
-            EntityKind::Release => {
-                connection.release(id).await.map(|release| release.title)
-            }
-            _ => Ok(String::new()),
-        }
-    });
-    let display = if chosen && name.read().is_empty() {
-        linked_name
-            .read()
-            .as_ref()
-            .and_then(|result| result.as_ref()?.as_ref().ok())
-            .cloned()
-            .unwrap_or_default()
-    } else {
-        name()
-    };
-    rsx! {
-        div { class: "metadata-fields",
-            div { class: "metadata-input-action",
-                Input {
-                    aria_label: label,
-                    placeholder: "Search or enter a name",
-                    value: display,
-                    maxlength: "255",
-                    oninput: move |event: FormEvent| {
-                        let value = event.value();
-                        search.set(String::new());
-                        name.set(value.clone());
-                        on_change
-                            .call(
-                                (!value.trim().is_empty()).then_some(ImportCredit::Named { name: value }),
-                            );
-                    },
-                }
-                Button {
-                    r#type: "button",
-                    variant: ButtonVariant::Outline,
-                    disabled: name.read().trim().is_empty(),
-                    onclick: move |_| search.set(name.read().trim().to_owned()),
-                    Search { size: "1rem" }
-                    "Find"
-                }
-            }
-            if chosen {
-                small { class: "muted", "Linked to the library" }
-            }
-            if !search.read().is_empty() {
-                {query_view(query, |matches| rsx! {
-                    if matches.is_empty() {
-                        p { class: "muted", "No matches in the library." }
-                    }
-                    ul { class: "metadata-artist-results",
-                        for hit in matches {
-                            li { key: "{hit.id}",
-                                Button {
-                                    r#type: "button",
-                                    variant: ButtonVariant::Ghost,
-                                    onclick: {
-                                        let hit_title = hit.title.clone();
-                                        let id = hit.id;
-                                        move |_| {
-                                            name.set(hit_title.clone());
-                                            search.set(String::new());
-                                            on_change.call(Some(ImportCredit::Existing { id }));
-                                        }
-                                    },
-                                    "{hit.title}"
-                                }
-                            }
-                        }
-                    }
-                })}
-            }
-        }
-    }
+fn suggested_genres(review: &ImportReview) -> Vec<GenreChoice> {
+    review
+        .file_genres
+        .iter()
+        .cloned()
+        .map(GenreChoice::New)
+        .collect()
 }

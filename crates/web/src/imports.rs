@@ -754,7 +754,7 @@ fn HistoryRow(
                 } else if (youtube_enabled && job.source == ImportSource::Youtube)
                     || (links_enabled && job.source == ImportSource::Direct)
                 {
-                    RetryDownload { id, completed: job.status == ImportStatus::Completed, on_changed }
+                    RetryImport { id, source: job.source, completed: job.status == ImportStatus::Completed, on_changed }
                 }
                 if job.status == ImportStatus::Ready && job.source == ImportSource::Upload {
                     ImportAction {
@@ -788,13 +788,18 @@ fn HistoryRow(
 
 /// Requeue the same terminal source and surface any admission failure.
 #[component]
-pub(crate) fn RetryDownload(
+fn RetryImport(
     id: i64,
+    source: ImportSource,
     completed: bool,
     on_changed: EventHandler<()>,
 ) -> Element {
     let (mut review_id, busy, retry) = use_download_retry();
-    let label = if completed { "Download again" } else { "Retry" };
+    let label = match (completed, source) {
+        (true, ImportSource::Youtube) => "Re-import from YouTube",
+        (true, ImportSource::Direct) => "Re-import from link",
+        _ => "Retry import",
+    };
     if busy() || review_id().is_some() {
         return rsx! {
             review::ReviewFlow { job_id: review_id, on_changed: move |_| {
@@ -805,8 +810,7 @@ pub(crate) fn RetryDownload(
     }
     rsx! {
         ImportAction { label, on_press: move |_| retry.call(id),
-            if completed { Download { size: "1rem" } }
-            else { RotateCw { size: "1rem" } }
+            RotateCw { size: "1rem" }
         }
     }
 }
@@ -908,7 +912,7 @@ pub(crate) fn use_download_retry()
             match result {
                 Ok(job) => review_id.set(Some(job.id)),
                 Err(error) => toast.error(
-                    "Could not repeat download".into(),
+                    "Could not retry import".into(),
                     ToastOptions::new().description(error_message(&error)),
                 ),
             }

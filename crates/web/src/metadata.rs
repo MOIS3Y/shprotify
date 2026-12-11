@@ -1,9 +1,9 @@
 //! Administrative catalog edits and confirmation of MusicBrainz matches.
 
 mod artwork;
-mod genres;
+pub(crate) mod genres;
 mod picker;
-mod placements;
+pub(crate) mod placements;
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{ExternalLink, Pencil, Search, Trash2, X};
@@ -467,22 +467,9 @@ fn ManualMetadata(
                     {description()}
                 }
                 if kind == EntityKind::Recording {
-                    div { class: "metadata-review-status",
-                        div {
-                            strong { "Review status" }
-                            span { class: "muted",
-                                if draft.read().confirmed.unwrap_or(false) { "Confirmed" }
-                                else { "Needs review" }
-                            }
-                        }
-                        Switch {
-                            aria_label: "Mark as confirmed",
-                            checked: Some(draft.read().confirmed.unwrap_or(false)),
-                            disabled: saving(),
-                            on_checked_change: move |checked| {
-                                draft.write().confirmed = Some(checked);
-                            },
-                        }
+                    ReviewStatus {
+                        confirmed: draft.read().confirmed.unwrap_or(false), disabled: saving(),
+                        on_change: move |checked| draft.write().confirmed = Some(checked),
                     }
                 }
                 if let Some((text, conflict)) = error() {
@@ -499,14 +486,57 @@ fn ManualMetadata(
     }
 }
 
+/// Show the catalog verification state and its administrator control.
+#[component]
+pub(crate) fn ReviewStatus(
+    confirmed: bool,
+    disabled: bool,
+    on_change: EventHandler<bool>,
+) -> Element {
+    rsx! {
+        div { class: "metadata-review-status",
+            div {
+                strong { "Review status" }
+                span { class: "muted",
+                    if confirmed { "Confirmed" } else { "Needs review" }
+                }
+            }
+            Switch {
+                aria_label: "Mark as confirmed", checked: Some(confirmed),
+                disabled, on_checked_change: on_change,
+            }
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
-struct CatalogChoice {
+pub(crate) struct CatalogChoice {
     id: Option<i64>,
     name: String,
 }
 
 impl CatalogChoice {
-    fn credit(&self) -> ImportCredit {
+    /// Convert a suggested import credit into a picker selection.
+    pub(crate) fn from_import(credit: &ImportCredit, entity: &str) -> Self {
+        match credit {
+            ImportCredit::Existing { id } => Self {
+                id: Some(*id),
+                name: format!("{entity} #{id}"),
+            },
+            ImportCredit::Named { name } => Self {
+                id: None,
+                name: name.clone(),
+            },
+        }
+    }
+
+    /// Display name selected or suggested for this credit.
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Build the selected ID or deferred creation request.
+    pub(crate) fn credit(&self) -> ImportCredit {
         match self.id {
             Some(id) => ImportCredit::Existing { id },
             None => ImportCredit::Named {
@@ -517,7 +547,7 @@ impl CatalogChoice {
 }
 
 #[component]
-fn ArtistCredits(
+pub(crate) fn ArtistCredits(
     mut credits: Signal<Vec<CatalogChoice>>,
     disabled: bool,
 ) -> Element {
@@ -529,7 +559,7 @@ fn ArtistCredits(
                     for (index, artist) in credits.read().iter().enumerate() {
                         li {
                             span { "{artist.name}" }
-                            if artist.id.is_none() { small { class: "muted", "New" } }
+                            if artist.id.is_none() { small { class: "metadata-new-label", "New" } }
                             RemoveChoice {
                                 name: artist.name.clone(),
                                 on_remove: move |_| { credits.write().remove(index); },
@@ -541,7 +571,16 @@ fn ArtistCredits(
             ChoicePicker {
                 kind: ChoiceKind::Artist, disabled: disabled || credits.read().len() >= 100,
                 selected: credits(),
-                on_pick: move |artist: CatalogChoice| credits.write().push(artist),
+                on_pick: move |artist: CatalogChoice| {
+                    let mut credits = credits.write();
+                    if let Some(suggested) = credits.iter_mut().find(|entry| {
+                        entry.id.is_none() && picker::same_choice(entry, &artist)
+                    }) {
+                        *suggested = artist;
+                    } else {
+                        credits.push(artist);
+                    }
+                },
             }
         }
     }

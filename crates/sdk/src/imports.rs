@@ -4,7 +4,7 @@ use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{Client, Credential, Error};
+use crate::{Client, Credential, Error, GenreEdit};
 
 const IMPORTS: &str = "me/imports";
 
@@ -225,6 +225,15 @@ pub struct SaveImport {
     /// MusicBrainz recording ID explicitly chosen for a new catalog track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mbid: Option<String>,
+    /// Year the recording was first released, when explicitly known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_release_year: Option<u16>,
+    /// Optional manual genre selection. Omission keeps genres from file tags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genre_edit: Option<GenreEdit>,
+    /// Administrator confirmation for a newly published recording.
+    #[serde(default)]
+    pub confirmed: bool,
 }
 
 /// Measured properties of the file that will be published.
@@ -264,6 +273,11 @@ pub struct ImportReview {
     pub replaceable_preview: bool,
     /// Recording ID supplied by the recommendation, pending user confirmation.
     pub suggested_mbid: Option<String>,
+    /// Normalized genres observed in the staged audio.
+    #[serde(default)]
+    pub file_genres: Vec<String>,
+    /// Current title of the linked catalog recording, when available.
+    pub recording_title: Option<String>,
 }
 
 /// Active work within the download or verification lifecycle.
