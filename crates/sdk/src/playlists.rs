@@ -1,4 +1,4 @@
-//! Account-owned playlists and versioned track order.
+//! Owned and published playlists with versioned track order.
 
 use http::{Method, StatusCode};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -7,12 +7,16 @@ use serde_json::json;
 use crate::{Client, Credential, Error};
 
 const PLAYLISTS: &str = "me/playlists";
+const SHARED_PLAYLISTS: &str = "playlists";
 
-/// Metadata for a playlist owned by the authenticated account.
+/// Metadata for an owned or published playlist.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Playlist {
     /// Stable playlist identifier.
     pub id: i64,
+    /// Account name of the playlist owner, when supplied.
+    #[serde(default)]
+    pub owner_name: Option<String>,
     /// Display name.
     pub name: String,
     /// Optional description as plain text, or an empty string.
@@ -33,10 +37,10 @@ pub struct Playlist {
     pub duration_ms: Option<i64>,
 }
 
-/// A page of the account's playlists in ascending ID order.
+/// A page of playlists in ascending ID order.
 #[derive(Deserialize)]
 pub struct PlaylistPage {
-    /// Owned playlists.
+    /// Playlists matching the requested scope.
     pub items: Vec<Playlist>,
     /// Effective page size.
     pub limit: i64,
@@ -81,6 +85,57 @@ impl Client {
         offset: i64,
     ) -> Result<PlaylistPage, Error> {
         self.playlist_page(PLAYLISTS, session, limit, offset).await
+    }
+
+    /// List playlists published to signed-in members of this server.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for denied access, invalid paging, or request failures.
+    pub async fn published_playlists(
+        &self,
+        session: &Credential,
+        limit: i64,
+        offset: i64,
+    ) -> Result<PlaylistPage, Error> {
+        self.playlist_page(SHARED_PLAYLISTS, session, limit, offset)
+            .await
+    }
+
+    /// Read one published playlist as a signed-in server member.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for denied access, missing playlists or request failure.
+    pub async fn published_playlist(
+        &self,
+        session: &Credential,
+        id: i64,
+    ) -> Result<Playlist, Error> {
+        self.get(&format!("{SHARED_PLAYLISTS}/{id}"), Some(session))
+            .await?
+            .json()
+    }
+
+    /// Read one versioned page of published track occurrences.
+    ///
+    /// # Errors
+    ///
+    /// Returns access, lookup, paging or request errors.
+    pub async fn published_playlist_tracks(
+        &self,
+        session: &Credential,
+        id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<PlaylistTrackPage, Error> {
+        self.playlist_page(
+            &format!("{SHARED_PLAYLISTS}/{id}/tracks"),
+            session,
+            limit,
+            offset,
+        )
+        .await
     }
 
     /// Create an empty private playlist.
@@ -139,19 +194,49 @@ impl Client {
         name: &str,
         description: &str,
     ) -> Result<Playlist, Error> {
+        let body = json!({
+            "version": version,
+            "name": name,
+            "description": description,
+        });
+        self.put_playlist_details(session, id, body).await
+    }
+
+    /// Save metadata and an explicit publication change together.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for stale versions, rejected metadata or request failure.
+    pub async fn edit_playlist_with_visibility(
+        &self,
+        session: &Credential,
+        id: i64,
+        version: i64,
+        name: &str,
+        description: &str,
+        publish: bool,
+    ) -> Result<Playlist, Error> {
+        let body = json!({
+            "version": version,
+            "name": name,
+            "description": description,
+            "publish": publish,
+        });
+        self.put_playlist_details(session, id, body).await
+    }
+
+    async fn put_playlist_details(
+        &self,
+        session: &Credential,
+        id: i64,
+        body: serde_json::Value,
+    ) -> Result<Playlist, Error> {
         self.transport
             .send(
                 Method::PUT,
                 self.address.endpoint(&format!("{PLAYLISTS}/{id}")),
                 Some(&session.access_token),
-                Some(
-                    json!({
-                        "version": version,
-                        "name": name,
-                        "description": description,
-                    })
-                    .to_string(),
-                ),
+                Some(body.to_string()),
             )
             .await?
             .json()

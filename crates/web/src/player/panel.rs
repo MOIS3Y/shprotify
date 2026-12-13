@@ -73,7 +73,7 @@ pub(crate) fn PlayActions(
     let action = if let Some(position) = playlist {
         Action::Playlist {
             id: position.id,
-            start: Some(position),
+            action: super::PlaylistAction::Play(Some(position)),
         }
     } else if current {
         Action::Toggle

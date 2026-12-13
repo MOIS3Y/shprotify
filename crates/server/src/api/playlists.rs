@@ -64,6 +64,8 @@ struct EditPlaylist {
     #[serde(default)]
     #[schema(max_length = 2000, default = "")]
     description: String,
+    /// Explicit publication change, omitted to preserve current visibility.
+    publish: Option<bool>,
 }
 
 /// Whole ordered list of recording occurrences, including repeated recordings.
@@ -227,10 +229,16 @@ async fn edit_playlist(
     version(input.version)?;
     let details = PlaylistDetails::new(&input.name, &input.description)
         .map_err(ApiError::Validation)?;
-    let playlist =
-        db::playlists::edit(&pool, user.id, id, input.version, details)
-            .await
-            .map_err(playlist_error)?;
+    let playlist = db::playlists::edit(
+        &pool,
+        user.id,
+        id,
+        input.version,
+        details,
+        input.publish,
+    )
+    .await
+    .map_err(playlist_error)?;
     Ok(private(Json(playlist)))
 }
 
@@ -899,6 +907,61 @@ mod tests {
             401
         );
         fixture.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn saves_metadata_and_publication_in_one_versioned_edit() {
+        let fixture = Fixture::new().await;
+        let created = fixture
+            .alice(
+                "POST",
+                "/api/v1/me/playlists",
+                Some(json!({"name":"Private mix"})),
+            )
+            .await;
+        let id = created.2["id"].as_i64().unwrap();
+        let owned = format!("/api/v1/me/playlists/{id}");
+        let shared = format!("/api/v1/playlists/{id}");
+        let saved = fixture
+            .alice(
+                "PUT",
+                &owned,
+                Some(json!({
+                    "version": 1, "name": "Shared mix", "publish": true,
+                })),
+            )
+            .await;
+        assert_eq!(saved.0, 200);
+        assert_eq!(saved.2["version"], 2);
+        assert_eq!(saved.2["owner_name"], "alice");
+        let preview =
+            request(&fixture.app, "GET", &shared, Some(&fixture.bob), None)
+                .await;
+        assert_eq!(preview.2["name"], "Shared mix");
+        assert_eq!(preview.2["is_public"], true);
+
+        let stale = fixture
+            .alice(
+                "PUT",
+                &owned,
+                Some(json!({
+                    "version": 1, "name": "Stale edit", "publish": false,
+                })),
+            )
+            .await;
+        assert_eq!(stale.0, 409);
+        assert_eq!(fixture.alice("GET", &shared, None).await.2, saved.2);
+        let hidden = fixture
+            .alice(
+                "PUT",
+                &owned,
+                Some(json!({
+                    "version": 2, "name": "Shared mix", "publish": false,
+                })),
+            )
+            .await;
+        assert_eq!(hidden.2["version"], 3);
+        assert_eq!(fixture.alice("GET", &shared, None).await.0, 404);
     }
 
     /// Shared reads require auth; visibility requires an explicit boolean.

@@ -1,4 +1,4 @@
-//! Owned playlists, track selection, and ordered playback.
+//! Owned and shared playlists, editing, and playback.
 
 mod editor;
 mod picker;
@@ -9,11 +9,13 @@ use std::collections::{HashMap, HashSet};
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
-    ArrowLeft, ListMusic, ListOrdered, Pause, Pencil, Play, Plus, Trash2, X,
+    ArrowLeft, ListMusic, ListOrdered, ListPlus, Pause, Pencil, Play, Plus,
+    Shuffle, Trash2, UserRound, Users, X,
 };
 use dioxus_primitives::{
     dialog::{DialogContent, DialogRoot, DialogTitle},
     toast::{ToastOptions, use_toast},
+    tooltip::{Tooltip, TooltipContent, TooltipTrigger},
 };
 use shprotify_core::{Error, Playlist, PlaylistPage as PlaylistMetadataPage};
 
@@ -29,6 +31,7 @@ use crate::{
         card::Card,
         empty_state::EmptyState,
         input::Input,
+        switch::Switch,
     },
     favorites::use_favorite_ids,
     player::Player,
@@ -86,19 +89,23 @@ fn signed_in(app: AppState) -> bool {
 
 fn use_playlists(
     offset: Signal<i64>,
+    shared: bool,
 ) -> Resource<Option<Result<(PlaylistMetadataPage, bool), Error>>> {
     let ui: PlaylistUi = use_context();
     use_catalog(move |connection, limit| {
         let _ = (ui.revision)();
         let start = offset();
         async move {
-            let page = connection.playlists(limit, start).await?;
+            let load = async |limit, offset| {
+                if shared {
+                    connection.published_playlists(limit, offset).await
+                } else {
+                    connection.playlists(limit, offset).await
+                }
+            };
+            let page = load(limit, start).await?;
             let has_more = page.items.len() as i64 == page.limit
-                && !connection
-                    .playlists(1, start + page.limit)
-                    .await?
-                    .items
-                    .is_empty();
+                && !load(1, start + page.limit).await?.items.is_empty();
             Ok((page, has_more))
         }
     })
@@ -106,7 +113,7 @@ fn use_playlists(
 
 /// Browse and manage the signed-in account's playlists.
 #[component]
-pub(crate) fn PlaylistsPage() -> Element {
+pub(crate) fn PlaylistsPage(#[props(default)] shared: bool) -> Element {
     let app: AppState = use_context();
     let mut creating = use_signal(|| false);
     let busy = use_signal(|| false);
@@ -114,25 +121,37 @@ pub(crate) fn PlaylistsPage() -> Element {
     rsx! {
         section { class: "playlist-page",
             h1 { "Playlists" }
-            Card { class: "for-you-wave playlist-hero",
+            if signed_in(app) {
+                nav { class: "for-you-tabs playlist-tabs", aria_label: "Playlist visibility",
+                    Link { to: Route::Playlists {}, aria_current: (!shared).then_some("page"), "My playlists" }
+                    Link { to: Route::SharedPlaylists {}, aria_current: shared.then_some("page"), "Shared playlists" }
+                }
+            }
+            Card { class: "for-you-wave playlist-hero playlist-list-hero",
                 div { class: "for-you-wave-copy",
-                    h2 { "Your playlists" }
-                    p { "Collect tracks for any mood and play them in the order you choose." }
-                    if signed_in(app) {
+                    if shared {
+                        h2 { "Shared playlists" }
+                        p { "Playlists shared by people on this server." }
+                    } else {
+                        h2 { "Your playlists" }
+                        p { "Collect tracks for any mood and play them in the order you choose." }
+                    }
+                    if !signed_in(app) {
+                        Link { to: Route::Account {}, "Sign in to view playlists" }
+                    } else if !shared {
                         Button { onclick: move |_| creating.set(true),
                             Plus { size: "1rem" }
                             "New playlist"
                         }
-                    } else {
-                        Link { to: Route::Account {}, "Sign in to view playlists" }
                     }
                 }
                 div { class: "for-you-wave-art", aria_hidden: "true",
-                    ListMusic { size: "3.25rem" }
+                    if shared { Users { size: "3.25rem" } }
+                    else { ListMusic { size: "3.25rem" } }
                 }
             }
             if signed_in(app) {
-                PlaylistList {}
+                PlaylistList { key: "{shared}", shared }
                 if creating() {
                     PlaylistDialog {
                         title: "New playlist", busy,
@@ -159,11 +178,11 @@ enum PlaylistEdit {
 }
 
 #[component]
-fn PlaylistList() -> Element {
+fn PlaylistList(shared: bool) -> Element {
     let app: AppState = use_context();
     let toast = use_toast();
     let mut offset = use_signal(|| 0);
-    let mut query = use_playlists(offset);
+    let mut query = use_playlists(offset, shared);
     let mut editing = use_signal(|| None::<PlaylistEdit>);
     let mut target = use_signal(|| None::<Playlist>);
     let mut open = use_signal(|| false);
@@ -182,9 +201,13 @@ fn PlaylistList() -> Element {
         {query_view(query, |(page, has_more)| rsx! {
             if page.items.is_empty() {
                 EmptyState {
-                    title: "No playlists yet",
+                    title: if shared { "No shared playlists yet" } else { "No playlists yet" },
                     icon: rsx! { ListMusic { size: "1.25rem" } },
-                    p { "Create a playlist to keep tracks together." }
+                    if shared {
+                        p { "Share a playlist from My playlists to add it here." }
+                    } else {
+                        p { "Create a playlist to keep tracks together." }
+                    }
                 }
             } else {
                 ul { class: "playlist-grid",
@@ -192,7 +215,7 @@ fn PlaylistList() -> Element {
                         li { key: "{playlist.id}",
                             PlaylistCard {
                                 playlist: playlist.clone(),
-                                disabled: deleting(),
+                                shared, disabled: deleting(),
                                 on_edit: move |edit| editing.set(Some(edit)),
                                 on_delete: move |playlist| {
                                     target.set(Some(playlist));
@@ -249,6 +272,7 @@ fn PlaylistList() -> Element {
 #[component]
 fn PlaylistCard(
     playlist: Playlist,
+    shared: bool,
     disabled: bool,
     on_edit: EventHandler<PlaylistEdit>,
     on_delete: EventHandler<Playlist>,
@@ -258,8 +282,13 @@ fn PlaylistCard(
         Card { class: "playlist-card",
             PlaylistArtwork {}
             div { class: "playlist-card-copy",
-                h2 {
-                    Link { to: Route::PlaylistDetail { id }, "{playlist.name}" }
+                div { class: "playlist-card-title",
+                    h2 { Link { to: Route::PlaylistDetail { id }, "{playlist.name}" } }
+                    if shared && let Some(owner) = playlist.owner_name.as_ref() {
+                        PlaylistBadge { owner: owner.clone() }
+                    } else if !shared && playlist.is_public {
+                        PlaylistBadge {}
+                    }
                 }
                 if !playlist.description.is_empty() {
                     p { class: "playlist-description muted", "{playlist.description}" }
@@ -274,27 +303,43 @@ fn PlaylistCard(
                     id, name: playlist.name.clone(),
                     has_tracks: playlist.track_count != Some(0), compact: true,
                 }
-                Button {
-                    variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                    aria_label: "Edit playlist {playlist.name}", title: "Edit playlist",
-                    onclick: move |_| on_edit.call(PlaylistEdit::Details(id)),
-                    Pencil { size: "1rem" }
-                }
-                Button {
-                    variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                    disabled: playlist.track_count == Some(0),
-                    aria_label: "Edit tracks in {playlist.name}", title: "Edit tracks",
-                    onclick: move |_| on_edit.call(PlaylistEdit::Tracks(id)),
-                    ListOrdered { size: "1rem" }
-                }
-                Button {
-                    variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                    disabled, aria_label: "Delete playlist {playlist.name}",
-                    title: "Delete playlist",
-                    onclick: move |_| on_delete.call(playlist.clone()),
-                    Trash2 { size: "1rem" }
+                if !shared {
+                    Button {
+                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                        aria_label: "Edit playlist {playlist.name}", title: "Edit playlist",
+                        onclick: move |_| on_edit.call(PlaylistEdit::Details(id)),
+                        Pencil { size: "1rem" }
+                    }
+                    Button {
+                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                        disabled: playlist.track_count == Some(0),
+                        aria_label: "Edit tracks in {playlist.name}", title: "Edit tracks",
+                        onclick: move |_| on_edit.call(PlaylistEdit::Tracks(id)),
+                        ListOrdered { size: "1rem" }
+                    }
+                    Button {
+                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                        disabled, aria_label: "Delete playlist {playlist.name}",
+                        title: "Delete playlist",
+                        onclick: move |_| on_delete.call(playlist.clone()),
+                        Trash2 { size: "1rem" }
+                    }
                 }
             }
+        }
+    }
+}
+
+#[component]
+fn PlaylistBadge(#[props(default)] owner: Option<String>) -> Element {
+    rsx! {
+        span { class: "playlist-badge",
+            span { aria_hidden: "true",
+                if owner.is_some() { UserRound { size: ".875rem" } }
+                else { Users { size: ".875rem" } }
+            }
+            if let Some(owner) = owner { "By {owner}" }
+            else { "Shared" }
         }
     }
 }
@@ -309,10 +354,10 @@ fn PlaylistPlaybackButton(
     let player: Player = use_context();
     let ui: PlaylistUi = use_context();
     let playback = player.playlist_playing(id);
-    let label = match playback {
-        Some(true) => "Pause playlist",
-        Some(false) => "Resume playlist",
-        None => "Play playlist",
+    let (label, caption) = match playback {
+        Some(true) => ("Pause playlist", "Pause"),
+        Some(false) => ("Resume playlist", "Resume"),
+        None => ("Play playlist", "Play"),
     };
     rsx! {
         Button {
@@ -324,7 +369,33 @@ fn PlaylistPlaybackButton(
             onclick: move |_| ui.toggle_playback.call(id),
             if playback == Some(true) { Pause { size: "1rem" } }
             else { Play { size: "1rem" } }
-            if !compact { "{label}" }
+            if !compact { "{caption}" }
+        }
+    }
+}
+
+/// Keep secondary header actions compact with a single focus target.
+#[component]
+fn PlaylistHeaderAction(
+    label: &'static str,
+    #[props(default)] disabled: bool,
+    on_press: EventHandler<MouseEvent>,
+    children: Element,
+) -> Element {
+    rsx! {
+        Tooltip { class: "history-tooltip-anchor",
+            TooltipTrigger {
+                r#as: move |attributes: Vec<Attribute>| rsx! {
+                    button {
+                        class: "icon-button", r#type: "button",
+                        aria_label: label, disabled,
+                        onclick: move |event| on_press.call(event),
+                        ..attributes,
+                        {children.clone()}
+                    }
+                }
+            }
+            TooltipContent { class: "history-tooltip", "{label}" }
         }
     }
 }
@@ -421,11 +492,13 @@ fn PlaylistDialog(
 }
 
 #[component]
-fn BackToPlaylists() -> Element {
+fn BackToPlaylists(#[props(default)] shared: bool) -> Element {
     rsx! {
-        Link { to: Route::Playlists {}, class: "playlist-link",
+        Link {
+            to: if shared { Route::SharedPlaylists {} } else { Route::Playlists {} },
+            class: "playlist-link",
             ArrowLeft { size: "1rem" }
-            "Playlists"
+            if shared { "Shared playlists" } else { "Playlists" }
         }
     }
 }
@@ -519,6 +592,8 @@ fn PlaylistForm(
             .as_ref()
             .map_or_else(String::new, |p| p.description.clone())
     });
+    let mut publish =
+        use_signal(|| playlist.as_ref().is_some_and(|p| p.is_public));
     let mut conflict = use_signal(|| false);
     let target = playlist.as_ref().map(|p| (p.id, p.version));
     rsx! {
@@ -538,7 +613,9 @@ fn PlaylistForm(
                 }
                 busy.set(true);
                 let result = if let Some((id, version)) = target {
-                    connection.edit_playlist(id, version, &title, &notes).await
+                    connection
+                        .edit_playlist_with_visibility(id, version, &title, &notes, publish())
+                        .await
                 } else {
                     connection.create_playlist(&title, &notes).await
                 };
@@ -571,6 +648,19 @@ fn PlaylistForm(
                 rows: "3", maxlength: "2000", value: description(),
                 disabled: busy(),
                 oninput: move |event| description.set(event.value()),
+            }
+            if target.is_some() {
+                div { class: "playlist-publication",
+                    div {
+                        strong { "Share with everyone on this server" }
+                        p { class: "muted", "Members can find and play this playlist." }
+                    }
+                    Switch {
+                        checked: Some(publish()), disabled: busy(),
+                        aria_label: "Share with everyone on this server",
+                        on_checked_change: move |checked| publish.set(checked),
+                    }
+                }
             }
             if conflict() {
                 p { class: "error", role: "alert",
@@ -616,6 +706,8 @@ pub(crate) fn PlaylistPage(id: i64) -> Element {
 
 #[component]
 fn PlaylistView(id: i64) -> Element {
+    let app: AppState = use_context();
+    let player: Player = use_context();
     let grid = LayoutSection::Playlists.is_grid();
     let ui: PlaylistUi = use_context();
     let mut editing = use_signal(|| None::<PlaylistEdit>);
@@ -626,15 +718,28 @@ fn PlaylistView(id: i64) -> Element {
         let limit = limit
             .min(connection.capabilities().batch_limit.clamp(1, 100) as i64);
         async move {
-            let playlist = connection.playlist(id).await?;
-            let page = connection.playlist_tracks(id, limit, start).await?;
+            let (playlist, owned) = match connection.playlist(id).await {
+                Ok(playlist) => (playlist, true),
+                Err(error) if error.is_not_found() => {
+                    (connection.published_playlist(id).await?, false)
+                }
+                Err(error) => return Err(error),
+            };
+            let load = async |limit, offset| {
+                if owned {
+                    connection.playlist_tracks(id, limit, offset).await
+                } else {
+                    connection
+                        .published_playlist_tracks(id, limit, offset)
+                        .await
+                }
+            };
+            let page = load(limit, start).await?;
             if playlist.version != page.version {
                 return Err(Error::PlaylistChanged);
             }
             let has_more = if page.items.len() as i64 == page.limit {
-                let next = connection
-                    .playlist_tracks(id, 1, start + page.limit)
-                    .await?;
+                let next = load(1, start + page.limit).await?;
                 if next.version != page.version {
                     return Err(Error::PlaylistChanged);
                 }
@@ -660,7 +765,7 @@ fn PlaylistView(id: i64) -> Element {
                     .map(|recording| (recording.id, recording))
                     .collect()
             };
-            Ok((playlist, page, recordings, has_more))
+            Ok((playlist, owned, page, recordings, has_more))
         }
     });
 
@@ -670,7 +775,9 @@ fn PlaylistView(id: i64) -> Element {
             .as_ref()
             .and_then(Option::as_ref)
             .and_then(|result| result.as_ref().ok())
-            .map(|(_, _, recordings, _)| recordings.keys().copied().collect())
+            .map(|(_, _, _, recordings, _)| {
+                recordings.keys().copied().collect()
+            })
             .unwrap_or_default()
     });
 
@@ -679,12 +786,18 @@ fn PlaylistView(id: i64) -> Element {
         .as_ref()
         .and_then(Option::as_ref)
         .and_then(|result| result.as_ref().ok())
-        .is_some_and(|(_, _, recordings, _)| !recordings.is_empty());
+        .is_some_and(|(_, _, _, recordings, _)| !recordings.is_empty());
+    let shared = query
+        .read()
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|result| result.as_ref().ok())
+        .is_some_and(|(_, owned, _, _, _)| !owned);
     rsx! {
         DetailNavigation { layout: has_recordings.then_some(LayoutSection::Playlists),
-            BackToPlaylists {}
+            BackToPlaylists { shared }
         }
-        {query_view(query, |(playlist, page, recordings, has_more)| {
+        {query_view(query, |(playlist, owned, page, recordings, has_more)| {
             let has_tracks = playlist.track_count.map_or_else(
                 || !page.items.is_empty() || page.offset > 0,
                 |count| count > 0,
@@ -693,6 +806,11 @@ fn PlaylistView(id: i64) -> Element {
                 Card { class: "for-you-wave playlist-hero playlist-detail-heading",
                     div { class: "for-you-wave-copy",
                         h1 { "{playlist.name}" }
+                        if !*owned && let Some(owner) = playlist.owner_name.as_ref() {
+                            PlaylistBadge { owner: owner.clone() }
+                        } else if *owned && playlist.is_public {
+                            PlaylistBadge {}
+                        }
                         if !playlist.description.is_empty() {
                             p { class: "playlist-description muted", "{playlist.description}" }
                         }
@@ -704,16 +822,30 @@ fn PlaylistView(id: i64) -> Element {
                             PlaylistPlaybackButton {
                                 id, name: playlist.name.clone(), has_tracks,
                             }
-                            Button { variant: ButtonVariant::Outline,
-                                onclick: move |_| editing.set(Some(PlaylistEdit::Details(id))),
-                                Pencil { size: "1rem" }
-                                "Edit playlist"
-                            }
                             if has_tracks {
-                                Button { variant: ButtonVariant::Outline,
-                                    onclick: move |_| editing.set(Some(PlaylistEdit::Tracks(id))),
-                                    ListOrdered { size: "1rem" }
-                                    "Edit tracks"
+                                PlaylistHeaderAction {
+                                    label: "Shuffle", disabled: player.busy(),
+                                    on_press: move |_| player.shuffle_playlist(app, id),
+                                    Shuffle { size: "1rem" }
+                                }
+                                PlaylistHeaderAction {
+                                    label: "Add to queue", disabled: player.busy(),
+                                    on_press: move |_| player.enqueue_playlist(app, id),
+                                    ListPlus { size: "1rem" }
+                                }
+                            }
+                            if *owned {
+                                if has_tracks {
+                                    PlaylistHeaderAction {
+                                        label: "Edit tracks",
+                                        on_press: move |_| editing.set(Some(PlaylistEdit::Tracks(id))),
+                                        ListOrdered { size: "1rem" }
+                                    }
+                                }
+                                PlaylistHeaderAction {
+                                    label: "Edit playlist",
+                                    on_press: move |_| editing.set(Some(PlaylistEdit::Details(id))),
+                                    Pencil { size: "1rem" }
                                 }
                             }
                         }
@@ -729,7 +861,9 @@ fn PlaylistView(id: i64) -> Element {
                         EmptyState {
                             title: "This playlist is empty",
                             icon: rsx! { ListMusic { size: "1.25rem" } },
-                            p { "Use Add to playlist on any track to put it here." }
+                            if *owned {
+                                p { "Use Add to playlist on any track to put it here." }
+                            }
                         }
                     }
                 } else {

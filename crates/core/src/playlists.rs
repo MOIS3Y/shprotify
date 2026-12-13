@@ -29,6 +29,56 @@ impl Connection {
             .await
     }
 
+    /// List playlists shared with members of this server.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns paging or request errors.
+    pub async fn published_playlists(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> Result<PlaylistPage, Error> {
+        self.client
+            .published_playlists(self.require_credential()?, limit, offset)
+            .await
+    }
+
+    /// Read a shared playlist.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and a currently published playlist.
+    pub async fn published_playlist(
+        &self,
+        id: i64,
+    ) -> Result<Playlist, Error> {
+        self.client
+            .published_playlist(self.require_credential()?, id)
+            .await
+    }
+
+    /// Read the versioned contents of a shared playlist.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns access, lookup, paging or request errors.
+    pub async fn published_playlist_tracks(
+        &self,
+        id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<PlaylistTrackPage, Error> {
+        self.client
+            .published_playlist_tracks(
+                self.require_credential()?,
+                id,
+                limit,
+                offset,
+            )
+            .await
+    }
+
     /// Create an empty private playlist.
     ///
     /// # Errors
@@ -76,6 +126,31 @@ impl Connection {
             .await
     }
 
+    /// Save metadata and its publication setting in one versioned edit.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and returns validation, conflict or request errors.
+    pub async fn edit_playlist_with_visibility(
+        &self,
+        id: i64,
+        version: i64,
+        name: &str,
+        description: &str,
+        publish: bool,
+    ) -> Result<Playlist, Error> {
+        self.client
+            .edit_playlist_with_visibility(
+                self.require_credential()?,
+                id,
+                version,
+                name,
+                description,
+                publish,
+            )
+            .await
+    }
+
     /// Delete an owned playlist using the version shown to the user.
     ///
     /// # Errors
@@ -118,7 +193,38 @@ impl Connection {
         id: i64,
     ) -> Result<PlaylistSnapshot, Error> {
         let limit = self.capabilities().pagination.maximum.clamp(1, 100);
-        let mut page = self.playlist_tracks(id, limit, 0).await?;
+        let page = self.playlist_tracks(id, limit, 0).await?;
+        self.collect_playlist_snapshot(id, page, false).await
+    }
+
+    /// Collect tracks from an owned or published playlist for playback.
+    ///
+    /// # Errors
+    ///
+    /// Returns access or request errors, including unpublication during
+    /// paging, and [Error::PlaylistChanged] for differing versions.
+    pub async fn playable_playlist_snapshot(
+        &self,
+        id: i64,
+    ) -> Result<PlaylistSnapshot, Error> {
+        let limit = self.capabilities().pagination.maximum.clamp(1, 100);
+        let (page, shared) = match self.playlist_tracks(id, limit, 0).await {
+            Ok(page) => (page, false),
+            Err(error) if error.is_not_found() => {
+                (self.published_playlist_tracks(id, limit, 0).await?, true)
+            }
+            Err(error) => return Err(error),
+        };
+        self.collect_playlist_snapshot(id, page, shared).await
+    }
+
+    async fn collect_playlist_snapshot(
+        &self,
+        id: i64,
+        mut page: PlaylistTrackPage,
+        shared: bool,
+    ) -> Result<PlaylistSnapshot, Error> {
+        let limit = page.limit;
         let version = page.version;
         let mut tracks = Vec::new();
         loop {
@@ -128,8 +234,12 @@ impl Connection {
             {
                 return Ok(PlaylistSnapshot { version, tracks });
             }
-            page =
-                self.playlist_tracks(id, limit, tracks.len() as i64).await?;
+            let offset = tracks.len() as i64;
+            page = if shared {
+                self.published_playlist_tracks(id, limit, offset).await?
+            } else {
+                self.playlist_tracks(id, limit, offset).await?
+            };
             if page.version != version {
                 return Err(Error::PlaylistChanged);
             }

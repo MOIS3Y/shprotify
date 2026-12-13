@@ -83,7 +83,7 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
     let mut ui: PlaylistUi = use_context();
     let toast = use_toast();
     let offset = use_signal(|| 0);
-    let query = use_playlists(offset);
+    let query = use_playlists(offset, false);
     let mut selected = use_signal(BTreeMap::<i64, String>::new);
     let mut results = use_signal(BTreeMap::<i64, (String, Outcome)>::new);
     let count = selected.read().len();

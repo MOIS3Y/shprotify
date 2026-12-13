@@ -3275,6 +3275,8 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 .playlist-page .catalog-toolbar, .playlist-page h1, .playlist-page h2,
 .playlist-page p, .playlist-dialog h2, .playlist-dialog p { margin: 0; }
 
+.playlist-tabs a { text-decoration: none; }
+
 .playlist-link {
   display: inline-flex;
   width: fit-content;
@@ -3325,6 +3327,31 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.playlist-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem .5rem;
+}
+
+.playlist-badge {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  align-items: center;
+  gap: .35rem;
+  padding: .2rem .5rem;
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  color: var(--color-accent);
+  font-size: .75rem;
+  font-weight: 600;
+}
+
+.playlist-badge > span { display: flex; flex: none; }
+.playlist-detail-heading .playlist-badge { margin-block-start: .45rem; }
 
 .playlist-card-copy h2 { font-size: 1.05rem; }
 .playlist-card-copy h2 a {
@@ -3379,6 +3406,21 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   display: grid;
   gap: .6rem;
 }
+.playlist-publication {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .75rem;
+  border: 1px solid var(--color-border);
+  border-radius: .6rem;
+}
+
+.playlist-publication p {
+  margin-block-start: .2rem;
+  font-size: .875rem;
+}
+
 .playlist-form textarea:focus-visible {
   outline: 2px solid var(--color-accent-focus);
   outline-offset: 2px;
@@ -3400,10 +3442,35 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 
 @media (max-width: 515px) {
   .playlist-hero .for-you-wave-copy > p { padding-inline-end: 3rem; }
-  .playlist-card-actions > button {
-    min-width: 44px;
-    min-height: 44px;
+
+  .playlist-list-hero.for-you-wave[data-slot="card"] {
+    box-sizing: border-box;
+    min-block-size: 10rem;
+    padding: .875rem 1rem;
   }
+
+  .playlist-list-hero .for-you-wave-copy > h2 { font-size: 1.65rem; }
+  .playlist-list-hero .for-you-wave-copy > p {
+    margin-block: .4rem .65rem;
+    padding-inline-end: 2rem;
+    font-size: .875rem;
+  }
+
+  .playlist-grid { gap: .55rem; }
+  .playlist-card[data-slot="card"] {
+    gap: .45rem .65rem;
+    padding: .7rem;
+  }
+
+  .playlist-artwork { inline-size: 3rem; }
+  .playlist-artwork svg { inline-size: 1.35rem; block-size: 1.35rem; }
+  .playlist-card-copy { gap: .2rem; }
+  .playlist-grid .playlist-description {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .playlist-card-actions { padding-block-start: .3rem; }
 }
 
 .playlist-form textarea {

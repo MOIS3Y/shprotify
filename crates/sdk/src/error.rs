@@ -57,6 +57,11 @@ impl Error {
         matches!(self, Self::Http(error) if error.status() == StatusCode::CONFLICT)
     }
 
+    /// Returns whether the server responded with HTTP 404 Not Found.
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Self::Http(error) if error.status() == StatusCode::NOT_FOUND)
+    }
+
     /// Returns whether the server responded with HTTP 401 Unauthorized.
     pub fn is_unauthorized(&self) -> bool {
         match self {

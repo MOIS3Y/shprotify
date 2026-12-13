@@ -125,6 +125,8 @@ enum Route {
     History {},
     #[route("/playlists")]
     Playlists {},
+    #[route("/playlists/shared")]
+    SharedPlaylists {},
     #[route("/playlists/new")]
     CreatePlaylist {},
     #[route("/playlists/:id")]
@@ -543,6 +545,12 @@ fn History() -> Element {
 #[component]
 fn Playlists() -> Element {
     rsx! { playlists::PlaylistsPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn SharedPlaylists() -> Element {
+    rsx! { playlists::PlaylistsPage { shared: true } }
 }
 
 #[cfg(target_arch = "wasm32")]

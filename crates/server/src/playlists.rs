@@ -56,6 +56,8 @@ pub(crate) fn validate_tracks(recordings: &[i64]) -> Result<(), &'static str> {
 pub(crate) struct Playlist {
     /// Stable account-scoped resource ID.
     pub(crate) id: i64,
+    /// Account name of the playlist owner.
+    pub(crate) owner_name: String,
     /// User-selected display name, including names shared by other playlists.
     pub(crate) name: String,
     /// Free-text description, empty when omitted on create/metadata

@@ -106,6 +106,13 @@ pub(crate) struct PlaylistPosition {
 }
 
 #[derive(Clone, Copy)]
+enum PlaylistAction {
+    Play(Option<PlaylistPosition>),
+    Shuffle,
+    Enqueue,
+}
+
+#[derive(Clone, Copy)]
 enum Action<'a> {
     Load,
     ToggleWave,
@@ -125,7 +132,7 @@ enum Action<'a> {
     EnqueueCatalog(CatalogGroup),
     Playlist {
         id: i64,
-        start: Option<PlaylistPosition>,
+        action: PlaylistAction,
     },
     Select(i64),
     Remove(i64),
@@ -216,7 +223,36 @@ impl Player {
 
     /// Pause or resume this playlist, or replace the queue to start it.
     pub(crate) async fn toggle_playlist(self, app: AppState, id: i64) {
-        self.run(app, Action::Playlist { id, start: None }).await;
+        self.run(
+            app,
+            Action::Playlist {
+                id,
+                action: PlaylistAction::Play(None),
+            },
+        )
+        .await;
+    }
+
+    /// Start playing a playlist in shuffled order.
+    pub(crate) fn shuffle_playlist(self, app: AppState, id: i64) {
+        self.dispatch(
+            app,
+            Action::Playlist {
+                id,
+                action: PlaylistAction::Shuffle,
+            },
+        );
+    }
+
+    /// Append playable occurrences of a playlist to the queue.
+    pub(crate) fn enqueue_playlist(self, app: AppState, id: i64) {
+        self.dispatch(
+            app,
+            Action::Playlist {
+                id,
+                action: PlaylistAction::Enqueue,
+            },
+        );
     }
 
     /// Pick the displayed mix's recordings that this browser can play.
@@ -445,13 +481,15 @@ impl Player {
                 self.catalog_collection(connection, &queue, group, false)
                     .await
             }
-            Action::Playlist { id, start: None }
-                if *self.source.peek() == Some(QueueSource::Playlist(id)) =>
-            {
+            Action::Playlist {
+                id,
+                action: PlaylistAction::Play(None),
+            } if *self.source.peek() == Some(QueueSource::Playlist(id)) => {
                 self.toggle(connection, &queue).await
             }
-            Action::Playlist { id, start } => {
-                self.play_playlist(connection, &queue, id, start).await
+            Action::Playlist { id, action } => {
+                self.playlist_collection(connection, &queue, id, action)
+                    .await
             }
             Action::Select(position) => {
                 self.select(connection, &queue, position, 0).await
@@ -657,30 +695,49 @@ impl Player {
                 .await?;
             self.source.set(Some(QueueSource::Catalog(group)));
         } else {
-            let recordings: Vec<_> = queue
-                .items
-                .iter()
-                .map(|item| item.recording_id)
-                .chain(ids.iter().copied())
-                .collect();
-            let updated = connection
-                .replace_queue(
-                    queue.version,
-                    &recordings,
-                    queue.current_position,
-                    self.current_offset(queue),
-                )
+            self.append_collection(connection, queue, &ids, release)
                 .await?;
-            {
-                let mut sources = self.release_sources.write();
-                sources.resize(existing, None);
-                sources.resize(recordings.len(), release);
-            }
-            self.source.set(None);
-            self.queue.set(Some(updated));
-            self.notice
-                .set(Some(format!("Added {} tracks to queue.", ids.len())));
         }
+        Ok(())
+    }
+
+    async fn append_collection(
+        mut self,
+        connection: &Connection,
+        queue: &Queue,
+        ids: &[i64],
+        release: Option<i64>,
+    ) -> Result<(), Error> {
+        let existing = queue.items.len();
+        if existing + ids.len() > connection.capabilities().collection_limit {
+            self.notice.set(Some(
+                "This collection exceeds the available queue space.".into(),
+            ));
+            return Ok(());
+        }
+        let recordings: Vec<_> = queue
+            .items
+            .iter()
+            .map(|item| item.recording_id)
+            .chain(ids.iter().copied())
+            .collect();
+        let updated = connection
+            .replace_queue(
+                queue.version,
+                &recordings,
+                queue.current_position,
+                self.current_offset(queue),
+            )
+            .await?;
+        {
+            let mut sources = self.release_sources.write();
+            sources.resize(existing, None);
+            sources.resize(recordings.len(), release);
+        }
+        self.source.set(None);
+        self.queue.set(Some(updated));
+        self.notice
+            .set(Some(format!("Added {} tracks to queue.", ids.len())));
         Ok(())
     }
 
@@ -735,14 +792,18 @@ impl Player {
         Ok(())
     }
 
-    async fn play_playlist(
+    async fn playlist_collection(
         mut self,
         connection: &Connection,
         queue: &Queue,
         id: i64,
-        selected: Option<PlaylistPosition>,
+        action: PlaylistAction,
     ) -> Result<(), Error> {
-        let playlist = connection.playlist_snapshot(id).await?;
+        let selected = match action {
+            PlaylistAction::Play(selected) => selected,
+            PlaylistAction::Shuffle | PlaylistAction::Enqueue => None,
+        };
+        let playlist = connection.playable_playlist_snapshot(id).await?;
         if selected.is_some_and(|start| start.version != playlist.version) {
             return Err(Error::PlaylistChanged);
         }
@@ -787,6 +848,21 @@ impl Player {
             ));
             return Ok(());
         };
+        match action {
+            PlaylistAction::Enqueue => {
+                return self
+                    .append_collection(connection, queue, &ids, None)
+                    .await;
+            }
+            PlaylistAction::Shuffle => {
+                for index in (1..ids.len()).rev() {
+                    let other =
+                        (js_sys::Math::random() * (index + 1) as f64) as usize;
+                    ids.swap(index, other);
+                }
+            }
+            PlaylistAction::Play(_) => {}
+        }
         self.start_collection(connection, queue, &ids, None, start)
             .await?;
         self.source.set(Some(QueueSource::Playlist(id)));

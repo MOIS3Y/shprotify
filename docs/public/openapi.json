@@ -1944,6 +1944,13 @@
             "minLength": 1,
             "type": "string"
           },
+          "publish": {
+            "description": "Explicit publication change, omitted to preserve current visibility.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "version": {
             "description": "Current version; a stale snapshot receives 409.",
             "format": "int64",
@@ -4296,6 +4303,10 @@
             "description": "User-selected display name, including names shared by other playlists.",
             "type": "string"
           },
+          "owner_name": {
+            "description": "Account name of the playlist owner.",
+            "type": "string"
+          },
           "track_count": {
             "description": "Number of track occurrences, including repeats.",
             "format": "int64",
@@ -4313,6 +4324,7 @@
         },
         "required": [
           "id",
+          "owner_name",
           "name",
           "description",
           "is_public",

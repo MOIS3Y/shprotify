@@ -192,6 +192,7 @@ pub(crate) fn SidebarLink(
                 | (
                     Route::Playlists {},
                     Route::CreatePlaylist {}
+                        | Route::SharedPlaylists {}
                         | Route::PlaylistDetail { .. }
                         | Route::EditPlaylist { .. }
                 )

@@ -10,6 +10,7 @@ macro_rules! playlist_columns {
             $prefix,
             "id, name, description, version, created_at, updated_at, \
             is_public, \
+            (SELECT name FROM users WHERE id=playlists.user_id) AS owner_name, \
             (SELECT count(*) FROM playlist_tracks t \
                 WHERE t.playlist_id = playlists.id) AS track_count, \
             (SELECT CASE WHEN count(c.duration_ms) = count(*) \
@@ -67,7 +68,8 @@ pub(super) async fn create_on(
     sqlx::query_as(
         "INSERT INTO playlists (user_id, name, description) VALUES (?, ?, ?) \
         RETURNING id, name, description, version, created_at, updated_at, \
-        is_public, 0 AS track_count, NULL AS duration_ms",
+        is_public, (SELECT name FROM users WHERE id=playlists.user_id)
+            AS owner_name, 0 AS track_count, NULL AS duration_ms",
     )
     .bind(user)
     .bind(details.name)
@@ -144,9 +146,10 @@ async fn update(
     id: i64,
     name: &str,
     description: &str,
+    is_public: bool,
 ) -> Result<Playlist, sqlx::Error> {
     sqlx::query_as(playlist_columns!(
-        "UPDATE playlists SET name = ?, description = ?, \
+        "UPDATE playlists SET name = ?, description = ?, is_public = ?, \
         version = version + 1, \
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
         WHERE user_id = ? AND id = ? \
@@ -154,6 +157,7 @@ async fn update(
     ))
     .bind(name)
     .bind(description)
+    .bind(is_public)
     .bind(user)
     .bind(id)
     .fetch_one(connection)
@@ -167,15 +171,24 @@ pub(crate) async fn edit(
     id: i64,
     version: i64,
     details: PlaylistDetails,
+    publish: Option<bool>,
 ) -> Result<Playlist, PlaylistError> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let mut playlist = editable(&mut tx, user, id, version).await?;
+    let is_public = publish.unwrap_or(playlist.is_public);
     if playlist.name != details.name
         || playlist.description != details.description
+        || playlist.is_public != is_public
     {
-        playlist =
-            update(&mut tx, user, id, &details.name, &details.description)
-                .await?;
+        playlist = update(
+            &mut tx,
+            user,
+            id,
+            &details.name,
+            &details.description,
+            is_public,
+        )
+        .await?;
     }
     tx.commit().await?;
     Ok(playlist)
@@ -372,9 +385,15 @@ pub(crate) async fn replace_tracks(
     .bind(Json(recordings))
     .execute(&mut *tx)
     .await?;
-    let playlist =
-        update(&mut tx, user, id, &playlist.name, &playlist.description)
-            .await?;
+    let playlist = update(
+        &mut tx,
+        user,
+        id,
+        &playlist.name,
+        &playlist.description,
+        playlist.is_public,
+    )
+    .await?;
     tx.commit().await?;
     Ok(playlist)
 }
@@ -447,6 +466,7 @@ mod tests {
             playlist.id,
             3,
             PlaylistDetails::new("Shared mix", "new").unwrap(),
+            None,
         )
         .await
         .unwrap();
@@ -532,7 +552,8 @@ mod tests {
                 1,
                 playlist.id,
                 1,
-                PlaylistDetails::new("Renamed", "").unwrap()
+                PlaylistDetails::new("Renamed", "").unwrap(),
+                None,
             ),
         );
         assert_ne!(publication.is_ok(), metadata.is_ok());
@@ -553,8 +574,9 @@ mod tests {
     async fn replaces_order_atomically_and_preserves_catalog_and_noops() {
         let (directory, pool) = setup().await;
         let playlist = create(&pool, 1, details()).await.unwrap();
-        let unchanged =
-            edit(&pool, 1, playlist.id, 1, details()).await.unwrap();
+        let unchanged = edit(&pool, 1, playlist.id, 1, details(), None)
+            .await
+            .unwrap();
         assert_eq!(unchanged.version, 1);
         assert_eq!(unchanged.updated_at, playlist.updated_at);
         let playlist = replace_tracks(&pool, 1, playlist.id, 1, &[1, 2, 1])
@@ -602,6 +624,7 @@ mod tests {
             playlist.id,
             3,
             PlaylistDetails::new("Renamed", "").unwrap(),
+            None,
         )
         .await
         .unwrap();
@@ -700,7 +723,7 @@ mod tests {
         assert_eq!(list(&pool, 2, 50, 0).await.unwrap().len(), 1);
         assert!(find(&pool, 2, first.id).await.unwrap().is_none());
         assert!(matches!(
-            edit(&pool, 2, first.id, 999, details()).await,
+            edit(&pool, 2, first.id, 999, details(), None).await,
             Err(PlaylistError::NotFound)
         ));
         assert!(matches!(
