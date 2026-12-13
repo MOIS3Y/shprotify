@@ -13,7 +13,7 @@ pub(crate) const MAX_INTERVAL: u32 = 30 * 24 * 3600;
 pub(crate) struct AutomationConfig {
     /// Allow automatic dispatch; manual operations remain independent.
     pub(crate) enabled: bool,
-    /// External collection indexing interval.
+    /// Intervals for scans and audio analysis.
     pub(crate) library: LibraryAutomation,
     /// User-owned feed schedule defaults and bounds.
     pub(crate) discovery: DiscoveryAutomation,
@@ -21,12 +21,14 @@ pub(crate) struct AutomationConfig {
     pub(crate) metadata: MetadataAutomation,
 }
 
-/// A zero interval disables the singleton external-library scan schedule.
+/// A zero interval disables the corresponding library schedule.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LibraryAutomation {
     /// Zero or 60 seconds through thirty days; scans use incremental mode.
     pub(crate) scan_interval_seconds: u32,
+    /// Zero or 60 seconds through thirty days; analysis is incremental.
+    pub(crate) audio_analysis_interval_seconds: u32,
 }
 
 /// Personal schedules are explicitly enabled per existing feed through HTTP.
@@ -79,11 +81,18 @@ impl Default for MetadataAutomation {
 impl AutomationConfig {
     /// Reject invalid resource limits even while dispatch is disabled.
     pub(super) fn validate(&self) -> Result<()> {
-        let scan = self.library.scan_interval_seconds;
-        ensure!(
-            scan == 0 || (60..=MAX_INTERVAL).contains(&scan),
-            "Invalid automation.library.scan_interval_seconds"
-        );
+        for (setting, interval) in [
+            ("scan_interval_seconds", self.library.scan_interval_seconds),
+            (
+                "audio_analysis_interval_seconds",
+                self.library.audio_analysis_interval_seconds,
+            ),
+        ] {
+            ensure!(
+                interval == 0 || (60..=MAX_INTERVAL).contains(&interval),
+                "Invalid automation.library.{setting}"
+            );
+        }
         ensure!(
             (60..=MAX_INTERVAL).contains(&self.discovery.min_interval_seconds)
                 && (self.discovery.min_interval_seconds..=MAX_INTERVAL)

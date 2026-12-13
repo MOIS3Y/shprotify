@@ -31,6 +31,7 @@ pub(crate) struct Work {
 fn key(target: Target) -> (&'static str, i64, &'static str, i64) {
     match target {
         Target::Library => ("library", 0, "", 0),
+        Target::AudioAnalysis => ("audio_analysis", 0, "", 0),
         Target::Discovery(id) => ("discovery", id, "", 0),
         Target::Metadata(kind, id) => ("metadata", 0, kind.as_str(), id),
     }
@@ -43,6 +44,9 @@ pub(crate) fn intervals(
 ) -> (u32, u32) {
     match target {
         Target::Library => (config.library.scan_interval_seconds.max(60), 60),
+        Target::AudioAnalysis => {
+            (config.library.audio_analysis_interval_seconds.max(60), 60)
+        }
         Target::Discovery(_) => (
             config.discovery.default_interval_seconds,
             config.discovery.min_interval_seconds,
@@ -82,7 +86,7 @@ async fn access(
         .bind(id)
         .fetch_one(c)
         .await?,
-        Target::Library => true,
+        Target::Library | Target::AudioAnalysis => true,
     };
     if allowed {
         Ok(())
@@ -177,7 +181,7 @@ pub(crate) async fn set(
     let (_, minimum) = intervals(config, target);
     if input.version < 0
         || !(minimum..=MAX_INTERVAL).contains(&input.interval_seconds)
-        || matches!(target, Target::Library)
+        || matches!(target, Target::Library | Target::AudioAnalysis)
     {
         return Err(AutomationError::Invalid(
             "Invalid schedule version or interval",
@@ -281,30 +285,52 @@ pub(crate) async fn initialize(
         "UPDATE automation_schedules SET last_status='failed', \
         failures=MIN(failures+1,32), \
         message='Dispatch interrupted by restart', \
-        next_run_at=CASE WHEN enabled THEN unixepoch()+60 ELSE NULL END \
+        next_run_at=CASE WHEN enabled THEN unixepoch()+ \
+            CASE WHEN kind IN ('library','audio_analysis') \
+                THEN interval_seconds ELSE 60 END ELSE NULL END \
         WHERE last_status='dispatching'",
     )
     .execute(&mut *tx)
     .await?;
-    let interval = config.library.scan_interval_seconds;
+    for (kind, interval) in [
+        ("library", config.library.scan_interval_seconds),
+        (
+            "audio_analysis",
+            config.library.audio_analysis_interval_seconds,
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO automation_schedules
+             (kind,enabled,interval_seconds,next_run_at)
+             VALUES (?,?,?,CASE WHEN ? THEN unixepoch()+? ELSE NULL END)
+             ON CONFLICT DO UPDATE SET
+               enabled=excluded.enabled,
+               interval_seconds=excluded.interval_seconds,
+               version=automation_schedules.version+1,
+               next_run_at=CASE WHEN excluded.enabled=0
+                   OR automation_schedules.last_status
+                       IN ('dispatching','running')
+                   THEN NULL ELSE unixepoch()+excluded.interval_seconds END
+             WHERE automation_schedules.enabled!=excluded.enabled
+                OR automation_schedules.interval_seconds
+                    !=excluded.interval_seconds",
+        )
+        .bind(kind)
+        .bind(interval != 0)
+        .bind(interval.max(60))
+        .bind(interval != 0)
+        .bind(interval.max(60))
+        .execute(&mut *tx)
+        .await?;
+    }
+    // A restart never catches up an overdue local job. Preserve future
+    // attempts, and leave recovery of attached jobs to the dispatcher.
     sqlx::query(
-        "INSERT INTO automation_schedules \
-        (kind,enabled,interval_seconds,next_run_at) \
-        VALUES ('library',?,?,CASE WHEN ? THEN unixepoch()+? ELSE NULL END) \
-        ON CONFLICT(kind) WHERE kind='library' DO UPDATE SET \
-        enabled=excluded.enabled,interval_seconds=excluded.interval_seconds, \
-        version=automation_schedules.version+1,next_run_at=CASE \
-            WHEN excluded.enabled=0 OR automation_schedules.last_status \
-                IN ('dispatching','running') THEN NULL \
-            ELSE unixepoch()+excluded.interval_seconds END \
-        WHERE automation_schedules.enabled!=excluded.enabled \
-            OR automation_schedules.interval_seconds \
-                !=excluded.interval_seconds",
+        "UPDATE automation_schedules
+         SET next_run_at=unixepoch()+interval_seconds
+         WHERE kind IN ('library','audio_analysis') AND enabled=1
+           AND next_run_at<=unixepoch()",
     )
-    .bind(interval != 0)
-    .bind(interval.max(60))
-    .bind(interval != 0)
-    .bind(interval.max(60))
     .execute(&mut *tx)
     .await?;
     // Raising operator bounds after restart must not let an old short interval
@@ -351,6 +377,7 @@ pub(crate) async fn metadata_targets(
 pub(crate) fn target(work: &Work) -> Result<Target> {
     match work.kind.as_str() {
         "library" => Ok(Target::Library),
+        "audio_analysis" => Ok(Target::AudioAnalysis),
         "discovery" => work
             .feed_id
             .map(Target::Discovery)
@@ -374,6 +401,9 @@ pub(crate) fn target(work: &Work) -> Result<Target> {
 pub(crate) async fn outcome(pool: &SqlitePool, work: &Work) -> Result<String> {
     let query = match work.kind.as_str() {
         "library" => "SELECT status FROM library_scans WHERE id=?",
+        "audio_analysis" => {
+            "SELECT status FROM audio_analysis_jobs WHERE id=?"
+        }
         "discovery" => "SELECT status FROM discovery_jobs WHERE id=?",
         "metadata" => "SELECT status FROM metadata_jobs WHERE id=?",
         _ => return Err(AutomationError::NotFound),
@@ -455,6 +485,8 @@ pub(crate) async fn claim(
         .bind(work.owner_id)
         .fetch_one(&mut *tx)
         .await?
+    } else if work.kind == "audio_analysis" {
+        config.library.audio_analysis_interval_seconds > 0
     } else {
         config.library.scan_interval_seconds > 0
     };
@@ -776,6 +808,36 @@ pub(crate) mod tests {
         .unwrap();
         assert!((299..=300).contains(&wait));
         pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn restart_delays_only_overdue_library_schedules() {
+        let (_dir, pool) = crate::db::discovery::tests::setup().await;
+        let mut config = config();
+        config.library.scan_interval_seconds = 3600;
+        config.library.audio_analysis_interval_seconds = 1800;
+        initialize(&pool, &config).await.unwrap();
+
+        let scan = get(&pool, &config, 0, Target::Library).await.unwrap();
+        sqlx::query(
+            "UPDATE automation_schedules SET next_run_at=unixepoch()-60
+             WHERE kind='audio_analysis'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        initialize(&pool, &config).await.unwrap();
+        let after = get(&pool, &config, 0, Target::Library).await.unwrap();
+        assert_eq!(after.next_run_at, scan.next_run_at);
+        let delay: i64 = sqlx::query_scalar(
+            "SELECT next_run_at-unixepoch() FROM automation_schedules
+             WHERE kind='audio_analysis'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!((1798..=1800).contains(&delay));
+        assert!(due(&pool).await.unwrap().is_empty());
     }
 
     /// Explicit metadata ownership can be adopted after its creator is

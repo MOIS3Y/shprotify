@@ -35,6 +35,8 @@ struct AutomationState {
     config: AutomationConfig,
     /// Managed import choices; no tool paths or secrets are exposed.
     import_policy: ImportPolicy,
+    has_external_roots: bool,
+    audio_analysis_enabled: bool,
 }
 
 impl axum::extract::FromRef<AutomationState> for SqlitePool {
@@ -49,6 +51,8 @@ pub(super) fn router(
     pool: SqlitePool,
     config: AutomationConfig,
     import_policy: ImportPolicy,
+    has_external_roots: bool,
+    audio_analysis_enabled: bool,
 ) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(status))
@@ -60,6 +64,8 @@ pub(super) fn router(
             pool,
             config,
             import_policy,
+            has_external_roots,
+            audio_analysis_enabled,
         })
 }
 
@@ -71,6 +77,8 @@ struct AutomationStatus {
     config: AutomationConfig,
     /// Singleton incremental scan schedule controlled through TOML.
     library: Schedule,
+    /// Singleton incremental audio analysis controlled through TOML.
+    audio_analysis: Schedule,
     /// Read-only finite import policy configured through TOML.
     import_policy: ImportPolicy,
 }
@@ -141,10 +149,10 @@ fn entity(
     Ok((kind, id))
 }
 
-/// Read global interval/import policy and incremental scan status as admin.
+/// Read global interval/import policy and local job schedules as admin.
 #[utoipa::path(get, path="/automation", tag="Admin: Automation",
     operation_id="get_automation_status", security(("personal_key"=[])),
-    responses((status=200, description="Configuration and scan state",
+    responses((status=200, description="Configuration and library schedule state",
         body=AutomationStatus), (status=401, response=ErrorResponse),
         (status=403, response=ErrorResponse),
         (status=500, response=ErrorResponse)))]
@@ -152,12 +160,27 @@ async fn status(
     _admin: Admin,
     State(state): State<AutomationState>,
 ) -> Result<Response, ApiError> {
-    let library =
+    let mut library =
         db::automation::get(&state.pool, &state.config, 0, Target::Library)
             .await?;
+    let mut audio_analysis = db::automation::get(
+        &state.pool,
+        &state.config,
+        0,
+        Target::AudioAnalysis,
+    )
+    .await?;
+    if state.config.enabled {
+        library.paused_reason = (library.enabled && !state.has_external_roots)
+            .then(|| "No external library roots configured".into());
+        audio_analysis.paused_reason = (audio_analysis.enabled
+            && !state.audio_analysis_enabled)
+            .then(|| "Audio analysis is disabled".into());
+    }
     Ok(private(Json(AutomationStatus {
         config: state.config,
         library,
+        audio_analysis,
         import_policy: state.import_policy,
     })))
 }

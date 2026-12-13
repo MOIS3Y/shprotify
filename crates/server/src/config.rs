@@ -1095,19 +1095,33 @@ mod tests {
         assert!(!defaults.automation.enabled);
         assert!(!defaults.automation.metadata.enabled);
         assert_eq!(defaults.automation.library.scan_interval_seconds, 0);
+        assert_eq!(
+            defaults.automation.library.audio_analysis_interval_seconds,
+            0
+        );
         assert!(defaults.library.imports.policy.create_recordings);
         let configured = from_toml(
             "[automation]\nenabled=true\n\
              [automation.library]\nscan_interval_seconds=3600\n\
+             audio_analysis_interval_seconds=1800\n\
              [library.imports.policy]\nduplicates='reject'\ncreate_recordings=false",
         )
         .unwrap();
         assert!(configured.automation.enabled);
+        assert_eq!(
+            configured
+                .automation
+                .library
+                .audio_analysis_interval_seconds,
+            1800
+        );
         assert!(!configured.library.imports.policy.create_recordings);
         for input in [
             "[automation]\ncron='* * * * *'",
             "[automation.library]\nscan_interval_seconds=1",
             "[automation.library]\nscan_interval_seconds=2592001",
+            "[automation.library]\naudio_analysis_interval_seconds=1",
+            "[automation.library]\naudio_analysis_interval_seconds=2592001",
             "[automation.discovery]\nmin_interval_seconds=0",
             "[automation.discovery]\ndefault_interval_seconds=60",
             "[automation.discovery]\nmax_schedules_per_user=101",

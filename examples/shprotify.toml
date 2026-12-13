@@ -334,6 +334,11 @@ enabled = false
 # Example: scan_interval_seconds = 0
 # Env: SHPROTIFY_AUTOMATION__LIBRARY__SCAN_INTERVAL_SECONDS=0
 scan_interval_seconds = 0
+# Incremental analysis of available audio: 0 disables; otherwise 60..2592000.
+# Requires library.audio_analysis.enabled.
+# Example: audio_analysis_interval_seconds = 1800
+# Env: SHPROTIFY_AUTOMATION__LIBRARY__AUDIO_ANALYSIS_INTERVAL_SECONDS=1800
+audio_analysis_interval_seconds = 0
 
 [automation.discovery]
 # Each owner explicitly enables existing feeds through their schedule API.

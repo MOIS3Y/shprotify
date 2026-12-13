@@ -31,12 +31,24 @@ pub(super) fn LibraryScans() -> Element {
     let mut history = use_catalog(|connection, limit| async move {
         connection.library_scans(limit.min(RECENT_SCANS), 0).await
     });
+    let reload = use_callback(move |()| history.restart());
+    let schedule = super::schedule::use_schedule(false, reload);
     let history_ready = history.state()() == UseResourceState::Ready;
     let response = history.read();
     let page = response
         .as_ref()
         .and_then(Option::as_ref)
         .and_then(|result| result.as_ref().ok());
+    let schedule_job = schedule().map(|schedule| {
+        let job = page
+            .and_then(|page| {
+                page.items
+                    .iter()
+                    .find(|job| Some(job.id) == schedule.last_job_id)
+            })
+            .map(|job| (job.id, job.status));
+        (schedule, job)
+    });
     let active = page
         .and_then(|page| page.items.first())
         .filter(|scan| scan.status == ScanStatus::Running)
@@ -99,6 +111,9 @@ pub(super) fn LibraryScans() -> Element {
                             "Scan library"
                         }
                     }
+                }
+                if let Some((schedule, job)) = schedule_job {
+                    super::schedule::ScheduleStatus { schedule, job, next_label: "Next scan" }
                 }
                 if let Some(scan) = active {
                     LiveScan { key: "{scan.id}", initial: scan,

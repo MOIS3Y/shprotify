@@ -317,6 +317,22 @@ impl AnalysisService {
 
     /// Admit incremental analysis, sharing work across identical files.
     pub(crate) async fn start(&self) -> Result<AnalysisJob, StartError> {
+        self.start_inner(false)
+            .await?
+            .ok_or(StartError::Conflict("No audio files need analysis"))
+    }
+
+    /// Avoid recording empty automatic runs.
+    pub(crate) async fn start_automatic(
+        &self,
+    ) -> Result<Option<AnalysisJob>, StartError> {
+        self.start_inner(true).await
+    }
+
+    async fn start_inner(
+        &self,
+        skip_empty: bool,
+    ) -> Result<Option<AnalysisJob>, StartError> {
         let mut worker = self.worker.lock().await;
         if !self.config.enabled {
             return Err(StartError::Conflict("Audio analysis is disabled"));
@@ -341,6 +357,9 @@ impl AnalysisService {
                 .entry(source.sha256.clone())
                 .or_default()
                 .push(source);
+        }
+        if skip_empty && sources.is_empty() {
+            return Ok(None);
         }
         let report = db::audio_analysis::create(
             &self.pool,
@@ -374,7 +393,7 @@ impl AnalysisService {
                 tracing::error!(job_id = id, %error, "Cannot close audio analysis job");
             }
         }));
-        Ok(report)
+        Ok(Some(report))
     }
 
     async fn run(

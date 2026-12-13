@@ -2691,6 +2691,59 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   font-size: 1.125rem;
   line-height: 1.25;
 }
+.server-schedule {
+  display: grid;
+  gap: .75rem;
+  padding: .875rem var(--scan-padding) 0;
+  border-top: 1px solid var(--color-border);
+  font-size: .875rem;
+}
+
+.server-schedule-header,
+.server-schedule-title,
+.server-schedule-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+
+.server-schedule-header { justify-content: space-between; }
+.server-schedule-title { font-weight: 600; }
+.server-schedule-title > span { display: flex; color: var(--color-accent); }
+
+.server-schedule-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: .75rem 1.5rem;
+}
+
+.server-schedule-item {
+  display: grid;
+  align-content: start;
+  gap: .2rem;
+  min-width: 0;
+}
+
+.server-schedule-value { font-variant-numeric: tabular-nums; }
+.server-schedule-countdown {
+  color: var(--color-accent);
+  font-size: 1.0625rem;
+}
+
+.scan-state.server-schedule-result {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  white-space: nowrap;
+}
+
+.server-schedule-result > span { display: flex; }
+.server-schedule-result[data-status="completed"] {
+  color: var(--color-success);
+  background: var(--color-success-surface);
+}
+
 .scan-actions, .scan-live-heading, .scan-totals {
   display: flex;
   flex-wrap: wrap;

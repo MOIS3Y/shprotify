@@ -16,6 +16,7 @@ mod playlists;
 
 pub use player::{Listening, PlaybackOrder, Repeat};
 pub use playlists::PlaylistSnapshot;
+pub use shprotify_sdk::{AutomationSchedule, AutomationStatus};
 pub use shprotify_sdk::{
     LyricLine, Lyrics, LyricsSource, Mood, MoodMix, MoodShelfItem, MoodStatus,
     PersonalMix,
@@ -984,6 +985,17 @@ impl Connection {
     ) -> Result<CatalogMetadata, Error> {
         self.client
             .catalog_metadata(self.require_credential()?, kind, id)
+            .await
+    }
+
+    /// Read the server's library schedules.
+    ///
+    /// # Errors
+    ///
+    /// Requires an administrator session. See [Client::automation_status].
+    pub async fn automation_status(&self) -> Result<AutomationStatus, Error> {
+        self.client
+            .automation_status(self.require_credential()?)
             .await
     }
 

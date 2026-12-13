@@ -38,7 +38,9 @@
 
 mod achievements;
 mod address;
+pub use automation::{AutomationSchedule, AutomationStatus};
 mod audio_analysis;
+mod automation;
 mod catalog;
 mod discovery;
 mod engagement;

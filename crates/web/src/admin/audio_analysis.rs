@@ -37,6 +37,8 @@ pub(super) fn AudioAnalysis() -> Element {
             .await?;
         Ok((status, history))
     });
+    let reload = use_callback(move |()| query.restart());
+    let schedule = super::schedule::use_schedule(true, reload);
     let start = move |_: MouseEvent| async move {
         if *starting.peek() {
             return;
@@ -74,6 +76,12 @@ pub(super) fn AudioAnalysis() -> Element {
                 } else {
                     "disabled in server configuration".into()
                 };
+                let schedule_job = schedule().map(|schedule| {
+                    let job = status.latest.iter().chain(&page.items)
+                        .find(|job| Some(job.id) == schedule.last_job_id)
+                        .map(|job| (job.id, job.status));
+                    (schedule, job)
+                });
                 rsx! {
                     Card { "data-scan-panel": "true",
                         CardHeader { "data-scan-toolbar": "true",
@@ -102,6 +110,9 @@ pub(super) fn AudioAnalysis() -> Element {
                                     "Analyze library"
                                 }
                             }
+                        }
+                        if let Some((schedule, job)) = schedule_job {
+                            super::schedule::ScheduleStatus { schedule, job, next_label: "Next analysis" }
                         }
                         if let Some(job) = active {
                             LiveAnalysis { key: "{job.id}", initial: job.clone(),

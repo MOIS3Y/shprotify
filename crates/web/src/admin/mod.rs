@@ -2,6 +2,7 @@
 
 mod audio_analysis;
 mod scans;
+mod schedule;
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::ArrowLeft;

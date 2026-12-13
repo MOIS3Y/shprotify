@@ -190,6 +190,8 @@ pub(crate) fn router_with_services(
             pool.clone(),
             automation_config,
             import_policy,
+            !scans.roots().is_empty(),
+            audio_analysis.enabled(),
         ))
         .merge(achievements::router(
             pool.clone(),

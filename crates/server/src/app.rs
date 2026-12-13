@@ -167,6 +167,7 @@ pub(crate) async fn run() -> Result<()> {
         database.clone(),
         config.automation.clone(),
         scans.clone(),
+        audio_analysis.clone(),
         discovery.clone(),
         metadata.clone(),
     )

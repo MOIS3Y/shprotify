@@ -42,7 +42,7 @@ pub(crate) struct Schedule {
     pub(crate) last_run_at: Option<i64>,
     /// Idle, dispatching, running, completed, failed, deferred or paused.
     pub(crate) last_status: String,
-    /// Native scan/discovery/metadata job ID in its usual API namespace.
+    /// Native job ID in its usual API namespace.
     pub(crate) last_job_id: Option<i64>,
     /// Consecutive terminal failures; successful execution resets this count.
     pub(crate) failures: u32,
@@ -77,6 +77,8 @@ impl Schedule {
 pub(crate) enum Target {
     /// Singleton external-library incremental scan, controlled by TOML.
     Library,
+    /// Singleton incremental audio analysis, controlled by TOML.
+    AudioAnalysis,
     /// An existing private Discovery feed.
     Discovery(i64),
     /// An administrator-selected artist/release/recording.

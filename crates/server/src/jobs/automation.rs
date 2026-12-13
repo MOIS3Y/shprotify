@@ -10,6 +10,7 @@ use crate::{
     db::{self, automation::Work},
     jobs::{
         ScanService,
+        audio_analysis::{AnalysisService, StartError as AnalysisStartError},
         discovery::DiscoveryService,
         metadata::{Action, JobRequest, MetadataService},
     },
@@ -28,6 +29,7 @@ pub(crate) struct AutomationService {
     config: AutomationConfig,
     /// Incremental external-library scanner.
     scans: ScanService,
+    audio_analysis: AnalysisService,
     /// Private feed refresher, retaining owner cooldown/provider pacing.
     discovery: DiscoveryService,
     /// Produces proposals for explicit targets; never applies corrections.
@@ -65,6 +67,7 @@ impl AutomationService {
         pool: SqlitePool,
         config: AutomationConfig,
         scans: ScanService,
+        audio_analysis: AnalysisService,
         discovery: DiscoveryService,
         metadata: MetadataService,
     ) -> Self {
@@ -72,6 +75,7 @@ impl AutomationService {
             pool,
             config,
             scans,
+            audio_analysis,
             discovery,
             metadata,
         }
@@ -183,6 +187,30 @@ impl AutomationService {
                         super::StartError::Busy | super::StartError::Stopping,
                     ) => None,
                     Err(super::StartError::Storage(error)) => {
+                        return Err(error.into());
+                    }
+                }
+            }
+            Target::AudioAnalysis => {
+                if !self.audio_analysis.enabled() {
+                    return self
+                        .pause(work.id, "Audio analysis is disabled")
+                        .await;
+                }
+                match self.audio_analysis.start_automatic().await {
+                    Ok(Some(job)) => Some(job.id),
+                    Ok(None) => {
+                        return db::automation::settle(
+                            &self.pool,
+                            &self.config,
+                            work.id,
+                            "completed",
+                            Some("No audio files need analysis"),
+                        )
+                        .await;
+                    }
+                    Err(AnalysisStartError::Conflict(_)) => None,
+                    Err(AnalysisStartError::Storage(error)) => {
                         return Err(error.into());
                     }
                 }
@@ -317,6 +345,7 @@ mod tests {
             pool.clone(),
             config,
             ScanService::new(pool.clone(), roots),
+            AnalysisService::disabled(pool),
             DiscoveryService::new(
                 pool.clone(),
                 crate::config::DiscoveryConfig {
@@ -415,6 +444,116 @@ mod tests {
         service.discovery.close().await;
         service.metadata.close().await;
         pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn analyzes_external_and_managed_audio_and_skips_empty_runs() {
+        use sha2::{Digest, Sha256};
+
+        let (dir, pool) = db::discovery::tests::setup().await;
+        let external = dir.path().join("music");
+        let managed = dir.path().join("managed");
+        std::fs::create_dir(&external).unwrap();
+        std::fs::create_dir(&managed).unwrap();
+        let mut wave = crate::library::metadata::tests::wave();
+        std::fs::write(external.join("source.wav"), &wave).unwrap();
+
+        let mut config = config();
+        config.library.scan_interval_seconds = 3600;
+        config.library.audio_analysis_interval_seconds = 1800;
+        let mut service =
+            service(&pool, config.clone(), vec![external.clone()]);
+        service.audio_analysis = AnalysisService::new(
+            pool.clone(),
+            crate::config::AudioAnalysisConfig {
+                enabled: true,
+                ..Default::default()
+            },
+            vec![external, managed.clone()],
+        );
+        db::automation::initialize(&pool, &config).await.unwrap();
+        sqlx::query(
+            "UPDATE automation_schedules SET next_run_at=unixepoch()-1
+             WHERE kind='library'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        tick(&service).await;
+        complete(&service).await;
+
+        // Register distinct managed content, using the same state and hash
+        // records produced by import publication.
+        *wave.last_mut().unwrap() = 1;
+        let file = managed.join("managed.wav");
+        std::fs::write(&file, &wave).unwrap();
+        let recording: i64 = sqlx::query_scalar(
+            "INSERT INTO recordings(title) VALUES ('Managed song') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let file_id: i64 = sqlx::query_scalar(
+            "INSERT INTO audio_files(recording_id,path,format)
+             VALUES (?,?,'wav') RETURNING id",
+        )
+        .bind(recording)
+        .bind(file.to_str().unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let state =
+            crate::library::file_state::FileState::read(&file).unwrap();
+        sqlx::query("INSERT INTO audio_file_states VALUES (?,?)")
+            .bind(file_id)
+            .bind(sqlx::types::Json(state))
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO audio_file_hashes VALUES (?,?)")
+            .bind(file_id)
+            .bind(
+                Sha256::digest(&wave)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>(),
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        for _ in 0..2 {
+            sqlx::query(
+                "UPDATE automation_schedules SET next_run_at=unixepoch()-1
+                 WHERE kind='audio_analysis'",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            tick(&service).await;
+            complete(&service).await;
+        }
+        let status = service.audio_analysis.status().await.unwrap();
+        let job = status.latest.unwrap();
+        assert_eq!(job.analyzed, 2);
+        let runs: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM audio_analysis_jobs")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(runs, 1);
+        let schedule =
+            db::automation::get(&pool, &config, 0, Target::AudioAnalysis)
+                .await
+                .unwrap();
+        assert_eq!(schedule.last_status, "completed");
+        assert_eq!(
+            schedule.message.as_deref(),
+            Some("No audio files need analysis")
+        );
+        assert_eq!(schedule.last_job_id, Some(job.id));
+        service.audio_analysis.close().await;
+        service.scans.close().await;
     }
 
     /// A completed manual request still gets its thirty-second priority

@@ -58,7 +58,9 @@ pub(crate) async fn pending(
              AND a.version=?1 AND a.max_audio_seconds=?2
            LEFT JOIN neural_audio_results n ON n.sha256=h.sha256
              AND n.embedding_key=?3
-           WHERE NOT EXISTS (SELECT 1 FROM file_removals d
+           WHERE NOT EXISTS (SELECT 1 FROM external_audio_sources e
+             WHERE e.file_id=f.id AND e.available=0)
+             AND NOT EXISTS (SELECT 1 FROM file_removals d
              WHERE d.file_id=f.id AND d.status='pending')
          ) WHERE needs_bliss OR needs_neural
          ORDER BY sha256,id",

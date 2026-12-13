@@ -758,7 +758,7 @@
           },
           "library": {
             "$ref": "#/components/schemas/LibraryAutomation",
-            "description": "External collection indexing interval."
+            "description": "Intervals for scans and audio analysis."
           },
           "metadata": {
             "$ref": "#/components/schemas/MetadataAutomation",
@@ -776,6 +776,10 @@
       "AutomationStatus": {
         "description": "Administration view without exposing integration keys or filesystem paths.",
         "properties": {
+          "audio_analysis": {
+            "$ref": "#/components/schemas/Schedule",
+            "description": "Singleton incremental audio analysis controlled through TOML."
+          },
           "config": {
             "$ref": "#/components/schemas/AutomationConfig",
             "description": "Read-only startup policy; no cron expressions or external service\nneeded."
@@ -792,6 +796,7 @@
         "required": [
           "config",
           "library",
+          "audio_analysis",
           "import_policy"
         ],
         "type": "object"
@@ -3377,8 +3382,14 @@
       },
       "LibraryAutomation": {
         "additionalProperties": false,
-        "description": "A zero interval disables the singleton external-library scan schedule.",
+        "description": "A zero interval disables the corresponding library schedule.",
         "properties": {
+          "audio_analysis_interval_seconds": {
+            "description": "Zero or 60 seconds through thirty days; analysis is incremental.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "scan_interval_seconds": {
             "description": "Zero or 60 seconds through thirty days; scans use incremental mode.",
             "format": "int32",
@@ -3387,7 +3398,8 @@
           }
         },
         "required": [
-          "scan_interval_seconds"
+          "scan_interval_seconds",
+          "audio_analysis_interval_seconds"
         ],
         "type": "object"
       },
@@ -6003,7 +6015,7 @@
             "type": "integer"
           },
           "last_job_id": {
-            "description": "Native scan/discovery/metadata job ID in its usual API namespace.",
+            "description": "Native job ID in its usual API namespace.",
             "format": "int64",
             "type": [
               "integer",
@@ -7901,7 +7913,7 @@
                 }
               }
             },
-            "description": "Configuration and scan state"
+            "description": "Configuration and library schedule state"
           },
           "401": {
             "$ref": "#/components/responses/ErrorResponse"
@@ -7918,7 +7930,7 @@
             "personal_key": []
           }
         ],
-        "summary": "Read global interval/import policy and incremental scan status as admin.",
+        "summary": "Read global interval/import policy and local job schedules as admin.",
         "tags": [
           "Admin: Automation"
         ]
