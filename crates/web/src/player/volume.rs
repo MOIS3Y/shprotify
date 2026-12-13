@@ -15,6 +15,7 @@ const LEVEL_KEY: &str = "shprotify.volume";
 const MUTED_KEY: &str = "shprotify.muted";
 const POPOVER_ID: &str = "player-volume";
 const HOVER_CLOSE_DELAY_MS: u32 = 400;
+const SCROLL_STEP: u8 = 5;
 
 /// Keep the last audible level so unmuting can restore it.
 #[derive(Clone, Copy)]
@@ -50,6 +51,17 @@ impl Volume {
         audio.set_volume(f64::from(self.level) / 100.0);
     }
 
+    fn value(self) -> u8 {
+        if self.muted { 0 } else { self.level }
+    }
+
+    fn set_level(&mut self, value: u8) {
+        if value > 0 {
+            self.level = value.min(100);
+        }
+        self.muted = value == 0;
+    }
+
     fn save(self) {
         if let Some(audio) = audio() {
             self.apply(&audio);
@@ -68,7 +80,7 @@ pub(super) fn VolumeControl(mut volume: Signal<Volume>) -> Element {
     let mut pending_close = use_signal(|| None::<Task>);
     let mut disclose_on_tap = use_signal(|| false);
     let settings = volume();
-    let value = if settings.muted { 0 } else { settings.level };
+    let value = settings.value();
     let mut cancel_close = move || {
         if let Some(task) = pending_close.write().take() {
             task.cancel();
@@ -76,6 +88,30 @@ pub(super) fn VolumeControl(mut volume: Signal<Volume>) -> Element {
     };
     rsx! {
         div {
+            onwheel: move |event: WheelEvent| {
+                let delta = event.delta().strip_units();
+                if delta.y.abs() <= delta.x.abs()
+                    || event.modifiers().intersects(Modifiers::CONTROL | Modifiers::META)
+                {
+                    return;
+                }
+                event.prevent_default();
+                cancel_close();
+                open.set(true);
+
+                let mut next = *volume.peek();
+                let current = next.value();
+                let value = if delta.y < 0.0 {
+                    current.saturating_add(SCROLL_STEP).min(100)
+                } else {
+                    current.saturating_sub(SCROLL_STEP)
+                };
+                if value != current {
+                    next.set_level(value);
+                    next.save();
+                    volume.set(next);
+                }
+            },
             onpointerenter: move |event| {
                 if event.pointer_type() == "mouse" {
                     cancel_close();
@@ -142,10 +178,7 @@ pub(super) fn VolumeControl(mut volume: Signal<Volume>) -> Element {
                             oninput: move |event| {
                                 if let Ok(value) = event.value().parse::<u8>() {
                                     let mut next = *volume.peek();
-                                    if value > 0 {
-                                        next.level = value.min(100);
-                                    }
-                                    next.muted = value == 0;
+                                    next.set_level(value);
                                     next.save();
                                     volume.set(next);
                                 }
