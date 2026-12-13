@@ -155,15 +155,16 @@ mod tests {
             alternate.with_extension("lrc"),
         )
         .unwrap();
-        sqlx::query("INSERT INTO recordings (id, title) VALUES (1, 'Track')")
+        sqlx::query("INSERT INTO recordings (id, title) VALUES (1, 'Track'), (2, 'Other')")
             .execute(&pool)
             .await
             .unwrap();
-        for path in [track, alternate] {
+        for (recording, path) in [(1_i64, track), (2, alternate)] {
             sqlx::query(
                 "INSERT INTO audio_files (recording_id, path, format)
-                         VALUES (1, ?, 'flac')",
+                         VALUES (?, ?, 'flac')",
             )
+            .bind(recording)
             .bind(path.to_str().unwrap())
             .execute(&pool)
             .await
@@ -189,7 +190,7 @@ mod tests {
             )
         );
         assert_eq!(
-            read(&app, "/api/v1/recordings/1/files/2/lyrics").await.1,
+            read(&app, "/api/v1/recordings/2/files/2/lyrics").await.1,
             json!({"status": "not_found"})
         );
         assert_eq!(

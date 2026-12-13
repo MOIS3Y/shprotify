@@ -114,12 +114,11 @@ struct ScanErrorPage {
 /// Start indexing all configured roots outside the HTTP request.
 ///
 /// No body is required. Roots come exclusively from server configuration.
-/// New paths may share explicit recording IDs. Known paths preserve catalog
-/// metadata while refreshing properties/source tags. One scan runs at a time;
-/// admission is persisted.
-/// New-file artist/release tags match within the immediate parent directory.
+/// New paths receive separate recordings. Known paths refresh source tags
+/// and measured properties. Release matching uses the album directory.
 /// Occupied track positions are reported without discarding imported files.
 /// Unchanged audio files are skipped unless `force=true` is requested.
+/// Folder artwork is refreshed on each scan. One scan runs at a time.
 ///
 /// Requires the administrator role.
 #[utoipa::path(

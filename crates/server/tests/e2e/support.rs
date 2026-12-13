@@ -49,19 +49,21 @@ bind = "127.0.0.1:0"
 [database]
 path = {database}
 [library]
-directories = [{music}]
 public_catalog = false
+[library.external]
+directories = [{music}]
+[library.managed]
+directory = {managed}
 [logging]
 format = "json"
 [docs]
 enabled = true
 [auth]
 session_ttl_seconds = 3600
-[imports]
+[library.imports]
 enabled = {downloads}
-directory = {managed}
 ffmpeg_path = {provider}
-[imports.youtube]
+[library.imports.youtube]
 request_interval_seconds = 1
 enabled = {downloads}
 yt_dlp_path = {provider}

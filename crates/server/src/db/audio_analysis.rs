@@ -46,7 +46,7 @@ pub(crate) async fn pending(
 ) -> Result<Vec<Source>, sqlx::Error> {
     sqlx::query_as(
         "SELECT * FROM (
-           SELECT f.id,f.path,h.sha256,s.state,f.duration_ms,
+           SELECT f.id,(SELECT path FROM resolved_audio_paths WHERE id=f.id) path,h.sha256,s.state,f.duration_ms,
              a.sha256 IS NULL AS needs_bliss,
              (?3 IS NOT NULL AND (n.sha256 IS NULL
                   OR (?4 IS NOT NULL AND n.mood_key IS NOT ?4)))

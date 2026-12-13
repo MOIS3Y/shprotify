@@ -26,6 +26,8 @@ struct Capabilities {
     server_version: &'static str,
     /// Whether catalog reads work without authentication.
     public_catalog: bool,
+    /// At least one external library folder is configured.
+    external_library_enabled: bool,
     /// Whether accounts may opt into Gravatar.
     gravatar_enabled: bool,
     /// Default and maximum catalog page sizes.
@@ -59,6 +61,12 @@ struct PageLimits {
     maximum: i64,
 }
 
+/// Availability of the two library features exposed to clients.
+pub(super) struct LibraryFeatures {
+    pub(super) external: bool,
+    pub(super) audio_analysis: bool,
+}
+
 /// Register public policy discovery separately from protected catalog reads.
 pub(super) fn router(
     settings: &ClientSettings,
@@ -67,7 +75,7 @@ pub(super) fn router(
     import_format: ImportFormat,
     upload_limit_bytes: Option<u64>,
     automation_enabled: bool,
-    audio_analysis_enabled: bool,
+    library: LibraryFeatures,
 ) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(capabilities))
@@ -88,7 +96,8 @@ pub(super) fn router(
             upload_limit_bytes,
             import_format,
             automation_enabled,
-            audio_analysis_enabled,
+            audio_analysis_enabled: library.audio_analysis,
+            external_library_enabled: library.external,
         })
 }
 

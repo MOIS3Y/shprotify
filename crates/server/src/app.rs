@@ -45,16 +45,22 @@ pub(crate) async fn run() -> Result<()> {
         .await;
     }
 
-    let paths = config.library.directories.clone();
-    let roots =
-        tokio::task::spawn_blocking(move || directories::prepare(&paths))
-            .await
-            .context("Failed to prepare library directories")??;
+    let paths = config.library.external.directories.clone();
+    let scan_only = matches!(cli.command, Some(Command::Scan));
+    let roots = tokio::task::spawn_blocking(move || {
+        if scan_only {
+            directories::prepare(&paths)
+        } else {
+            directories::prepare_server(&paths)
+        }
+    })
+    .await
+    .context("Failed to prepare library directories")??;
     tracing::info!(
         directory_count = roots.len(),
         "External library directories validated"
     );
-    if matches!(cli.command, Some(Command::Scan)) {
+    if scan_only {
         return scan_library(roots).await;
     }
     let web = if config.clients.web.enabled {
@@ -70,7 +76,11 @@ pub(crate) async fn run() -> Result<()> {
         Router::new()
     };
     let shutdown = shutdown_signal()?;
-    let database = db::connect(Path::new(&config.database.path)).await?;
+    let managed = std::path::absolute(config.managed_directory())?;
+    let database =
+        db::connect_catalog(Path::new(&config.database.path), Some(&managed))
+            .await?;
+    verify_managed_storage(&database, &managed).await?;
     tracing::info!("SQLite database initialized; migrations applied");
     if let Err(error) = db::scans::recover(&database).await {
         database.close().await;
@@ -84,6 +94,9 @@ pub(crate) async fn run() -> Result<()> {
         database.close().await;
         return Err(error).context("Failed to recover audio analysis jobs");
     }
+    db::scans::disable_unconfigured_roots(&database, &roots)
+        .await
+        .context("Failed to reconcile external library roots")?;
     let scans = ScanService::new(database.clone(), roots);
     if let Err(error) = db::discovery::recover(&database).await {
         database.close().await;
@@ -100,19 +113,15 @@ pub(crate) async fn run() -> Result<()> {
                 .context("Failed to initialize discovery adapters");
         }
     };
-    let storage = if config.imports.directory.as_os_str().is_empty() {
-        None
-    } else {
-        let path = config.imports.directory.clone();
-        let external = scans.roots();
-        Some(
-            tokio::task::spawn_blocking(move || {
-                crate::imports::storage::Storage::prepare(&path, &external)
-            })
-            .await
-            .context("Managed storage worker failed")??,
-        )
-    };
+    let path = managed;
+    let external = scans.roots();
+    let storage = Some(
+        tokio::task::spawn_blocking(move || {
+            crate::imports::storage::Storage::prepare(&path, &external)
+        })
+        .await
+        .context("Managed storage worker failed")??,
+    );
     let mut media_roots = scans.roots().as_ref().clone();
     media_roots.extend(storage.as_ref().map(|storage| storage.root.clone()));
     let metadata = match crate::jobs::metadata::MetadataService::new(
@@ -137,7 +146,7 @@ pub(crate) async fn run() -> Result<()> {
         .context("Failed to recover file removals")?;
     let imports = crate::jobs::imports::ImportService::new(
         database.clone(),
-        config.imports.clone(),
+        config.library.imports.clone(),
         storage,
     );
     if let Err(error) = imports.recover().await {
@@ -207,6 +216,38 @@ pub(crate) async fn run() -> Result<()> {
     scans.close().await;
     database.close().await;
     result
+}
+
+/// Reject a moved or disconnected root before initializing an empty store.
+async fn verify_managed_storage(
+    database: &sqlx::SqlitePool,
+    managed: &Path,
+) -> Result<()> {
+    use futures_util::TryStreamExt;
+    let roots = [managed.to_path_buf()];
+    let mut objects = sqlx::query_scalar::<_, String>(
+        "SELECT f.path FROM audio_files f WHERE substr(f.path,1,8)='objects/'
+         AND NOT EXISTS (SELECT 1 FROM file_removals r WHERE r.file_id=f.id
+                         AND r.status='pending' AND r.remove_file=1)",
+    )
+    .fetch(database);
+    if let Some(first) = objects.try_next().await? {
+        let mut current = Some(first);
+        let mut available = false;
+        while let Some(path) = current {
+            if crate::audio::open(&roots, &managed.join(path)).is_ok() {
+                available = true;
+                break;
+            }
+            current = objects.try_next().await?;
+        }
+        anyhow::ensure!(
+            available,
+            "Managed audio was not found in {}. Restore the storage or correct library.managed.directory.",
+            managed.display()
+        );
+    }
+    Ok(())
 }
 
 /// Stream scan results to stdout without opening SQLite or an HTTP listener.

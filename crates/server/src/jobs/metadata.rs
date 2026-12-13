@@ -237,13 +237,13 @@ impl MetadataService {
         let path = if let Some(file) = input.file_id {
             let path: Option<String> = sqlx::query_scalar(match kind {
                 EntityKind::Recording => {
-                    "SELECT f.path FROM audio_files f \
+                    "SELECT (SELECT path FROM resolved_audio_paths WHERE id=f.id) FROM audio_files f \
                     WHERE f.id=? AND f.recording_id=? \
                     AND NOT EXISTS(SELECT 1 FROM file_removals d \
                         WHERE d.file_id=f.id AND d.status='pending')"
                 }
                 EntityKind::Release => {
-                    "SELECT f.path FROM audio_files f \
+                    "SELECT (SELECT path FROM resolved_audio_paths WHERE id=f.id) FROM audio_files f \
                     WHERE f.id=? AND EXISTS(SELECT 1 FROM release_tracks t \
                     WHERE t.recording_id=f.recording_id AND t.release_id=?) \
                     AND NOT EXISTS(SELECT 1 FROM file_removals d \

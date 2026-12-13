@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::support::{Fixture, cover, id, string, wave};
 
-/// Scan external files, browse the catalog, upload a cover and seek audio.
+/// Scan external files, browse the catalog, protect external tags and seek audio.
 #[tokio::test]
 async fn collection_scan_browsing_artwork_and_streaming() -> Result<()> {
     let mut server = Fixture::new(false).await?;
@@ -104,25 +104,7 @@ async fn collection_scan_browsing_artwork_and_streaming() -> Result<()> {
                 .request(Method::PUT, &upload, &server.admin)
                 .header(header::CONTENT_TYPE, "image/png")
                 .body(png.clone()),
-            StatusCode::OK,
-        )
-        .await?;
-    let cover_path = format!("/api/v1/artwork/recording/{recording_id}");
-    let artwork = server
-        .response(
-            server.request(Method::GET, &cover_path, &member),
-            StatusCode::OK,
-        )
-        .await?;
-    assert_eq!(artwork.headers()[header::CONTENT_TYPE], "image/png");
-    let etag = artwork.headers()[header::ETAG].clone();
-    assert_eq!(artwork.bytes().await?.as_ref(), png);
-    server
-        .response(
-            server
-                .request(Method::GET, &cover_path, &member)
-                .header(header::IF_NONE_MATCH, etag),
-            StatusCode::NOT_MODIFIED,
+            StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await?;
 
@@ -175,9 +157,113 @@ async fn collection_scan_browsing_artwork_and_streaming() -> Result<()> {
     assert_eq!(scan["imported"], 0);
     assert_eq!(scan["unchanged"], 1);
     assert_eq!(std::fs::read(server.path("music/song.wav"))?, wave());
+    let path = server.path("music/song.wav");
+    std::fs::remove_file(&path)?;
+    server.scan().await?;
+    let detail_path = format!("/api/v1/recordings/{recording_id}");
+    let missing = server.get(&detail_path, &member).await?;
+    assert_eq!(missing["has_audio"], false);
+    assert_eq!(missing["external_source"]["path"], "song.wav");
+    assert_eq!(missing["external_source"]["available"], false);
+    assert!(missing["external_source"]["sha256"].is_string());
+    let visible = server.get("/api/v1/recordings", &member).await?;
+    assert_eq!(visible["total"], 0);
+    for list in [
+        "/api/v1/artists",
+        "/api/v1/releases",
+        "/api/v1/search?q=Offline",
+    ] {
+        let visible = server.get(list, &member).await?;
+        assert_eq!(visible["items"], json!([]));
+    }
+    std::fs::write(path, wave())?;
+    server.scan().await?;
+    let restored = server.get(&detail_path, &member).await?;
+    assert_eq!(restored["id"], recording_id);
+    assert_eq!(restored["external_source"]["available"], true);
+    assert_eq!(restored["files"][0]["stream_url"], stream);
+
     let schema = server
         .json(Method::GET, "/openapi.json", "", None, StatusCode::OK)
         .await?;
     ensure!(schema["paths"]["/api/v1/recordings"].is_object());
+    server.stop().await
+}
+
+/// Shared endpoints filter ownership before paging and keep IDs independent.
+#[tokio::test]
+async fn separates_managed_and_external_catalog_pages() -> Result<()> {
+    let mut server = Fixture::new(false).await?;
+    server.start().await?;
+    server.scan().await?;
+    let token = &server.admin;
+    assert_eq!(
+        server.get("/api/v1/capabilities", "").await?["external_library_enabled"],
+        true
+    );
+
+    let artist = server
+        .json(
+            Method::POST,
+            "/api/v1/artists",
+            token,
+            Some(json!({"name":"Offline artist"})),
+            StatusCode::CREATED,
+        )
+        .await?;
+    let artist = id(&artist, "id")?;
+    let release = server
+        .json(
+            Method::POST,
+            "/api/v1/releases",
+            token,
+            Some(json!({
+                "title":"Offline album","kind":"album","artist_ids":[artist]
+            })),
+            StatusCode::CREATED,
+        )
+        .await?;
+    let recording = server
+        .json(
+            Method::POST,
+            "/api/v1/recordings",
+            token,
+            Some(json!({"title":"Offline song","artist_ids":[artist]})),
+            StatusCode::CREATED,
+        )
+        .await?;
+    for (resource, managed_id) in [
+        ("artists", artist),
+        ("releases", id(&release, "id")?),
+        ("recordings", id(&recording, "id")?),
+    ] {
+        let path = format!("/api/v1/{resource}");
+        let managed = server
+            .get(&format!("{path}?source=managed&limit=1"), token)
+            .await?;
+        let external = server
+            .get(&format!("{path}?source=external&limit=1"), token)
+            .await?;
+        assert_eq!(managed["total"], 1, "{resource}");
+        assert_eq!(external["total"], 1, "{resource}");
+        assert_eq!(id(&managed["items"][0], "id")?, managed_id);
+        assert_ne!(id(&external["items"][0], "id")?, managed_id);
+        assert_eq!(external["items"][0]["external"], true);
+    }
+
+    let response = server
+        .get(
+            "/api/v1/search?q=Offline&kind=artist&source=managed&limit=1",
+            token,
+        )
+        .await?;
+    assert_eq!(response["items"][0]["id"], artist, "{response}");
+    let response = server
+        .get(
+            "/api/v1/search?q=Offline&kind=artist&source=external&limit=1",
+            token,
+        )
+        .await?;
+    assert_eq!(response["items"][0]["external"], true);
     server.stop().await
 }

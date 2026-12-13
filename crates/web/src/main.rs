@@ -69,6 +69,12 @@ enum Route {
     ArtistDetail { id: i64 },
     #[route("/tracks?:..browse")]
     Tracks { browse: catalog::BrowseQuery },
+    #[route("/external-library/releases?:..browse")]
+    ExternalReleases { browse: catalog::BrowseQuery },
+    #[route("/external-library/artists?:..browse")]
+    ExternalArtists { browse: catalog::BrowseQuery },
+    #[route("/external-library/tracks?:..browse")]
+    ExternalTracks { browse: catalog::BrowseQuery },
     #[route("/favorites")]
     Favorites {},
     #[redirect("/wave", || Route::ForYou {})]
@@ -216,6 +222,24 @@ fn Library() -> Element {
         .read()
         .as_ref()
         .and_then(|connection| connection.account().cloned());
+    let route = dioxus::router::use_route::<Route>();
+    let route_source = match route {
+        Route::ExternalReleases { .. }
+        | Route::ExternalArtists { .. }
+        | Route::ExternalTracks { .. } => Some(true),
+        Route::Home { .. }
+        | Route::Releases { .. }
+        | Route::Artists { .. }
+        | Route::Tracks { .. } => Some(false),
+        _ => None,
+    };
+    let mut last_catalog_source = use_signal(|| false);
+    use_effect(use_reactive!(|route_source| {
+        if let Some(external) = route_source {
+            last_catalog_source.set(external);
+        }
+    }));
+    let external = route_source.unwrap_or(*last_catalog_source.read());
     let youtube_imports_enabled =
         state.connection.read().as_ref().is_some_and(|connection| {
             connection.capabilities().youtube_imports_enabled
@@ -274,15 +298,27 @@ fn Library() -> Element {
                         SidebarGroup {
                             SidebarGroupLabel { "Library" }
                             SidebarMenu {
-                                SidebarLink { to: Route::Releases { browse: Default::default() }, label: "Releases",
+                                SidebarLink { to: if external {
+                                    Route::ExternalReleases { browse: Default::default() }
+                                } else {
+                                    Route::Releases { browse: Default::default() }
+                                }, label: "Releases",
                                     Disc3 { size: "1rem" }
                                     span { "Releases" }
                                 }
-                                SidebarLink { to: Route::Artists { browse: Default::default() }, label: "Artists",
+                                SidebarLink { to: if external {
+                                    Route::ExternalArtists { browse: Default::default() }
+                                } else {
+                                    Route::Artists { browse: Default::default() }
+                                }, label: "Artists",
                                     Users { size: "1rem" }
                                     span { "Artists" }
                                 }
-                                SidebarLink { to: Route::Tracks { browse: Default::default() }, label: "Tracks",
+                                SidebarLink { to: if external {
+                                    Route::ExternalTracks { browse: Default::default() }
+                                } else {
+                                    Route::Tracks { browse: Default::default() }
+                                }, label: "Tracks",
                                     Music2 { size: "1rem" }
                                     span { "Tracks" }
                                 }
@@ -403,6 +439,12 @@ fn Releases(browse: catalog::BrowseQuery) -> Element {
 
 #[cfg(target_arch = "wasm32")]
 #[component]
+fn ExternalReleases(browse: catalog::BrowseQuery) -> Element {
+    rsx! { catalog::ReleaseList { browse: browse.external() } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
 fn ReleaseDetail(id: i64) -> Element {
     rsx! { catalog::Detail { key: "{id}", id } }
 }
@@ -463,6 +505,12 @@ fn Artists(browse: catalog::BrowseQuery) -> Element {
 
 #[cfg(target_arch = "wasm32")]
 #[component]
+fn ExternalArtists(browse: catalog::BrowseQuery) -> Element {
+    rsx! { catalog::ArtistList { browse: browse.external() } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
 fn ArtistDetail(id: i64) -> Element {
     rsx! { catalog::ArtistInfo { key: "{id}", id } }
 }
@@ -471,6 +519,12 @@ fn ArtistDetail(id: i64) -> Element {
 #[component]
 fn Tracks(browse: catalog::BrowseQuery) -> Element {
     rsx! { catalog::TracksPage { browse } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn ExternalTracks(browse: catalog::BrowseQuery) -> Element {
+    rsx! { catalog::TracksPage { browse: browse.external() } }
 }
 
 #[cfg(target_arch = "wasm32")]

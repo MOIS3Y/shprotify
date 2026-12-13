@@ -23,6 +23,83 @@
       }
     },
     "schemas": {
+      "AchievementLevel": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "description": "Stable milestone identifier, independent of its threshold.",
+            "type": "string"
+          },
+          "threshold": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "unlocked_at": {
+            "description": "Unix time in seconds, or null until this achievement is unlocked.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "description",
+          "threshold"
+        ],
+        "type": "object"
+      },
+      "AchievementSeries": {
+        "properties": {
+          "available": {
+            "description": "Whether this account can currently advance this series.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Stable identifier for this series.",
+            "type": "string"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/AchievementLevel"
+            },
+            "type": "array"
+          },
+          "progress": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "unavailable_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit": {
+            "description": "Unit shared by progress and all thresholds in the series.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "unit",
+          "available",
+          "progress",
+          "levels"
+        ],
+        "type": "object"
+      },
       "Action": {
         "description": "One bounded operation produces candidates without modifying catalog fields.",
         "enum": [
@@ -427,6 +504,10 @@
               "null"
             ]
           },
+          "external": {
+            "description": "Whether this artist is indexed from a connected library.",
+            "type": "boolean"
+          },
           "genres": {
             "description": "Effective catalog genres for this entity.",
             "items": {
@@ -438,6 +519,13 @@
             "description": "Stable artist ID.",
             "format": "int64",
             "type": "integer"
+          },
+          "mbid": {
+            "description": "Linked MusicBrainz ID, when available.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "description": "Current display name.",
@@ -621,6 +709,13 @@
               "null"
             ]
           },
+          "release_type": {
+            "description": "Recognized release type from the format-specific tag.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "release_year": {
             "description": "Edition year from an explicit release date or the common date tag.",
             "format": "int32",
@@ -698,6 +793,41 @@
           "config",
           "library",
           "import_policy"
+        ],
+        "type": "object"
+      },
+      "AvatarPreference": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "AvatarSettings": {
+        "description": "The current account's avatar preference and available provider.",
+        "properties": {
+          "available": {
+            "description": "The server permits Gravatar.",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "This account opted in.",
+            "type": "boolean"
+          },
+          "has_email": {
+            "description": "The account has an email address eligible for opt-in.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "has_email",
+          "enabled"
         ],
         "type": "object"
       },
@@ -856,12 +986,20 @@
             "minimum": 0,
             "type": "integer"
           },
-          "download_format": {
-            "$ref": "#/components/schemas/DownloadFormat",
-            "description": "Configured default encoding for download requests."
+          "external_library_enabled": {
+            "description": "At least one external library folder is configured.",
+            "type": "boolean"
           },
-          "downloads_enabled": {
-            "description": "Whether the experimental acquisition provider is enabled.",
+          "gravatar_enabled": {
+            "description": "Whether accounts may opt into Gravatar.",
+            "type": "boolean"
+          },
+          "import_format": {
+            "$ref": "#/components/schemas/ImportFormat",
+            "description": "Configured default encoding for imports."
+          },
+          "link_imports_enabled": {
+            "description": "Whether direct audio links can be imported.",
             "type": "boolean"
           },
           "pagination": {
@@ -890,20 +1028,101 @@
               "integer",
               "null"
             ]
+          },
+          "youtube_imports_enabled": {
+            "description": "Whether YouTube imports and recommendation playback are enabled.",
+            "type": "boolean"
           }
         },
         "required": [
           "api_version",
           "server_version",
           "public_catalog",
+          "external_library_enabled",
+          "gravatar_enabled",
           "pagination",
           "batch_limit",
           "collection_limit",
           "playback_ticket_ttl_seconds",
-          "downloads_enabled",
-          "download_format",
+          "youtube_imports_enabled",
+          "link_imports_enabled",
+          "import_format",
           "automation_enabled",
           "audio_analysis_enabled"
+        ],
+        "type": "object"
+      },
+      "ChartCountry": {
+        "description": "One Apple Music storefront.",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name"
+        ],
+        "type": "object"
+      },
+      "CollectionStatus": {
+        "description": "Current version and refresh status of a shared collection.",
+        "properties": {
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "refresh_started_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "retry_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "version"
         ],
         "type": "object"
       },
@@ -912,7 +1131,7 @@
         "description": "Validated full correction; explicit null mbid removes the identity link.",
         "properties": {
           "artist_credits": {
-            "description": "Optional ordered existing or named credits for a recording.\nUse an empty artist_ids list when supplying these credits.",
+            "description": "Optional ordered existing or named credits for a recording or release.\nUse an empty artist_ids list when supplying these credits.",
             "items": {
               "$ref": "#/components/schemas/ImportCredit"
             },
@@ -1276,16 +1495,27 @@
       "DirectRequest": {
         "additionalProperties": false,
         "properties": {
+          "candidate_id": {
+            "description": "Optional wishlist recording visible to the current account.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "format": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/DownloadFormat",
+                "$ref": "#/components/schemas/ImportFormat",
                 "description": "Encoding override. Omit to use the server's import default."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "stage_audio": {
+            "type": "boolean"
           },
           "url": {
             "description": "Public HTTP(S) URL returning the original audio.",
@@ -1323,6 +1553,24 @@
           "default_interval_seconds",
           "min_interval_seconds",
           "max_schedules_per_user"
+        ],
+        "type": "object"
+      },
+      "DiscoveryGenre": {
+        "description": "A genre on the public Discovery shelf.",
+        "properties": {
+          "id": {
+            "description": "Stable collection ID.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Card title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -1423,6 +1671,84 @@
         ],
         "type": "object"
       },
+      "DiscoveryPlaybackEvent": {
+        "description": "Playback facts and the metadata retained when the event was recorded.",
+        "properties": {
+          "candidate": {
+            "$ref": "#/components/schemas/CandidateData"
+          },
+          "candidate_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "collection_id": {
+            "type": "string"
+          },
+          "collection_title": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "event_id": {
+            "type": "string"
+          },
+          "feedback_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PlaybackKind"
+          },
+          "listened_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reaction": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "received_at": {
+            "type": "string"
+          },
+          "started_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "wanted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "event_id",
+          "candidate_id",
+          "collection_id",
+          "collection_title",
+          "started_at",
+          "listened_ms",
+          "kind",
+          "received_at",
+          "wanted",
+          "hidden",
+          "feedback_version",
+          "candidate"
+        ],
+        "type": "object"
+      },
       "DiscoveryProgress": {
         "description": "Current phase of a Personal Picks refresh, without provider internals.",
         "oneOf": [
@@ -1507,247 +1833,6 @@
             },
             "required": [
               "stage"
-            ],
-            "type": "object"
-          }
-        ]
-      },
-      "DownloadFormat": {
-        "description": "Requested encoding for a managed download.",
-        "enum": [
-          "original",
-          "mp3",
-          "flac"
-        ],
-        "type": "string"
-      },
-      "DownloadJob": {
-        "description": "Persisted, owned search/download state; paths and subprocess logs stay\nprivate.",
-        "properties": {
-          "artist_names": {
-            "description": "Display credits when included in import history.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "cancel_requested": {
-            "description": "Whether the owner requested cancellation before the import boundary.",
-            "type": "boolean"
-          },
-          "candidate_id": {
-            "description": "Wishlist or Discovery item that started the job.",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "created_at": {
-            "description": "Creation time in Unix seconds.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "downloaded_bytes": {
-            "description": "Bytes most recently observed on disk; may include a partial container.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "file_id": {
-            "description": "Imported or reused physical file after completion.",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "finished_at": {
-            "description": "Terminal time in Unix seconds.",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "format": {
-            "$ref": "#/components/schemas/DownloadFormat",
-            "description": "Encoding selected at download admission and retained for retries."
-          },
-          "id": {
-            "description": "Durable positive job ID.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "message": {
-            "description": "Safe status explanation, without paths, cookies or provider output.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "operation": {
-            "description": "`search` or `download`.",
-            "type": "string"
-          },
-          "phase": {
-            "description": "Current preparation phase, if the worker has one to report.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "recording_id": {
-            "description": "Imported or reused catalog recording after completion.",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "release_title": {
-            "description": "Release title when known in import history.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "retry_of": {
-            "description": "Previous job for an explicit retry.",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "source": {
-            "$ref": "#/components/schemas/ImportSource",
-            "description": "Channel that supplied the audio."
-          },
-          "source_url": {
-            "description": "Original public audio link for an owned direct-link job.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "status": {
-            "description": "Queued, running, verifying, ready, importing, or a terminal state.",
-            "type": "string"
-          },
-          "title": {
-            "description": "Display title captured when the job was queued.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "total_bytes": {
-            "description": "Expected encoded size, when the provider reports it reliably.",
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "video_id": {
-            "description": "YouTube ID selected for a download; null for searches.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "operation",
-          "source",
-          "status",
-          "format",
-          "cancel_requested",
-          "downloaded_bytes",
-          "created_at"
-        ],
-        "type": "object"
-      },
-      "DownloadRequest": {
-        "description": "Select an owned source, provide a link or stage a Discovery preview.",
-        "oneOf": [
-          {
-            "properties": {
-              "format": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/DownloadFormat",
-                    "description": "Output encoding, or the configured default when omitted."
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "source_id": {
-                "description": "Owned source ID from a completed lookup.",
-                "format": "int64",
-                "type": "integer"
-              }
-            },
-            "required": [
-              "source_id"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "format": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/DownloadFormat",
-                    "description": "Output encoding, or the configured default when omitted."
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "preview_candidate_id": {
-                "description": "Owned Discovery recording to resolve automatically.",
-                "format": "int64",
-                "type": "integer"
-              }
-            },
-            "required": [
-              "preview_candidate_id"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "candidate_id": {
-                "description": "Optional Discovery target visible to the current account.",
-                "format": "int64",
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "format": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/DownloadFormat",
-                    "description": "Output encoding, or the configured default when omitted."
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "url": {
-                "description": "Single-video watch or share URL.",
-                "type": "string"
-              }
-            },
-            "required": [
-              "url"
             ],
             "type": "object"
           }
@@ -1961,6 +2046,36 @@
         ],
         "type": "object"
       },
+      "ExternalSource": {
+        "description": "Provenance and availability retained independently of playback.",
+        "properties": {
+          "available": {
+            "description": "Whether this path was present at the last complete scan.",
+            "type": "boolean"
+          },
+          "library": {
+            "description": "Configured external library root.",
+            "type": "string"
+          },
+          "path": {
+            "description": "Last indexed path relative to the library.",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "Last successfully observed content digest.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "library",
+          "path",
+          "available"
+        ],
+        "type": "object"
+      },
       "Favorite": {
         "description": "One favorite, derived from a current like without a copied playlist row.",
         "properties": {
@@ -2097,7 +2212,7 @@
             "type": "integer"
           },
           "wanted": {
-            "description": "Retain in the personal acquisition wishlist before downloads exist.",
+            "description": "Retain in the personal acquisition wishlist before imports exist.",
             "type": "boolean"
           }
         },
@@ -2196,16 +2311,39 @@
             "type": "object"
           },
           {
-            "description": "Weekly ListenBrainz chart ordered by the source's recording ranks.",
+            "description": "Apple Music chart ordered by the source's recording ranks.",
             "properties": {
+              "country": {
+                "type": "string"
+              },
               "kind": {
                 "enum": [
-                  "weekly_top"
+                  "country_chart"
                 ],
                 "type": "string"
               }
             },
             "required": [
+              "country",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Public ListenBrainz recordings tagged with a MusicBrainz genre.",
+            "properties": {
+              "genre": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "genre_mix"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "genre",
               "kind"
             ],
             "type": "object"
@@ -2554,13 +2692,88 @@
         ],
         "type": "object"
       },
-      "HistoryPage": {
+      "HistoryPage_DiscoveryPlaybackEvent": {
         "description": "A bounded page of the authenticated account's listening history.",
         "properties": {
           "items": {
-            "description": "Newest playback starts first, with descending ID for equal timestamps.",
+            "description": "Events matching the requested filters and ordering.",
             "items": {
-              "$ref": "#/components/schemas/PlaybackEvent"
+              "description": "Playback facts and the metadata retained when the event was recorded.",
+              "properties": {
+                "candidate": {
+                  "$ref": "#/components/schemas/CandidateData"
+                },
+                "candidate_id": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "collection_id": {
+                  "type": "string"
+                },
+                "collection_title": {
+                  "type": "string"
+                },
+                "duration_ms": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "event_id": {
+                  "type": "string"
+                },
+                "feedback_version": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "hidden": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/PlaybackKind"
+                },
+                "listened_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "reaction": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "received_at": {
+                  "type": "string"
+                },
+                "started_at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "wanted": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "event_id",
+                "candidate_id",
+                "collection_id",
+                "collection_title",
+                "started_at",
+                "listened_ms",
+                "kind",
+                "received_at",
+                "wanted",
+                "hidden",
+                "feedback_version",
+                "candidate"
+              ],
+              "type": "object"
             },
             "type": "array"
           },
@@ -2575,7 +2788,7 @@
             "type": "integer"
           },
           "total": {
-            "description": "Total events belonging to the authenticated account.",
+            "description": "Total matching events before pagination.",
             "format": "int64",
             "type": "integer"
           }
@@ -2587,6 +2800,113 @@
           "total"
         ],
         "type": "object"
+      },
+      "HistoryPage_PlaybackEvent": {
+        "description": "A bounded page of the authenticated account's listening history.",
+        "properties": {
+          "items": {
+            "description": "Events matching the requested filters and ordering.",
+            "items": {
+              "description": "A user-scoped history item, with its current shared catalog title.",
+              "properties": {
+                "duration_ms": {
+                  "description": "Accepted duration, or null when unknown.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "event_id": {
+                  "description": "Original client idempotency key.",
+                  "type": "string"
+                },
+                "id": {
+                  "description": "Stable history identifier; another user's ID grants no access.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/PlaybackKind",
+                  "description": "Classification at acceptance, never supplied by the client."
+                },
+                "listened_ms": {
+                  "description": "Accepted media time played, in milliseconds.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "received_at": {
+                  "description": "Server receipt time in UTC ISO 8601 with millisecond precision.",
+                  "type": "string"
+                },
+                "recording_id": {
+                  "description": "Shared recording identity.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "release_id": {
+                  "description": "Catalog release to which this playback was attributed.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "started_at": {
+                  "description": "Reported playback start in Unix seconds, used to order history.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "title": {
+                  "description": "Current catalog title, including manual corrections.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "event_id",
+                "recording_id",
+                "title",
+                "started_at",
+                "listened_ms",
+                "kind",
+                "received_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "description": "Maximum events returned.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of events skipped.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Total matching events before pagination.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "type": "object"
+      },
+      "HistoryScope": {
+        "description": "Select the account history associated with the playback mode.",
+        "enum": [
+          "library",
+          "discovery"
+        ],
+        "type": "string"
       },
       "ImageBytes": {
         "format": "binary",
@@ -2600,6 +2920,13 @@
               "id": {
                 "format": "int64",
                 "type": "integer"
+              },
+              "name": {
+                "description": "Display name supplied by review suggestions. Identity uses the ID.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -2623,9 +2950,23 @@
       "ImportDraft": {
         "description": "Current values suggested from tags or the selected source.",
         "properties": {
+          "album_artist": {
+            "description": "Album-level artist read from the source tags, when available.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "audio_properties": {
             "$ref": "#/components/schemas/AudioProperties",
             "description": "Measured properties of the staged output after any conversion."
+          },
+          "file_genres": {
+            "description": "Normalized genres observed in the staged audio.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "metadata": {
             "$ref": "#/components/schemas/SaveImport"
@@ -2640,6 +2981,163 @@
         },
         "required": [
           "metadata"
+        ],
+        "type": "object"
+      },
+      "ImportFormat": {
+        "description": "Requested encoding for a managed download.",
+        "enum": [
+          "original",
+          "mp3",
+          "flac"
+        ],
+        "type": "string"
+      },
+      "ImportJob": {
+        "description": "Persisted, owned search/download state; paths and subprocess logs stay\nprivate.",
+        "properties": {
+          "artist_names": {
+            "description": "Display credits when included in import history.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cancel_requested": {
+            "description": "Whether the owner requested cancellation before the import boundary.",
+            "type": "boolean"
+          },
+          "candidate_id": {
+            "description": "Wishlist or Discovery item that started the job.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "created_at": {
+            "description": "Creation time in Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "downloaded_bytes": {
+            "description": "Bytes most recently observed on disk; may include a partial container.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "file_id": {
+            "description": "Imported or reused physical file after completion.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "description": "Terminal time in Unix seconds.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "format": {
+            "$ref": "#/components/schemas/ImportFormat",
+            "description": "Encoding selected at download admission and retained for retries."
+          },
+          "id": {
+            "description": "Durable positive job ID.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "message": {
+            "description": "Safe status explanation, without paths, cookies or provider output.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operation": {
+            "description": "`search` or `download`.",
+            "type": "string"
+          },
+          "phase": {
+            "description": "Current preparation phase, if the worker has one to report.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recording_id": {
+            "description": "Imported or reused catalog recording after completion.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "release_title": {
+            "description": "Release title when known in import history.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "retry_of": {
+            "description": "Previous job for an explicit retry.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/ImportSource",
+            "description": "Channel that supplied the audio."
+          },
+          "source_url": {
+            "description": "Original public audio link for an owned direct-link job.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "Queued, running, verifying, ready, importing, or a terminal state.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Display title captured when the job was queued.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total_bytes": {
+            "description": "Expected encoded size, when the provider reports it reliably.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "video_id": {
+            "description": "YouTube ID selected for a download; null for searches.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "operation",
+          "source",
+          "status",
+          "format",
+          "cancel_requested",
+          "downloaded_bytes",
+          "created_at"
         ],
         "type": "object"
       },
@@ -2676,10 +3174,6 @@
         "additionalProperties": false,
         "description": "Explicit import policy without expressions, commands or provider\nheuristics.",
         "properties": {
-          "allow_alternate_files": {
-            "description": "Allow another file for a recording that already has registered audio.\nExact reused duplicates do not count as another file.",
-            "type": "boolean"
-          },
           "create_recordings": {
             "description": "Allow user-selected unknown tracks to create a shared Recording.\nFalse requires an existing target or previously linked candidate.",
             "type": "boolean"
@@ -2691,8 +3185,7 @@
         },
         "required": [
           "duplicates",
-          "create_recordings",
-          "allow_alternate_files"
+          "create_recordings"
         ],
         "type": "object"
       },
@@ -2707,13 +3200,39 @@
                 "description": "Detected audio format of the staged file.",
                 "type": "string"
               },
+              "recording_title": {
+                "description": "Current title of the existing recording, if this import is linked.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "replaceable_preview": {
+                "description": "Whether this draft is the current audio of a recommendation.",
+                "type": "boolean"
+              },
+              "source_url": {
+                "description": "Public source of the staged audio when acquired remotely.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "stream_url": {
                 "type": "string"
+              },
+              "suggested_mbid": {
+                "description": "Recording ID supplied by the recommendation, pending user confirmation.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
               "format",
-              "stream_url"
+              "stream_url",
+              "replaceable_preview"
             ],
             "type": "object"
           }
@@ -2778,7 +3297,7 @@
           "items": {
             "description": "Terminal and active jobs belonging to the current account.",
             "items": {
-              "$ref": "#/components/schemas/DownloadJob"
+              "$ref": "#/components/schemas/ImportJob"
             },
             "type": "array"
           },
@@ -4404,6 +4923,17 @@
                 "description": "Whether an administrator reviewed this recording.",
                 "type": "boolean"
               },
+              "external_source": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ExternalSource",
+                    "description": "Last observation of an audio file in a connected library."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "first_release_year": {
                 "description": "First documented release year of this recording, when known.",
                 "format": "int32",
@@ -4439,6 +4969,10 @@
             "properties": {
               "confirmed": {
                 "description": "Whether an administrator reviewed this recording.",
+                "type": "boolean"
+              },
+              "external": {
+                "description": "Whether this recording is indexed from a connected library.",
                 "type": "boolean"
               },
               "release": {
@@ -4837,6 +5371,10 @@
               "null"
             ]
           },
+          "external": {
+            "description": "Whether this release is indexed from a connected library.",
+            "type": "boolean"
+          },
           "genres": {
             "description": "Effective catalog genres for this entity.",
             "items": {
@@ -4860,6 +5398,13 @@
           "kind": {
             "$ref": "#/components/schemas/ReleaseKind",
             "description": "Album/single/EP/compilation/other classification."
+          },
+          "mbid": {
+            "description": "Linked MusicBrainz ID, when available.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "release_year": {
             "description": "Year of this release edition, when known.",
@@ -5030,6 +5575,20 @@
         ],
         "type": "object"
       },
+      "ReplacePreview": {
+        "additionalProperties": false,
+        "properties": {
+          "replacement_id": {
+            "description": "Ready owned job containing the selected audio.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "replacement_id"
+        ],
+        "type": "object"
+      },
       "ReplaceQueue": {
         "additionalProperties": false,
         "description": "Replace the full order and selection atomically, including repeated IDs.",
@@ -5102,6 +5661,19 @@
         "additionalProperties": false,
         "description": "Final facts for one playback; generate a new event ID for each replay.",
         "properties": {
+          "candidate_id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "collection_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "duration_ms": {
             "description": "Known duration in milliseconds; omitted/null if unavailable.",
             "format": "int64",
@@ -5128,7 +5700,10 @@
             "description": "Shared catalog recording identity, independent of file encoding.",
             "format": "int64",
             "minimum": 1,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "release_id": {
             "description": "Optional release context used for release-level counts.",
@@ -5139,6 +5714,9 @@
               "null"
             ]
           },
+          "scope": {
+            "$ref": "#/components/schemas/HistoryScope"
+          },
           "started_at": {
             "description": "Playback start in Unix seconds; maximum five minutes ahead of server.",
             "format": "int64",
@@ -5148,7 +5726,6 @@
         },
         "required": [
           "event_id",
-          "recording_id",
           "started_at",
           "listened_ms"
         ],
@@ -5172,15 +5749,42 @@
             },
             "type": "array"
           },
-          "release": {
+          "confirmed": {
+            "description": "Administrator confirmation for a newly published recording.",
+            "type": "boolean"
+          },
+          "first_release_year": {
+            "description": "Year the recording was first released, when explicitly known.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "genre_edit": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ImportPlacement"
+                "$ref": "#/components/schemas/GenreEdit",
+                "description": "Optional manual genre selection. Omission keeps genres from file tags."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "mbid": {
+            "description": "MusicBrainz recording ID explicitly chosen for a new catalog track.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "releases": {
+            "items": {
+              "$ref": "#/components/schemas/ImportPlacement"
+            },
+            "type": "array"
           },
           "title": {
             "type": "string"
@@ -5495,6 +6099,17 @@
       "SearchHit": {
         "description": "One catalog identity; clients fetch details from its existing API resource.",
         "properties": {
+          "artist": {
+            "description": "Lead artist for a release match, when known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "external": {
+            "description": "Whether the source is a connected library.",
+            "type": "boolean"
+          },
           "id": {
             "description": "Stable entity identifier; scoped to its category.",
             "format": "int64",
@@ -5503,6 +6118,14 @@
           "kind": {
             "$ref": "#/components/schemas/SearchKind",
             "description": "Category identifying the corresponding catalog endpoint."
+          },
+          "release_year": {
+            "description": "Year of a matching release edition, when known.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "title": {
             "description": "Artist name or release/recording title, preserving catalog spelling.",
@@ -5629,6 +6252,14 @@
           {
             "description": "Fetch audio bytes directly from a public HTTP(S) URL.",
             "properties": {
+              "candidate_id": {
+                "description": "Optional wishlist target visible to the account.",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "kind": {
                 "enum": [
                   "direct"
@@ -5675,6 +6306,65 @@
             "type": "object"
           }
         ]
+      },
+      "SecretCard": {
+        "properties": {
+          "available": {
+            "description": "Whether this account can currently earn the secret.",
+            "type": "boolean"
+          },
+          "slot": {
+            "description": "Position in the secret awards shelf, stable as new slots are added.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unlocked": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SecretUnlock",
+                "description": "Details are private until the secret is earned."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "slot",
+          "available"
+        ],
+        "type": "object"
+      },
+      "SecretUnlock": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "requirement": {
+            "description": "User-facing criterion, revealed only after the award is earned.",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "unlocked_at": {
+            "description": "Unix time in seconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "title",
+          "description",
+          "requirement",
+          "icon",
+          "unlocked_at"
+        ],
+        "type": "object"
       },
       "Session": {
         "description": "A one-time delivery of a session credential with an absolute expiry.",
@@ -5977,6 +6667,74 @@
         ],
         "description": "A track occurrence retains its original fields and gains its recording\ncard."
       },
+      "TrendingPlaylist": {
+        "description": "A public editorial playlist card with a shared collection ID.",
+        "properties": {
+          "artwork_url": {
+            "description": "Optional public cover image.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "ID used by the shared collection routes.",
+            "type": "string"
+          },
+          "source_url": {
+            "description": "Original playlist on the provider.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Display title from Deezer.",
+            "type": "string"
+          },
+          "track_count": {
+            "description": "Reported number of tracks.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "source_url"
+        ],
+        "type": "object"
+      },
+      "TrendingShelf": {
+        "description": "Shared editorial shelf and its current refresh status.",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "playlists": {
+            "items": {
+              "$ref": "#/components/schemas/TrendingPlaylist"
+            },
+            "type": "array"
+          },
+          "status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CollectionStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "playlists"
+        ],
+        "type": "object"
+      },
       "UnheardMix": {
         "description": "Live Unheard mix from the signed-in account's catalog.",
         "properties": {
@@ -6186,41 +6944,6 @@
         ],
         "type": "object"
       },
-      "WeeklyTop": {
-        "description": "Availability and saved refresh status of the public weekly chart.",
-        "properties": {
-          "feed": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/Feed",
-                "description": "Saved chart for the signed-in account, if requested."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "job": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/DiscoveryJob",
-                "description": "Latest refresh for that account."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "provider_enabled": {
-            "description": "ListenBrainz is configured for external discovery.",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "provider_enabled"
-        ],
-        "type": "object"
-      },
       "WishlistPage": {
         "allOf": [
           {
@@ -6272,6 +6995,104 @@
           "position"
         ],
         "type": "object"
+      },
+      "YoutubeRequest": {
+        "description": "Select an owned source, provide a link or stage a Discovery preview.",
+        "oneOf": [
+          {
+            "properties": {
+              "format": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ImportFormat",
+                    "description": "Output encoding, or the configured default when omitted."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "source_id": {
+                "description": "Owned source ID from a completed lookup.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "stage_audio": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "source_id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "background": {
+                "description": "Queue preparation with background priority.",
+                "type": "boolean"
+              },
+              "format": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ImportFormat",
+                    "description": "Output encoding, or the configured default when omitted."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "preview_candidate_id": {
+                "description": "Owned Discovery recording to resolve automatically.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "radio": {
+                "description": "Foreground radio preparation stays out of manual import history.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "preview_candidate_id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "candidate_id": {
+                "description": "Optional Discovery target visible to the current account.",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "format": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ImportFormat",
+                    "description": "Output encoding, or the configured default when omitted."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "stage_audio": {
+                "type": "boolean"
+              },
+              "url": {
+                "description": "Single-video watch or share URL.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "type": "object"
+          }
+        ]
       }
     },
     "securitySchemes": {
@@ -6301,6 +7122,15 @@
       "get": {
         "operationId": "list_artists",
         "parameters": [
+          {
+            "description": "Restrict results to one catalog source.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CatalogSource"
+            }
+          },
           {
             "description": "Page size, 1–100, default 50.",
             "in": "query",
@@ -6482,6 +7312,161 @@
         ]
       }
     },
+    "/api/v1/artists/{id}/download": {
+      "get": {
+        "operationId": "download_artist",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Scoped download link",
+            "in": "query",
+            "name": "ticket",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "mp3, aac, opus or flac; omit for originals",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Target kbit/s for lossy encoding",
+            "in": "query",
+            "name": "bitrate",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "library for a structured archive with current catalog tags",
+            "in": "query",
+            "name": "metadata",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioBytes"
+                }
+              }
+            },
+            "description": "Original or transcoded audio files in a ZIP archive",
+            "headers": {
+              "Content-Disposition": {
+                "description": "Attachment filename",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          },
+          {
+            "media_ticket": []
+          }
+        ],
+        "summary": "Download the recordings that credit the artist as a streamed ZIP.",
+        "tags": [
+          "Downloads"
+        ]
+      }
+    },
+    "/api/v1/artists/{id}/download-ticket": {
+      "post": {
+        "operationId": "issue_artist_download_ticket",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackTicket"
+                }
+              }
+            },
+            "description": "Scoped download link"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Issue a short-lived URL for the browser to save a artist ZIP directly.",
+        "tags": [
+          "Downloads"
+        ]
+      }
+    },
     "/api/v1/artists/{id}/recordings": {
       "get": {
         "operationId": "artist_recordings",
@@ -6494,6 +7479,15 @@
               "format": "int64",
               "minimum": 1,
               "type": "integer"
+            }
+          },
+          {
+            "description": "Restrict results to one catalog source.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CatalogSource"
             }
           },
           {
@@ -6629,6 +7623,15 @@
               "format": "int64",
               "minimum": 1,
               "type": "integer"
+            }
+          },
+          {
+            "description": "Restrict results to one catalog source.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CatalogSource"
             }
           },
           {
@@ -7002,6 +8005,260 @@
         ]
       }
     },
+    "/api/v1/discovery/charts/countries": {
+      "get": {
+        "operationId": "chart_countries",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ChartCountry"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {}
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
+    "/api/v1/discovery/collections/{id}": {
+      "get": {
+        "operationId": "shared_collection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionStatus"
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
+    "/api/v1/discovery/collections/{id}/items": {
+      "get": {
+        "operationId": "shared_collection_items",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum items to return; between 1 and 100, default 50.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of resources to skip; nonnegative, default zero.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveryPage"
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
+    "/api/v1/discovery/collections/{id}/radio": {
+      "post": {
+        "operationId": "shared_collection_radio",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Recommendation"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
+    "/api/v1/discovery/collections/{id}/refresh": {
+      "post": {
+        "operationId": "refresh_shared_collection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionStatus"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "404": {}
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
+    "/api/v1/discovery/genres": {
+      "get": {
+        "operationId": "genre_catalog",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DiscoveryGenre"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {}
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
+    "/api/v1/discovery/trending": {
+      "get": {
+        "operationId": "trending_shelf",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrendingShelf"
+                }
+              }
+            }
+          },
+          "401": {}
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
     "/api/v1/genre-collections": {
       "get": {
         "operationId": "list_genre_collections",
@@ -7281,7 +8538,7 @@
     },
     "/api/v1/imports/providers": {
       "get": {
-        "operationId": "downloads_providers",
+        "operationId": "imports_providers",
         "responses": {
           "200": {
             "content": {
@@ -7803,7 +9060,7 @@
         ]
       },
       "post": {
-        "description": "No body is required. Roots come exclusively from server configuration.\nNew paths may share explicit recording IDs. Known paths preserve catalog\nmetadata while refreshing properties/source tags. One scan runs at a time;\nadmission is persisted.\nNew-file artist/release tags match within the immediate parent directory.\nOccupied track positions are reported without discarding imported files.\nUnchanged audio files are skipped unless `force=true` is requested.\n\nRequires the administrator role.",
+        "description": "No body is required. Roots come exclusively from server configuration.\nNew paths receive separate recordings. Known paths refresh source tags\nand measured properties. Release matching uses the album directory.\nOccupied track positions are reported without discarding imported files.\nUnchanged audio files are skipped unless `force=true` is requested.\nFolder artwork is refreshed on each scan. One scan runs at a time.\n\nRequires the administrator role.",
         "operationId": "start_library_scan",
         "parameters": [
           {
@@ -8052,6 +9309,198 @@
           }
         ],
         "summary": "Read the authenticated account's own profile without credentials.",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/api/v1/me/achievements": {
+      "get": {
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AchievementSeries"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/api/v1/me/achievements/notifications/claim": {
+      "post": {
+        "operationId": "claim_notifications",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SecretUnlock"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Pending secrets are claimed once across all of the account's clients.",
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/api/v1/me/achievements/secrets": {
+      "get": {
+        "operationId": "secret_cards",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SecretCard"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/api/v1/me/avatar": {
+      "get": {
+        "operationId": "image",
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioBytes"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioBytes"
+                }
+              }
+            },
+            "description": "Account avatar image"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Account"
+        ]
+      }
+    },
+    "/api/v1/me/avatar/settings": {
+      "get": {
+        "operationId": "settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Account"
+        ]
+      },
+      "put": {
+        "operationId": "set_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AvatarPreference"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "tags": [
           "Account"
         ]
@@ -8704,6 +10153,54 @@
         ]
       }
     },
+    "/api/v1/me/discovery/feeds/{id}/radio": {
+      "post": {
+        "operationId": "start_radio",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Recommendation"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Snapshot the account's current Personal Picks in playback order.",
+        "tags": [
+          "Discovery"
+        ]
+      }
+    },
     "/api/v1/me/discovery/feeds/{id}/refresh": {
       "post": {
         "operationId": "refresh_feed",
@@ -9334,38 +10831,6 @@
         ]
       }
     },
-    "/api/v1/me/discovery/weekly-top": {
-      "get": {
-        "operationId": "get_weekly_top",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WeeklyTop"
-                }
-              }
-            },
-            "description": "Weekly Top status"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "personal_key": []
-          }
-        ],
-        "summary": "Read the account's chart state without contacting ListenBrainz.",
-        "tags": [
-          "Discovery"
-        ]
-      }
-    },
     "/api/v1/me/discovery/wishlist": {
       "get": {
         "operationId": "get_wishlist",
@@ -9610,7 +11075,6 @@
         "operationId": "favorites",
         "parameters": [
           {
-            "description": "Maximum items to return; between 1 and 100, default 50.",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -9623,7 +11087,6 @@
             }
           },
           {
-            "description": "Number of resources to skip; nonnegative, default zero.",
             "in": "query",
             "name": "offset",
             "required": false,
@@ -9632,6 +11095,32 @@
               "format": "int64",
               "minimum": 0,
               "type": "integer"
+            }
+          },
+          {
+            "description": "Case-insensitive literal search over titles, artists, and releases.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FavoriteSort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FavoriteDirection"
             }
           }
         ],
@@ -9672,7 +11161,6 @@
         "operationId": "list_history",
         "parameters": [
           {
-            "description": "Maximum items to return; between 1 and 100, default 50.",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -9685,7 +11173,14 @@
             }
           },
           {
-            "description": "Number of resources to skip; nonnegative, default zero.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/HistoryScope"
+            }
+          },
+          {
             "in": "query",
             "name": "offset",
             "required": false,
@@ -9695,6 +11190,51 @@
               "minimum": 0,
               "type": "integer"
             }
+          },
+          {
+            "description": "Literal substring of the track, artist or release name.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive start in Unix seconds.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Exclusive end in Unix seconds.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PlaybackKind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/HistoryOrder"
+            }
           }
         ],
         "responses": {
@@ -9702,7 +11242,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HistoryPage"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HistoryPage_PlaybackEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HistoryPage_DiscoveryPlaybackEvent"
+                    }
+                  ]
                 }
               }
             },
@@ -9745,7 +11292,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PlaybackEvent"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PlaybackEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DiscoveryPlaybackEvent"
+                    }
+                  ]
                 }
               }
             },
@@ -9755,7 +11309,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PlaybackEvent"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PlaybackEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DiscoveryPlaybackEvent"
+                    }
+                  ]
                 }
               }
             },
@@ -9816,6 +11377,14 @@
               "minimum": 1,
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/HistoryScope"
+            }
           }
         ],
         "responses": {
@@ -9823,7 +11392,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PlaybackEvent"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PlaybackEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DiscoveryPlaybackEvent"
+                    }
+                  ]
                 }
               }
             },
@@ -9855,7 +11431,7 @@
     },
     "/api/v1/me/imports": {
       "get": {
-        "operationId": "downloads_list_jobs",
+        "operationId": "imports_list_jobs",
         "parameters": [
           {
             "description": "Maximum items to return.",
@@ -9885,7 +11461,7 @@
           {
             "description": "Omit search jobs from the history.",
             "in": "query",
-            "name": "downloads_only",
+            "name": "transfers_only",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -9909,6 +11485,43 @@
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/ImportSource"
+            }
+          },
+          {
+            "description": "Case-insensitive literal search over titles and credits.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Column used for sorting.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ImportHistorySort"
+            }
+          },
+          {
+            "description": "Sort direction. Defaults to newest first or ascending text.",
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ImportHistoryDirection"
+            }
+          },
+          {
+            "description": "Filter on displayed import state.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ImportHistoryStatus"
             }
           }
         ],
@@ -9961,7 +11574,7 @@
     },
     "/api/v1/me/imports/{id}": {
       "get": {
-        "operationId": "downloads_get_job",
+        "operationId": "imports_get_job",
         "parameters": [
           {
             "in": "path",
@@ -9979,7 +11592,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DownloadJob"
+                  "$ref": "#/components/schemas/ImportJob"
                 }
               }
             },
@@ -10023,7 +11636,7 @@
     },
     "/api/v1/me/imports/{id}/cancel": {
       "post": {
-        "operationId": "downloads_cancel",
+        "operationId": "imports_cancel",
         "parameters": [
           {
             "in": "path",
@@ -10041,7 +11654,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DownloadJob"
+                  "$ref": "#/components/schemas/ImportJob"
                 }
               }
             },
@@ -10131,9 +11744,150 @@
         ]
       }
     },
+    "/api/v1/me/imports/{id}/preview/artwork": {
+      "get": {
+        "operationId": "preview_import_artwork",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ticket",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {},
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          },
+          {
+            "media_ticket": []
+          }
+        ],
+        "summary": "Return artwork from a ready draft through the same grant as its audio.",
+        "tags": [
+          "Imports"
+        ]
+      }
+    },
+    "/api/v1/me/imports/{id}/preview/lyrics": {
+      "get": {
+        "operationId": "get_preview_lyrics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lyrics"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Return lyrics for a ready, account-owned recommendation audio version.",
+        "tags": [
+          "Playback"
+        ]
+      }
+    },
+    "/api/v1/me/imports/{id}/preview/replacement": {
+      "put": {
+        "operationId": "replace_preview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplacePreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Imports"
+        ]
+      }
+    },
     "/api/v1/me/imports/{id}/retry": {
       "post": {
-        "operationId": "downloads_retry",
+        "operationId": "imports_retry",
         "parameters": [
           {
             "in": "path",
@@ -10151,7 +11905,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DownloadJob"
+                  "$ref": "#/components/schemas/ImportJob"
                 }
               }
             },
@@ -10244,6 +11998,26 @@
               "format": "int64",
               "type": "integer"
             }
+          },
+          {
+            "description": "Administrator-only replacement of a managed catalog file.",
+            "in": "query",
+            "name": "replace_file",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Owned ready draft whose recording or discovery association survives.",
+            "in": "query",
+            "name": "previous",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
           }
         ],
         "requestBody": {
@@ -10261,12 +12035,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DownloadJob"
+                  "$ref": "#/components/schemas/ImportJob"
                 }
               }
             }
           },
           "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
             "$ref": "#/components/responses/ErrorResponse"
           },
           "404": {
@@ -10291,7 +12068,7 @@
     },
     "/api/v1/me/imports/{id}/sources": {
       "get": {
-        "operationId": "downloads_sources",
+        "operationId": "imports_sources",
         "parameters": [
           {
             "in": "path",
@@ -10372,7 +12149,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DownloadJob"
+                  "$ref": "#/components/schemas/ImportJob"
                 }
               }
             }
@@ -10397,6 +12174,47 @@
         ]
       }
     },
+    "/api/v1/me/imports/replaceable/{id}": {
+      "get": {
+        "operationId": "replaceable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "tags": [
+          "Imports"
+        ]
+      }
+    },
     "/api/v1/me/imports/uploads": {
       "post": {
         "operationId": "imports_upload",
@@ -10408,6 +12226,14 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "stage_audio",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -10436,7 +12262,7 @@
             "name": "format",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/DownloadFormat"
+              "$ref": "#/components/schemas/ImportFormat"
             }
           }
         ],
@@ -10455,7 +12281,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DownloadJob"
+                  "$ref": "#/components/schemas/ImportJob"
                 }
               }
             },
@@ -10499,12 +12325,12 @@
     },
     "/api/v1/me/imports/youtube": {
       "post": {
-        "operationId": "downloads_download",
+        "operationId": "imports_download",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DownloadRequest"
+                "$ref": "#/components/schemas/YoutubeRequest"
               }
             }
           },
@@ -10515,7 +12341,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DownloadJob"
+                  "$ref": "#/components/schemas/ImportJob"
                 }
               }
             },
@@ -10559,7 +12385,7 @@
     },
     "/api/v1/me/imports/youtube/searches": {
       "post": {
-        "operationId": "downloads_search",
+        "operationId": "imports_search",
         "requestBody": {
           "content": {
             "application/json": {
@@ -10575,7 +12401,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DownloadJob"
+                  "$ref": "#/components/schemas/ImportJob"
                 }
               }
             },
@@ -12805,6 +14631,15 @@
         "operationId": "list_recordings",
         "parameters": [
           {
+            "description": "Restrict results to one catalog source.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CatalogSource"
+            }
+          },
+          {
             "description": "Page size, 1–100, default 50.",
             "in": "query",
             "name": "limit",
@@ -13324,6 +15159,161 @@
         ]
       }
     },
+    "/api/v1/recordings/{id}/files/{file_id}/download": {
+      "get": {
+        "operationId": "download_audio_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Scoped media ticket",
+            "in": "query",
+            "name": "ticket",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "mp3, aac, opus or flac; omit for original",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Target kbit/s for lossy encoding",
+            "in": "query",
+            "name": "bitrate",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "library to apply catalog tags; omit for originals",
+            "in": "query",
+            "name": "metadata",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Single byte range for originals",
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioBytes"
+                }
+              },
+              "audio/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioBytes"
+                }
+              }
+            },
+            "description": "Original or transcoded audio attachment",
+            "headers": {
+              "Content-Disposition": {
+                "description": "Attachment filename",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioBytes"
+                }
+              },
+              "audio/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioBytes"
+                }
+              }
+            },
+            "description": "Part of the original audio attachment",
+            "headers": {
+              "Content-Disposition": {
+                "description": "Attachment filename",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "416": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          },
+          {
+            "media_ticket": []
+          }
+        ],
+        "summary": "Deliver the same original audio as an attachment with a catalog filename.",
+        "tags": [
+          "Downloads"
+        ]
+      }
+    },
     "/api/v1/recordings/{id}/files/{file_id}/lyrics": {
       "get": {
         "operationId": "get_lyrics",
@@ -13705,6 +15695,15 @@
             }
           },
           {
+            "description": "Restrict results to one catalog source.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CatalogSource"
+            }
+          },
+          {
             "description": "Page size, 1–100, default 50.",
             "in": "query",
             "name": "limit",
@@ -13906,6 +15905,15 @@
       "get": {
         "operationId": "list_releases",
         "parameters": [
+          {
+            "description": "Restrict results to one catalog source.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CatalogSource"
+            }
+          },
           {
             "description": "Page size, 1–100, default 50.",
             "in": "query",
@@ -14122,6 +16130,161 @@
         "summary": "Retrieve one release with credits in their original order.",
         "tags": [
           "Releases"
+        ]
+      }
+    },
+    "/api/v1/releases/{id}/download": {
+      "get": {
+        "operationId": "download_release",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Scoped download link",
+            "in": "query",
+            "name": "ticket",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "mp3, aac, opus or flac; omit for originals",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Target kbit/s for lossy encoding",
+            "in": "query",
+            "name": "bitrate",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "library for a structured archive with current catalog tags",
+            "in": "query",
+            "name": "metadata",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioBytes"
+                }
+              }
+            },
+            "description": "Original or transcoded audio files in a ZIP archive",
+            "headers": {
+              "Content-Disposition": {
+                "description": "Attachment filename",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          },
+          {
+            "media_ticket": []
+          }
+        ],
+        "summary": "Download the complete release in disc and track order as a streamed ZIP.",
+        "tags": [
+          "Downloads"
+        ]
+      }
+    },
+    "/api/v1/releases/{id}/download-ticket": {
+      "post": {
+        "operationId": "issue_release_download_ticket",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackTicket"
+                }
+              }
+            },
+            "description": "Scoped download link"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Issue a short-lived URL for the browser to save a release ZIP directly.",
+        "tags": [
+          "Downloads"
         ]
       }
     },
@@ -14359,6 +16522,15 @@
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/SearchKind"
+            }
+          },
+          {
+            "description": "Restrict results to one catalog source.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CatalogSource"
             }
           },
           {
@@ -15084,6 +17256,10 @@
     {
       "description": "Authenticated audio delivery and byte-range seeking.",
       "name": "Playback"
+    },
+    {
+      "description": "Download original audio files from the library.",
+      "name": "Downloads"
     },
     {
       "description": "Personal persistent queue and playback position.",

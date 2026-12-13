@@ -185,27 +185,33 @@ pub(crate) fn SidebarLink(
                 Route::Tracks { .. },
                 Route::Tracks { .. } | Route::RecordingDetail { .. }
             ) | (
-                Route::Playlists {},
-                Route::CreatePlaylist {}
-                    | Route::PlaylistDetail { .. }
-                    | Route::EditPlaylist { .. }
-            ) | (
-                Route::ForYou {},
-                Route::Rediscover {}
-                    | Route::Unheard {}
-                    | Route::DailyMix {}
-                    | Route::PersonalMixPage { .. }
-                    | Route::MoodMix { .. }
-                    | Route::GenreCollections {}
-                    | Route::GenreDetail { .. }
-                    | Route::BeyondLibrary {}
-                    | Route::ListenBrainzPicks {}
-                    | Route::CountryCharts {}
-                    | Route::GenreMixes {}
-                    | Route::GenreMixDetail { .. }
-                    | Route::TrendingPlaylists {}
-                    | Route::TrendingPlaylist { .. }
-            )
+                Route::ExternalReleases { .. },
+                Route::ExternalReleases { .. }
+            ) | (Route::ExternalArtists { .. }, Route::ExternalArtists { .. })
+                | (Route::ExternalTracks { .. }, Route::ExternalTracks { .. })
+                | (
+                    Route::Playlists {},
+                    Route::CreatePlaylist {}
+                        | Route::PlaylistDetail { .. }
+                        | Route::EditPlaylist { .. }
+                )
+                | (
+                    Route::ForYou {},
+                    Route::Rediscover {}
+                        | Route::Unheard {}
+                        | Route::DailyMix {}
+                        | Route::PersonalMixPage { .. }
+                        | Route::MoodMix { .. }
+                        | Route::GenreCollections {}
+                        | Route::GenreDetail { .. }
+                        | Route::BeyondLibrary {}
+                        | Route::ListenBrainzPicks {}
+                        | Route::CountryCharts {}
+                        | Route::GenreMixes {}
+                        | Route::GenreMixDetail { .. }
+                        | Route::TrendingPlaylists {}
+                        | Route::TrendingPlaylist { .. }
+                )
         );
     rsx! {
         li {

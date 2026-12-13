@@ -40,6 +40,9 @@ pub struct Genre {
 /// A release and its display metadata.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Release {
+    /// Whether this release is indexed from a connected library.
+    #[serde(default)]
+    pub external: bool,
     /// Linked MusicBrainz ID, when available.
     pub mbid: Option<String>,
     /// Optional editorial description.
@@ -128,6 +131,9 @@ pub type ReleasePage = Page<Release>;
 /// Artist detail shared by the artist list and detail endpoints.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct ArtistSummary {
+    /// Whether this artist is indexed from a connected library.
+    #[serde(default)]
+    pub external: bool,
     /// Linked MusicBrainz ID, when available.
     pub mbid: Option<String>,
     /// Optional editorial description.
@@ -145,6 +151,27 @@ pub struct ArtistSummary {
     /// Effective catalog genres.
     #[serde(default)]
     pub genres: Vec<Genre>,
+}
+
+/// Restricts a catalog request to a single source.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CatalogSource {
+    /// Music managed through Shprotify.
+    Managed,
+    /// Music indexed from connected folders.
+    External,
+}
+
+impl CatalogSource {
+    fn query(self) -> (&'static str, &'static str) {
+        (
+            "source",
+            match self {
+                Self::Managed => "managed",
+                Self::External => "external",
+            },
+        )
+    }
 }
 
 /// Server-side catalog sort keys. Each collection supports its own fields.
@@ -213,6 +240,11 @@ pub struct BrowseRelease {
 /// Recording independent from its positions on releases.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Recording {
+    /// Whether a list result is indexed from a connected library.
+    #[serde(default)]
+    pub external: bool,
+    /// Last indexed external source, when this recording was scanned.
+    pub external_source: Option<ExternalSource>,
     /// Relative URL of a recording cover or its first associated release cover.
     pub artwork_url: Option<String>,
     /// Stable recording identifier.
@@ -241,6 +273,19 @@ pub struct Recording {
     pub first_release_year: Option<u16>,
     /// Confirmed MusicBrainz recording ID, supplied by the detail endpoint.
     pub mbid: Option<String>,
+}
+
+/// Last known location of an external recording.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct ExternalSource {
+    /// Configured library root.
+    pub library: String,
+    /// Path within the library.
+    pub path: String,
+    /// Last verified content hash.
+    pub sha256: Option<String>,
+    /// Whether the last complete scan found the file.
+    pub available: bool,
 }
 
 /// Embedded tags observed when the server scanned or imported the file.
@@ -316,6 +361,9 @@ impl EntityKind {
 /// A ranked result from the shared search endpoint.
 #[derive(Clone, Deserialize)]
 pub struct SearchHit {
+    /// Whether the source is a connected library.
+    #[serde(default)]
+    pub external: bool,
     /// Stable identifier within the entity category.
     pub id: i64,
     /// Type of catalog identity.
@@ -369,6 +417,7 @@ impl Client {
         session: Option<&Credential>,
         limit: i64,
         offset: i64,
+        source: Option<CatalogSource>,
         sort: CatalogSort,
         descending: bool,
     ) -> Result<ReleasePage, Error> {
@@ -377,7 +426,9 @@ impl Client {
             session,
             limit,
             offset,
-            sort.query(descending),
+            sort.query(descending)
+                .into_iter()
+                .chain(source.map(CatalogSource::query)),
         )
         .await
     }
@@ -439,6 +490,7 @@ impl Client {
         session: Option<&Credential>,
         limit: i64,
         offset: i64,
+        source: Option<CatalogSource>,
         sort: CatalogSort,
         descending: bool,
     ) -> Result<Page<ArtistSummary>, Error> {
@@ -447,7 +499,9 @@ impl Client {
             session,
             limit,
             offset,
-            sort.query(descending),
+            sort.query(descending)
+                .into_iter()
+                .chain(source.map(CatalogSource::query)),
         )
         .await
     }
@@ -533,6 +587,7 @@ impl Client {
         session: Option<&Credential>,
         limit: i64,
         offset: i64,
+        source: Option<CatalogSource>,
         sort: CatalogSort,
         descending: bool,
     ) -> Result<Page<Recording>, Error> {
@@ -541,7 +596,9 @@ impl Client {
             session,
             limit,
             offset,
-            sort.query(descending),
+            sort.query(descending)
+                .into_iter()
+                .chain(source.map(CatalogSource::query)),
         )
         .await
     }
@@ -771,13 +828,16 @@ impl Client {
         phrase: &str,
         limit: i64,
         offset: i64,
+        source: Option<CatalogSource>,
     ) -> Result<SearchPage, Error> {
         self.catalog_page(
             "search",
             session,
             limit,
             offset,
-            [("q", phrase), ("kind", kind.path_segment())],
+            [("q", phrase), ("kind", kind.path_segment())]
+                .into_iter()
+                .chain(source.map(CatalogSource::query)),
         )
         .await
     }

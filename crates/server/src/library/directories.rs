@@ -18,12 +18,45 @@ use anyhow::{Context, Result, ensure};
 /// This performs blocking filesystem operations; asynchronous startup should
 /// call it through `tokio::task::spawn_blocking` before opening the database.
 pub(crate) fn prepare(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    prepare_roots(paths, false)
+}
+
+/// Retain an unavailable root for later scans while the server is running.
+pub(crate) fn prepare_server(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    prepare_roots(paths, true)
+}
+
+fn prepare_roots(
+    paths: &[PathBuf],
+    allow_missing: bool,
+) -> Result<Vec<PathBuf>> {
     let mut roots: Vec<PathBuf> = Vec::new();
     for path in paths {
         ensure!(!path.as_os_str().is_empty(), "Library directory is empty");
-        let root = fs::canonicalize(path).with_context(|| {
-            format!("Failed to resolve library directory {}", path.display())
-        })?;
+        let root = match fs::canonicalize(path) {
+            Ok(root) => root,
+            Err(error)
+                if allow_missing
+                    && error.kind() == std::io::ErrorKind::NotFound =>
+            {
+                let absolute = std::path::absolute(path)?;
+                let name = absolute
+                    .file_name()
+                    .context("Missing library directory has no name")?;
+                let parent = absolute
+                    .parent()
+                    .context("Missing library directory has no parent")?;
+                fs::canonicalize(parent)?.join(name)
+            }
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!(
+                        "Failed to resolve library directory {}",
+                        path.display()
+                    )
+                });
+            }
+        };
         let name = root.to_str().with_context(|| {
             format!("Library directory is not UTF-8: {}", path.display())
         })?;
@@ -32,9 +65,18 @@ pub(crate) fn prepare(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
             "Library directory contains control characters: {}",
             path.display()
         );
-        fs::read_dir(&root).with_context(|| {
-            format!("Cannot read library directory {}", path.display())
-        })?;
+        if let Err(error) = fs::read_dir(&root)
+            && (!allow_missing
+                || !matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound
+                        | std::io::ErrorKind::PermissionDenied
+                ))
+        {
+            return Err(error).with_context(|| {
+                format!("Cannot read library directory {}", path.display())
+            });
+        }
         for previous in &roots {
             ensure!(
                 !root.starts_with(previous) && !previous.starts_with(&root),

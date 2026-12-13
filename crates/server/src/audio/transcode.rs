@@ -82,6 +82,17 @@ impl Encoding {
         input: std::fs::File,
         stereo: bool,
     ) -> Result<Child, Error> {
+        self.start_opened_to(ffmpeg, input, None, stereo)
+    }
+
+    /// Encode from the trusted handle to an unpublished, seekable file.
+    pub(crate) fn start_opened_to(
+        &self,
+        ffmpeg: &str,
+        input: std::fs::File,
+        output: Option<&Path>,
+        stereo: bool,
+    ) -> Result<Child, Error> {
         let mut command = self.command(ffmpeg);
         command.stdin(Stdio::from(input)).args([
             "-protocol_whitelist",
@@ -91,7 +102,7 @@ impl Encoding {
             "-i",
             "fd:",
         ]);
-        self.spawn(command, None, stereo)
+        self.spawn(command, output, stereo)
     }
 
     fn command(&self, ffmpeg: &str) -> Command {

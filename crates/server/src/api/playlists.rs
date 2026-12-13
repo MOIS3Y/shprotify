@@ -1237,8 +1237,7 @@ mod tests {
         let fixture = Fixture::new().await;
         sqlx::query(
             "INSERT INTO audio_files (recording_id, path, format, duration_ms)
-            VALUES (1, '/one.flac', 'flac', 11000),
-                   (1, '/one.mp3', 'mp3', 12000)",
+            VALUES (1, '/one.flac', 'flac', 11000)",
         )
         .execute(&fixture.pool)
         .await

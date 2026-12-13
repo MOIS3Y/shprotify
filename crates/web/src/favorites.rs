@@ -31,6 +31,7 @@ use crate::{
     controls::{
         button::{Button, ButtonVariant},
         card::Card,
+        empty_state::EmptyState,
         input::Input,
     },
     player::Player,
@@ -542,16 +543,30 @@ fn FavoriteTracks() -> Element {
 
     rsx! {
         FavoritesCard { has_favorites }
-        FavoriteControls { browse, grid }
+        if has_favorites != Some(false) {
+            FavoriteControls { browse, grid }
+        }
         {query_view(query, |(page, recordings, _)| rsx! {
-            if !recordings.is_empty() {
+            if has_favorites == Some(false) {
+                EmptyState {
+                    title: "No favorites yet",
+                    icon: rsx! { Heart { size: "1.25rem" } },
+                    p { "Tap the heart next to a track to add it here." }
+                    Link { to: Route::Tracks { browse: Default::default() }, class: "for-you-link",
+                        "Browse tracks"
+                    }
+                }
+            } else if !recordings.is_empty() {
                 if grid {
                     {recording_grid(recordings, false)}
                 } else {
                     {favorite_recording_table(recordings, browse)}
                 }
             } else if !filter.read().query.is_empty() {
-                p { class: "muted", "No matching favorites." }
+                EmptyState {
+                    title: "No matching favorites",
+                    icon: rsx! { Search { size: "1.25rem" } },
+                }
             }
             Pagination {
                 offset,
@@ -576,17 +591,12 @@ fn FavoritesCard(has_favorites: Option<bool>) -> Element {
     } else {
         "Play favorites"
     };
-    let description = if has_favorites == Some(false) {
-        "Tap the heart next to a track to add it here."
-    } else {
-        "Listen to all the tracks you’ve liked in one queue."
-    };
 
     rsx! {
         Card { class: "for-you-wave favorites-card",
             div { class: "for-you-wave-copy",
                 h2 { "Your favorite tracks" }
-                p { "{description}" }
+                p { "Listen to all the tracks you’ve liked in one queue." }
                 Button {
                     variant: ButtonVariant::Primary,
                     disabled: player.busy()

@@ -10,6 +10,9 @@ pub(crate) enum CreateRecordingError {
     /// A credited artist does not exist; the transaction is rolled back.
     #[error("A credited artist does not exist")]
     UnknownArtist,
+    /// External artist credits cannot be attached to a managed entity.
+    #[error("Choose an artist from the managed collection")]
+    ExternalArtist,
     /// Unexpected SQL failure, reserved for server-side diagnostics.
     #[error(transparent)]
     Storage(#[from] sqlx::Error),
@@ -23,7 +26,7 @@ pub(crate) async fn create(
     pool: &SqlitePool,
     input: NewRecording,
 ) -> Result<Recording, CreateRecordingError> {
-    let mut transaction = pool.begin().await?;
+    let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
     let id = sqlx::query_scalar(
         "INSERT INTO recordings (title) VALUES (?) RETURNING id",
     )
@@ -31,6 +34,18 @@ pub(crate) async fn create(
     .fetch_one(&mut *transaction)
     .await?;
     for (artist_id, position) in input.artist_ids.iter().zip(0_i64..) {
+        super::metadata::require_managed(
+            &mut transaction,
+            crate::library::enrichment::EntityKind::Artist,
+            *artist_id,
+        )
+        .await
+        .map_err(|error| match error {
+            super::metadata::MetadataError::Storage(error) => {
+                CreateRecordingError::Storage(error)
+            }
+            _ => CreateRecordingError::ExternalArtist,
+        })?;
         let result = sqlx::query(
             "INSERT INTO recording_artists \
              (recording_id, artist_id, position) VALUES (?, ?, ?)",

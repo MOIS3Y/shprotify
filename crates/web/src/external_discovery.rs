@@ -36,6 +36,7 @@ use crate::{
     controls::{
         button::{Button, ButtonVariant},
         card::Card,
+        empty_state::EmptyState,
         skeleton::Skeleton,
     },
     imports::review::ReviewFlow,
@@ -714,6 +715,7 @@ fn CollectionContents() -> Element {
             })
         }
     });
+    let mut playable = use_signal(|| None::<(i64, i64, bool)>);
     let heading = query_view(query, |picks| {
         let feed = picks.feed.as_ref();
         let generated = feed.filter(|feed| feed.generated_at.is_some());
@@ -721,6 +723,7 @@ fn CollectionContents() -> Element {
             CollectionHeading {
                 notice: picks.notice.clone(), feed_id: feed.map(|feed| feed.id),
                 generated: generated.is_some(),
+                has_tracks: generated.is_some_and(|feed| playable() == Some((feed.id, feed.version, true))),
                 warnings: generated.map(|feed| feed.warnings.clone()).unwrap_or_default(),
                 job: picks.job.clone(),
                 on_finish: move |_| query.restart(),
@@ -728,17 +731,31 @@ fn CollectionContents() -> Element {
         }
     });
     let result = query.read();
-    let generated = result
+    let status = result
         .as_ref()
         .and_then(Option::as_ref)
-        .and_then(|result| result.as_ref().ok())
+        .and_then(|result| result.as_ref().ok());
+    let generated = status
         .and_then(|status| status.feed.as_ref())
         .filter(|feed| feed.generated_at.is_some());
     rsx! {
         {heading}
         if let Some(feed) = generated {
-            div { key: "{feed.id}-{feed.version}",
-                Recommendations { feed_id: feed.id, collection: ExternalCollection::Personal }
+            {let (id, version) = (feed.id, feed.version); rsx! {
+            div { key: "{id}-{version}",
+                Recommendations {
+                    feed_id: id, collection: ExternalCollection::Personal,
+                    on_tracks: move |available| playable.set(Some((id, version, available))),
+                }
+            }
+            }}
+        } else if let Some(status) = status {
+            if let Some(notice) = status.notice.as_deref() {
+                EmptyState {
+                    title: "No picks yet",
+                    icon: rsx! { Compass { size: "1.25rem" } },
+                    p { "{notice}" }
+                }
             }
         }
     }
@@ -749,6 +766,7 @@ fn CollectionHeading(
     notice: Option<String>,
     feed_id: Option<i64>,
     generated: bool,
+    has_tracks: bool,
     warnings: Vec<String>,
     job: Option<DiscoveryJob>,
     on_finish: EventHandler<()>,
@@ -823,17 +841,11 @@ fn CollectionHeading(
         });
     });
     let refresh = rsx! {
-        if running.is_some() || submitting() {
-            Button { disabled: true,
-                RefreshCw { size: "1rem" }
-                "{button_label}"
-            }
-        } else if enabled && running.is_none() && !submitting() {
-            Button {
-                onclick: move |_| start.call(()),
-                RefreshCw { size: "1rem" }
-                "{button_label}"
-            }
+        Button {
+            disabled: !enabled || running.is_some() || submitting(),
+            onclick: move |_| start.call(()),
+            RefreshCw { size: "1rem" }
+            "{button_label}"
         }
     };
     let alert = rsx! {
@@ -852,15 +864,17 @@ fn CollectionHeading(
             Card { class: "for-you-wave mix-hero picks-hero",
                 div { class: "for-you-wave-copy",
                     h1 { "{title}" }
-                    if let Some(notice) = notice {
+                    if generated && let Some(notice) = notice {
                         p { "{notice}" }
                     } else {
                         p { "Discover music beyond your library, based on the tracks and genres you enjoy." }
                     }
                     div { class: "picks-refresh-actions",
-                        if audio_enabled && generated && let Some(feed) = feed_id {
-                            Button { disabled: player.busy(),
-                                onclick: move |_| player.play_picks(app, feed),
+                        if audio_enabled {
+                            Button { disabled: !has_tracks || player.busy(),
+                                onclick: move |_| {
+                                    if let Some(feed) = feed_id { player.play_picks(app, feed); }
+                                },
                                 if playing { Pause { size: "1rem" } "Pause picks" }
                                 else { Play { size: "1rem" } "Play picks" }
                             }
@@ -1033,6 +1047,7 @@ fn Recommendations(
     #[props(default)] shared_version: i64,
     #[props(default)] loading_snapshot: bool,
     collection: ExternalCollection,
+    on_tracks: Option<EventHandler<bool>>,
 ) -> Element {
     let app: AppState = use_context();
     let offset = use_signal(|| 0);
@@ -1059,6 +1074,13 @@ fn Recommendations(
             Ok(Some((start, page)))
         }
     });
+    use_effect(move || {
+        if let Some(on_tracks) = on_tracks
+            && let Some(Some(Ok(Some((0, page))))) = query.read().as_ref()
+        {
+            on_tracks.call(!page.items.is_empty());
+        }
+    });
     // Keep the table mounted while fresh reactions come back from the server.
     let result = query.read();
     let page = result
@@ -1072,12 +1094,14 @@ fn Recommendations(
         section { class: "external-results", aria_label: "Recommended music",
             if let Some(page) = page {
                 if page.items.is_empty() {
-                    p { class: "muted",
-                        if collection != ExternalCollection::Personal {
-                            "No tracks are available for this selection."
-                        } else {
-                            "No recommendations outside your library were found."
+                    if collection == ExternalCollection::Personal {
+                        EmptyState {
+                            title: "No picks yet",
+                            icon: rsx! { Compass { size: "1.25rem" } },
+                            p { "No recommendations outside your library were found." }
                         }
+                    } else {
+                        p { class: "muted", "No tracks are available for this selection." }
                     }
                 } else {
                     div { class: "table-frame recommendation-frame", tabindex: "0",

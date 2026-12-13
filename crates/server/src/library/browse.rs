@@ -92,11 +92,30 @@ fn validate(
     Ok(())
 }
 
+/// Ownership of a catalog entry.
+#[derive(Clone, Copy, Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CatalogSource {
+    /// Catalog entries managed through Shprotify.
+    Managed,
+    /// Catalog entries indexed from attached folders.
+    External,
+}
+
+impl CatalogSource {
+    /// The external flag used by catalog queries.
+    pub(crate) fn external(self) -> bool {
+        matches!(self, Self::External)
+    }
+}
+
 /// Recording filters are combined; all matching rows precede pagination.
 #[derive(Debug, Deserialize, IntoParams)]
 #[serde(default, deny_unknown_fields)]
 #[into_params(parameter_in=Query)]
 pub(crate) struct RecordingQuery {
+    /// Restrict results to one catalog source.
+    pub(crate) source: Option<CatalogSource>,
     /// Page size, 1–100, default 50.
     #[param(minimum = 1, maximum = 100, default = 50)]
     pub(crate) limit: i64,
@@ -125,6 +144,7 @@ impl Default for RecordingQuery {
     /// Preserve the former unfiltered first fifty records.
     fn default() -> Self {
         Self {
+            source: None,
             limit: 50,
             offset: 0,
             artist_id: None,
@@ -163,6 +183,8 @@ impl RecordingQuery {
 #[serde(default, deny_unknown_fields)]
 #[into_params(parameter_in=Query)]
 pub(crate) struct ReleaseQuery {
+    /// Restrict results to one catalog source.
+    pub(crate) source: Option<CatalogSource>,
     /// Page size, 1–100, default 50.
     #[param(minimum = 1, maximum = 100, default = 50)]
     pub(crate) limit: i64,
@@ -187,6 +209,7 @@ impl Default for ReleaseQuery {
     /// Default remains the first fifty releases in ID order.
     fn default() -> Self {
         Self {
+            source: None,
             limit: 50,
             offset: 0,
             artist_id: None,
@@ -228,6 +251,8 @@ impl ReleaseQuery {
 #[serde(default, deny_unknown_fields)]
 #[into_params(parameter_in=Query)]
 pub(crate) struct ArtistQuery {
+    /// Restrict results to one catalog source.
+    pub(crate) source: Option<CatalogSource>,
     /// Page size, 1–100, default 50.
     #[param(minimum = 1, maximum = 100, default = 50)]
     pub(crate) limit: i64,
@@ -243,6 +268,7 @@ impl Default for ArtistQuery {
     /// Preserve ID ordering unless the client explicitly chooses another key.
     fn default() -> Self {
         Self {
+            source: None,
             limit: 50,
             offset: 0,
             sort: Sort::Id,
@@ -331,6 +357,9 @@ pub(crate) struct RecordingWithRelease {
 /// A recording list row with the metadata used for library sorting.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct RecordingListItem {
+    /// Whether this recording is indexed from a connected library.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) external: bool,
     /// Whether an administrator reviewed this recording.
     pub(crate) confirmed: bool,
     /// Ordered recording credits and registered files.
@@ -347,6 +376,10 @@ pub(crate) struct RecordingListItem {
 /// A recording detail with its catalog-confirmed external identity.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct RecordingDetail {
+    /// Last observation of an audio file in a connected library.
+    #[sqlx(json(nullable))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) external_source: Option<ExternalSource>,
     /// Whether an administrator reviewed this recording.
     pub(crate) confirmed: bool,
     /// The same recording fields used in catalog lists.
@@ -360,9 +393,25 @@ pub(crate) struct RecordingDetail {
     pub(crate) mbid: Option<String>,
 }
 
+/// Provenance and availability retained independently of playback.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub(crate) struct ExternalSource {
+    /// Configured external library root.
+    library: String,
+    /// Last indexed path relative to the library.
+    path: String,
+    /// Last successfully observed content digest.
+    sha256: Option<String>,
+    /// Whether this path was present at the last complete scan.
+    available: bool,
+}
+
 /// Discography summary with track/audio counts and ready display credits.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct ReleaseSummary {
+    /// Whether this release is indexed from a connected library.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) external: bool,
     /// Linked MusicBrainz ID, when available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) mbid: Option<String>,
@@ -402,6 +451,9 @@ pub(crate) struct ReleaseSummary {
 /// Artist cards expose counts without requiring a full catalog download.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct ArtistSummary {
+    /// Whether this artist is indexed from a connected library.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) external: bool,
     /// Linked MusicBrainz ID, when available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) mbid: Option<String>,

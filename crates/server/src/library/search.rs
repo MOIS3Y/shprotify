@@ -19,6 +19,9 @@ pub(crate) enum SearchKind {
 /// One catalog identity; clients fetch details from its existing API resource.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct SearchHit {
+    /// Whether the source is a connected library.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) external: bool,
     /// Category identifying the corresponding catalog endpoint.
     pub(crate) kind: SearchKind,
     /// Stable entity identifier; scoped to its category.

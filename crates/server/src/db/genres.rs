@@ -295,11 +295,10 @@ mod tests {
             "INSERT INTO genres VALUES
                 (1,'Rock','rock'),(2,'Jazz','jazz'),(3,'Ambient','ambient');
              INSERT INTO recordings (id,title,genres_manual) VALUES
-                (1,'Two formats',0),(2,'Override',1),(3,'Missing audio',1);
+                (1,'Tagged',0),(2,'Override',1),(3,'Missing audio',1);
              INSERT INTO audio_files (id,recording_id,path,format) VALUES
-                (1,1,'/one.mp3','mp3'),(2,1,'/two.flac','flac'),
-                (3,2,'/three.mp3','mp3');
-             INSERT INTO audio_file_genres VALUES (1,1),(2,1),(2,2),(3,2);
+                (1,1,'/one.flac','flac'),(3,2,'/three.mp3','mp3');
+             INSERT INTO audio_file_genres VALUES (1,1),(1,2),(3,2);
              INSERT INTO recording_genres VALUES (2,1),(3,3);",
         )
         .execute(&pool)
@@ -315,7 +314,7 @@ mod tests {
         assert_eq!(page.genre.recording_count, 2);
         assert_eq!(page.items[0].recording.id, 2);
         assert_eq!(queue_ids(&pool, 1, &["flac"], 10).await.unwrap(), [1]);
-        assert_eq!(queue_ids(&pool, 1, &["mp3"], 1).await.unwrap(), [1]);
+        assert_eq!(queue_ids(&pool, 1, &["mp3"], 1).await.unwrap(), [2]);
         let jazz = collection(&pool, 2, 10, 0).await.unwrap().unwrap();
         assert_eq!(jazz.genre.recording_count, 1);
         assert_eq!(jazz.items[0].recording.id, 1);
@@ -342,34 +341,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn file_genres_are_unioned_and_manual_empty_survives_refresh() {
+    async fn manual_empty_genres_survive_source_tag_refresh() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("catalog.db");
-        let before_genres = sqlx::migrate::Migrator::with_migrations(
-            db::MIGRATOR
-                .iter()
-                .filter(|migration| migration.version < 13)
-                .cloned()
-                .collect(),
-        );
-        let pool = db::connect_with_migrations(&path, &before_genres)
-            .await
-            .unwrap();
+        let pool = db::connect(&path).await.unwrap();
         sqlx::raw_sql(
             "INSERT INTO users (id,name,role) VALUES (1,'admin','admin');
              INSERT INTO recordings (id,title) VALUES (1,'Track');
              INSERT INTO audio_files (id,recording_id,path,format)
-                VALUES (1,1,'/one.mp3','mp3'),(2,1,'/two.flac','flac');
-             INSERT INTO audio_file_tags (file_id,tags) VALUES
-                (1,'{\"genres\":[\"Dream Pop; Synth-pop\"]}'),
-                (2,'{\"genres\":[\" DREAM   POP \",\"Rock\"]}');",
+                VALUES (1,1,'/one.mp3','mp3');",
         )
         .execute(&pool)
         .await
         .unwrap();
-        pool.close().await;
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        observe(&mut tx, 1, &["Dream Pop; Synth-pop".into(), "Rock".into()])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
 
-        let pool = db::connect(&path).await.unwrap();
         let read = || async {
             db::browse::recording(&pool, 1)
                 .await
@@ -407,7 +397,7 @@ mod tests {
         };
         apply(1, serde_json::json!({"mode":"manual","genres":[]})).await;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
-        observe(&mut tx, 2, &["Jazz".into()]).await.unwrap();
+        observe(&mut tx, 1, &["Jazz".into()]).await.unwrap();
         tx.commit().await.unwrap();
         assert!(read().await.is_empty());
 
@@ -418,12 +408,12 @@ mod tests {
                 .iter()
                 .map(|genre| genre.name.as_str())
                 .collect::<Vec<_>>(),
-            ["Dream Pop", "Jazz", "Synth-pop"]
+            ["Jazz"]
         );
-        sqlx::query("DELETE FROM audio_files WHERE id=2")
+        sqlx::query("DELETE FROM audio_files WHERE id=1")
             .execute(&pool)
             .await
             .unwrap();
-        assert_eq!(read().await, [observed[0].clone(), observed[2].clone()]);
+        assert!(read().await.is_empty());
     }
 }

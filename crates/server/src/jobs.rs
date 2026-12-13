@@ -241,10 +241,18 @@ async fn execute(
     let worker_pool = pool.clone();
     let runtime = tokio::runtime::Handle::current();
     let result = tokio::task::spawn_blocking(move || {
-        scan::run_incremental(
+        scan::run_with_directories(
             &roots,
-            |path| Ok(!force && unchanged(&worker_pool, path, &runtime)?),
+            |path| Ok(!force && unchanged(&worker_pool, path, &runtime, id)?),
             |event| runtime.block_on(process(&worker_pool, id, event)),
+            |directory| {
+                index_directory_artwork(
+                    &worker_pool,
+                    &roots,
+                    directory,
+                    &runtime,
+                )
+            },
         )
     })
     .await;
@@ -275,6 +283,51 @@ async fn execute(
     }
 }
 
+/// Refresh folder images even when all audio probes hit the scan cache.
+fn index_directory_artwork(
+    pool: &SqlitePool,
+    roots: &[PathBuf],
+    directory: &Path,
+    runtime: &tokio::runtime::Handle,
+) -> anyhow::Result<()> {
+    use crate::library::artwork;
+
+    let Some(directory_str) = directory.to_str() else {
+        return Ok(());
+    };
+    let (release, artists) = runtime.block_on(
+        db::indexing::directory_artwork_targets(pool, directory_str),
+    )?;
+    if let Some(release) = release {
+        let cover = artwork::sidecar(roots, directory, "cover");
+        runtime.block_on(db::indexing::update_sidecar(
+            pool,
+            "release",
+            release,
+            cover.as_ref(),
+        ))?;
+    }
+    let Some(parent) = directory.parent() else {
+        return Ok(());
+    };
+    let Some(folder) = parent.file_name().and_then(|name| name.to_str())
+    else {
+        return Ok(());
+    };
+    if let Some((id, _)) = artists.iter().find(|(_, name)| {
+        artwork::folder_key(name) == artwork::folder_key(folder)
+    }) {
+        let portrait = artwork::sidecar(roots, parent, "folder");
+        runtime.block_on(db::indexing::update_sidecar(
+            pool,
+            "artist",
+            *id,
+            portrait.as_ref(),
+        ))?;
+    }
+    Ok(())
+}
+
 /// Recheck the path after a bounded database lookup before skipping its probe.
 ///
 /// Filesystem/encoding failures fall through to probing and its per-entry
@@ -283,6 +336,7 @@ fn unchanged(
     pool: &SqlitePool,
     path: &Path,
     runtime: &tokio::runtime::Handle,
+    scan_id: i64,
 ) -> anyhow::Result<bool> {
     let Ok(state) = FileState::read(path) else {
         return Ok(false);
@@ -292,7 +346,12 @@ fn unchanged(
     };
     let cached =
         runtime.block_on(db::indexing::unchanged(pool, name, &state))?;
-    Ok(cached && FileState::read(path).is_ok_and(|current| current == state))
+    let unchanged =
+        cached && FileState::read(path).is_ok_and(|current| current == state);
+    if unchanged {
+        runtime.block_on(db::scans::observe_unchanged(pool, name, scan_id))?;
+    }
+    Ok(unchanged)
 }
 
 /// Index audio or persist an isolated entry error; unexpected SQL errors stop.
@@ -381,7 +440,7 @@ mod tests {
 
     /// Replacing one path refreshes properties while preserving curated data.
     #[tokio::test]
-    async fn changed_files_refresh_without_rewriting_recording_metadata() {
+    async fn changed_external_tags_refresh_the_same_recording() {
         let directory = tempfile::tempdir().unwrap();
         let music = directory.path().join("music");
         fs::create_dir(&music).unwrap();
@@ -424,7 +483,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .title,
-            "Curated title"
+            "New tag name"
         );
         assert_eq!(run_once(&pool, &music, false).await.unchanged, 1);
         pool.close().await;

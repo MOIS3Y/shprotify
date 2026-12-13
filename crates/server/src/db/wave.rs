@@ -467,10 +467,10 @@ pub(crate) async fn files(
     formats: &[String],
 ) -> Result<Vec<(i64, i64, String)>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT recording_id, id, path FROM audio_files
+        "SELECT recording_id, id, path FROM playable_audio_files
          WHERE recording_id IN (SELECT value FROM json_each(?))
             AND format IN (SELECT value FROM json_each(?))
-         ORDER BY COALESCE(playback_order,id),id",
+         ORDER BY id",
     )
     .bind(Json(recordings))
     .bind(Json(formats))

@@ -152,7 +152,7 @@ pub(crate) fn router_with_services(
             audio_analysis.clone(),
         ))
         .merge(release_tracks::router(pool.clone()))
-        .merge(audio_files::router(pool.clone()))
+        .merge(audio_files::router(pool.clone(), scans.roots()))
         .merge(search::router(pool.clone()))
         .merge(genres::router(pool.clone()))
         .merge(clients::catalog(pool.clone()));
@@ -170,7 +170,10 @@ pub(crate) fn router_with_services(
             imports_service.format(),
             imports_service.upload_limit(),
             automation_config.enabled,
-            audio_analysis.enabled(),
+            clients::LibraryFeatures {
+                external: !scans.roots().is_empty(),
+                audio_analysis: audio_analysis.enabled(),
+            },
         ))
         .merge(catalog)
         .merge(lyrics::router(

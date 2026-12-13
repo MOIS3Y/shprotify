@@ -78,6 +78,9 @@ impl From<TrackError> for ApiError {
             TrackError::PositionOccupied => {
                 Self::Conflict("Track position is already occupied")
             }
+            TrackError::ExternalSource => Self::Validation(
+                "External release tracks are maintained by scanning",
+            ),
             TrackError::Storage(error) => error.into(),
         }
     }

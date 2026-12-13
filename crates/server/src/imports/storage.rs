@@ -104,7 +104,7 @@ impl Storage {
         path: &str,
         digest: &str,
     ) -> Result<PathBuf> {
-        let path = PathBuf::from(path);
+        let path = self.root.join(path);
         ensure!(
             digest.len() == 64
                 && digest.bytes().all(|b| b.is_ascii_hexdigit()),

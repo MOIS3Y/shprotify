@@ -47,6 +47,22 @@ pub struct MediaTicket {
     pub expires_at: i64,
 }
 
+impl MediaTicket {
+    /// Request a download copy tagged with the server catalog metadata.
+    pub fn with_library_metadata(mut self) -> Result<Self, Error> {
+        let mut url = url::Url::parse(&self.url).map_err(|_| {
+            Error::InvalidResponse {
+                status: StatusCode::OK,
+            }
+        })?;
+        if !url.query_pairs().any(|(key, _)| key == "metadata") {
+            url.query_pairs_mut().append_pair("metadata", "library");
+        }
+        self.url = url.into();
+        Ok(self)
+    }
+}
+
 #[derive(Deserialize)]
 struct TicketResponse {
     stream_url: String,

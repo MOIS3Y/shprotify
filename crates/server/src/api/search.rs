@@ -35,6 +35,8 @@ struct SearchQuery {
     q: String,
     /// Omitted means search all three catalog categories together.
     kind: Option<SearchKind>,
+    /// Restrict results to one catalog source.
+    source: Option<crate::library::browse::CatalogSource>,
     /// Maximum combined hits; between 1 and 100, default 50.
     #[param(minimum = 1, maximum = 100, default = 50)]
     limit: Option<i64>,
@@ -81,9 +83,15 @@ async fn search_catalog(
         offset: query.offset.unwrap_or(defaults.offset),
     };
     page.validate()?;
-    let items =
-        db::search::find(&pool, &phrase, query.kind, page.limit, page.offset)
-            .await?;
+    let items = db::search::find(
+        &pool,
+        &phrase,
+        query.kind,
+        query.source.map(|source| source.external()),
+        page.limit,
+        page.offset,
+    )
+    .await?;
     Ok(Json(SearchPage {
         items,
         limit: page.limit,

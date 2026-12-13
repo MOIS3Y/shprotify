@@ -3,11 +3,10 @@
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, Check, ChevronDown, ChevronRight, ClipboardCheck,
-    CloudDownload, Download, FileMusic, History, Link2, LoaderCircle,
-    RotateCw, Search, SquarePlay, Trash2, X,
+    CloudDownload, CloudUpload, FileMusic, History, Link2, LoaderCircle,
+    RotateCw, Search, SquarePlay, Trash2,
 };
 use dioxus_primitives::{
-    dialog::{DialogContent, DialogRoot, DialogTitle},
     select::{
         Select, SelectItemIndicator, SelectList, SelectOption, SelectTrigger,
         SelectValue,
@@ -26,9 +25,7 @@ use crate::{
     Route,
     catalog::{Pagination, query_view, use_catalog},
     controls::{
-        button::{Button, ButtonVariant},
-        card::Card,
-        input::Input,
+        button::Button, card::Card, empty_state::EmptyState, input::Input,
     },
     history::displayed_date,
     session::AppState,
@@ -137,29 +134,12 @@ fn DownloadCard(children: Element) -> Element {
     }
 }
 
-/// Open the common download form from a saved recording.
+/// Render the YouTube acquisition form on its page or inside Wishlist.
 #[component]
-pub(crate) fn WishlistDownloadDialog(
-    item: WishlistTarget,
-    mut open: Signal<bool>,
-    on_queued: EventHandler<()>,
-) -> Element {
-    rsx! {
-        DownloadForm {
-            target: Some(item),
-            on_close: move |_| open.set(false),
-            on_queued: move |_| {
-                on_queued.call(());
-                open.set(false);
-            },
-        }
-    }
-}
-
-#[component]
-fn DownloadForm(
+pub(crate) fn DownloadForm(
     target: Option<WishlistTarget>,
-    on_close: Option<EventHandler<()>>,
+    busy_state: Option<Signal<bool>>,
+    on_job: Option<EventHandler<i64>>,
     on_queued: EventHandler<()>,
 ) -> Element {
     use_format_dialog_escape();
@@ -178,9 +158,17 @@ fn DownloadForm(
     });
     let format = use_signal(|| None::<ImportFormat>);
     let mut sources = use_signal(|| None::<Vec<YoutubeSource>>);
-    let mut busy = use_signal(|| false);
+    let local_busy = use_signal(|| false);
+    let mut busy = busy_state.unwrap_or(local_busy);
     let mut failure = use_signal(|| None::<String>);
     let candidate = target.as_ref().map(|item| item.id);
+    let admitted = use_callback(move |id| {
+        if let Some(on_job) = on_job {
+            on_job.call(id);
+        } else {
+            review_id.set(Some(id));
+        }
+    });
     let submit = move |by_link: bool| async move {
         if *busy.peek() {
             return;
@@ -192,6 +180,7 @@ fn DownloadForm(
         admitting.set(by_link);
         failure.set(None);
         sources.set(None);
+        let mut accepted = None;
         let lookup = async {
             if by_link {
                 let job = app
@@ -206,9 +195,7 @@ fn DownloadForm(
                             .await,
                     )
                     .map_err(|error| error_message(&error))?;
-                if revision == *app.revision.peek() {
-                    review_id.set(Some(job.id));
-                }
+                accepted = Some(job.id);
                 return Ok(None);
             }
             let request = if let Some(id) = candidate {
@@ -256,6 +243,9 @@ fn DownloadForm(
             Ok(Some(results)) => sources.set(Some(results)),
             Ok(None) => {
                 url.set(String::new());
+                if let Some(id) = accepted {
+                    admitted.call(id);
+                }
             }
             Err(error) => failure.set(Some(error)),
         }
@@ -282,7 +272,7 @@ fn DownloadForm(
         match result {
             Ok(job) => {
                 sources.set(None);
-                review_id.set(Some(job.id));
+                admitted.call(job.id);
             }
             Err(error) => failure.set(Some(error_message(&error))),
         }
@@ -318,7 +308,7 @@ fn DownloadForm(
                                     oninput: move |event: FormEvent| url.set(event.value()),
                                 }
                             }
-                        } else {
+                        } else if candidate.is_none() {
                             label { r#for: "download-title-{id}", "Track title"
                                 Input { id: "download-title-{id}", value: title(),
                                     readonly: candidate.is_some(), disabled: busy(),
@@ -336,7 +326,11 @@ fn DownloadForm(
                         }
                         div { class: "download-form-actions",
                             Button { r#type: "submit", disabled: busy(),
-                                if by_link { Download { size: "1rem" } "Download" }
+                                if by_link {
+                                    CloudUpload { size: "1rem" }
+                                    if candidate.is_some() { "Import from YouTube" }
+                                    else { "Import" }
+                                }
                                 else { Search { size: "1rem" } "Search" }
                             }
                             FormatSelect { format, disabled: busy }
@@ -346,14 +340,15 @@ fn DownloadForm(
             }
         }
     };
-    let review = (admitting() || review_id().is_some()).then(|| {
-        rsx! {
-            review::ReviewFlow { job_id: review_id, on_changed: move |_| {
-                review_id.set(None);
-                on_queued.call(());
-            }}
-        }
-    });
+    let review = (on_job.is_none() && (admitting() || review_id().is_some()))
+        .then(|| {
+            rsx! {
+                review::ReviewFlow { job_id: review_id, on_changed: move |_| {
+                    review_id.set(None);
+                    on_queued.call(());
+                }}
+            }
+        });
     let body = rsx! {
         div { class: "download-form",
             if candidate.is_none() {
@@ -385,33 +380,7 @@ fn DownloadForm(
             }
         }
     };
-    if let Some(on_close) = on_close {
-        if let Some(review) = review {
-            return review;
-        }
-        rsx! {
-            DialogRoot {
-                class: "metadata-overlay", open: true,
-                on_open_change: move |visible: bool| {
-                    if !visible && !*busy.peek() { on_close.call(()); }
-                },
-                DialogContent { class: "metadata-dialog", tabindex: "-1",
-                    header {
-                        DialogTitle { "Download from YouTube" }
-                        Button {
-                            variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                            aria_label: "Close download form", disabled: busy(),
-                            onclick: move |_| on_close.call(()),
-                            X { size: "1rem" }
-                        }
-                    }
-                    div { class: "download-dialog-body", {body} }
-                }
-            }
-        }
-    } else {
-        rsx! { {body} {review} }
-    }
+    rsx! { {body} {review} }
 }
 
 /// Keep Escape within the format list when it is open inside a dialog.
@@ -498,7 +467,7 @@ fn SourceRow(
     source: YoutubeSource,
     busy: bool,
     on_download: EventHandler<i64>,
-    #[props(default = "Download")] action_label: &'static str,
+    #[props(default = "Import from YouTube")] action_label: &'static str,
 ) -> Element {
     let duration = source
         .duration_seconds
@@ -520,7 +489,7 @@ fn SourceRow(
                 ImportSourceIcon { source: ImportSource::Youtube, href: Some(source.url) }
                 ImportAction { label: action_label, disabled: busy,
                     on_press: move |_| on_download.call(source.id),
-                    Download { size: "1rem" }
+                    CloudUpload { size: "1rem" }
                 }
             }
         }
@@ -604,23 +573,16 @@ fn DownloadHistory(
             }
             if let Some(page) = page {
                 if page.items.is_empty() {
-                    Card { class: "history-empty",
-                        div { class: "history-empty-icon", aria_hidden: "true",
-                            History { size: "1.25rem" }
-                        }
-                        div {
-                            h3 {
-                                if !filter.read().query.is_empty() || filter.read().status.is_some() {
-                                    "No matching imports"
-                                }
-                                else if offset() > 0 { "No imports on this page" }
-                                else if source == Some(ImportSource::Upload) { "No uploads yet" }
-                                else if source.is_some() { "No downloads yet" }
-                                else { "No imports yet" }
-                            }
-                            if offset() == 0 && filter.read().query.is_empty() && filter.read().status.is_none() {
-                                p { "Your activity will appear here when you start an import." }
-                            }
+                    EmptyState {
+                        icon: rsx! { History { size: "1.25rem" } },
+                        title: if !filter.read().query.is_empty() || filter.read().status.is_some() {
+                            "No matching imports"
+                        } else if offset() > 0 { "No imports on this page" }
+                        else if source == Some(ImportSource::Upload) { "No uploads yet" }
+                        else if source.is_some() { "No downloads yet" }
+                        else { "No imports yet" },
+                        if offset() == 0 && filter.read().query.is_empty() && filter.read().status.is_none() {
+                            p { "Your activity will appear here when you start an import." }
                         }
                     }
                 } else {

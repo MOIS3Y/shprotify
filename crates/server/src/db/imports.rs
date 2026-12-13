@@ -5,8 +5,8 @@ use crate::{
     config::ImportsConfig,
     discovery::CandidateKind,
     imports::{
-        ImportDraft, ImportError, ImportFormat, ImportJob, ImportSource,
-        Result, SearchRequest, Source, Target,
+        ImportCredit, ImportDraft, ImportError, ImportFormat, ImportJob,
+        ImportSource, Result, SearchRequest, Source, Target,
     },
 };
 use sqlx::{SqlitePool, types::Json};
@@ -76,6 +76,10 @@ pub(crate) async fn target(
             ).bind(id).fetch_all(pool).await?;
         }
         SearchRequest::Candidate { id }
+        | SearchRequest::Direct {
+            candidate_id: Some(id),
+            ..
+        }
         | SearchRequest::Youtube {
             candidate_id: Some(id),
             ..
@@ -112,16 +116,22 @@ pub(crate) async fn target(
         } => {
             value.title = crate::imports::youtube_link(url)?;
         }
-        SearchRequest::Direct { url } => {
-            let url = crate::providers::artwork_url::parse(&url)
+        SearchRequest::Direct {
+            ref url,
+            candidate_id: None,
+        } => {
+            let url = crate::providers::artwork_url::parse(url)
                 .map_err(ImportError::Invalid)?;
+            value.request = SearchRequest::Direct {
+                url: url.to_string(),
+                candidate_id: None,
+            };
             value.title = url
                 .path_segments()
                 .and_then(Iterator::last)
                 .filter(|name| crate::imports::text(name).is_ok())
                 .unwrap_or("Audio import")
                 .into();
-            value.request = SearchRequest::Direct { url: url.into() };
         }
         SearchRequest::Query { title, artists } => {
             if artists.len() > 20 {
@@ -130,6 +140,15 @@ pub(crate) async fn target(
             value.title = title.trim().into();
             value.artists = artists.iter().map(|s| s.trim().into()).collect();
         }
+    }
+    if let SearchRequest::Direct {
+        url,
+        candidate_id: Some(_),
+    } = &mut value.request
+    {
+        *url = crate::providers::artwork_url::parse(url)
+            .map_err(ImportError::Invalid)?
+            .into();
     }
     value.validate()?;
     Ok(value)
@@ -148,7 +167,11 @@ pub(crate) async fn job(
               json_extract(target,'$.title')) AS title, \
          json_extract(target,'$.candidate_id') AS candidate_id,
          CASE WHEN source='direct'
-              THEN json_extract(target,'$.request.url') END AS source_url
+              THEN json_extract(target,'$.request.url') END AS source_url,
+         (SELECT group_concat(value, ', ')
+          FROM json_each(download_jobs.target, '$.artists')) AS artist_names,
+         (SELECT json_extract(draft,'$.metadata.releases[0].release.name')
+          FROM import_drafts WHERE job_id=download_jobs.id) AS release_title
          FROM download_jobs WHERE user_id=? AND id=?",
     )
     .bind(user)
@@ -379,6 +402,7 @@ pub(crate) async fn replace_preview(
     target.recording_id = original.recording_id;
     target.candidate_id = original.candidate_id;
     target.candidate = original.candidate;
+    draft.album_artist = original_draft.album_artist;
     draft.metadata = original_draft.metadata;
     draft.recording_id = original_draft.recording_id;
 
@@ -550,13 +574,14 @@ pub(crate) async fn review(
     digest: &str,
 ) -> Result<(ImportDraft, String, bool, Option<String>)> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let (Json(draft), format, replaceable, suggested_mbid) = sqlx::query_as(
+    let (Json(mut draft), format, replaceable, suggested_mbid) = sqlx::query_as(
         "SELECT d.draft,d.format,coalesce(json_extract(j.target,'$.pick_preview'),0),
            json_extract(j.target,'$.candidate.mbid')
           FROM import_drafts d JOIN download_jobs j ON j.id=d.job_id
           WHERE j.id=? AND j.user_id=? AND j.status='verifying' AND j.cancel_requested=0",
     ).bind(id).bind(user).fetch_optional(&mut *tx).await?
      .ok_or(ImportError::NotFound)?;
+    suggest_managed_credits(&mut tx, &mut draft).await?;
     sqlx::query(
         "DELETE FROM import_preview_tickets WHERE job_id=? AND
         (expires_at<=unixepoch() OR digest IN (
@@ -577,6 +602,58 @@ pub(crate) async fn review(
     .await?;
     tx.commit().await?;
     Ok((draft, format, replaceable, suggested_mbid))
+}
+
+/// Resolve suggestions against the current catalog without modifying the draft.
+async fn suggest_managed_credits(
+    conn: &mut sqlx::SqliteConnection,
+    draft: &mut ImportDraft,
+) -> Result<()> {
+    for artist in &mut draft.metadata.artists {
+        if let ImportCredit::Named { name } = artist
+            && let Some(id) =
+                super::artists::unique_managed_name(conn, name).await?
+        {
+            *artist = ImportCredit::Existing {
+                id,
+                name: Some(name.clone()),
+            };
+        }
+    }
+    let artist = match &draft.album_artist {
+        Some(name) => super::artists::unique_managed_name(conn, name).await?,
+        None => match draft.metadata.artists.as_slice() {
+            [ImportCredit::Existing { id, .. }] => Some(*id),
+            _ => None,
+        },
+    };
+    let Some(artist) = artist else { return Ok(()) };
+    for placement in &mut draft.metadata.releases {
+        let ImportCredit::Named { name } = &placement.release else {
+            continue;
+        };
+        let matches: Vec<i64> = sqlx::query_scalar(
+            "SELECT r.id FROM releases r JOIN release_artists a
+                 ON a.release_id=r.id AND a.artist_id=?
+             WHERE r.title=?
+                 AND NOT EXISTS(SELECT 1 FROM scan_release_matches s
+                                WHERE s.release_id=r.id)
+                 AND (SELECT count(*) FROM release_artists credit
+                      WHERE credit.release_id=r.id)=1
+             LIMIT 2",
+        )
+        .bind(artist)
+        .bind(name)
+        .fetch_all(&mut *conn)
+        .await?;
+        if let [id] = matches.as_slice() {
+            placement.release = ImportCredit::Existing {
+                id: *id,
+                name: Some(name.clone()),
+            };
+        }
+    }
+    Ok(())
 }
 
 /// A preview grant can read only one ready job and dies with its credential.

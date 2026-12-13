@@ -38,6 +38,16 @@ pub(crate) async fn store(
     scan_id: i64,
     source: ScannedFile,
 ) -> Result<(), IndexError> {
+    let roots: sqlx::types::Json<Vec<String>> =
+        sqlx::query_scalar("SELECT roots FROM library_scans WHERE id=?")
+            .bind(scan_id)
+            .fetch_one(pool)
+            .await?;
+    let path = std::path::Path::new(&source.path);
+    let origin = roots.iter().find_map(|root| {
+        let relative = path.strip_prefix(root).ok()?.to_str()?;
+        (!relative.is_empty()).then_some((root.as_str(), relative))
+    });
     let input =
         NewAudioFile::new(&source.path, &source.format, source.properties)
             .map_err(IndexError::Invalid)?;
@@ -49,15 +59,30 @@ pub(crate) async fn store(
             .await?;
     let imported = existing.is_none();
     let file_id = match existing {
-        Some(id) => id,
-        None => {
-            let (recording_id, created, issue) =
-                super::recording_matches::resolve(
-                    &mut transaction,
-                    &input.path,
-                    &source.tags,
+        Some(id) => {
+            if origin.is_some() {
+                let external: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM external_audio_sources
+                     WHERE file_id=?)",
                 )
+                .bind(id)
+                .fetch_one(&mut *transaction)
                 .await?;
+                if !external {
+                    return Err(IndexError::Invalid(
+                        "Path is already registered outside this library",
+                    ));
+                }
+            }
+            id
+        }
+        None => {
+            let (recording_id, issue) = super::recording_matches::resolve(
+                &mut transaction,
+                &input.path,
+                &source.tags,
+            )
+            .await?;
             if let Some(message) = issue {
                 super::scans::record_error_in(
                     &mut transaction,
@@ -72,7 +97,7 @@ pub(crate) async fn store(
                 recording_id,
                 &input.path,
                 &source.tags,
-                created,
+                origin.map(|(root, _)| root),
             )
             .await?
             {
@@ -95,6 +120,58 @@ pub(crate) async fn store(
             .await?
         }
     };
+    if origin.is_some() && !imported {
+        let recording: i64 = sqlx::query_scalar(
+            "UPDATE recordings SET title=?,first_release_year=?
+             WHERE id=(SELECT recording_id FROM audio_files WHERE id=?)
+             RETURNING id",
+        )
+        .bind(super::recording_matches::title(&source.path, &source.tags))
+        .bind(source.tags.original_release_year.map(i64::from))
+        .bind(file_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        sqlx::query("DELETE FROM recording_artists WHERE recording_id=?")
+            .bind(recording)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query("DELETE FROM release_tracks WHERE recording_id=?")
+            .bind(recording)
+            .execute(&mut *transaction)
+            .await?;
+        if let Some(message) = super::matching::attach(
+            &mut transaction,
+            recording,
+            &source.path,
+            &source.tags,
+            origin.map(|(root, _)| root),
+        )
+        .await?
+        {
+            super::scans::record_error_in(
+                &mut transaction,
+                scan_id,
+                &input.path,
+                message,
+            )
+            .await?;
+        }
+    }
+    if let Some((root, relative_path)) = origin {
+        sqlx::query(
+            "INSERT INTO external_audio_sources
+                (file_id, root, relative_path, seen_in_scan)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(file_id) DO UPDATE SET
+                 seen_in_scan=excluded.seen_in_scan, available=1",
+        )
+        .bind(file_id)
+        .bind(root)
+        .bind(relative_path)
+        .bind(scan_id)
+        .execute(&mut *transaction)
+        .await?;
+    }
     let p = input.properties;
     sqlx::query(
         "UPDATE audio_files SET format = ?, size_bytes = ?, duration_ms = ?, \
@@ -116,8 +193,17 @@ pub(crate) async fn store(
         &mut transaction,
         &source.path,
         &source.tags,
+        origin.map(|(root, _)| root),
     )
     .await?;
+    if origin.is_some() {
+        super::metadata::store_embedded_artwork(
+            &mut transaction,
+            file_id,
+            source.artwork,
+        )
+        .await?;
+    }
     if let Some(state) = source.state {
         sqlx::query(
             "INSERT INTO audio_file_states (file_id, state) \
@@ -163,6 +249,68 @@ pub(crate) async fn store(
         return Err(IndexError::Invalid("Scan is no longer running"));
     }
     transaction.commit().await?;
+    Ok(())
+}
+
+/// Resolve artwork owners for a scanned album directory. A single cover
+/// cannot be assigned unambiguously to a folder containing several releases.
+pub(crate) async fn directory_artwork_targets(
+    pool: &SqlitePool,
+    directory: &str,
+) -> Result<(Option<i64>, Vec<(i64, String)>), sqlx::Error> {
+    let release = sqlx::query_scalar(
+        "SELECT min(release_id) FROM scan_release_matches WHERE directory=?
+         HAVING count(DISTINCT release_id)=1",
+    )
+    .bind(directory)
+    .fetch_optional(pool)
+    .await?;
+    let artists = sqlx::query_as(
+        "SELECT DISTINCT a.id, a.name FROM scan_release_matches m
+         JOIN release_artists credit ON credit.release_id=m.release_id
+         JOIN artists a ON a.id=credit.artist_id WHERE m.directory=?
+         ORDER BY a.id",
+    )
+    .bind(directory)
+    .fetch_all(pool)
+    .await?;
+    Ok((release, artists))
+}
+
+/// Refresh only artwork owned by an external folder observation.
+pub(crate) async fn update_sidecar(
+    pool: &SqlitePool,
+    kind: &str,
+    id: i64,
+    image: Option<&crate::library::artwork::Artwork>,
+) -> Result<(), sqlx::Error> {
+    if let Some(image) = image {
+        sqlx::query(
+            "INSERT INTO catalog_artwork
+             (entity_type,entity_id,mime,digest,data,source)
+             VALUES (?,?,?,?,?,'external_file')
+             ON CONFLICT(entity_type,entity_id) DO UPDATE SET
+                 mime=excluded.mime,digest=excluded.digest,data=excluded.data
+             WHERE catalog_artwork.source='external_file'
+                AND catalog_artwork.digest<>excluded.digest",
+        )
+        .bind(kind)
+        .bind(id)
+        .bind(image.mime)
+        .bind(&image.digest)
+        .bind(&image.data)
+        .execute(pool)
+        .await?;
+    } else {
+        sqlx::query(
+            "DELETE FROM catalog_artwork WHERE entity_type=? AND entity_id=?
+             AND source='external_file'",
+        )
+        .bind(kind)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    }
     Ok(())
 }
 
@@ -241,6 +389,7 @@ mod tests {
             path: path.into(),
             state: None,
             sha256: None,
+            artwork: None,
             format: "flac".into(),
             tags: AudioTags {
                 title: title.map(str::to_owned),
@@ -457,9 +606,7 @@ mod tests {
 
     /// Legacy snapshots are retried and explicit clears survive later scans.
     #[tokio::test]
-    async fn backfills_legacy_tags_and_preserves_curated_fields() {
-        use crate::library::enrichment::{Correction, EntityKind};
-
+    async fn refreshes_legacy_source_tags() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("song.wav");
         std::fs::write(&path, crate::library::metadata::tests::wave())
@@ -487,43 +634,6 @@ mod tests {
         assert!(unchanged(&pool, name, &state).await.unwrap());
         let release = db::browse::release(&pool, 1).await.unwrap().unwrap();
         assert_eq!(release.release_year, Some(2024));
-
-        sqlx::query(
-            "INSERT INTO users (id, name, role) \
-             VALUES (1, 'admin', 'admin')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        for (kind, body) in [
-            (
-                EntityKind::Release,
-                serde_json::json!({
-                    "version": 1, "name": "Source album", "artist_ids": [],
-                    "release_kind": "other", "release_year": null
-                }),
-            ),
-            (
-                EntityKind::Recording,
-                serde_json::json!({
-                    "version": 1, "name": "Source title", "artist_ids": [1],
-                    "genre_edit": {"mode": "manual", "genres": []}, "first_release_year": 1989
-                }),
-            ),
-        ] {
-            let mut input: Correction = serde_json::from_value(body).unwrap();
-            input.validate(kind).unwrap();
-            db::metadata::correct(&pool, kind, 1, input, 1)
-                .await
-                .unwrap();
-        }
-        store(&pool, job.id, probe()).await.unwrap();
-        let release = db::browse::release(&pool, 1).await.unwrap().unwrap();
-        let recording =
-            db::browse::recording(&pool, 1).await.unwrap().unwrap();
-        assert_eq!(release.release_year, None);
-        assert!(recording.recording.genres.is_empty());
-        assert_eq!(recording.first_release_year, Some(1989));
     }
 
     /// Probe observations commit with catalog changes and survive reopening.
@@ -578,6 +688,74 @@ mod tests {
         let job = db::scans::find(&pool, job.id).await.unwrap().unwrap();
         assert_eq!(job.imported, 1);
         pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn complete_scans_preserve_the_identity_of_missing_external_audio() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("music");
+        std::fs::create_dir(&root).unwrap();
+        let pool = db::connect(&directory.path().join("catalog.db"))
+            .await
+            .unwrap();
+        let roots = [root.clone()];
+        let path = root.join("song.wav");
+        let title = path.to_str().unwrap();
+        let scan = db::scans::create(&pool, &roots, false).await.unwrap();
+        store(&pool, scan.id, source(title, Some("Before")))
+            .await
+            .unwrap();
+        db::scans::finish(&pool, scan.id, "completed", 0, 0, None)
+            .await
+            .unwrap();
+        let recording: i64 = sqlx::query_scalar("SELECT id FROM recordings")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+        let interrupted =
+            db::scans::create(&pool, &roots, false).await.unwrap();
+        db::scans::record_error(
+            &pool,
+            interrupted.id,
+            root.to_str().unwrap(),
+            "Offline",
+        )
+        .await
+        .unwrap();
+        db::scans::finish(&pool, interrupted.id, "completed", 0, 0, None)
+            .await
+            .unwrap();
+        let detail = db::browse::recording(&pool, recording)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(detail.recording.has_audio);
+
+        let missing = db::scans::create(&pool, &roots, false).await.unwrap();
+        db::scans::finish(&pool, missing.id, "completed", 0, 0, None)
+            .await
+            .unwrap();
+        let detail = db::browse::recording(&pool, recording)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!detail.recording.has_audio);
+        assert!(detail.external_source.is_some());
+
+        let returned = db::scans::create(&pool, &roots, false).await.unwrap();
+        store(&pool, returned.id, source(title, Some("After")))
+            .await
+            .unwrap();
+        db::scans::finish(&pool, returned.id, "completed", 0, 0, None)
+            .await
+            .unwrap();
+        let detail = db::browse::recording(&pool, recording)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(detail.recording.title, "After");
+        assert!(detail.recording.has_audio);
     }
 
     /// Probe errors invalidate snapshots even if filesystem metadata matches.

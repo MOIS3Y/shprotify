@@ -6,8 +6,7 @@
 use super::imports::Work;
 use crate::{
     imports::{
-        ImportCredit, ImportError, ImportFormat, ImportPlacement, Result,
-        Target,
+        ImportCredit, ImportError, ImportPlacement, Result, Target,
         policy::{DuplicatePolicy, ImportPolicy},
     },
     library::metadata::ScannedFile,
@@ -63,7 +62,7 @@ pub(crate) async fn journal(
                 ensure_unused_mbid(&mut tx, mbid).await?;
             }
             for credit in &review.artists {
-                if let ImportCredit::Existing { id } = credit {
+                if let ImportCredit::Existing { id, .. } = credit {
                     let exists: bool = sqlx::query_scalar(
                         "SELECT EXISTS(SELECT 1 FROM artists WHERE id=?)",
                     )
@@ -83,7 +82,7 @@ pub(crate) async fn journal(
                 position,
             } in &review.releases
             {
-                let ImportCredit::Existing { id } = release else {
+                let ImportCredit::Existing { id, .. } = release else {
                     continue;
                 };
                 let exists: bool = sqlx::query_scalar(
@@ -142,17 +141,17 @@ pub(crate) async fn journal(
 pub(crate) async fn existing(
     pool: &SqlitePool,
     video: Option<&str>,
-    format: ImportFormat,
     hash: Option<&str>,
 ) -> Result<Option<(i64, i64)>> {
     Ok(sqlx::query_as(
         "SELECT recording_id,file_id FROM downloaded_sources \
-        WHERE video_id=? AND format=? UNION ALL \
+        WHERE video_id=? UNION ALL \
         SELECT f.recording_id,f.id FROM audio_files f \
-        JOIN audio_file_hashes h ON h.file_id=f.id WHERE h.sha256=? LIMIT 1",
+        JOIN audio_file_hashes h ON h.file_id=f.id WHERE h.sha256=?
+        AND NOT EXISTS(SELECT 1 FROM external_audio_sources e
+            WHERE e.file_id=f.id) LIMIT 1",
     )
     .bind(video)
-    .bind(format)
     .bind(hash)
     .fetch_optional(pool)
     .await?)
@@ -185,21 +184,49 @@ pub(crate) async fn check_policy(
             "Import policy requires an explicitly selected existing recording",
         ));
     }
-    if !policy.allow_alternate_files && recording.is_some() {
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM audio_files \
-                    WHERE recording_id=?)",
+    if let Some(recording) = recording {
+        let mut connection = pool.acquire().await?;
+        require_managed(&mut connection, recording).await?;
+        let has_audio: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM audio_files WHERE recording_id=?)",
         )
         .bind(recording)
-        .fetch_one(pool)
+        .fetch_one(&mut *connection)
         .await?;
-        if exists {
+        if has_audio && target.replace_file.is_none() {
             return Err(ImportError::Conflict(
                 "Import policy rejects alternative files for this track",
             ));
         }
     }
     Ok(())
+}
+
+/// Import publication must never attach audio to an indexed external track.
+async fn require_managed(c: &mut SqliteConnection, id: i64) -> Result<()> {
+    require_managed_entity(
+        c,
+        crate::library::enrichment::EntityKind::Recording,
+        id,
+    )
+    .await
+}
+
+async fn require_managed_entity(
+    c: &mut SqliteConnection,
+    kind: crate::library::enrichment::EntityKind,
+    id: i64,
+) -> Result<()> {
+    super::metadata::require_managed(c, kind, id)
+        .await
+        .map_err(|error| match error {
+            super::metadata::MetadataError::Storage(error) => {
+                ImportError::Storage(error)
+            }
+            _ => ImportError::Conflict(
+                "Audio in an external library is managed through its source folder",
+            ),
+        })
 }
 
 /// Reject a source already associated with a different explicit catalog
@@ -277,12 +304,15 @@ pub(crate) async fn commit(
         ));
     }
     let duplicate: Option<(i64, i64)> = sqlx::query_as(
-        "SELECT recording_id,file_id FROM downloaded_sources WHERE video_id=? AND format=? \
+        "SELECT recording_id,file_id FROM downloaded_sources WHERE video_id=? \
         UNION ALL SELECT f.recording_id,f.id FROM audio_files f \
-        JOIN audio_file_hashes h ON h.file_id=f.id WHERE h.sha256=? LIMIT 1",
+        JOIN audio_file_hashes h ON h.file_id=f.id WHERE h.sha256=?
+        AND NOT EXISTS(SELECT 1 FROM external_audio_sources e
+            WHERE e.file_id=f.id) LIMIT 1",
     )
-    .bind(video.filter(|_| work.target.replace_file.is_none() && !work.target.stage_audio))
-    .bind(work.job.format)
+    .bind(video.filter(|_| {
+        work.target.replace_file.is_none() && !work.target.stage_audio
+    }))
     .bind(hash)
     .fetch_optional(&mut *tx)
     .await?;
@@ -313,8 +343,9 @@ pub(crate) async fn commit(
         }
         pair
     } else {
-        let recording = resolve(&mut tx, &work.target, policy).await?;
-        if !policy.allow_alternate_files && replaced.is_none() {
+        let recording =
+            resolve(&mut tx, &work.target, &source.tags, policy).await?;
+        if replaced.is_none() {
             let exists: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM audio_files \
                     WHERE recording_id=?)",
@@ -327,6 +358,13 @@ pub(crate) async fn commit(
                     "Import policy rejects alternative files for this track",
                 ));
             }
+        }
+        if let Some(old) = replaced {
+            // Reserve the only file slot. Any publication error rolls back.
+            sqlx::query("DELETE FROM audio_files WHERE id=?")
+                .bind(old)
+                .execute(&mut *tx)
+                .await?;
         }
         let p = &source.properties;
         let file: i64 = sqlx::query_scalar(
@@ -364,6 +402,8 @@ pub(crate) async fn commit(
             .execute(&mut *tx)
             .await?;
         }
+        super::metadata::store_embedded_artwork(&mut tx, file, source.artwork)
+            .await?;
         (recording, file)
     };
     let pending: bool = sqlx::query_scalar(
@@ -391,21 +431,7 @@ pub(crate) async fn commit(
             ));
         }
     }
-    if let Some(old) = replaced {
-        if old != file {
-            // Keep the playback slot while issuing a fresh media identity.
-            sqlx::query(
-                "UPDATE audio_files SET playback_order=min(COALESCE(playback_order,id),
-                    (SELECT COALESCE(playback_order,id) FROM audio_files WHERE id=?))
-                 WHERE id=?",
-            ).bind(old).bind(file).execute(&mut *tx).await?;
-            // Original object bytes remain available to open streams and GC.
-            sqlx::query("DELETE FROM audio_files WHERE id=?")
-                .bind(old)
-                .execute(&mut *tx)
-                .await?;
-        }
-    } else {
+    if replaced.is_none() {
         reconcile(&mut tx, &work.target, recording).await?;
     }
     let message = if duplicate.is_some() {
@@ -511,9 +537,11 @@ async fn ensure_unused_mbid(
 async fn resolve(
     c: &mut SqliteConnection,
     target: &Target,
+    tags: &crate::library::metadata::AudioTags,
     policy: &ImportPolicy,
 ) -> Result<i64> {
     if let Some(id) = target.recording_id {
+        require_managed(c, id).await?;
         let exists: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM recordings WHERE id=?)",
         )
@@ -535,6 +563,7 @@ async fn resolve(
         .fetch_optional(&mut *c)
         .await?;
         if let Some(id) = existing {
+            require_managed(c, id).await?;
             return Ok(id);
         }
     }
@@ -600,7 +629,15 @@ async fn resolve(
     );
     for credit in credits {
         let artist = match credit {
-            ImportCredit::Existing { id } => id,
+            ImportCredit::Existing { id, .. } => {
+                require_managed_entity(
+                    c,
+                    crate::library::enrichment::EntityKind::Artist,
+                    id,
+                )
+                .await?;
+                id
+            }
             ImportCredit::Named { name } => {
                 super::artists::resolve_name(c, &name).await?
             }
@@ -626,7 +663,7 @@ async fn resolve(
                 .iter()
                 .filter(|placement| placement.position.is_some() == explicit)
             {
-                attach_release(c, id, placement).await?;
+                attach_release(c, id, placement, tags).await?;
             }
         }
     }
@@ -638,9 +675,18 @@ async fn attach_release(
     c: &mut SqliteConnection,
     recording: i64,
     placement: &ImportPlacement,
+    tags: &crate::library::metadata::AudioTags,
 ) -> Result<()> {
     let release = match &placement.release {
-        ImportCredit::Existing { id } => *id,
+        ImportCredit::Existing { id, .. } => {
+            require_managed_entity(
+                c,
+                crate::library::enrichment::EntityKind::Release,
+                *id,
+            )
+            .await?;
+            *id
+        }
         ImportCredit::Named { name } => {
             let id = super::releases::insert(
                 c,
@@ -648,10 +694,41 @@ async fn attach_release(
                 crate::library::releases::ReleaseKind::Other,
             )
             .await?;
-            sqlx::query(
-                "INSERT INTO release_artists(release_id,artist_id,position)
-                 SELECT ?,artist_id,position FROM recording_artists WHERE recording_id=?",
-            ).bind(id).bind(recording).execute(&mut *c).await?;
+            let album_artist = tags
+                .album_artist
+                .as_deref()
+                .map(str::trim)
+                .filter(|artist| crate::imports::text(artist).is_ok())
+                .filter(|_| {
+                    tags.album.as_deref().map(str::trim) == Some(name)
+                });
+            if let Some(name) = album_artist {
+                let credited: Option<i64> = sqlx::query_scalar(
+                    "SELECT a.id FROM recording_artists credit
+                     JOIN artists a ON a.id=credit.artist_id
+                     WHERE credit.recording_id=? AND a.name=?
+                     ORDER BY credit.position LIMIT 1",
+                )
+                .bind(recording)
+                .bind(name)
+                .fetch_optional(&mut *c)
+                .await?;
+                let artist = match credited {
+                    Some(id) => id,
+                    None => super::artists::resolve_name(c, name).await?,
+                };
+                sqlx::query("INSERT INTO release_artists VALUES (?,?,0)")
+                    .bind(id)
+                    .bind(artist)
+                    .execute(&mut *c)
+                    .await?;
+            } else {
+                sqlx::query(
+                    "INSERT INTO release_artists(release_id,artist_id,position)
+                     SELECT ?,artist_id,position FROM recording_artists
+                     WHERE recording_id=?",
+                ).bind(id).bind(recording).execute(&mut *c).await?;
+            }
             id
         }
     };
@@ -1044,8 +1121,7 @@ mod policy_tests {
             Some("Import policy rejects duplicates")
         );
         reject.close().await;
-        let mut config = f.config.clone();
-        config.policy.allow_alternate_files = false;
+        let config = f.config.clone();
         let strict = ImportService::new(
             f.pool.clone(),
             config,

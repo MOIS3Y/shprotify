@@ -9,7 +9,8 @@ use std::{collections::HashSet, future::Future};
 use dioxus::{hooks::UseResourceState, prelude::*, router::Navigator};
 use dioxus_icons::lucide::{
     ArrowDown, ArrowUp, AudioLines, BadgeCheck, Check, ChevronDown,
-    ChevronRight, Disc3, ExternalLink, LayoutGrid, Pencil, Table2, UserRound,
+    ChevronRight, Disc3, ExternalLink, FolderSymlink, LayoutGrid, Pencil,
+    Table2, Trash2, UserRound,
 };
 use dioxus_primitives::{
     select::{
@@ -19,8 +20,8 @@ use dioxus_primitives::{
     toggle_group::{ToggleGroup, ToggleItem},
 };
 use shprotify_core::{
-    ArtistSummary, CatalogSort, Connection, EntityKind, Error, Recording,
-    Release, SimilarStatus, SimilarTracks,
+    ArtistSummary, CatalogSort, CatalogSource, Connection, EntityKind, Error,
+    Recording, Release, SimilarStatus, SimilarTracks,
 };
 
 use crate::{
@@ -33,6 +34,7 @@ use crate::{
     controls::{
         button::{Button, ButtonVariant},
         card::{Card, CardDescription, CardHeader, CardTitle},
+        empty_state::EmptyState,
         pagination as styled_pagination,
         skeleton::Skeleton,
     },
@@ -258,6 +260,7 @@ fn track_sort_columns(
 /// The selected order and one-based page of a library route.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct BrowseQuery {
+    external: bool,
     sort: Option<CatalogSort>,
     descending: bool,
     page: Option<i64>,
@@ -306,6 +309,19 @@ impl std::fmt::Display for BrowseQuery {
 }
 
 impl BrowseQuery {
+    pub(crate) fn external(mut self) -> Self {
+        self.external = true;
+        self
+    }
+
+    fn source(self) -> Option<CatalogSource> {
+        Some(if self.external {
+            CatalogSource::External
+        } else {
+            CatalogSource::Managed
+        })
+    }
+
     fn validated(
         mut self,
         default: CatalogSort,
@@ -324,6 +340,7 @@ impl BrowseQuery {
             sort: Some(sort),
             descending: self.sort == Some(sort) && !self.descending,
             page: None,
+            ..self
         }
     }
 
@@ -332,12 +349,55 @@ impl BrowseQuery {
     }
 }
 
+/// Switch between the two sources for the current catalog collection.
+#[component]
+fn CatalogSourceTabs(browse: BrowseQuery) -> Element {
+    let app: AppState = use_context();
+    let enabled = app.connection.read().as_ref().is_some_and(|connection| {
+        connection.capabilities().external_library_enabled
+    });
+    let route = use_route::<Route>();
+    let target = BrowseQuery {
+        external: false,
+        page: None,
+        ..browse
+    };
+    let (managed, external) = match route {
+        Route::Home { .. }
+        | Route::Releases { .. }
+        | Route::ExternalReleases { .. } => (
+            Route::Releases { browse: target },
+            Route::ExternalReleases { browse: target },
+        ),
+        Route::Artists { .. } | Route::ExternalArtists { .. } => (
+            Route::Artists { browse: target },
+            Route::ExternalArtists { browse: target },
+        ),
+        Route::Tracks { .. } | Route::ExternalTracks { .. } => (
+            Route::Tracks { browse: target },
+            Route::ExternalTracks { browse: target },
+        ),
+        _ => return rsx! {},
+    };
+    rsx! {
+        if enabled {
+            nav { class: "for-you-tabs catalog-source-tabs", aria_label: "Library source",
+                Link { to: managed, aria_current: (!browse.external).then_some("page"), "Library" }
+                Link { to: external, aria_current: browse.external.then_some("page"), "External Library" }
+            }
+        }
+    }
+}
+
 fn navigate_browse(navigator: Navigator, route: &Route, browse: BrowseQuery) {
     let target = match route {
         Route::Home { .. } => Route::Home { browse },
         Route::Releases { .. } => Route::Releases { browse },
+        Route::ExternalReleases { .. } => Route::ExternalReleases { browse },
         Route::Artists { .. } => Route::Artists { browse },
+        Route::ExternalArtists { .. } => Route::ExternalArtists { browse },
         Route::Tracks { .. } => Route::Tracks { browse },
+        Route::ExternalTracks { .. } => Route::ExternalTracks { browse },
         _ => return,
     };
     navigator.push(target);
@@ -507,6 +567,7 @@ fn Releases(artist_id: Option<i64>, browse: Option<BrowseQuery>) -> Element {
                         .sorted_releases(
                             limit,
                             offset,
+                            query.source(),
                             query.sort.unwrap_or(CatalogSort::Id),
                             query.descending,
                         )
@@ -526,9 +587,20 @@ fn Releases(artist_id: Option<i64>, browse: Option<BrowseQuery>) -> Element {
                     LayoutPicker { section: LayoutSection::Releases }
                 }
             }
+            if let Some(browse) = browse { CatalogSourceTabs { browse } }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
-                    p { "No releases on this page." }
+                    EmptyState {
+                    title: if browse.is_some_and(|query| query.page.is_some()) { "No releases on this page" } else { "No releases yet" },
+                    icon: rsx! { Disc3 { size: "1.25rem" } },
+                    if !browse.is_some_and(|query| query.page.is_some()) {
+                        p { if browse.is_some_and(|query| query.external) {
+                            "Scan your connected folders to update this library."
+                        } else {
+                            "Releases appear here when you add music with album tags."
+                        } }
+                    }
+                }
                 } else if layout() == CatalogLayout::Table {
                     ReleaseTable { releases: page.items.clone(), browse }
                 } else {
@@ -689,6 +761,7 @@ pub(crate) fn ArtistList(browse: BrowseQuery) -> Element {
                 .sorted_artists(
                     limit,
                     browse.offset(limit),
+                    browse.source(),
                     browse.sort.unwrap_or(CatalogSort::Id),
                     browse.descending,
                 )
@@ -701,9 +774,20 @@ pub(crate) fn ArtistList(browse: BrowseQuery) -> Element {
                 h1 { "Artists" }
                 LayoutPicker { section: LayoutSection::Artists }
             }
+            CatalogSourceTabs { browse }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
-                    p { "No artists on this page." }
+                    EmptyState {
+                    title: if browse.page.is_some() { "No artists on this page" } else { "No artists yet" },
+                    icon: rsx! { UserRound { size: "1.25rem" } },
+                    if !browse.page.is_some() {
+                        p { if browse.external {
+                            "Scan your connected folders to update this library."
+                        } else {
+                            "Artists appear here when you add music with artist tags."
+                        } }
+                    }
+                }
                 } else if layout() == CatalogLayout::Table {
                     ArtistTable { artists: page.items.clone(), browse }
                 } else {
@@ -877,7 +961,13 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
     rsx! {
         section {
             DetailNavigation { layout: has_catalog.then_some(LayoutSection::ArtistDetail),
-                Link { to: Route::Artists { browse: Default::default() }, "Back to artists" }
+                Link { to: if query.read().as_ref().and_then(Option::as_ref)
+                    .and_then(|result| result.as_ref().ok())
+                    .is_some_and(|artist| artist.external) {
+                    Route::ExternalArtists { browse: Default::default() }
+                } else {
+                    Route::Artists { browse: Default::default() }
+                }, "Back to artists" }
             }
             {query_view(query, |artist| rsx! {
                 CatalogDetailCard {
@@ -893,7 +983,9 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
                         div { class: "recording-actions",
                             PlayCollection { group: CatalogGroup::Artist(id), available: artist.recording_count > 0 }
                             if artist.recording_count > 0 { ArtistDownload { id } }
-                            EditMetadata { kind: EntityKind::Artist, id, on_changed: move |_| query.restart() }
+                            if !artist.external {
+                                EditMetadata { kind: EntityKind::Artist, id, on_changed: move |_| query.restart() }
+                            }
                         }
                     },
                     metadata: rsx! {
@@ -1001,6 +1093,7 @@ pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
                 .sorted_recordings(
                     limit,
                     browse.offset(limit),
+                    browse.source(),
                     browse.sort.unwrap_or(CatalogSort::Title),
                     browse.descending,
                 )
@@ -1015,9 +1108,20 @@ pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
                 h1 { "Tracks" }
                 LayoutPicker { section: LayoutSection::Tracks }
             }
+            CatalogSourceTabs { browse }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
-                    p { "No tracks found." }
+                    EmptyState {
+                    title: if browse.page.is_some() { "No tracks on this page" } else { "No tracks yet" },
+                    icon: rsx! { AudioLines { size: "1.25rem" } },
+                    if !browse.page.is_some() {
+                        p { if browse.external {
+                            "Scan your connected folders to update this library."
+                        } else {
+                            "Import music to start building your library."
+                        } }
+                    }
+                }
                 } else if grid {
                     {recording_grid(&page.items, show_status)}
                 } else {
@@ -1403,7 +1507,13 @@ pub(crate) fn Detail(id: i64) -> Element {
     });
     rsx! {
         section {
-            Link { to: Route::Releases { browse: Default::default() }, "Back to releases" }
+            Link { to: if query.read().as_ref().and_then(Option::as_ref)
+                    .and_then(|result| result.as_ref().ok())
+                    .is_some_and(|release| release.external) {
+                    Route::ExternalReleases { browse: Default::default() }
+                } else {
+                    Route::Releases { browse: Default::default() }
+                }, "Back to releases" }
             {query_view(query, |release| rsx! {
                 CatalogDetailCard {
                     kind: EntityKind::Release, id, description: release.description.clone(),
@@ -1423,9 +1533,11 @@ pub(crate) fn Detail(id: i64) -> Element {
                         div { class: "recording-actions",
                             PlayCollection { group: CatalogGroup::Release(id), available: release.track_count > 0 }
                             if release.track_count > 0 { ReleaseDownload { id } }
-                            EditMetadata { kind: EntityKind::Release, id,
-                                artists: release.artists.clone(),
-                                on_changed: move |_| query.restart(),
+                            if !release.external {
+                                EditMetadata { kind: EntityKind::Release, id,
+                                    artists: release.artists.clone(),
+                                    on_changed: move |_| query.restart(),
+                                }
                             }
                         }
                     },
@@ -1545,9 +1657,20 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
     rsx! {
         section { class: "recording-detail",
             DetailNavigation { layout: has_similar.then_some(LayoutSection::SimilarTracks),
-                Link { to: Route::Tracks { browse: Default::default() }, "Back to tracks" }
+                Link { to: if query.read().as_ref().and_then(Option::as_ref)
+                    .and_then(|result| result.as_ref().ok())
+                    .is_some_and(|recording| recording.external_source.is_some()) {
+                    Route::ExternalTracks { browse: Default::default() }
+                } else {
+                    Route::Tracks { browse: Default::default() }
+                }, "Back to tracks" }
             }
             {query_view(query, |recording| {
+                let external = recording.external_source.is_some();
+                let unavailable = recording.external_source.as_ref()
+                    .is_some_and(|source| !source.available);
+                let can_delete_external = editable && external;
+                let editable = editable && !external;
                 let artwork = recording.artwork_url.as_deref();
                 let release_artwork_id = artwork.and_then(artwork_release);
 
@@ -1566,6 +1689,12 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                             h1 { class: "recording-heading",
                                 "{recording.title}"
                                 if recording.confirmed { {confirmed_icon()} }
+                                if external {
+                                    span { class: "recording-external-icon", role: "img",
+                                        aria_label: "External library", title: "External library",
+                                        FolderSymlink { size: "1.1em" }
+                                    }
+                                }
                             }
                             p { class: "muted recording-meta",
                                 span { {credits(&recording.artists)} }
@@ -1574,17 +1703,22 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                                     span { "{length}" }
                                 }
                             }
+                            if unavailable {
+                                p { class: "release-format", "Audio unavailable" }
+                            }
                             if let Some(year) = recording.first_release_year {
                                 p { class: "release-format", "First released in {year}" }
                             }
                         },
                         actions: rsx! {
                             div { class: "recording-actions recording-row-actions",
-                                PlayActions {
-                                    recording_id: id,
-                                    available: recording.has_audio,
-                                    current: player.current_recording() == Some(id),
-                                    show_labels: true,
+                                if !unavailable {
+                                    PlayActions {
+                                        recording_id: id,
+                                        available: recording.has_audio,
+                                        current: player.current_recording() == Some(id),
+                                        show_labels: true,
+                                    }
                                 }
                                 AddToPlaylist { id }
                                 RecordingDownload { recording: id, files: recording.files.clone() }
@@ -1595,6 +1729,14 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                                         aria_label: "Edit metadata", title: "Edit metadata",
                                         onclick: move |_| open_metadata.call(()),
                                         Pencil { size: "1rem" }
+                                    }
+                                }
+                                if can_delete_external {
+                                    Button {
+                                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                                        aria_label: "Remove from library", title: "Remove from library",
+                                        onclick: move |_| open_metadata.call(()),
+                                        Trash2 { size: "1rem" }
                                     }
                                 }
                                 TrackMoreActions {
@@ -1609,9 +1751,10 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                                 genres: recording.genres.clone(), mbid: recording.mbid.clone() }
                         },
                     }
-                    if editable {
+                    if editable || can_delete_external {
                         MetadataDialog { kind: EntityKind::Recording, id,
                             artists: recording.artists.clone(), open: edit,
+                            delete_only: can_delete_external,
                             files: recording.files.clone(),
                             on_changed: move |_| query.restart(),
                         }
@@ -1621,9 +1764,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                         SimilarRecordings { key: "{id}", query: similar }
                     }
                     {audio_details(
-                        id, &recording.files, editable, &recording.title,
-                        &recording.artists.iter().map(|artist| artist.name.as_str())
-                            .collect::<Vec<_>>().join(", "),
+                        recording, editable,
                         EventHandler::new(move |_| { query.restart(); similar.restart(); }),
                     )}
                 }

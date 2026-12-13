@@ -20,18 +20,32 @@ pub(super) async fn resolve_name(
     c: &mut SqliteConnection,
     name: &str,
 ) -> Result<i64, sqlx::Error> {
-    let matches: Vec<i64> =
-        sqlx::query_scalar("SELECT id FROM artists WHERE name=? LIMIT 2")
-            .bind(name)
-            .fetch_all(&mut *c)
-            .await?;
-    if let [id] = matches.as_slice() {
-        return Ok(*id);
+    if let Some(id) = unique_managed_name(c, name).await? {
+        return Ok(id);
     }
     sqlx::query_scalar("INSERT INTO artists (name) VALUES (?) RETURNING id")
         .bind(name)
         .fetch_one(c)
         .await
+}
+
+/// Resolve an exact name only when it identifies one managed artist.
+pub(super) async fn unique_managed_name(
+    c: &mut SqliteConnection,
+    name: &str,
+) -> Result<Option<i64>, sqlx::Error> {
+    let matches: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM artists WHERE name=?
+                 AND NOT EXISTS(SELECT 1 FROM scan_artist_matches s
+                     WHERE s.artist_id=artists.id) LIMIT 2",
+    )
+    .bind(name)
+    .fetch_all(&mut *c)
+    .await?;
+    Ok(match matches.as_slice() {
+        [id] => Some(*id),
+        _ => None,
+    })
 }
 
 /// Find an artist by identifier; missing identifiers return `None`.

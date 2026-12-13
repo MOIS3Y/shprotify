@@ -2,14 +2,16 @@
 //!
 //! Scanner mappings are independent of global display-name uniqueness. Manual
 //! entities are never selected by name. Matching is limited to the immediate
-//! parent directory; disc subdirectories are separate scopes. Existing paths
-//! are not passed here, preserving both legacy imports and manual corrections.
+//! album directory and respects numbered disc folders in external libraries.
 
 use std::path::Path;
 
 use sqlx::SqliteConnection;
 
-use crate::library::{matching::MatchingTags, metadata::AudioTags};
+use crate::library::{
+    matching::{MatchingTags, album_location},
+    metadata::AudioTags,
+};
 
 /// Attach validated source associations within the caller's file transaction.
 ///
@@ -22,18 +24,21 @@ pub(super) async fn attach(
     recording_id: i64,
     path: &str,
     source: &AudioTags,
-    new_recording: bool,
+    library: Option<&str>,
 ) -> Result<Option<&'static str>, sqlx::Error> {
     let tags = match MatchingTags::parse(source) {
         Ok(tags) => tags,
         Err(message) => return Ok(Some(message)),
     };
-    let Some(directory) = Path::new(path).parent().and_then(Path::to_str)
+    let Some((directory, folder_disc)) =
+        album_location(Path::new(path), library.map(Path::new))
     else {
         return Ok(Some("Cannot determine the source album directory"));
     };
-    if let Some(name) = tags.artist.as_ref().filter(|_| new_recording) {
-        let id = artist(connection, directory, name).await?;
+    let disc = source.disc_number.or(folder_disc).unwrap_or(tags.disc);
+    let artist_scope = library.unwrap_or(directory);
+    if let Some(name) = &tags.artist {
+        let id = artist(connection, artist_scope, name).await?;
         sqlx::query(
             "INSERT INTO recording_artists \
             (recording_id, artist_id, position) VALUES (?, ?, 0)",
@@ -46,10 +51,31 @@ pub(super) async fn attach(
     let Some(title) = &tags.album else {
         return Ok(None);
     };
-    let release_id =
-        release(connection, directory, title, tags.album_artist.as_deref())
-            .await?;
-    if let Some(position) = tags.track {
+    let release_id = release(
+        connection,
+        directory,
+        artist_scope,
+        title,
+        tags.album_artist.as_deref(),
+        source.release_type.as_deref(),
+    )
+    .await?;
+    // External albums with missing track numbers still get a tracklist.
+    let position = match tags.track {
+        Some(number) => Some(i64::from(number)),
+        None if library.is_some() => Some(
+            sqlx::query_scalar(
+                "SELECT COALESCE(max(position),0)+1 FROM release_tracks
+             WHERE release_id=? AND disc_number=?",
+            )
+            .bind(release_id)
+            .bind(disc)
+            .fetch_one(&mut *connection)
+            .await?,
+        ),
+        None => None,
+    };
+    if let Some(position) = position {
         let inserted = sqlx::query(
             "INSERT INTO release_tracks \
              (release_id, recording_id, disc_number, position) \
@@ -58,8 +84,8 @@ pub(super) async fn attach(
         )
         .bind(release_id)
         .bind(recording_id)
-        .bind(i64::from(tags.disc))
-        .bind(i64::from(position))
+        .bind(i64::from(disc))
+        .bind(position)
         .execute(&mut *connection)
         .await?;
         if inserted.rows_affected() == 0 {
@@ -68,8 +94,8 @@ pub(super) async fn attach(
                  WHERE release_id = ? AND disc_number = ? AND position = ?",
             )
             .bind(release_id)
-            .bind(i64::from(tags.disc))
-            .bind(i64::from(position))
+            .bind(i64::from(disc))
+            .bind(position)
             .fetch_one(connection)
             .await?;
             if occupied == recording_id {
@@ -89,15 +115,17 @@ pub(super) async fn fill_release_year(
     connection: &mut SqliteConnection,
     path: &str,
     source: &AudioTags,
+    library: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     let (Some(year), Ok(tags)) =
         (source.release_year, MatchingTags::parse(source))
     else {
         return Ok(());
     };
-    let (Some(title), Some(directory)) =
-        (tags.album, Path::new(path).parent().and_then(Path::to_str))
-    else {
+    let (Some(title), Some((directory, _))) = (
+        tags.album,
+        album_location(Path::new(path), library.map(Path::new)),
+    ) else {
         return Ok(());
     };
     sqlx::query(
@@ -157,8 +185,10 @@ async fn artist(
 async fn release(
     connection: &mut SqliteConnection,
     directory: &str,
+    artist_scope: &str,
     title: &str,
     album_credit: Option<&str>,
+    release_type: Option<&str>,
 ) -> Result<i64, sqlx::Error> {
     let credit = album_credit.unwrap_or("");
     let existing = sqlx::query_scalar(
@@ -171,12 +201,20 @@ async fn release(
     .fetch_optional(&mut *connection)
     .await?;
     if let Some(id) = existing {
+        if let Some(kind) = release_type {
+            sqlx::query("UPDATE releases SET kind=? WHERE id=?")
+                .bind(kind)
+                .bind(id)
+                .execute(&mut *connection)
+                .await?;
+        }
         return Ok(id);
     }
     let id = sqlx::query_scalar(
-        "INSERT INTO releases (title, kind) VALUES (?, 'other') RETURNING id",
+        "INSERT INTO releases (title, kind) VALUES (?, ?) RETURNING id",
     )
     .bind(title)
+    .bind(release_type.unwrap_or("other"))
     .fetch_one(&mut *connection)
     .await?;
     sqlx::query(
@@ -191,7 +229,7 @@ async fn release(
     .execute(&mut *connection)
     .await?;
     if let Some(name) = album_credit {
-        let artist_id = artist(connection, directory, name).await?;
+        let artist_id = artist(connection, artist_scope, name).await?;
         sqlx::query(
             "INSERT INTO release_artists \
             (release_id, artist_id, position) VALUES (?, ?, 0)",
@@ -230,6 +268,7 @@ mod tests {
             path: path.into(),
             state: None,
             sha256: None,
+            artwork: None,
             format: "flac".into(),
             tags: AudioTags {
                 title: Some("Song".into()),
@@ -243,9 +282,9 @@ mod tests {
         }
     }
 
-    /// Different containers with explicit identity share one recording/slot.
+    /// Even matching MusicBrainz IDs keep distinct external paths.
     #[tokio::test]
-    async fn links_formats_by_explicit_identity_without_rewriting_credits() {
+    async fn keeps_distinct_paths_with_the_same_mbid() {
         let (directory, pool, job) = setup().await;
         let id = "ebf79ba5-085e-48d2-9eb8-2d992fbf0f6d";
         let mut first = source("/music/album/one.flac", Some(1));
@@ -272,7 +311,7 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(counts, (1, 2, 1));
+        assert_eq!(counts, (2, 2, 1));
         let recordings =
             db::recordings::fixtures::list(&pool, 50, 0).await.unwrap();
         assert_eq!(recordings[0].title, "Curated title");
@@ -283,7 +322,7 @@ mod tests {
         assert_eq!(artist.name, "Singer");
         assert_eq!(
             db::scans::find(&pool, job).await.unwrap().unwrap().errors,
-            0
+            1
         );
         let mut other = source("/other/release/track.flac", Some(4));
         other.tags.recording_mbid = Some(id.into());
@@ -293,7 +332,7 @@ mod tests {
                 .await
                 .unwrap()
                 .len(),
-            1
+            3
         );
         assert_eq!(
             db::releases::fixtures::list(&pool, 50, 0)
@@ -414,6 +453,44 @@ mod tests {
         let artists = db::artists::fixtures::list(&pool, 50, 0).await.unwrap();
         assert_eq!(artists.len(), 3);
         pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn external_disc_folders_share_album_and_respect_explicit_tags() {
+        let (_directory, pool, job) = setup().await;
+        sqlx::query("UPDATE library_scans SET roots='[\"/music\"]'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let first = source("/music/Artist/Album/Disc 1/one.flac", Some(1));
+        let mut second = source("/music/Artist/Album/CD02/two.flac", Some(1));
+        second.tags.release_year = Some(2026);
+        let mut third =
+            source("/music/Artist/Album/Disc_02/three.flac", Some(2));
+        third.tags.disc_number = Some(3);
+        let separate = source("/music/Artist/Misc/another.flac", Some(1));
+        for file in [first, second, third, separate] {
+            db::indexing::store(&pool, job, file).await.unwrap();
+        }
+
+        let positions: Vec<(i64, i64, i64)> = sqlx::query_as(
+            "SELECT r.release_year,t.disc_number,t.position
+             FROM scan_release_matches m
+             JOIN releases r ON r.id=m.release_id
+             JOIN release_tracks t ON t.release_id=r.id
+             WHERE m.directory='/music/Artist/Album'
+             ORDER BY t.disc_number,t.position",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(positions, [(2026, 1, 1), (2026, 2, 1), (2026, 3, 2)]);
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM releases")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 2);
     }
 
     /// Display-name equality cannot match manual entities or another folder.

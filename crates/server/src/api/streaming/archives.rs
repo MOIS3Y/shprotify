@@ -2,7 +2,7 @@
 
 use std::{
     cell::Cell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{self, Read, Write},
     path::Path,
     sync::Arc,
@@ -29,12 +29,13 @@ use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 use super::{
     ApiError, AudioBytes, DownloadParams, DownloadQuery, EncodedOutput,
     ErrorResponse, PlaybackTicket, StreamState, attachment_header,
-    download_encoding, file_extension, filename_part,
+    download_options, export, file_extension, filename_part,
 };
 use crate::{
     audio,
     auth::{self, CurrentCredential, CurrentUser},
     db,
+    library::enrichment::EntityKind,
 };
 
 const CHUNK_SIZE: usize = 64 * 1024;
@@ -42,6 +43,8 @@ const UNAVAILABLE: &str = "One or more tracks have no available audio";
 
 #[derive(sqlx::FromRow)]
 struct CatalogFile {
+    recording: i64,
+    placement: Option<i64>,
     title: String,
     disc: i64,
     position: i64,
@@ -51,6 +54,8 @@ struct CatalogFile {
 }
 
 struct ArchiveEntry {
+    recording: i64,
+    placement: Option<i64>,
     name: String,
     path: String,
     size: u64,
@@ -236,7 +241,8 @@ fn archive_id(
     params(("id" = i64, Path, minimum = 1),
         ("ticket" = Option<String>, Query, description = "Scoped download link"),
         ("format" = Option<String>, Query, description = "mp3, aac, opus or flac; omit for originals"),
-        ("bitrate" = Option<u16>, Query, description = "Target kbit/s for lossy encoding")),
+        ("bitrate" = Option<u16>, Query, description = "Target kbit/s for lossy encoding"),
+        ("metadata" = Option<String>, Query, description = "library for a structured archive with current catalog tags")),
     security(("personal_key" = []), ("media_ticket" = [])),
     responses(
         (status = 200, description = "Original or transcoded audio files in a ZIP archive",
@@ -271,7 +277,8 @@ pub(super) async fn download_release(
     params(("id" = i64, Path, minimum = 1),
         ("ticket" = Option<String>, Query, description = "Scoped download link"),
         ("format" = Option<String>, Query, description = "mp3, aac, opus or flac; omit for originals"),
-        ("bitrate" = Option<u16>, Query, description = "Target kbit/s for lossy encoding")),
+        ("bitrate" = Option<u16>, Query, description = "Target kbit/s for lossy encoding"),
+        ("metadata" = Option<String>, Query, description = "library for a structured archive with current catalog tags")),
     security(("personal_key" = []), ("media_ticket" = [])),
     responses(
         (status = 200, description = "Original or transcoded audio files in a ZIP archive",
@@ -310,14 +317,16 @@ async fn download(
     if access.0.is_some_and(|ticket_scope| ticket_scope != scope) {
         return Err(ApiError::Unauthorized);
     }
-    let output = download_encoding(query)?;
+    let (output, tagged) = download_options(query)?;
     let (catalog, id) = scope.catalog_path();
     let slot = state.archive_slots.try_acquire_owned().map_err(|_| {
         ApiError::Conflict("Too many archive downloads; retry later")
     })?;
     let (stem, files) = match scope {
         ArchiveScope::Release(id) => release_files(&state.pool, id).await?,
-        ArchiveScope::Artist(id) => artist_files(&state.pool, id).await?,
+        ArchiveScope::Artist(id) => {
+            artist_files(&state.pool, id, tagged).await?
+        }
     };
     if files.is_empty() {
         return Err(ApiError::Conflict("The collection has no tracks"));
@@ -342,6 +351,7 @@ async fn download(
         let (sender, receiver) = mpsc::channel(4);
         let runtime = Handle::current();
         let encoders = state.transcode_slots;
+        let pool = state.pool;
         tokio::task::spawn_blocking(move || {
             let _slot = slot;
             if let Err(error) = write_archive(
@@ -352,6 +362,10 @@ async fn download(
                     output,
                     runtime: &runtime,
                     slots: &encoders,
+                }),
+                tagged.then_some(CatalogExport {
+                    pool: &pool,
+                    runtime: &runtime,
                 }),
             ) && !sender.is_closed()
             {
@@ -400,8 +414,8 @@ async fn release_files(
         .and_then(filename_part)
         .map_or_else(|| title.clone(), |artist| format!("{artist}-{title}"));
     let files = sqlx::query_as(
-        "SELECT r.title, rt.disc_number AS disc, rt.position,
-                f.path, f.format, f.channels
+        "SELECT r.id recording, rt.id placement, r.title, rt.disc_number AS disc, rt.position,
+                (SELECT path FROM resolved_audio_paths WHERE id=f.id) path, f.format, f.channels
          FROM release_tracks rt
          JOIN recordings r ON r.id = rt.recording_id
          LEFT JOIN audio_files f ON f.id = (
@@ -423,6 +437,7 @@ async fn release_files(
 async fn artist_files(
     pool: &SqlitePool,
     id: i64,
+    tagged: bool,
 ) -> Result<(String, Vec<CatalogFile>), ApiError> {
     let mut tx = pool.begin().await?;
     let name: String =
@@ -432,12 +447,12 @@ async fn artist_files(
             .await?
             .ok_or(ApiError::NotFound)?;
     let files = sqlx::query_as(
-        "SELECT r.title, 1 AS disc,
+        "SELECT r.id recording, t.id placement, r.title, 1 AS disc,
                 row_number() OVER (ORDER BY r.title COLLATE NOCASE, r.id)
                     AS position,
-                f.path, f.format, f.channels
-         FROM recording_artists credit
-         JOIN recordings r ON r.id = credit.recording_id
+                (SELECT path FROM resolved_audio_paths WHERE id=f.id) path, f.format, f.channels
+         FROM recordings r
+         LEFT JOIN release_tracks t ON ?2 AND t.recording_id=r.id
          LEFT JOIN audio_files f ON f.id = (
             SELECT a.id FROM audio_files a
             WHERE a.recording_id = r.id
@@ -445,10 +460,14 @@ async fn artist_files(
                   WHERE d.file_id = a.id AND d.status = 'pending')
             ORDER BY a.id LIMIT 1
          )
-         WHERE credit.artist_id = ?
+         WHERE EXISTS (SELECT 1 FROM recording_artists credit
+                       WHERE credit.recording_id=r.id AND credit.artist_id=?1)
+            OR (?2 AND EXISTS (SELECT 1 FROM release_artists credit
+                         WHERE credit.release_id=t.release_id AND credit.artist_id=?1))
          ORDER BY position",
     )
     .bind(id)
+    .bind(tagged)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -489,6 +508,8 @@ fn preflight(
                 name = format!("Disc_{:02}/{name}", file.disc);
             }
             Ok(ArchiveEntry {
+                recording: file.recording,
+                placement: file.placement,
                 name,
                 path,
                 size: opened.size,
@@ -532,6 +553,7 @@ fn write_archive(
     entries: Vec<ArchiveEntry>,
     sender: &mpsc::Sender<Chunk>,
     encoder: Option<ArchiveEncoder<'_>>,
+    catalog: Option<CatalogExport<'_>>,
 ) -> anyhow::Result<()> {
     let aborted = Cell::new(false);
     let mut zip = ZipWriter::new_stream(BodyWriter {
@@ -539,6 +561,8 @@ fn write_archive(
         aborted: &aborted,
     });
     let result = (|| -> anyhow::Result<()> {
+        let mut written = HashSet::new();
+        let mut folders = HashMap::new();
         for entry in entries {
             anyhow::ensure!(!sender.is_closed(), "Download cancelled");
             let opened = audio::open(roots, Path::new(&entry.path))?;
@@ -551,6 +575,85 @@ fn write_archive(
                 .large_file(
                     encoder.is_some() || entry.size >= u32::MAX.into(),
                 );
+            if let Some(catalog) = &catalog {
+                let tags =
+                    catalog.runtime.block_on(export::TrackTags::load(
+                        catalog.pool,
+                        entry.recording,
+                        entry.placement,
+                    ))?;
+                let (artist, folder) = catalog_folder(&tags, &mut folders);
+                if let Some(id) = tags.folder_artist_id
+                    && written.insert(format!("{artist}/folder"))
+                {
+                    let portrait =
+                        catalog.runtime.block_on(db::metadata::artwork(
+                            catalog.pool,
+                            EntityKind::Artist,
+                            id,
+                        ))?;
+                    write_image(
+                        &mut zip,
+                        &format!("{artist}/folder"),
+                        portrait.as_ref(),
+                    )?;
+                }
+                let cover = catalog
+                    .runtime
+                    .block_on(tags.cover(catalog.pool, entry.recording))?;
+                if let Some(release) = tags.release_id
+                    && written.insert(format!("{folder}/cover"))
+                {
+                    let album_cover =
+                        catalog.runtime.block_on(db::metadata::artwork(
+                            catalog.pool,
+                            EntityKind::Release,
+                            release,
+                        ))?;
+                    write_image(
+                        &mut zip,
+                        &format!("{folder}/cover"),
+                        album_cover.as_ref().or(cover.as_ref()),
+                    )?;
+                }
+                let extension = Path::new(&entry.name)
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .unwrap_or("audio");
+                let title = component(&tags.title, "Track");
+                let disc = tags.disc.unwrap_or(1);
+                let track = tags.track.map_or_else(
+                    || entry.recording.to_string(),
+                    |number| format!("{number:02}"),
+                );
+                let mut stem = format!("{folder}/{disc:02}-{track}-{title}");
+                if !written.insert(stem.clone()) {
+                    stem = format!("{stem}-{}", entry.recording);
+                }
+                let file = match &encoder {
+                    Some(encoder) => {
+                        encoder.prepare(opened.file, entry.channels, sender)?
+                    }
+                    None => export::copy(opened.file)?,
+                };
+                let lyrics = export::lyrics(roots, Path::new(&entry.path));
+                let prepared = export::prepared(
+                    file,
+                    tags,
+                    cover.as_ref().map(|art| art.data.as_slice()),
+                    None,
+                )?;
+                zip.start_file(
+                    format!("{stem}.{extension}"),
+                    options.large_file(prepared.size >= u32::MAX.into()),
+                )?;
+                io::copy(&mut prepared.file.take(prepared.size), &mut zip)?;
+                if let Some(lyrics) = lyrics {
+                    zip.start_file(format!("{stem}.lrc"), options)?;
+                    zip.write_all(lyrics.as_bytes())?;
+                }
+                continue;
+            }
             if let Some(encoder) = &encoder {
                 encoder.write_entry(
                     &mut zip,
@@ -580,6 +683,67 @@ fn write_archive(
     Ok(())
 }
 
+struct CatalogExport<'a> {
+    pool: &'a SqlitePool,
+    runtime: &'a Handle,
+}
+
+fn catalog_folder(
+    tags: &export::TrackTags,
+    folders: &mut HashMap<String, Option<i64>>,
+) -> (String, String) {
+    let artist = component(
+        tags.album_artist
+            .as_deref()
+            .or(tags.artist.as_deref())
+            .unwrap_or_default(),
+        "Unknown_artist",
+    );
+    let album =
+        component(tags.release.as_deref().unwrap_or_default(), "Unreleased");
+    let mut folder = match tags.year {
+        Some(year) => format!("{artist}/{year}-{album}"),
+        None => format!("{artist}/{album}"),
+    };
+    if let Some(id) = tags.release_id {
+        while folders.get(&folder).is_some_and(|key| *key != Some(id)) {
+            folder.push_str(&format!("-{id}"));
+        }
+    }
+    folders.insert(folder.clone(), tags.release_id);
+    (artist, folder)
+}
+
+fn component(value: &str, fallback: &str) -> String {
+    let mut name = filename_part(value).unwrap_or_else(|| fallback.into());
+    name.truncate(name.floor_char_boundary(180));
+    if super::reserved_filename(&name) {
+        name.insert(0, '_');
+    }
+    name
+}
+
+fn write_image(
+    zip: &mut ZipWriter<zip::write::StreamWriter<BodyWriter<'_>>>,
+    stem: &str,
+    image: Option<&db::metadata::StoredArtwork>,
+) -> anyhow::Result<()> {
+    if let Some(image) = image {
+        let extension = if image.mime == "image/png" {
+            "png"
+        } else {
+            "jpg"
+        };
+        zip.start_file(
+            format!("{stem}.{extension}"),
+            SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Stored),
+        )?;
+        zip.write_all(&image.data)?;
+    }
+    Ok(())
+}
+
 /// Reuse the server-wide encoder slots, one track at a time.
 struct ArchiveEncoder<'a> {
     output: &'a EncodedOutput,
@@ -588,6 +752,26 @@ struct ArchiveEncoder<'a> {
 }
 
 impl ArchiveEncoder<'_> {
+    fn prepare(
+        &self,
+        file: std::fs::File,
+        channels: Option<i64>,
+        sender: &mpsc::Sender<Chunk>,
+    ) -> anyhow::Result<std::fs::File> {
+        self.runtime.block_on(async {
+            tokio::select! {
+                biased;
+                _ = sender.closed() => anyhow::bail!("Download cancelled"),
+                result = async {
+                    let _slot = self.slots.acquire().await?;
+                    export::encode(
+                        self.output, file, self.output.stereo(channels),
+                    ).await
+                } => result,
+            }
+        })
+    }
+
     fn write_entry(
         &self,
         zip: &mut ZipWriter<zip::write::StreamWriter<BodyWriter<'_>>>,
@@ -649,21 +833,111 @@ mod tests {
     use std::time::Duration;
 
     #[tokio::test]
+    async fn catalog_archive_round_trips_tags_and_sidecars() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let path = root.join("managed.wav");
+        let fixture = crate::library::metadata::tests::wave();
+        std::fs::write(&path, &fixture).unwrap();
+        std::fs::write(path.with_extension("lrc"), "[00:01.00]Test\n")
+            .unwrap();
+        let pool = db::connect(&root.join("catalog.db")).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO artists (id,name) VALUES (1,'Сова');
+             INSERT INTO releases (id,title,kind,release_year)
+                 VALUES (1,'Альбом','album',2022);
+             INSERT INTO recordings (id,title,first_release_year)
+                 VALUES (1,'Трек',2020);
+             INSERT INTO recording_artists VALUES (1,1,0);
+             INSERT INTO release_artists VALUES (1,1,0);
+             INSERT INTO release_tracks VALUES (1,1,1,2,3);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let image = crate::library::artwork::validate(
+            crate::library::artwork::tests::png(),
+        )
+        .unwrap();
+        for kind in ["artist", "release"] {
+            db::indexing::update_sidecar(&pool, kind, 1, Some(&image))
+                .await
+                .unwrap();
+        }
+        let entry = ArchiveEntry {
+            recording: 1,
+            placement: Some(1),
+            name: "original.wav".into(),
+            path: path.to_str().unwrap().into(),
+            size: fixture.len() as u64,
+            channels: Some(1),
+        };
+        let (sender, mut receiver) = mpsc::channel(4);
+        let runtime = Handle::current();
+        let worker_root = root.clone();
+        let worker = tokio::task::spawn_blocking(move || {
+            write_archive(
+                &[worker_root],
+                vec![entry],
+                &sender,
+                None,
+                Some(CatalogExport {
+                    pool: &pool,
+                    runtime: &runtime,
+                }),
+            )
+        });
+        let mut bytes = Vec::new();
+        while let Some(chunk) = receiver.recv().await {
+            bytes.extend_from_slice(&chunk.unwrap());
+        }
+        worker.await.unwrap().unwrap();
+        let extracted = root.join("external");
+        zip::ZipArchive::new(io::Cursor::new(bytes))
+            .unwrap()
+            .extract(&extracted)
+            .unwrap();
+        let album = extracted.join("Сова/2022-Альбом");
+        let track = album.join("02-03-Трек.wav");
+        let scanned = crate::library::metadata::read(&track).unwrap().unwrap();
+        assert_eq!(scanned.tags.title.as_deref(), Some("Трек"));
+        assert_eq!(scanned.tags.album.as_deref(), Some("Альбом"));
+        assert_eq!(scanned.tags.album_artist.as_deref(), Some("Сова"));
+        assert_eq!(scanned.tags.release_type.as_deref(), Some("album"));
+        assert_eq!(scanned.tags.release_year, Some(2022));
+        assert_eq!(scanned.tags.original_release_year, Some(2020));
+        assert_eq!(scanned.tags.disc_number, Some(2));
+        assert_eq!(scanned.tags.track_number, Some(3));
+        assert_eq!(
+            std::fs::read(album.join("cover.png")).unwrap(),
+            image.data
+        );
+        assert!(extracted.join("Сова/folder.png").is_file());
+        assert_eq!(
+            std::fs::read_to_string(track.with_extension("lrc")).unwrap(),
+            "[00:01.00]Test\n",
+        );
+        assert_eq!(std::fs::read(path).unwrap(), fixture);
+    }
+
+    #[tokio::test]
     async fn releasing_response_cancels_an_active_archive_encoder() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();
         let path = root.join("source.wav");
         let fixture = crate::library::metadata::tests::wave();
         std::fs::write(&path, &fixture).unwrap();
-        let output =
-            super::super::download_encoding(Ok(Query(DownloadQuery {
-                format: Some("flac".into()),
-                bitrate: None,
-                ticket: None,
-            })))
-            .unwrap()
-            .unwrap();
+        let (output, _) = download_options(Ok(Query(DownloadQuery {
+            format: Some("flac".into()),
+            bitrate: None,
+            ticket: None,
+            metadata: super::super::MetadataMode::Original,
+        })))
+        .unwrap();
+        let output = output.unwrap();
         let entry = ArchiveEntry {
+            recording: 0,
+            placement: None,
             name: "source.flac".into(),
             path: path.to_str().unwrap().into(),
             size: fixture.len() as u64,
@@ -683,6 +957,7 @@ mod tests {
                     runtime: &runtime,
                     slots: &worker_slots,
                 }),
+                None,
             )
         });
         tokio::time::timeout(Duration::from_secs(5), async {

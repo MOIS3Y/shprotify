@@ -12,6 +12,7 @@ use crate::{
     controls::{
         button::{Button, ButtonVariant},
         card::{Card, CardDescription, CardHeader, CardTitle},
+        empty_state::EmptyState,
     },
     session::AppState,
 };
@@ -227,7 +228,13 @@ fn analysis_table(
     mut selected: Signal<Option<i64>>,
 ) -> Element {
     if jobs.is_empty() {
-        return rsx! { p { class: "muted", "No finished analysis runs yet." } };
+        return rsx! {
+            EmptyState {
+                title: "No finished analysis runs yet",
+                icon: rsx! { AudioLines { size: "1.25rem" } },
+                p { "Completed runs will show how many tracks were analyzed." }
+            }
+        };
     }
 
     let current = selected();

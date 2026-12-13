@@ -38,6 +38,23 @@ pub(crate) async fn create(
     }
 }
 
+/// Keep the scan index when a library is removed from configuration.
+pub(crate) async fn disable_unconfigured_roots(
+    pool: &SqlitePool,
+    roots: &[PathBuf],
+) -> Result<(), sqlx::Error> {
+    let roots: Vec<_> =
+        roots.iter().map(|root| root.to_string_lossy()).collect();
+    sqlx::query(
+        "UPDATE external_audio_sources SET available=0 WHERE available=1
+         AND root NOT IN (SELECT value FROM json_each(?))",
+    )
+    .bind(sqlx::types::Json(roots))
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Mark unfinished jobs as interrupted once, before serving new API requests.
 ///
 /// Committed files remain indexed. Jobs are not silently resumed with a
@@ -102,8 +119,10 @@ pub(crate) async fn record_error(
 ) -> Result<(), sqlx::Error> {
     let mut transaction = pool.begin().await?;
     sqlx::query(
-        "DELETE FROM audio_file_hashes WHERE file_id IN \
-        (SELECT id FROM audio_files WHERE path = ?)",
+        "DELETE FROM audio_file_hashes WHERE file_id IN (
+            SELECT id FROM audio_files WHERE path=?
+            AND id NOT IN (SELECT file_id FROM external_audio_sources)
+        )",
     )
     .bind(path)
     .execute(&mut *transaction)
@@ -160,6 +179,23 @@ pub(crate) async fn errors(
     .await
 }
 
+/// Retain the identity of files skipped by a successful cached probe.
+pub(crate) async fn observe_unchanged(
+    pool: &SqlitePool,
+    path: &str,
+    scan_id: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE external_audio_sources SET seen_in_scan=?, available=1
+         WHERE file_id=(SELECT id FROM audio_files WHERE path=?)",
+    )
+    .bind(scan_id)
+    .bind(path)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Persist terminal status and final counters after the worker joins.
 pub(crate) async fn finish(
     pool: &SqlitePool,
@@ -169,6 +205,28 @@ pub(crate) async fn finish(
     unchanged: i64,
     message: Option<&str>,
 ) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    if status == "completed" {
+        sqlx::query(
+            "UPDATE external_audio_sources SET available=0
+             WHERE seen_in_scan<>?1 AND available=1
+             AND EXISTS (SELECT 1 FROM library_scans s, json_each(s.roots) r
+                 WHERE s.id=?1 AND s.status='running'
+                 AND r.value=external_audio_sources.root)
+             AND NOT EXISTS (
+                 SELECT 1 FROM library_scan_errors issue
+                 JOIN audio_files f ON f.id=external_audio_sources.file_id
+                 WHERE issue.scan_id=?1 AND (
+                     issue.path=f.path OR substr(f.path,1,length(
+                         rtrim(issue.path,'/') || '/'))
+                         = rtrim(issue.path,'/') || '/'
+                 )
+             )",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
     sqlx::query(
         "UPDATE library_scans SET status = ?, skipped = ?, unchanged = ?, \
          message = ?, \
@@ -179,9 +237,9 @@ pub(crate) async fn finish(
     .bind(unchanged)
     .bind(message)
     .bind(id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    tx.commit().await
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ use std::io::Cursor;
 pub(crate) const MAX_BYTES: usize = 5 * 1024 * 1024;
 
 /// Validated bytes and cache identity, safe to store and serve as an image.
+#[derive(Debug)]
 pub(crate) struct Artwork {
     /// Original encoded JPEG/PNG, never an external URL.
     pub(crate) data: Vec<u8>,
@@ -52,25 +53,54 @@ pub(crate) fn validate(data: Vec<u8>) -> Result<Artwork> {
 pub(crate) struct MissingEmbeddedArtwork;
 
 /// Extract front-cover artwork from a securely opened regular file.
-/// Fall back to the first embedded image if no front-cover type is present.
-/// Explicit jobs keep the normal scanner's artwork-free fast path unchanged.
 pub(crate) fn embedded(file: std::fs::File) -> Result<Artwork> {
     use lofty::{file::TaggedFileExt, probe::Probe};
     let tagged = Probe::new(std::io::BufReader::new(file))
         .guess_file_type()?
         .read()?;
-    let pictures: Vec<_> = tagged
-        .tags()
-        .iter()
-        .flat_map(|tag| tag.pictures())
-        .collect();
+    from_tags(tagged.tags())
+}
+
+/// Validate the front cover in the parsed tags, falling back to the first image.
+pub(super) fn from_tags(tags: &[lofty::tag::Tag]) -> Result<Artwork> {
+    use lofty::picture::PictureType;
+    let pictures = tags.iter().flat_map(|tag| tag.pictures());
     let picture = pictures
-        .iter()
-        .copied()
-        .find(|p| p.pic_type() == lofty::picture::PictureType::CoverFront)
-        .or_else(|| pictures.first().copied())
+        .clone()
+        .find(|picture| picture.pic_type() == PictureType::CoverFront)
+        .or_else(|| pictures.into_iter().next())
         .ok_or(MissingEmbeddedArtwork)?;
+    ensure!(picture.data().len() <= MAX_BYTES, "Artwork exceeds 5 MiB");
     validate(picture.data().to_vec())
+}
+
+/// Read a standard folder image through the external audio root checks.
+pub(crate) fn sidecar(
+    roots: &[std::path::PathBuf],
+    directory: &std::path::Path,
+    stem: &str,
+) -> Option<Artwork> {
+    use std::io::Read;
+
+    ["jpg", "jpeg", "png"].into_iter().find_map(|extension| {
+        let path = directory.join(format!("{stem}.{extension}"));
+        let opened = crate::audio::open(roots, &path).ok()?;
+        let mut bytes = Vec::new();
+        opened
+            .file
+            .take((MAX_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        validate(bytes).ok()
+    })
+}
+
+/// Compare original artist names with filesystem-safe export folder names.
+pub(crate) fn folder_key(name: &str) -> Vec<String> {
+    name.split(|character: char| !character.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .map(str::to_lowercase)
+        .collect()
 }
 
 #[cfg(test)]

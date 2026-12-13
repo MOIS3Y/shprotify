@@ -16,6 +16,11 @@ pub(crate) enum TrackError {
     /// Another track occupies this release, disc, and position.
     #[error("Track position is already occupied")]
     PositionOccupied,
+    /// External tracks and releases can only be placed by a scan.
+    #[error(
+        "Release tracks from an external library are maintained by scanning"
+    )]
+    ExternalSource,
     /// Unexpected storage failure, reserved for server diagnostics.
     #[error(transparent)]
     Storage(#[from] sqlx::Error),
@@ -30,6 +35,22 @@ pub(crate) async fn create(
     release_id: i64,
     input: NewReleaseTrack,
 ) -> Result<ReleaseTrack, TrackError> {
+    use crate::library::enrichment::EntityKind;
+
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    for (kind, id) in [
+        (EntityKind::Release, release_id),
+        (EntityKind::Recording, input.recording_id),
+    ] {
+        super::metadata::require_managed(&mut tx, kind, id)
+            .await
+            .map_err(|error| match error {
+                super::metadata::MetadataError::Storage(error) => {
+                    TrackError::Storage(error)
+                }
+                _ => TrackError::ExternalSource,
+            })?;
+    }
     let result = sqlx::query_as(
         "INSERT INTO release_tracks \
          (release_id, recording_id, disc_number, position) \
@@ -42,10 +63,13 @@ pub(crate) async fn create(
     .bind(input.disc_number)
     .bind(input.position)
     .bind(release_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await;
     match result {
-        Ok(Some(track)) => Ok(track),
+        Ok(Some(track)) => {
+            tx.commit().await?;
+            Ok(track)
+        }
         Ok(None) => Err(TrackError::MissingRelease),
         Err(error) => {
             if let Some(cause) = error.as_database_error() {

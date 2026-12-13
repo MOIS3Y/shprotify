@@ -168,6 +168,7 @@ impl ImportService {
         &self,
         user: i64,
         url: String,
+        candidate_id: Option<i64>,
         format: Option<ImportFormat>,
         retry: Option<i64>,
         stage_audio: bool,
@@ -180,7 +181,7 @@ impl ImportService {
         let mut target = db::imports::target(
             &self.0.pool,
             user,
-            SearchRequest::Direct { url },
+            SearchRequest::Direct { url, candidate_id },
         )
         .await?;
         target.stage_audio = stage_audio;
@@ -371,11 +372,10 @@ impl ImportService {
         .await?
         .ok_or(ImportError::Conflict("Import is not ready for review"))?;
         let storage = self.storage()?;
-        let object = storage.object(&hash, &format);
-        let path = object
-            .to_str()
-            .ok_or(ImportError::Failed("Invalid managed path"))?
-            .to_owned();
+        let path = format!("objects/{hash}.{format}");
+        storage
+            .checked_object(&path, &hash)
+            .map_err(|_| ImportError::Failed("Invalid managed path"))?;
         let (send, receive) = oneshot::channel();
         {
             let mut workers = self.0.workers.lock().await;
@@ -683,7 +683,8 @@ impl ImportService {
             })?;
         }
         let work = db::imports::work(&self.0.pool, id).await?;
-        let source = self.probe(object.clone()).await?;
+        let mut source = self.probe(object.clone(), true).await?;
+        source.path = path.to_owned();
         let result = db::import_publication::commit(
             &self.0.pool,
             &work,
@@ -1006,11 +1007,14 @@ impl ImportService {
         }
         if job.source == ImportSource::Direct {
             let old = db::imports::work(&self.0.pool, id).await?;
-            if let SearchRequest::Direct { url } = old.target.request {
+            if let SearchRequest::Direct { url, candidate_id } =
+                old.target.request
+            {
                 return self
                     .direct(
                         user,
                         url,
+                        candidate_id,
                         Some(job.format),
                         Some(id),
                         old.target.stage_audio,
@@ -1284,7 +1288,8 @@ impl ImportService {
         };
         let operation = async {
             if let Some(stage) = &stage {
-                if let SearchRequest::Direct { url } = &work.target.request {
+                if let SearchRequest::Direct { url, .. } = &work.target.request
+                {
                     db::imports::set_phase(
                         &self.0.pool,
                         id,
@@ -1567,7 +1572,7 @@ impl ImportService {
                 "Provider did not produce one complete audio file",
             )
         })?;
-        let mut source = self.probe(path.clone()).await?;
+        let mut source = self.probe(path.clone(), false).await?;
         if !work.job.format.accepts(&source.format) {
             db::imports::set_phase(&self.0.pool, id, Some("converting"))
                 .await?;
@@ -1596,7 +1601,7 @@ impl ImportService {
                 }
             }
             db::imports::set_phase(&self.0.pool, id, None).await?;
-            source = self.probe(output.clone()).await?;
+            source = self.probe(output.clone(), false).await?;
             tokio::fs::remove_file(&path).await?;
             path = output;
         }
@@ -1703,6 +1708,16 @@ impl ImportService {
             .take(MAX_GENRES)
             .collect();
         let draft = ImportDraft {
+            album_artist: source
+                .tags
+                .album_artist
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| {
+                    recommended_release.is_none()
+                        && crate::imports::text(name).is_ok()
+                })
+                .map(str::to_owned),
             audio_properties: source.properties,
             file_genres,
             recording_id: work.target.recording_id,
@@ -1739,13 +1754,9 @@ impl ImportService {
         hash: Option<&str>,
     ) -> Result<ExistingAudio> {
         let video = work.job.video_id.as_deref();
-        let Some((recording, file)) = db::import_publication::existing(
-            &self.0.pool,
-            video,
-            work.job.format,
-            hash,
-        )
-        .await?
+        let Some((recording, file)) =
+            db::import_publication::existing(&self.0.pool, video, hash)
+                .await?
         else {
             return Ok(ExistingAudio::New);
         };
@@ -1780,7 +1791,7 @@ impl ImportService {
             // Let the normal journal publish the exact missing object.
             return Ok(ExistingAudio::Missing);
         }
-        let actual = self.probe(PathBuf::from(existing.path)).await?;
+        let actual = self.probe(PathBuf::from(existing.path), false).await?;
         let expected = hash.or(registered.as_deref());
         if expected.is_none() || actual.sha256.as_deref() != expected {
             return Err(ImportError::Failed(
@@ -1800,7 +1811,7 @@ impl ImportService {
 
     /// Decode/probe and hash on a blocking worker with explicit physical
     /// bounds.
-    async fn probe(&self, path: PathBuf) -> Result<ScannedFile> {
+    async fn probe(&self, path: PathBuf, cover: bool) -> Result<ScannedFile> {
         let max_size = self.0.config.max_file_bytes;
         let duration = i64::from(self.0.config.max_duration_seconds) * 1000;
         let storage = self.storage()?;
@@ -1821,16 +1832,17 @@ impl ImportService {
                     "Invalid audio file size or type",
                 ));
             }
-            let source =
-                crate::library::metadata::read_opened(&path, opened.file)
-                    .map_err(|_| {
-                        ImportError::Failed(
-                            "Downloaded audio cannot be parsed",
-                        )
-                    })?
-                    .ok_or(ImportError::Failed(
-                        "Provider output is not supported audio",
-                    ))?;
+            let source = crate::library::metadata::read_opened(
+                &path,
+                opened.file,
+                cover,
+            )
+            .map_err(|_| {
+                ImportError::Failed("Downloaded audio cannot be parsed")
+            })?
+            .ok_or(ImportError::Failed(
+                "Provider output is not supported audio",
+            ))?;
             if source.properties.duration_ms.is_none_or(|d| d > duration)
                 || source.properties.sample_rate_hz.is_none()
                 || source.properties.channels.is_none()
@@ -1904,7 +1916,11 @@ pub(crate) mod tests {
             fs::write(&script, script_text).unwrap();
             fs::set_permissions(&script, fs::Permissions::from_mode(0o700))
                 .unwrap();
-            let pool = db::connect(&root.join("catalog.db")).await.unwrap();
+            let managed = root.join("managed");
+            let pool =
+                db::connect_catalog(&root.join("catalog.db"), Some(&managed))
+                    .await
+                    .unwrap();
             sqlx::query(
                 "INSERT INTO users (id,name) VALUES (1,'alice'),(2,'bob')",
             )
@@ -1913,13 +1929,12 @@ pub(crate) mod tests {
             .unwrap();
             let mut config = ImportsConfig::default();
             config.enabled = true;
-            config.directory = root.join("managed");
             config.youtube.request_interval_seconds = 1;
             config.max_parallel_jobs = 1;
             config.youtube.enabled = true;
             config.youtube.yt_dlp_path = script.to_str().unwrap().into();
             config.ffmpeg_path = script.to_str().unwrap().into();
-            let storage = Storage::prepare(&config.directory, &[]).unwrap();
+            let storage = Storage::prepare(&managed, &[]).unwrap();
             let service = ImportService::new(
                 pool.clone(),
                 config.clone(),
@@ -2023,6 +2038,42 @@ pub(crate) mod tests {
             .await
             .unwrap()
         }
+    }
+
+    #[tokio::test]
+    async fn moving_managed_storage_preserves_recording_and_file_ids() {
+        let f = Fixture::new().await;
+        let source = f.source().await;
+        let job = f.service.download(1, source, None, false).await.unwrap();
+        let job = f.wait(1, job.id).await;
+        assert_eq!(job.status, "completed", "{:?}", job.message);
+        let recording = job.recording_id.unwrap();
+        let file = job.file_id.unwrap();
+        let raw: String =
+            sqlx::query_scalar("SELECT path FROM audio_files WHERE id=?")
+                .bind(file)
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
+        assert!(raw.starts_with("objects/"));
+        f.service.close().await;
+        f.pool.close().await;
+        let moved = f.dir.path().join("moved");
+        fs::rename(&f.storage.root, &moved).unwrap();
+        let pool = db::connect_catalog(
+            &f.dir.path().join("catalog.db"),
+            Some(&moved),
+        )
+        .await
+        .unwrap();
+        let resolved = db::audio_files::find(&pool, recording, file)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(Path::new(&resolved.path), moved.join(raw));
+        assert!(
+            crate::audio::open(&[moved], Path::new(&resolved.path)).is_ok()
+        );
     }
 
     /// Selection imports desired metadata and real properties; retries reuse

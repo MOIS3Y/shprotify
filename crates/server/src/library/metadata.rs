@@ -1,7 +1,7 @@
 //! Read-only, content-based audio probing, independent of catalog matching.
 //!
 //! Tags retain their source values, including absent or ambiguous metadata.
-//! Artwork is not loaded. Unknown properties remain null; audio bitrate is
+//! Artwork is optional. Unknown properties remain null; audio bitrate is
 //! converted from Lofty's kbit/s to the catalog's bit/s unit.
 
 use std::{fs::File, io::BufReader, path::Path};
@@ -30,6 +30,9 @@ pub(crate) struct ScannedFile {
     pub(crate) tags: AudioTags,
     /// Measured file size and audio properties.
     pub(crate) properties: AudioProperties,
+    /// Display image read when the caller requests embedded artwork.
+    #[serde(skip)]
+    pub(crate) artwork: Option<super::artwork::Artwork>,
     /// Stable filesystem observation; unverified synthetic inputs have none.
     #[serde(skip)]
     pub(crate) state: Option<FileState>,
@@ -50,6 +53,9 @@ pub(crate) struct AudioTags {
     pub(crate) artist: Option<String>,
     /// Album title, if embedded.
     pub(crate) album: Option<String>,
+    /// Recognized release type from the format-specific tag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) release_type: Option<String>,
     /// Album-level artist credit, if embedded.
     pub(crate) album_artist: Option<String>,
     /// Genre values as stored in the selected tag.
@@ -71,7 +77,17 @@ pub(crate) struct AudioTags {
 /// supported audio format: such files are reported as damaged/unsupported.
 /// Invalid catalog paths and malformed audio return errors. Call only on a
 /// blocking worker; this does filesystem IO and synchronous audio parsing.
+#[cfg(test)]
 pub(crate) fn read(path: &Path) -> Result<Option<ScannedFile>> {
+    read_path(path, false)
+}
+
+/// Probe external audio with its embedded front cover.
+pub(super) fn read_external(path: &Path) -> Result<Option<ScannedFile>> {
+    read_path(path, true)
+}
+
+fn read_path(path: &Path, cover: bool) -> Result<Option<ScannedFile>> {
     let name = path.to_str().context("File path is not UTF-8")?;
     ensure!(
         path.is_absolute()
@@ -80,7 +96,7 @@ pub(crate) fn read(path: &Path) -> Result<Option<ScannedFile>> {
         "File path must be absolute, at most 4096 bytes, without controls"
     );
     let file = File::open(path).context("Cannot open file for reading")?;
-    read_opened(path, file)
+    probe_opened(path, file, cover)
 }
 
 /// Probe an already securely opened descriptor, verifying its path snapshot.
@@ -88,6 +104,15 @@ pub(crate) fn read(path: &Path) -> Result<Option<ScannedFile>> {
 pub(crate) fn read_opened(
     path: &Path,
     file: File,
+    cover: bool,
+) -> Result<Option<ScannedFile>> {
+    probe_opened(path, file, cover)
+}
+
+fn probe_opened(
+    path: &Path,
+    file: File,
+    cover: bool,
 ) -> Result<Option<ScannedFile>> {
     let name = path.to_str().context("File path is not UTF-8")?;
     let metadata = file.metadata()?;
@@ -95,7 +120,7 @@ pub(crate) fn read_opened(
     let size = i64::try_from(metadata.len())
         .context("File size exceeds the catalog limit")?;
     let probe = Probe::new(BufReader::new(&file))
-        .options(ParseOptions::new().read_cover_art(false))
+        .options(ParseOptions::new().read_cover_art(cover))
         .guess_file_type()
         .context("Cannot detect audio format")?;
     if probe.file_type().is_none() {
@@ -111,6 +136,16 @@ pub(crate) fn read_opened(
         title: tag.title().map(|value| value.into_owned()),
         artist: tag.artist().map(|value| value.into_owned()),
         album: tag.album().map(|value| value.into_owned()),
+        release_type: tag
+            .get_strings(ItemKey::MusicBrainzReleaseType)
+            .find_map(|value| {
+                let value = value.trim().to_ascii_lowercase();
+                matches!(
+                    value.as_str(),
+                    "album" | "single" | "ep" | "compilation"
+                )
+                .then_some(value)
+            }),
         album_artist: tag.get_string(ItemKey::AlbumArtist).map(str::to_owned),
         genres: tag.get_strings(ItemKey::Genre).map(str::to_owned).collect(),
         release_year: tag_year(tag, ItemKey::ReleaseDate)
@@ -120,6 +155,9 @@ pub(crate) fn read_opened(
         track_number: tag.track(),
         disc_number: tag.disk(),
     });
+    let artwork = cover
+        .then(|| super::artwork::from_tags(audio.tags()).ok())
+        .flatten();
     let properties = audio.properties();
     let duration = i64::try_from(properties.duration().as_millis())
         .context("Audio duration exceeds the catalog limit")?;
@@ -129,6 +167,7 @@ pub(crate) fn read_opened(
         path: name.to_owned(),
         format: format_label(audio.file_type())?.to_owned(),
         tags,
+        artwork,
         state: Some(state),
         sha256: Some(sha256),
         properties: AudioProperties {

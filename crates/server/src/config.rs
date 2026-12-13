@@ -36,8 +36,6 @@ pub(crate) struct Config {
     pub(crate) profile: ProfileConfig,
     /// Opt-in recurring work and interval policy.
     pub(crate) automation: AutomationConfig,
-    /// Audio import sources and managed storage.
-    pub(crate) imports: ImportsConfig,
     /// Recommendation adapters, response caching and refresh admission.
     pub(crate) discovery: DiscoveryConfig,
     /// Selection rules for local recommendations.
@@ -94,8 +92,6 @@ pub(crate) enum LyricsProvider {
 pub(crate) struct ImportsConfig {
     /// Enable acquisition endpoints and managed storage initialization.
     pub(crate) enabled: bool,
-    /// Exclusive managed root; must not overlap external library roots.
-    pub(crate) directory: PathBuf,
     /// Default output encoding for all managed imports.
     #[serde(deserialize_with = "import_format")]
     pub(crate) format: crate::imports::ImportFormat,
@@ -129,11 +125,10 @@ pub(crate) struct ImportsConfig {
 }
 
 impl Default for ImportsConfig {
-    /// No process invocation or managed filesystem writes without opt-in.
+    /// Enable local uploads and direct links by default.
     fn default() -> Self {
         Self {
-            enabled: false,
-            directory: PathBuf::new(),
+            enabled: true,
             format: crate::imports::ImportFormat::Original,
             max_parallel_jobs: 4,
             temporary_bytes: 10_000_000_000,
@@ -238,10 +233,6 @@ impl Default for YoutubeConfig {
 impl ImportsConfig {
     /// Reject resource limits and paths that cannot be safely represented.
     fn validate(&self) -> Result<()> {
-        ensure!(
-            !self.enabled || !self.directory.as_os_str().is_empty(),
-            "imports.directory is required when imports are enabled"
-        );
         ensure!(
             (1..=8).contains(&self.max_parallel_jobs)
                 && (1_048_576..=1_073_741_824).contains(&self.max_file_bytes)
@@ -438,7 +429,11 @@ pub(crate) struct LibraryConfig {
     pub(crate) public_catalog: bool,
     /// Existing readable directories, relative to the working directory or
     /// absolute. Startup resolves aliases and rejects overlapping roots.
-    pub(crate) directories: Vec<PathBuf>,
+    pub(crate) external: ExternalLibraryConfig,
+    /// Storage owned by the server.
+    pub(crate) managed: ManagedLibraryConfig,
+    /// Sources and resource limits for managed imports.
+    pub(crate) imports: ImportsConfig,
     /// Optional local audio analysis for recommendations.
     pub(crate) audio_analysis: AudioAnalysisConfig,
 }
@@ -448,10 +443,64 @@ impl Default for LibraryConfig {
     fn default() -> Self {
         Self {
             public_catalog: true,
-            directories: vec![],
+            external: ExternalLibraryConfig::default(),
+            managed: ManagedLibraryConfig::default(),
+            imports: ImportsConfig::default(),
             audio_analysis: AudioAnalysisConfig::default(),
         }
     }
+}
+
+/// Read-only roots indexed by the external library scanner.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ExternalLibraryConfig {
+    /// Existing readable, nonoverlapping music directories.
+    pub(crate) directories: Vec<PathBuf>,
+}
+
+/// Server-owned audio and import staging location.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ManagedLibraryConfig {
+    /// When omitted, use a music directory alongside the database.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) directory: Option<PathBuf>,
+}
+
+fn absolute_env(key: &str) -> Option<PathBuf> {
+    std::env::var_os(key)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+}
+
+fn config_file(explicit: Option<&Path>) -> Result<Option<PathBuf>> {
+    if let Some(path) = explicit
+        .map(Path::to_owned)
+        .or_else(|| std::env::var_os("SHPROTIFY_CONFIG").map(PathBuf::from))
+    {
+        ensure!(
+            !path.as_os_str().is_empty(),
+            "Configuration path must not be empty"
+        );
+        return Ok(Some(path));
+    }
+    let user = absolute_env("XDG_CONFIG_HOME")
+        .or_else(|| absolute_env("HOME").map(|home| home.join(".config")));
+    let system = std::env::var_os("XDG_CONFIG_DIRS")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "/etc/xdg".into());
+    for directory in user.into_iter().chain(std::env::split_paths(&system)) {
+        if directory.is_absolute() {
+            let path = directory.join("shprotify/shprotify.toml");
+            if path.try_exists().with_context(|| {
+                format!("Cannot inspect {}", path.display())
+            })? {
+                return Ok(Some(path));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Local audio analysis startup policy.
@@ -621,16 +670,18 @@ impl Config {
 
     /// Load an optional explicit file and apply environment overrides.
     ///
-    /// An explicit unreadable file is always an error. No file is searched
-    /// for implicitly, and no directories or database files are created.
+    /// Read the explicit file, or search XDG locations when not specified.
     pub(crate) fn load(path: Option<&Path>) -> Result<Self> {
-        let figment =
-            Self::sources_with_defaults(path, Self::package_defaults())?
-                .merge(
-                    Env::prefixed("SHPROTIFY_")
-                        .ignore(&["bundled_web_directory"])
-                        .split("__"),
-                );
+        let path = config_file(path)?;
+        let figment = Self::sources_with_defaults(
+            path.as_deref(),
+            Self::package_defaults()?,
+        )?
+        .merge(
+            Env::prefixed("SHPROTIFY_")
+                .ignore(&["bundled_web_directory", "config"])
+                .split("__"),
+        );
         Self::extract(figment).with_context(|| match path {
             Some(path) => {
                 format!("Failed to load configuration {}", path.display())
@@ -640,15 +691,37 @@ impl Config {
     }
 
     /// The package wrapper supplies a default below TOML and env overrides.
-    fn package_defaults() -> Self {
+    fn package_defaults() -> Result<Self> {
         let mut defaults = Self::default();
+        let data = absolute_env("STATE_DIRECTORY")
+            .or_else(|| {
+                absolute_env("XDG_DATA_HOME")
+                    .map(|path| path.join("shprotify"))
+            })
+            .or_else(|| {
+                absolute_env("HOME")
+                    .map(|home| home.join(".local/share/shprotify"))
+            });
+        defaults.database.path = data
+            .map(|data| data.join("shprotify.db"))
+            .unwrap_or_default()
+            .into_os_string()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("Data directory is not UTF-8"))?;
         if let Some(directory) =
             std::env::var_os("SHPROTIFY_BUNDLED_WEB_DIRECTORY")
         {
             defaults.clients.web.enabled = true;
             defaults.clients.web.directory = Some(directory.into());
         }
-        defaults
+        Ok(defaults)
+    }
+
+    /// Compute the managed root from the final database path when omitted.
+    pub(crate) fn managed_directory(&self) -> PathBuf {
+        self.library.managed.directory.clone().unwrap_or_else(|| {
+            Path::new(&self.database.path).with_file_name("music")
+        })
     }
 
     /// Merge defaults with an optional file, leaving environment unapplied.
@@ -693,10 +766,11 @@ impl Config {
         ensure!(
             config
                 .library
+                .external
                 .directories
                 .iter()
                 .all(|path| !path.as_os_str().is_empty()),
-            "library.directories must not contain empty paths"
+            "library.external.directories must not contain empty paths"
         );
         ensure!(
             (1..=50)
@@ -776,7 +850,16 @@ impl Config {
         }
         config.discovery.apple_music.validate()?;
         config.automation.validate()?;
-        config.imports.validate()?;
+        ensure!(
+            config
+                .library
+                .managed
+                .directory
+                .as_ref()
+                .is_none_or(|path| !path.to_string_lossy().trim().is_empty()),
+            "library.managed.directory must not be empty"
+        );
+        config.library.imports.validate()?;
         Ok(config)
     }
 }
@@ -866,31 +949,31 @@ mod tests {
     #[test]
     fn validates_experimental_download_limits_and_tool_paths() {
         let config = from_toml("").unwrap();
-        assert!(!config.imports.enabled);
-        assert!(!config.imports.youtube.enabled);
-        assert!(config.imports.directory.as_os_str().is_empty());
+        assert!(config.library.imports.enabled);
+        assert!(!config.library.imports.youtube.enabled);
+        assert_eq!(config.managed_directory(), Path::new("music"));
         let enabled = from_toml(
-            "[imports]\nenabled=true\ndirectory='dev/downloads'\n\
-             [imports.youtube]\nenabled=true",
+            "[library.imports]\nenabled=true\n\
+             [library.imports.youtube]\nenabled=true",
         )
         .unwrap();
-        assert!(enabled.imports.enabled);
+        assert!(enabled.library.imports.enabled);
         let limits = from_toml(
-            "[imports]\nmax_temporary_gb=0.5\ndraft_retention_hours=48",
+            "[library.imports]\nmax_temporary_gb=0.5\ndraft_retention_hours=48",
         )
         .unwrap()
-        .imports;
+        .library.imports;
         assert_eq!(limits.temporary_bytes(), 500_000_000);
         assert_eq!(limits.draft_retention_seconds(), 172_800);
         assert_eq!(
-            from_toml("[imports]\nmax_temporary_gb=10")
+            from_toml("[library.imports]\nmax_temporary_gb=10")
                 .unwrap()
+                .library
                 .imports
                 .temporary_bytes(),
             10_000_000_000,
         );
         for input in [
-            "enabled=true",
             "max_parallel_jobs=0",
             "max_parallel_jobs=9",
             "max_temporary_gb=0",
@@ -910,7 +993,7 @@ mod tests {
             "youtube={extra_flags='--exec shell'}",
         ] {
             assert!(
-                from_toml(&format!("[imports]\n{input}")).is_err(),
+                from_toml(&format!("[library.imports]\n{input}")).is_err(),
                 "accepted {input}"
             );
         }
@@ -919,10 +1002,10 @@ mod tests {
     #[test]
     fn configures_import_sources_independently() {
         let config = from_toml(
-            "[imports]\nenabled=true\ndirectory='managed'\nffmpeg_path='custom-ffmpeg'\n
-             [imports.files]\nenabled=false\n[imports.links]\nenabled=true\n
-             [imports.youtube]\nrequest_interval_seconds=30",
-        ).unwrap().imports;
+            "[library.imports]\nenabled=true\nffmpeg_path='custom-ffmpeg'\n
+             [library.imports.files]\nenabled=false\n[library.imports.links]\nenabled=true\n
+             [library.imports.youtube]\nrequest_interval_seconds=30",
+        ).unwrap().library.imports;
         assert!(config.enabled);
         assert!(!config.files.enabled);
         assert!(config.links.enabled);
@@ -942,31 +1025,35 @@ mod tests {
             ("flac", ImportFormat::Flac),
         ] {
             let config =
-                from_toml(&format!("[imports]\nformat='{value}'")).unwrap();
-            assert_eq!(config.imports.format, expected);
+                from_toml(&format!("[library.imports]\nformat='{value}'"))
+                    .unwrap();
+            assert_eq!(config.library.imports.format, expected);
         }
-        assert!(from_toml("[imports]\nformat='wav'").is_err());
+        assert!(from_toml("[library.imports]\nformat='wav'").is_err());
     }
 
     /// The operator may choose a wrapper and a separate cookie source.
     #[test]
     fn configures_youtube_wrapper_and_cookies() {
         let config = from_toml(
-            "[imports.youtube]\nyt_dlp_path='dev/youtube-wrapper.sh'\n\
+            "[library.imports.youtube]\nyt_dlp_path='dev/youtube-wrapper.sh'\n\
              cookies_file='dev/youtube.cookies'",
         )
         .unwrap();
         assert_eq!(
-            config.imports.youtube.yt_dlp_path,
+            config.library.imports.youtube.yt_dlp_path,
             "dev/youtube-wrapper.sh"
         );
         assert_eq!(
-            config.imports.youtube.cookies_file.as_deref(),
+            config.library.imports.youtube.cookies_file.as_deref(),
             Some(std::path::Path::new("dev/youtube.cookies"))
         );
-        assert!(from_toml("[imports.youtube]\ncookies_file=''").is_err());
         assert!(
-            from_toml("[imports.youtube]\nplayer_js_variant='tv'").is_err()
+            from_toml("[library.imports.youtube]\ncookies_file=''").is_err()
+        );
+        assert!(
+            from_toml("[library.imports.youtube]\nplayer_js_variant='tv'")
+                .is_err()
         );
     }
 
@@ -977,16 +1064,15 @@ mod tests {
         assert!(!defaults.automation.enabled);
         assert!(!defaults.automation.metadata.enabled);
         assert_eq!(defaults.automation.library.scan_interval_seconds, 0);
-        assert!(defaults.imports.policy.create_recordings);
+        assert!(defaults.library.imports.policy.create_recordings);
         let configured = from_toml(
             "[automation]\nenabled=true\n\
              [automation.library]\nscan_interval_seconds=3600\n\
-             [imports.policy]\nduplicates='reject'\ncreate_recordings=false",
+             [library.imports.policy]\nduplicates='reject'\ncreate_recordings=false",
         )
         .unwrap();
         assert!(configured.automation.enabled);
-        assert!(!configured.imports.policy.create_recordings);
-        assert!(configured.imports.policy.allow_alternate_files);
+        assert!(!configured.library.imports.policy.create_recordings);
         for input in [
             "[automation]\ncron='* * * * *'",
             "[automation.library]\nscan_interval_seconds=1",
@@ -997,9 +1083,9 @@ mod tests {
             "[automation.metadata]\ninterval_seconds=3599",
             "[automation.metadata]\nmax_schedules=0",
             "[automation.metadata]\nauto_apply=true",
-            "[imports.policy]\nduplicates='merge'",
-            "[imports.policy]\ncreate_recordings='yes'",
-            "[imports.policy]\ncommand='shell'",
+            "[library.imports.policy]\nduplicates='merge'",
+            "[library.imports.policy]\ncreate_recordings='yes'",
+            "[library.imports.policy]\ncommand='shell'",
         ] {
             assert!(from_toml(input).is_err(), "accepted {input}");
         }
@@ -1016,7 +1102,7 @@ mod tests {
         assert!(matches!(config.logging.level, LogLevel::Info));
         assert!(matches!(config.logging.format, LogFormat::Pretty));
         assert!(!config.docs.enabled);
-        assert!(config.library.directories.is_empty());
+        assert!(config.library.external.directories.is_empty());
         assert!(!config.discovery.enabled);
         assert_eq!(config.discovery.cache_ttl_seconds, 3600);
         assert_eq!(config.discovery.refresh_interval_seconds, 60);
@@ -1068,9 +1154,9 @@ mod tests {
             "[logging]\nformat = 'xml'",
             "[docs]\nenabled = 'yes'",
             "[docs]\nunknown = true",
-            "[library]\ndirectories = '/music'",
-            "[library]\ndirectories = [42]",
-            "[library]\ndirectories = ['']",
+            "[library.external]\ndirectories = '/music'",
+            "[library.external]\ndirectories = [42]",
+            "[library.external]\ndirectories = ['']",
             "[library]\nunknown = true",
             "[http]\nport = 3000",
             "[unknown]\nenabled = true",
@@ -1195,7 +1281,7 @@ mod tests {
             .join("../../examples/shprotify.toml");
         let config =
             Config::extract(Config::sources(Some(&path)).unwrap()).unwrap();
-        assert_eq!(config.database.path, "dev/shprotify.db");
+        assert_eq!(config.database.path, "shprotify.db");
     }
 
     /// Real environment overrides apply in an isolated child process.
@@ -1221,7 +1307,7 @@ mod tests {
                 Some(Path::new("/bundled"))
             );
             assert_eq!(
-                config.library.directories,
+                config.library.external.directories,
                 [PathBuf::from("/music files"), PathBuf::from("/archive")]
             );
             return;
@@ -1249,7 +1335,7 @@ mod tests {
             .env("SHPROTIFY_DOCS__ENABLED", "true")
             .env("SHPROTIFY_AUTH__SESSION_TTL_SECONDS", "3600")
             .env(
-                "SHPROTIFY_LIBRARY__DIRECTORIES",
+                "SHPROTIFY_LIBRARY__EXTERNAL__DIRECTORIES",
                 r#"["/music files", "/archive"]"#,
             )
             .output()
@@ -1333,11 +1419,11 @@ countries = { de = "Германия", us = "США" }"#,
     #[test]
     fn loads_external_directory_paths_without_accessing_them() {
         let config = from_toml(
-            "[library]\ndirectories = ['dev/music', '/mnt/music archive']",
+            "[library.external]\ndirectories = ['dev/music', '/mnt/music archive']",
         )
         .unwrap();
         assert_eq!(
-            config.library.directories,
+            config.library.external.directories,
             [
                 PathBuf::from("dev/music"),
                 PathBuf::from("/mnt/music archive")

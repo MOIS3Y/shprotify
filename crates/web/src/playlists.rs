@@ -27,6 +27,7 @@ use crate::{
         alert_dialog::ConfirmDialog,
         button::{Button, ButtonVariant},
         card::Card,
+        empty_state::EmptyState,
         input::Input,
     },
     favorites::use_favorite_ids,
@@ -180,7 +181,11 @@ fn PlaylistList() -> Element {
     rsx! {
         {query_view(query, |(page, has_more)| rsx! {
             if page.items.is_empty() {
-                p { class: "muted", "No playlists yet." }
+                EmptyState {
+                    title: "No playlists yet",
+                    icon: rsx! { ListMusic { size: "1.25rem" } },
+                    p { "Create a playlist to keep tracks together." }
+                }
             } else {
                 ul { class: "playlist-grid",
                     for playlist in &page.items {
@@ -721,7 +726,11 @@ fn PlaylistView(id: i64) -> Element {
                     if page.offset > 0 {
                         Button { onclick: move |_| offset.set(0), "Back to first page" }
                     } else {
-                        p { class: "muted", "No tracks in this playlist yet." }
+                        EmptyState {
+                            title: "This playlist is empty",
+                            icon: rsx! { ListMusic { size: "1.25rem" } },
+                            p { "Use Add to playlist on any track to put it here." }
+                        }
                     }
                 } else {
                     {playlist_recordings(page.items.iter().filter_map(|track| {

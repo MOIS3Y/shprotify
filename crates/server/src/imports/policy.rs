@@ -37,9 +37,6 @@ pub(crate) struct ImportPolicy {
     /// Allow user-selected unknown tracks to create a shared Recording.
     /// False requires an existing target or previously linked candidate.
     pub(crate) create_recordings: bool,
-    /// Allow another file for a recording that already has registered audio.
-    /// Exact reused duplicates do not count as another file.
-    pub(crate) allow_alternate_files: bool,
 }
 
 impl Default for ImportPolicy {
@@ -48,7 +45,6 @@ impl Default for ImportPolicy {
         Self {
             duplicates: DuplicatePolicy::Reuse,
             create_recordings: true,
-            allow_alternate_files: true,
         }
     }
 }

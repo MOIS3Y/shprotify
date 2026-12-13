@@ -316,7 +316,6 @@ mod tests {
                 (1, 1, "flac", true),
                 (2, 2, "flac", true),
                 (3, 3, "flac", true),
-                (4, 4, "flac", false),
                 (5, 4, "flac", true),
                 (6, 5, "mp3", true),
                 (7, 6, "flac", true),
@@ -453,7 +452,7 @@ mod tests {
         .execute(&f.pool)
         .await
         .unwrap();
-        // Track 2 otherwise ranks first. Track 4 has an alternate playable file.
+        // Track 2 otherwise ranks first. Track 4 has playable audio.
         let (status, batch) = f
             .batch_after(Some(&f.alice), 2, &[1, 3, 5, 6], &[], Some(1))
             .await;

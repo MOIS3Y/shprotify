@@ -3,10 +3,7 @@
 mod batch;
 
 use dioxus::{html::FileData, prelude::*};
-use dioxus_icons::lucide::{
-    ArrowLeft, CloudUpload, Download, Link2, Upload, X,
-};
-use dioxus_primitives::dialog::{DialogContent, DialogRoot, DialogTitle};
+use dioxus_icons::lucide::{ArrowLeft, CloudUpload, Link2};
 use shprotify_core::{ImportFormat, ImportSource, UploadTarget};
 
 use crate::{
@@ -114,39 +111,20 @@ fn UploadCard(
     }
 }
 
-/// Import directly into a Wishlist recording without leaving the page.
+/// Render the file import form on its page or inside Wishlist.
 #[component]
-pub(crate) fn WishlistUploadDialog(
-    item: super::WishlistTarget,
-    limit: u64,
-    mut open: Signal<bool>,
-    on_queued: EventHandler<()>,
-) -> Element {
-    rsx! {
-        UploadForm {
-            limit, target: Some(UploadTarget::Candidate(item.id)),
-            wishlist_item: Some(item),
-            on_close: move |_| open.set(false),
-            on_queued: move |_| {
-                on_queued.call(());
-                open.set(false);
-            },
-        }
-    }
-}
-
-#[component]
-fn UploadForm(
+pub(crate) fn UploadForm(
     limit: u64,
     target: Option<UploadTarget>,
-    wishlist_item: Option<super::WishlistTarget>,
-    on_close: Option<EventHandler<()>>,
+    busy_state: Option<Signal<bool>>,
+    on_job: Option<EventHandler<i64>>,
     on_queued: EventHandler<()>,
 ) -> Element {
     use_format_dialog_escape();
     let app: AppState = use_context();
     let mut review_id = use_signal(|| None::<i64>);
-    let mut busy = use_signal(|| false);
+    let local_busy = use_signal(|| false);
+    let mut busy = busy_state.unwrap_or(local_busy);
     let mut selected = use_signal(|| None::<FileData>);
     let format = use_signal(|| None::<ImportFormat>);
 
@@ -154,7 +132,7 @@ fn UploadForm(
     let mut failure = use_signal(|| None::<String>);
     let limit_label = file_size(limit as i64);
 
-    let review = (busy() || review_id().is_some()).then(|| {
+    let review = (on_job.is_none() && (busy() || review_id().is_some())).then(|| {
         rsx! {
             ReviewFlow { job_id: review_id, pending_label: "Uploading audio…", on_changed: move |_| {
                 review_id.set(None);
@@ -186,7 +164,11 @@ fn UploadForm(
                     Ok(job) => {
                         selected.set(None);
                         input_version += 1;
-                        review_id.set(Some(job.id));
+                        if let Some(on_job) = on_job {
+                            on_job.call(job.id);
+                        } else {
+                            review_id.set(Some(job.id));
+                        }
                     }
                     Err(error) => failure.set(Some(error_message(&error))),
                 }
@@ -219,7 +201,7 @@ fn UploadForm(
                     r#type: "submit",
                     variant: ButtonVariant::Primary,
                     disabled: busy() || selected.read().is_none(),
-                    Upload { size: "1rem" }
+                    CloudUpload { size: "1rem" }
                     "Upload file"
                 }
                 FormatSelect { format, disabled: busy }
@@ -229,39 +211,8 @@ fn UploadForm(
             }
         }
     };
-    if let (Some(item), Some(on_close)) = (wishlist_item, on_close) {
-        if let Some(review) = review {
-            return review;
-        }
-        let artists = item.artists.join(", ");
-        rsx! {
-            DialogRoot {
-                class: "metadata-overlay", open: true,
-                on_open_change: move |visible: bool| {
-                    if !visible { on_close.call(()); }
-                },
-                DialogContent { class: "metadata-dialog wishlist-upload-dialog", tabindex: "-1",
-                    header {
-                        DialogTitle { "Upload audio file" }
-                        Button {
-                            variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                            aria_label: "Close upload form",
-                            onclick: move |_| on_close.call(()),
-                            X { size: "1rem" }
-                        }
-                    }
-                    div { class: "download-dialog-body",
-                        p {
-                            strong { "{item.title}" }
-                            if !artists.is_empty() {
-                                span { class: "muted", " · {artists}" }
-                            }
-                        }
-                        {body}
-                    }
-                }
-            }
-        }
+    if on_job.is_some() {
+        body
     } else {
         rsx! {
             UploadCard { candidate: target.is_some(), {body} }
@@ -270,22 +221,31 @@ fn UploadForm(
     }
 }
 
+/// Render the direct-link form, optionally bound to a Wishlist candidate.
 #[component]
-fn DirectForm(on_changed: EventHandler<()>) -> Element {
+pub(crate) fn DirectForm(
+    target: Option<i64>,
+    busy_state: Option<Signal<bool>>,
+    on_job: Option<EventHandler<i64>>,
+    on_changed: EventHandler<()>,
+) -> Element {
+    use_format_dialog_escape();
     let app: AppState = use_context();
     let mut url = use_signal(String::new);
-    let mut busy = use_signal(|| false);
+    let local_busy = use_signal(|| false);
+    let mut busy = busy_state.unwrap_or(local_busy);
     let format = use_signal(|| None::<ImportFormat>);
     let mut review = use_signal(|| None::<i64>);
     let mut error = use_signal(|| None::<String>);
-    rsx! {
-        if busy() || review().is_some() {
+    let progress = rsx! {
+        if on_job.is_none() && (busy() || review().is_some()) {
             ReviewFlow { job_id: review, on_changed: move |_| {
                 review.set(None);
                 on_changed.call(());
             }}
         }
-        UploadCard { direct: true,
+    };
+    let form = rsx! {
             form { class: "download-fields import-link-fields",
                 onsubmit: move |event: FormEvent| async move {
                     event.prevent_default();
@@ -294,11 +254,23 @@ fn DirectForm(on_changed: EventHandler<()>) -> Element {
                     let input = url();
                     busy.set(true);
                     error.set(None);
-                    let result = app.check(revision, connection.import_link_with_format(input.trim(), format()).await);
+                    let request = if let Some(id) = target {
+                        connection.import_link_for_candidate(input.trim(), id, format()).await
+                    } else {
+                        connection.import_link_with_format(input.trim(), format()).await
+                    };
+                    let result = app.check(revision, request);
                     if revision != *app.revision.peek() { return; }
                     busy.set(false);
                     match result {
-                        Ok(job) => { review.set(Some(job.id)); url.set(String::new()); }
+                        Ok(job) => {
+                            url.set(String::new());
+                            if let Some(on_job) = on_job {
+                                on_job.call(job.id);
+                            } else {
+                                review.set(Some(job.id));
+                            }
+                        }
                         Err(failure) => error.set(Some(error_message(&failure))),
                     }
                 },
@@ -310,12 +282,16 @@ fn DirectForm(on_changed: EventHandler<()>) -> Element {
                 }
                 div { class: "download-form-actions",
                     Button { r#type: "submit", disabled: busy(),
-                        Download { size: "1rem" } "Download"
+                        CloudUpload { size: "1rem" } "Import from link"
                     }
                     FormatSelect { format, disabled: busy }
                 }
                 if let Some(message) = error() { p { class: "error", role: "alert", "{message}" } }
             }
-        }
+    };
+    if on_job.is_some() {
+        form
+    } else {
+        rsx! { {progress} UploadCard { direct: true, {form} } }
     }
 }

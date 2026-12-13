@@ -6,6 +6,31 @@
 
 use super::{metadata::AudioTags, validate_title};
 
+/// Resolve an album folder and optional disc number within an external root.
+pub(crate) fn album_location<'a>(
+    track: &'a std::path::Path,
+    root: Option<&std::path::Path>,
+) -> Option<(&'a str, Option<u32>)> {
+    let directory = track.parent()?;
+    if let Some(parent) = directory.parent()
+        && root.is_some_and(|root| parent.starts_with(root))
+        && let Some(number) = directory.file_name().and_then(|name| {
+            let name = name.to_str()?.to_ascii_lowercase();
+            let digits = name
+                .strip_prefix("disc")
+                .or_else(|| name.strip_prefix("cd"))?;
+            let digits = digits.trim_start_matches([' ', '_', '-']);
+            if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            digits.parse::<u32>().ok().filter(|&number| number > 0)
+        })
+    {
+        return Some((parent.to_str()?, Some(number)));
+    }
+    Some((directory.to_str()?, None))
+}
+
 /// Validated, optional metadata for creating associations on a new recording.
 #[derive(Debug)]
 pub(crate) struct MatchingTags {

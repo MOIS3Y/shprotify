@@ -105,7 +105,7 @@ fn SearchPreview(phrase: String, on_select: EventHandler<()>) -> Element {
                     for hit in &page.items {
                         li { key: "{hit.kind:?}-{hit.id}",
                             SearchLink {
-                                id: hit.id, title: hit.title.clone(), kind: hit.kind,
+                                id: hit.id, title: hit.title.clone(), kind: hit.kind, external: hit.external,
                                 on_select,
                             }
                         }
@@ -153,7 +153,7 @@ pub(crate) fn SearchResults(phrase: String) -> Element {
                     for hit in &page.items {
                         li { key: "{hit.kind:?}-{hit.id}",
                             SearchLink {
-                                id: hit.id, title: hit.title.clone(), kind: hit.kind,
+                                id: hit.id, title: hit.title.clone(), kind: hit.kind, external: hit.external,
                             }
                         }
                     }
@@ -169,6 +169,7 @@ fn SearchLink(
     id: i64,
     title: String,
     kind: EntityKind,
+    external: bool,
     on_select: Option<EventHandler<()>>,
 ) -> Element {
     let (to, label) = match kind {
@@ -189,7 +190,10 @@ fn SearchLink(
                 }
             }
             strong { "{title}" }
-            span { class: "muted row-meta", "{label}" }
+            span { class: "muted row-meta",
+                "{label}"
+                if external { " · External" }
+            }
         }
     }
 }

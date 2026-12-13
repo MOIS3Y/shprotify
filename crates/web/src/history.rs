@@ -30,6 +30,7 @@ use crate::{
     controls::{
         button::{Button, ButtonVariant},
         card::Card,
+        empty_state::EmptyState,
     },
     external_discovery::{CandidateAction, use_feedback},
     favorites::use_favorite_ids,
@@ -148,7 +149,7 @@ fn ListeningHistory(browse: HistoryBrowse) -> Element {
                     if page.items.is_empty() && browse.filtered() {
                         HistoryNoMatches { browse }
                     } else if page.items.is_empty() {
-                        HistoryEmpty {
+                        EmptyState {
                             title: if offset() == 0 { "No library plays yet" } else { "No plays on this page" },
                             icon: rsx! { History { size: "1.25rem" } },
                             if offset() == 0 {
@@ -238,7 +239,7 @@ fn DiscoveryHistory(browse: HistoryBrowse) -> Element {
             if page.items.is_empty() && browse.filtered() {
                 HistoryNoMatches { browse }
             } else if page.items.is_empty() {
-                HistoryEmpty {
+                EmptyState {
                     title: if offset() == 0 { "No Discovery Radio plays yet" } else { "No plays on this page" },
                     icon: rsx! { Headphones { size: "1.25rem" } },
                     if offset() == 0 {
@@ -301,24 +302,11 @@ fn DiscoveryHistory(browse: HistoryBrowse) -> Element {
 #[component]
 fn HistoryNoMatches(browse: HistoryBrowse) -> Element {
     rsx! {
-        HistoryEmpty {
+        EmptyState {
             title: "No matching plays",
             icon: rsx! { dioxus_icons::lucide::Search { size: "1.25rem" } },
             Button { variant: ButtonVariant::Ghost, onclick: move |_| browse.clear(),
                 "Clear filters"
-            }
-        }
-    }
-}
-
-#[component]
-fn HistoryEmpty(title: String, icon: Element, children: Element) -> Element {
-    rsx! {
-        Card { class: "history-empty",
-            div { class: "history-empty-icon", aria_hidden: "true", {icon} }
-            div {
-                h3 { "{title}" }
-                {children}
             }
         }
     }

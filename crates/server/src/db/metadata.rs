@@ -194,6 +194,38 @@ async fn editable(
     Ok(old)
 }
 
+/// Keep scanned metadata under the scanner's ownership.
+pub(super) async fn require_managed(
+    c: &mut SqliteConnection,
+    kind: EntityKind,
+    id: i64,
+) -> Result<(), MetadataError> {
+    let external: bool = sqlx::query_scalar(match kind {
+        EntityKind::Recording => {
+            "SELECT EXISTS(
+            SELECT 1 FROM external_audio_sources e
+            JOIN audio_files f ON f.id=e.file_id WHERE f.recording_id=?)"
+        }
+        EntityKind::Artist => {
+            "SELECT EXISTS(
+            SELECT 1 FROM scan_artist_matches WHERE artist_id=?)"
+        }
+        EntityKind::Release => {
+            "SELECT EXISTS(
+            SELECT 1 FROM scan_release_matches WHERE release_id=?)"
+        }
+    })
+    .bind(id)
+    .fetch_one(c)
+    .await?;
+    if external {
+        return Err(MetadataError::Invalid(
+            "Edit tags in the external library and rescan",
+        ));
+    }
+    Ok(())
+}
+
 /// Capture the original snapshot once and every subsequent accepted version.
 async fn audit(
     c: &mut SqliteConnection,
@@ -247,6 +279,9 @@ async fn write(
                 "MusicBrainz ID is already linked to another local entity",
             ));
         }
+    }
+    for &artist in &input.artist_ids {
+        require_managed(c, EntityKind::Artist, artist).await?;
     }
     let missing: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM json_each(?) j LEFT JOIN artists a \
@@ -449,7 +484,10 @@ async fn resolve_placements(
             .position
             .ok_or(MetadataError::Invalid("Track number is required"))?;
         let release_id = match &edit.release {
-            ImportCredit::Existing { id } => *id,
+            ImportCredit::Existing { id, .. } => {
+                require_managed(c, EntityKind::Release, *id).await?;
+                *id
+            }
             ImportCredit::Named { name } => {
                 let id = super::releases::insert(c, name, ReleaseKind::Other)
                     .await?;
@@ -489,11 +527,12 @@ pub(crate) async fn correct(
 ) -> Result<Metadata, MetadataError> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let old = editable(&mut tx, kind, id, input.version).await?;
+    require_managed(&mut tx, kind, id).await?;
     if let Some(credits) = input.artist_credits.take() {
         let mut seen = std::collections::HashSet::new();
         for credit in credits {
             let artist = match credit {
-                ImportCredit::Existing { id } => id,
+                ImportCredit::Existing { id, .. } => id,
                 ImportCredit::Named { name } => {
                     super::artists::resolve_name(&mut tx, &name).await?
                 }
@@ -519,6 +558,42 @@ pub(crate) struct StoredArtwork {
     pub(crate) data: Vec<u8>,
 }
 
+/// Refresh a track's embedded cover while preserving an explicit cover.
+pub(super) async fn store_embedded_artwork(
+    conn: &mut SqliteConnection,
+    file: i64,
+    image: Option<Artwork>,
+) -> Result<(), sqlx::Error> {
+    if let Some(image) = image {
+        sqlx::query(
+            "INSERT INTO catalog_artwork
+                (entity_type,entity_id,mime,digest,data,source)
+             SELECT 'recording',recording_id,?,?,?,'embedded'
+             FROM audio_files WHERE id=?
+             ON CONFLICT(entity_type,entity_id) DO UPDATE SET
+                mime=excluded.mime,digest=excluded.digest,data=excluded.data
+             WHERE catalog_artwork.source='embedded'
+               AND catalog_artwork.digest<>excluded.digest",
+        )
+        .bind(image.mime)
+        .bind(image.digest)
+        .bind(image.data)
+        .bind(file)
+        .execute(conn)
+        .await?;
+    } else {
+        sqlx::query(
+            "DELETE FROM catalog_artwork
+             WHERE entity_type='recording' AND source='embedded'
+             AND entity_id=(SELECT recording_id FROM audio_files WHERE id=?)",
+        )
+        .bind(file)
+        .execute(conn)
+        .await?;
+    }
+    Ok(())
+}
+
 /// Read an image in one SQL snapshot; no external request is made.
 pub(crate) async fn artwork(
     pool: &SqlitePool,
@@ -526,8 +601,17 @@ pub(crate) async fn artwork(
     id: i64,
 ) -> Result<Option<StoredArtwork>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT mime,digest,data FROM catalog_artwork \
-        WHERE entity_type=? AND entity_id=?",
+        "SELECT mime,digest,data FROM catalog_artwork
+         WHERE entity_type=?1 AND entity_id=?2
+         UNION ALL
+         SELECT a.mime,a.digest,a.data FROM catalog_artwork a
+         WHERE ?1='release' AND a.entity_type='recording'
+           AND a.entity_id=(SELECT t.recording_id FROM release_tracks t
+               JOIN catalog_artwork c ON c.entity_type='recording'
+                    AND c.entity_id=t.recording_id
+               WHERE t.release_id=?2 AND c.source='embedded'
+               ORDER BY t.disc_number,t.position LIMIT 1)
+         LIMIT 1",
     )
     .bind(kind.as_str())
     .bind(id)
@@ -595,6 +679,7 @@ pub(crate) async fn set_artwork(
 ) -> Result<Metadata, MetadataError> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let old = editable(&mut tx, kind, id, version).await?;
+    require_managed(&mut tx, kind, id).await?;
     let saved =
         write_artwork(&mut tx, &old, artwork, "manual_artwork", user).await?;
     tx.commit().await?;
@@ -901,6 +986,7 @@ pub(crate) async fn apply(
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let (kind, target, proposal, art) = candidate(&mut tx, id).await?;
     let old = editable(&mut tx, kind, target, policy.version).await?;
+    require_managed(&mut tx, kind, target).await?;
     let saved = if let Some(data) = art {
         if policy.name || policy.credits || policy.first_release_year {
             return Err(MetadataError::Invalid(
@@ -1080,6 +1166,10 @@ pub(crate) async fn relink(
     .fetch_optional(&mut *tx)
     .await?;
     let old = old.ok_or(MetadataError::NotFound)?;
+    require_managed(&mut tx, EntityKind::Recording, old).await?;
+    require_managed(&mut tx, EntityKind::Recording, input.recording_id)
+        .await?;
+
     if old != input.expected_recording_id {
         return Err(MetadataError::Conflict);
     }

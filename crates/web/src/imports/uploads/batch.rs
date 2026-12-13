@@ -5,8 +5,7 @@ use dioxus_icons::lucide::{ClipboardCheck, RotateCw, Trash2, Upload};
 use dioxus_primitives::checkbox::CheckboxState;
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    Connection, ImportCredit, ImportFormat, ImportJob, ImportSource,
-    ImportStatus, SaveImport,
+    Connection, ImportFormat, ImportJob, ImportSource, ImportStatus,
 };
 use wasm_bindgen::JsCast;
 
@@ -34,8 +33,7 @@ enum State {
     Queued,
     Uploading,
     Checking,
-    Ready(i64, Option<SaveImport>),
-    Saving,
+    Ready(ImportJob),
     Discarding,
     Finished(ImportJob),
     Failed,
@@ -58,7 +56,6 @@ impl Row {
             State::Queued
                 | State::Uploading
                 | State::Checking
-                | State::Saving
                 | State::Discarding
         )
     }
@@ -94,9 +91,6 @@ pub(super) fn BatchUpload(
         .iter()
         .filter(|row| row.selected && row.can_select())
         .count();
-    let can_save = items.iter().any(|row| {
-        row.selected && matches!(row.state, State::Ready(_, Some(_)))
-    });
     let added = items.iter().filter(|row| matches!(
         &row.state, State::Finished(job) if job.status == ImportStatus::Completed
     ) && !row.is_duplicate()).count();
@@ -237,15 +231,6 @@ pub(super) fn BatchUpload(
                             },
                             "Discard selected"
                         }
-                        Button {
-                            variant: ButtonVariant::Primary,
-                            disabled: busy || !can_save,
-                            onclick: move |_| async move {
-                                save_selected(rows, app).await;
-                                on_changed.call(());
-                            },
-                            "Save selected to library"
-                        }
                     }
                 }
                 if processed < total {
@@ -308,7 +293,7 @@ pub(super) fn BatchUpload(
                                         ImportSourceIcon { source: ImportSource::Upload }
                                     }
                                     td { role: "cell", class: "download-actions-cell",
-                                        if let State::Ready(id, _) = row.state {
+                                        if let State::Ready(ImportJob { id, .. }) = row.state {
                                             Button { variant: ButtonVariant::Ghost, "data-size": "icon-sm",
                                                 title: "Continue review", aria_label: "Review {row.name}",
                                                 disabled: busy, onclick: move |_| {
@@ -364,58 +349,6 @@ pub(super) fn BatchUpload(
     }
 }
 
-async fn save_selected(mut rows: Signal<Vec<Row>>, app: AppState) {
-    let Some((revision, connection)) = app.snapshot() else {
-        return;
-    };
-    if rows.peek().iter().any(Row::is_active) {
-        return;
-    }
-    let updates: Vec<_> = rows
-        .peek()
-        .iter()
-        .enumerate()
-        .filter_map(|(index, row)| match &row.state {
-            State::Ready(id, Some(metadata)) if row.selected => {
-                Some((index, *id, metadata.clone()))
-            }
-            _ => None,
-        })
-        .collect();
-    {
-        let mut items = rows.write();
-        for (index, _, _) in &updates {
-            items[*index].state = State::Saving;
-            items[*index].error = None;
-        }
-    }
-    for (index, id, metadata) in updates {
-        if revision != *app.revision.peek() {
-            return;
-        }
-        let result =
-            app.check(revision, connection.save_import(id, &metadata).await);
-        if revision != *app.revision.peek() {
-            return;
-        }
-        match result {
-            Ok(job) => finish_row(&mut rows.write()[index], job),
-            Err(error) => {
-                refresh_row(index, id, rows, app, revision, &connection).await;
-                if revision != *app.revision.peek() {
-                    return;
-                }
-                let row = &mut rows.write()[index];
-                if !matches!(&row.state, State::Finished(job)
-                    if job.status == ImportStatus::Completed)
-                {
-                    row.error = Some(error_message(&error));
-                }
-            }
-        }
-    }
-}
-
 async fn discard_ready(
     mut rows: Signal<Vec<Row>>,
     app: AppState,
@@ -432,10 +365,10 @@ async fn discard_ready(
         .iter()
         .enumerate()
         .filter_map(|(index, row)| match row.state {
-            State::Ready(id, _)
+            State::Ready(ref job)
                 if target.map_or(row.selected, |target| target == index) =>
             {
-                Some((index, id))
+                Some((index, job.id))
             }
             _ => None,
         })
@@ -549,26 +482,12 @@ async fn refresh_row(
             TimeoutFuture::new(POLL_MS).await;
             continue;
         }
+        let row = &mut rows.write()[index];
         if job.status == ImportStatus::Ready {
-            let review =
-                app.check(revision, connection.import_review(job.id).await);
-            if revision != *app.revision.peek() {
-                return;
-            }
-            let mut items = rows.write();
-            let row = &mut items[index];
-            match review {
-                Ok(review) => {
-                    row.state = State::Ready(job.id, Some(review.metadata));
-                    row.error = None;
-                }
-                Err(error) => {
-                    row.state = State::Ready(job.id, None);
-                    row.error = Some(error_message(&error));
-                }
-            }
+            row.state = State::Ready(job);
+            row.error = None;
         } else {
-            finish_row(&mut rows.write()[index], job);
+            finish_row(row, job);
         }
         return;
     }
@@ -582,26 +501,22 @@ fn fail(index: usize, mut rows: Signal<Vec<Row>>, error: String) {
 }
 
 fn row_title(row: &Row) -> Element {
-    let title = match &row.state {
-        State::Ready(_, Some(metadata)) => metadata.title.as_str(),
-        State::Finished(job) => job.title.as_deref().unwrap_or(&row.name),
-        _ => &row.name,
+    let job = match &row.state {
+        State::Ready(job) | State::Finished(job) => Some(job),
+        _ => None,
     };
-    let credits = match &row.state {
-        State::Ready(_, Some(metadata)) => metadata
-            .artists
-            .iter()
-            .chain(
-                metadata.releases.iter().map(|placement| &placement.release),
-            )
-            .filter_map(|credit| match credit {
-                ImportCredit::Named { name } => Some(name.as_str()),
-                ImportCredit::Existing { .. } => None,
-            })
-            .collect::<Vec<_>>()
-            .join(" · "),
-        _ => String::new(),
-    };
+    let title = job
+        .and_then(|job| job.title.as_deref())
+        .unwrap_or(&row.name);
+    let credits = job
+        .into_iter()
+        .flat_map(|job| {
+            [job.artist_names.as_deref(), job.release_title.as_deref()]
+                .into_iter()
+                .flatten()
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
     rsx! {
         "{title}"
         if !credits.is_empty() {
@@ -630,7 +545,6 @@ fn row_status(row: &Row) -> Element {
             return rsx! { DownloadSpinner { label: "Checking audio…" } };
         }
         State::Ready(..) => ImportStatus::Ready,
-        State::Saving => ImportStatus::Importing,
         State::Discarding => {
             return rsx! { span { class: "scan-state", "data-status": "running", "Discarding…" } };
         }

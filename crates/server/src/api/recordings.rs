@@ -101,6 +101,11 @@ async fn create_recording(
             db::recordings::CreateRecordingError::UnknownArtist => {
                 ApiError::Validation("A credited artist does not exist")
             }
+            db::recordings::CreateRecordingError::ExternalArtist => {
+                ApiError::Validation(
+                    "Choose an artist from the managed collection",
+                )
+            }
             db::recordings::CreateRecordingError::Storage(error) => {
                 error.into()
             }

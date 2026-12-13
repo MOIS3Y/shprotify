@@ -80,6 +80,8 @@ pub(crate) enum SearchRequest {
     Direct {
         /// Public direct audio URL.
         url: String,
+        /// Optional wishlist target visible to the account.
+        candidate_id: Option<i64>,
     },
     /// Search explicitly without creating shared catalog rows yet.
     Query {
@@ -220,8 +222,15 @@ pub(crate) enum ImportSource {
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub(crate) enum ImportCredit {
-    Existing { id: i64 },
-    Named { name: String },
+    Existing {
+        id: i64,
+        /// Display name supplied by review suggestions. Identity uses the ID.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    Named {
+        name: String,
+    },
 }
 
 /// Optional placement on a selected or newly named release.
@@ -259,6 +268,9 @@ pub(crate) struct SaveImport {
 /// Current values suggested from tags or the selected source.
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
 pub(crate) struct ImportDraft {
+    /// Album-level artist read from the source tags, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) album_artist: Option<String>,
     pub(crate) metadata: SaveImport,
     pub(crate) recording_id: Option<i64>,
     /// Measured properties of the staged output after any conversion.
@@ -339,7 +351,7 @@ impl SaveImport {
 impl ImportCredit {
     pub(crate) fn validate(&mut self) -> Result<()> {
         match self {
-            Self::Existing { id } if *id > 0 => Ok(()),
+            Self::Existing { id, .. } if *id > 0 => Ok(()),
             Self::Existing { .. } => {
                 Err(ImportError::Invalid("Invalid catalog ID"))
             }

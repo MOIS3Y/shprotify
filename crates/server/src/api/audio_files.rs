@@ -1,7 +1,12 @@
 //! Recording file registration, stored metadata, and observed source tags.
 
+use std::{
+    path::{Path as FilePath, PathBuf},
+    sync::Arc,
+};
+
 use axum::{
-    Json,
+    Extension, Json,
     extract::{
         OriginalUri, Path, Query, State,
         rejection::{JsonRejection, PathRejection, QueryRejection},
@@ -24,11 +29,15 @@ use crate::{
 };
 
 /// Register metadata operations using the existing recording path parameter.
-pub(super) fn router(pool: SqlitePool) -> OpenApiRouter {
+pub(super) fn router(
+    pool: SqlitePool,
+    roots: Arc<Vec<PathBuf>>,
+) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(register_file, list_files))
         .routes(routes!(get_file))
         .routes(routes!(get_file_tags))
+        .layer(Extension(roots))
         .with_state(pool)
 }
 
@@ -66,6 +75,9 @@ impl From<FileError> for ApiError {
             FileError::PathConflict => {
                 Self::Conflict("File path is registered")
             }
+            FileError::RecordingHasAudio => {
+                Self::Conflict("This track already has an audio file")
+            }
             FileError::Storage(error) => error.into(),
         }
     }
@@ -100,6 +112,7 @@ impl From<FileError> for ApiError {
 async fn register_file(
     _admin: crate::auth::Admin,
     State(pool): State<SqlitePool>,
+    Extension(roots): Extension<Arc<Vec<PathBuf>>>,
     OriginalUri(uri): OriginalUri,
     recording_id: Result<Path<i64>, PathRejection>,
     payload: Result<Json<RegisterFile>, JsonRejection>,
@@ -110,6 +123,22 @@ async fn register_file(
     let input =
         NewAudioFile::new(&payload.path, &payload.format, payload.properties)
             .map_err(ApiError::Validation)?;
+    if !roots.is_empty() {
+        let path = PathBuf::from(&input.path);
+        let external = tokio::task::spawn_blocking(move || {
+            let path = std::fs::canonicalize(&path).unwrap_or(path);
+            roots
+                .iter()
+                .any(|root| FilePath::new(&path).starts_with(root))
+        })
+        .await
+        .map_err(anyhow::Error::from)?;
+        if external {
+            return Err(ApiError::Conflict(
+                "Files under an external library root must be added by scanning",
+            ));
+        }
+    }
     let file = audio_files::create(&pool, recording_id, input).await?;
     let location = format!("{}/{}", uri.path(), file.id);
     Ok((
@@ -306,9 +335,9 @@ mod tests {
         pool.close().await;
     }
 
-    /// Formats may share a recording; normalized paths stay globally unique.
+    /// Each recording has one file; normalized paths stay globally unique.
     #[tokio::test]
-    async fn supports_multiple_formats_and_global_path_conflicts() {
+    async fn rejects_multiple_formats_and_global_path_conflicts() {
         let (_directory, pool, app, recording) = setup().await;
         let path = format!("/api/v1/recordings/{recording}/files");
         let (_, _, empty) = request(&app, "GET", &path, None).await;
@@ -324,14 +353,18 @@ mod tests {
                 })),
             )
             .await;
+            if format == "mp3" {
+                assert_eq!(status, StatusCode::CONFLICT);
+                continue;
+            }
             assert_eq!(status, StatusCode::CREATED);
             assert!(file["properties"]["bitrate_bps"].is_null());
             registered.push(file);
         }
         let (_, _, page) =
-            request(&app, "GET", &format!("{path}?limit=1&offset=1"), None)
+            request(&app, "GET", &format!("{path}?limit=1&offset=0"), None)
                 .await;
-        assert_eq!(page["items"], json!([registered[1]]));
+        assert_eq!(page["items"], json!([registered[0]]));
         let (_, _, end) =
             request(&app, "GET", &format!("{path}?offset=2"), None).await;
         assert_eq!(end["items"], json!([]));

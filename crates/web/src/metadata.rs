@@ -155,6 +155,7 @@ pub(crate) fn MetadataDialog(
     id: i64,
     artists: Vec<Artist>,
     #[props(default)] files: Vec<AudioFile>,
+    #[props(default)] delete_only: bool,
     mut open: Signal<bool>,
     on_changed: EventHandler<()>,
 ) -> Element {
@@ -169,7 +170,7 @@ pub(crate) fn MetadataDialog(
             },
             DialogContent { class: "metadata-dialog catalog-metadata-dialog", tabindex: "-1",
                 header {
-                    DialogTitle { "Edit metadata" }
+                    DialogTitle { if delete_only { "Remove from library" } else { "Edit metadata" } }
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
                         aria_label: "Close metadata editor", disabled: saving(),
@@ -179,7 +180,8 @@ pub(crate) fn MetadataDialog(
                 }
                 if open() {
                     MetadataBody {
-                        kind, id, artists, files, saving,
+                        kind, id, artists, files, saving, delete_only,
+                        on_close: move |_| open.set(false),
                         on_saved: move |notice: String| {
                             saving.set(false);
                             open.set(false);
@@ -200,14 +202,16 @@ fn MetadataBody(
     artists: Vec<Artist>,
     files: Vec<AudioFile>,
     saving: Signal<bool>,
+    delete_only: bool,
+    on_close: EventHandler<()>,
     on_saved: EventHandler<String>,
 ) -> Element {
     let mut query = use_catalog(move |connection, _| async move {
         connection.catalog_metadata(kind, id).await
     });
-    let mut deleting = use_signal(|| false);
+    let mut deleting = use_signal(|| delete_only);
     let reload = move |_| {
-        deleting.set(false);
+        deleting.set(delete_only);
         query.restart();
     };
     let on_delete = move |_| deleting.set(true);
@@ -219,7 +223,7 @@ fn MetadataBody(
     rsx! {
         div { class: "metadata-dialog-body",
             {query_view(query, |metadata| rsx! {
-                Tabs { class: "metadata-tabs", default_value: "manual", disabled: saving,
+                if !delete_only { Tabs { class: "metadata-tabs", default_value: "manual", disabled: saving,
                     hidden: deleting(),
                     TabList { class: "for-you-tabs", aria_label: "Metadata editor",
                         TabTrigger { value: "manual", index: 0usize, "Details" }
@@ -249,10 +253,15 @@ fn MetadataBody(
                         }
                     }
                 }
+                }
                 if deleting() {
                     DeleteCatalogEntity {
                         kind, id, metadata: metadata.clone(), saving,
-                        on_cancel: move |_| deleting.set(false),
+                        external: delete_only,
+                        on_cancel: move |_| {
+                            if delete_only { on_close.call(()); }
+                            else { deleting.set(false); }
+                        },
                         on_reload: reload,
                     }
                 }
@@ -287,6 +296,7 @@ fn DeleteCatalogEntity(
     id: i64,
     metadata: CatalogMetadata,
     mut saving: Signal<bool>,
+    external: bool,
     on_cancel: EventHandler<()>,
     on_reload: EventHandler<()>,
 ) -> Element {
@@ -306,7 +316,11 @@ fn DeleteCatalogEntity(
                         },
                         "Delete “{metadata.name}” from the library?"
                     }
-                    p { "Audio files stay on disk." }
+                    if external {
+                        p { "The file stays on disk. If it is still in the folder, the next scan can add it again." }
+                    } else {
+                        p { "Audio files stay on disk." }
+                    }
                     if let Some((text, conflict)) = error() {
                         EditError { text, conflict, on_reload }
                     }
@@ -574,9 +588,11 @@ impl CatalogChoice {
     /// Convert a suggested import credit into a picker selection.
     pub(crate) fn from_import(credit: &ImportCredit, entity: &str) -> Self {
         match credit {
-            ImportCredit::Existing { id } => Self {
+            ImportCredit::Existing { id, name } => Self {
                 id: Some(*id),
-                name: format!("{entity} #{id}"),
+                name: name
+                    .clone()
+                    .unwrap_or_else(|| format!("{entity} #{id}")),
             },
             ImportCredit::Named { name } => Self {
                 id: None,
@@ -593,7 +609,7 @@ impl CatalogChoice {
     /// Build the selected ID or deferred creation request.
     pub(crate) fn credit(&self) -> ImportCredit {
         match self.id {
-            Some(id) => ImportCredit::Existing { id },
+            Some(id) => ImportCredit::Existing { id, name: None },
             None => ImportCredit::Named {
                 name: self.name.clone(),
             },

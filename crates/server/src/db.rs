@@ -56,7 +56,15 @@ static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 /// acquisition times out after ten seconds. Migration failures close the pool
 /// and prevent HTTP startup; applied migration checksums are validated.
 pub(crate) async fn connect(path: &Path) -> Result<SqlitePool> {
-    let pool = connect_with_migrations(path, &MIGRATOR).await?;
+    connect_catalog(path, None).await
+}
+
+/// Open the catalog with a connection-local managed audio root.
+pub(crate) async fn connect_catalog(
+    path: &Path,
+    managed: Option<&Path>,
+) -> Result<SqlitePool> {
+    let pool = connect_pool(path, &MIGRATOR, managed).await?;
     genres::index_saved_tags(&pool)
         .await
         .context("Failed to index saved file genres")?;
@@ -67,10 +75,27 @@ pub(crate) async fn connect(path: &Path) -> Result<SqlitePool> {
 ///
 /// Close connections on migration failure rather than returning a partially
 /// initialized database to the caller.
+#[cfg(test)]
 async fn connect_with_migrations(
     path: &Path,
     migrator: &Migrator,
 ) -> Result<SqlitePool> {
+    connect_pool(path, migrator, None).await
+}
+
+async fn connect_pool(
+    path: &Path,
+    migrator: &Migrator,
+    managed: Option<&Path>,
+) -> Result<SqlitePool> {
+    if let Some(parent) =
+        path.parent().filter(|path| !path.as_os_str().is_empty())
+    {
+        tokio::fs::create_dir_all(parent).await.with_context(|| {
+            format!("Failed to create database directory {}", parent.display())
+        })?;
+    }
+    let managed = managed.and_then(Path::to_str).map(str::to_owned);
     let options = SqliteConnectOptions::new()
         .filename(path)
         .create_if_missing(true)
@@ -87,6 +112,29 @@ async fn connect_with_migrations(
         .min_connections(1)
         .max_connections(5)
         .acquire_timeout(Duration::from_secs(10))
+        .after_connect(move |connection, _| {
+            let managed = managed.clone();
+            Box::pin(async move {
+                sqlx::raw_sql(
+                    "CREATE TEMP TABLE managed_audio_root (path TEXT);
+                     CREATE TEMP VIEW resolved_audio_paths AS
+                     SELECT f.id,
+                         CASE WHEN substr(f.path,1,1)='/' THEN f.path
+                         ELSE COALESCE((SELECT path || '/' FROM managed_audio_root),'')
+                              || f.path END AS path
+                     FROM main.audio_files f;"
+                )
+                .execute(&mut *connection)
+                .await?;
+                if let Some(root) = managed {
+                    sqlx::query("INSERT INTO managed_audio_root VALUES (?)")
+                        .bind(root)
+                        .execute(connection)
+                        .await?;
+                }
+                Ok(())
+            })
+        })
         .connect_with(options)
         .await
         .with_context(|| {
@@ -391,164 +439,6 @@ mod tests {
         pool.close().await;
     }
 
-    /// Retire obsolete feeds and schedules without deleting saved tracks.
-    #[tokio::test]
-    async fn removes_legacy_provider_feeds_but_retains_wishlist_items() {
-        let directory = TempDir::new().unwrap();
-        let path = directory.path().join("library.db");
-        let before = Migrator::with_migrations(
-            MIGRATOR
-                .iter()
-                .filter(|migration| migration.version < 12)
-                .cloned()
-                .collect::<Vec<_>>(),
-        );
-        let pool = connect_with_migrations(&path, &before).await.unwrap();
-        users::create(&pool, "listener", &crate::auth::digest("listener"))
-            .await
-            .unwrap();
-        let source_url = "https://example.test/recording";
-        let mut item = discovery::tests::suggestion(
-            "lastfm",
-            "saved-track",
-            "Saved track",
-            None,
-        );
-        item.candidate.url = Some(source_url.into());
-        // Seed the actual pre-migration schema; current helpers expect newer fields.
-        sqlx::query(
-            "INSERT INTO discovery_candidates (id,identity_key,kind,document)
-             VALUES (1,'lastfm:saved-track','recording',?)",
-        )
-        .bind(sqlx::types::Json(item.candidate))
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::raw_sql(
-            r#"INSERT INTO discovery_feeds (id,user_id,request_key,request,title)
-               VALUES (1,1,'legacy','{"kind":"personal_picks","provider":"lastfm"}','Legacy'),
-                      (2,1,'chart','{"kind":"weekly_top"}','Weekly chart'),
-                      (3,1,'personal','{"kind":"personal"}','Personal');
-               INSERT INTO discovery_jobs (id,user_id,feed_id,status)
-               VALUES (1,1,1,'completed'), (2,1,2,'running');
-               INSERT INTO discovery_feed_items
-                   (feed_id,candidate_id,position,weight,reasons)
-               VALUES (1,1,1,1.0,'[]');
-               INSERT INTO discovery_feedback
-                   (user_id,candidate_id,version,hidden,wanted,changed_at)
-               VALUES (1,1,1,0,1,'2026-01-01T00:00:00Z');
-               INSERT INTO automation_schedules
-                   (kind,owner_id,feed_id,enabled,interval_seconds)
-               VALUES ('discovery',1,1,1,3600);"#,
-        ).execute(&pool).await.unwrap();
-        for provider in ["lastfm", "lastfm-artists", "listenbrainz-chart"] {
-            discovery::cache(
-                &pool,
-                provider,
-                "fixture",
-                &serde_json::json!({}),
-                60,
-            )
-            .await
-            .unwrap();
-        }
-        pool.close().await;
-
-        let pool = connect(&path).await.unwrap();
-        assert!(discovery::feed(&pool, 1, 1).await.is_err());
-        assert!(discovery::feed(&pool, 1, 2).await.is_err());
-        assert!(discovery::feed(&pool, 1, 3).await.is_ok());
-        let remaining_jobs: Vec<i64> =
-            sqlx::query_scalar("SELECT id FROM discovery_jobs")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-        assert!(remaining_jobs.is_empty());
-        let schedules: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM automation_schedules")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(schedules, 0);
-        let cached: Vec<String> = sqlx::query_scalar(
-            "SELECT provider FROM discovery_provider_cache",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert!(cached.is_empty());
-        let saved = discovery::wishlist(&pool, 1, 50, 0).await.unwrap();
-        assert_eq!(saved.items[0].id, 1);
-        assert_eq!(saved.items[0].candidate.url.as_deref(), Some(source_url));
-    }
-
-    #[tokio::test]
-    async fn migrates_the_latest_chart_without_losing_wishlist_items() {
-        let directory = TempDir::new().unwrap();
-        let path = directory.path().join("library.db");
-        let before = Migrator::with_migrations(
-            MIGRATOR
-                .iter()
-                .filter(|migration| migration.version < 28)
-                .cloned()
-                .collect::<Vec<_>>(),
-        );
-        let pool = connect_with_migrations(&path, &before).await.unwrap();
-        for user in ["alice", "bob"] {
-            users::create(&pool, user, &crate::auth::digest(user))
-                .await
-                .unwrap();
-        }
-        let request = crate::discovery::FeedRequest::CountryChart {
-            country: "us".into(),
-        };
-        let mut old_id = None;
-        for (user, src) in [(1, "older"), (2, "latest")] {
-            let job = discovery::admit(&pool, user, &request, 0)
-                .await
-                .unwrap()
-                .job;
-            let item =
-                discovery::tests::suggestion("apple-music", src, src, None);
-            discovery::complete(
-                &pool,
-                &job,
-                discovery::tests::generated(vec![item]),
-            )
-            .await
-            .unwrap();
-            if user == 1 {
-                let (_, saved) = discovery::contents(&pool, user, job.feed_id)
-                    .await
-                    .unwrap();
-                let id = saved[0].id;
-                sqlx::query(
-                    "INSERT INTO discovery_feedback
-                     (user_id,candidate_id,version,hidden,wanted,changed_at)
-                     VALUES (?,?,1,0,1,'2026-01-01T00:00:00Z')",
-                )
-                .bind(user)
-                .bind(id)
-                .execute(&pool)
-                .await
-                .unwrap();
-                old_id = Some(id);
-            }
-        }
-        pool.close().await;
-
-        let pool = connect(&path).await.unwrap();
-        let (version, items) =
-            discovery::collections::items(&pool, 1, "chart-us")
-                .await
-                .unwrap();
-        assert_eq!(version, 1);
-        assert_eq!(items[0].candidate.title, "latest");
-        assert!(discovery::feeds(&pool, 1, 50, 0).await.unwrap().is_empty());
-        let wishlist = discovery::wishlist(&pool, 1, 50, 0).await.unwrap();
-        assert_eq!(Some(wishlist.items[0].id), old_id);
-    }
-
     /// An empty SQLite database receives the full production schema.
     #[tokio::test]
     async fn initializes_empty_database_with_production_migrations() {
@@ -674,14 +564,14 @@ mod tests {
         assert!(format!("{error:#}").contains("previously applied"));
     }
 
-    /// Missing parent directories are reported without creating them.
+    /// First launch creates the application data directory and database.
     #[tokio::test]
-    async fn missing_parent_directory_is_an_error() {
+    async fn creates_missing_database_parent_directory() {
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("missing/library.db");
-        let error = connect(&path).await.unwrap_err();
-        assert!(error.to_string().contains(&path.display().to_string()));
-        assert!(!path.parent().unwrap().exists());
+        let pool = connect(&path).await.unwrap();
+        assert!(path.is_file());
+        pool.close().await;
     }
 
     /// Non-SQLite files are rejected rather than replaced or truncated.

@@ -64,6 +64,7 @@ pub(super) fn router(
         .routes(routes!(replaceable))
         .routes(routes!(replace_preview))
         .routes(routes!(preview))
+        .routes(routes!(preview_artwork))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .with_state(ImportState { pool, service })
 }
@@ -609,6 +610,8 @@ struct DirectRequest {
     stage_audio: bool,
     /// Public HTTP(S) URL returning the original audio.
     url: String,
+    /// Optional wishlist recording visible to the current account.
+    candidate_id: Option<i64>,
     /// Encoding override. Omit to use the server's import default.
     format: Option<ImportFormat>,
 }
@@ -626,7 +629,14 @@ async fn direct(
     Ok(accepted(
         state
             .service
-            .direct(user.id, input.url, input.format, None, input.stage_audio)
+            .direct(
+                user.id,
+                input.url,
+                input.candidate_id,
+                input.format,
+                None,
+                input.stage_audio,
+            )
             .await?,
     ))
 }
@@ -786,12 +796,58 @@ async fn preview(
     query: Result<Query<PreviewQuery>, QueryRejection>,
     request: axum::extract::Request,
 ) -> Result<Response, ApiError> {
-    use axum::extract::FromRequestParts;
     let id = identifier(path)?;
-    let (user, digest) = if headers.contains_key(header::AUTHORIZATION) {
+    let format = authorize_preview(&state, id, query, request).await?;
+    let opened = state.service.preview(id).await?;
+    super::streaming::serve_opened(opened, &format, method, headers).await
+}
+
+/// Return artwork from a ready draft through the same grant as its audio.
+#[utoipa::path(get,path="/me/imports/{id}/preview/artwork",tag="Imports",
+    operation_id="preview_import_artwork",
+    params(("id"=i64,Path),("ticket"=Option<String>,Query)),
+    security(("personal_key"=[]),("media_ticket"=[])),
+    responses((status=200),(status=401,response=ErrorResponse),
+        (status=404,response=ErrorResponse)))]
+async fn preview_artwork(
+    State(state): State<ImportState>,
+    path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<PreviewQuery>, QueryRejection>,
+    request: axum::extract::Request,
+) -> Result<Response, ApiError> {
+    let id = identifier(path)?;
+    authorize_preview(&state, id, query, request).await?;
+    let opened = state.service.preview(id).await?;
+    let artwork = tokio::task::spawn_blocking(move || {
+        crate::library::artwork::embedded(opened.file)
+    })
+    .await
+    .map_err(anyhow::Error::from)?
+    .map_err(|_| ApiError::NotFound)?;
+    Ok(private((
+        [
+            (header::CONTENT_TYPE, artwork.mime),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        artwork.data,
+    )))
+}
+
+async fn authorize_preview(
+    state: &ImportState,
+    id: i64,
+    query: Result<Query<PreviewQuery>, QueryRejection>,
+    request: axum::extract::Request,
+) -> Result<String, ApiError> {
+    use axum::extract::FromRequestParts;
+
+    let (user, digest) = if request
+        .headers()
+        .contains_key(header::AUTHORIZATION)
+    {
         let (mut parts, _) = request.into_parts();
         let CurrentUser(user) =
-            CurrentUser::from_request_parts(&mut parts, &state).await?;
+            CurrentUser::from_request_parts(&mut parts, state).await?;
         (Some(user.id), None)
     } else {
         let ticket = query
@@ -801,11 +857,10 @@ async fn preview(
             .ok_or(ApiError::Unauthorized)?;
         (None, Some(crate::auth::digest(&ticket)))
     };
-    let format =
+    Ok(
         db::imports::preview_format(&state.pool, id, user, digest.as_deref())
-            .await?;
-    let opened = state.service.preview(id).await?;
-    super::streaming::serve_opened(opened, &format, method, headers).await
+            .await?,
+    )
 }
 
 #[cfg(test)]
@@ -1002,14 +1057,6 @@ mod tests {
             "INSERT INTO audio_analysis_results VALUES (?, 'test', 0, zeroblob(4))",
         ).bind(&old_hash).execute(&f.pool).await.unwrap();
 
-        let external: i64 = sqlx::query_scalar(
-            "INSERT INTO audio_files(recording_id,path,format)
-             VALUES (?,'/music/other-file.wav','wav') RETURNING id",
-        )
-        .bind(recording)
-        .fetch_one(&f.pool)
-        .await
-        .unwrap();
         let same_bytes = staged_upload(&f, bytes.clone(), 0).await;
         let identical = format!(
             "/api/v1/me/imports/{}/review?replace_file={old}",
@@ -1028,6 +1075,18 @@ mod tests {
         );
 
         let alternate = staged_upload(&f, bytes, 1).await;
+        sqlx::query("INSERT INTO recordings(title) VALUES ('External')")
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        let external: i64 = sqlx::query_scalar(
+            "INSERT INTO audio_files(recording_id,path,format)
+             VALUES ((SELECT max(id) FROM recordings),
+                     '/music/other-file.wav','wav') RETURNING id",
+        )
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
         let external_endpoint = format!(
             "/api/v1/me/imports/{}/review?replace_file={external}",
             alternate.id
@@ -1073,7 +1132,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             files.iter().map(|file| file.id).collect::<Vec<_>>(),
-            [new, external]
+            [new]
         );
         assert!(
             db::audio_files::find(&f.pool, recording, old)
@@ -1086,7 +1145,6 @@ mod tests {
         let source = db::import_publication::existing(
             &f.pool,
             Some("abcdefghijk"),
-            ImportFormat::Original,
             None,
         )
         .await
@@ -1167,6 +1225,7 @@ mod tests {
                 .direct(
                     1,
                     "https://example.com/song.mp3".into(),
+                    None,
                     None,
                     None,
                     false
@@ -1621,6 +1680,152 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reopening_uploaded_drafts_suggests_newly_published_album() {
+        use lofty::{
+            config::WriteOptions,
+            picture::{Picture, PictureType},
+            prelude::Accessor,
+            tag::{ItemKey, Tag, TagExt, TagType},
+        };
+        let f = Fixture::new().await;
+        let (app, alice, _) = app(&f).await;
+        use crate::library::{artwork, enrichment::EntityKind};
+        let cover = artwork::tests::png();
+        let mut jobs = Vec::new();
+        for (number, title) in [(1, "First"), (2, "Second"), (3, "Third")] {
+            let path = f.dir.path().join(format!("{title}.wav"));
+            std::fs::write(&path, crate::library::metadata::tests::wave())
+                .unwrap();
+            let mut tags = Tag::new(TagType::Id3v2);
+            tags.set_title(title.into());
+            tags.set_artist("Coldplay".into());
+            tags.set_album("Ghost Stories".into());
+            tags.insert_text(ItemKey::AlbumArtist, "Coldplay".into());
+            tags.set_track(number);
+            if number == 1 {
+                let mut picture =
+                    Picture::from_reader(&mut cover.as_slice()).unwrap();
+                picture.set_pic_type(PictureType::CoverFront);
+                tags.push_picture(picture);
+            }
+            tags.save_to_path(&path, WriteOptions::default()).unwrap();
+            let job =
+                staged_upload(&f, std::fs::read(path).unwrap(), number as u8)
+                    .await;
+            jobs.push(format!("/api/v1/me/imports/{}/review", job.id));
+        }
+        let (_, _, first) = call(&app, "GET", &jobs[0], &alice, None).await;
+        let stream = first["stream_url"].as_str().unwrap();
+        let (preview, ticket) = stream.split_once('?').unwrap();
+        let artwork_url = format!("{preview}/artwork?{ticket}");
+        let artwork = app
+            .clone()
+            .oneshot(Request::get(artwork_url).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(artwork.status(), StatusCode::OK);
+        assert_eq!(artwork.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(artwork.headers()[header::CACHE_CONTROL], "no-store");
+        let body = to_bytes(artwork.into_body(), 1024).await.unwrap();
+        assert_eq!(body.as_ref(), cover.as_slice());
+        let denied = app
+            .clone()
+            .oneshot(
+                Request::get(format!("{preview}/artwork"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        let missing = jobs[1].replace("/review", "/preview/artwork");
+        assert_eq!(
+            call(&app, "GET", &missing, &alice, None).await.0,
+            StatusCode::NOT_FOUND,
+        );
+        let (_, _, before) = call(&app, "GET", &jobs[1], &alice, None).await;
+        assert_eq!(
+            before["metadata"]["releases"][0]["release"],
+            json!({
+                "name":"Ghost Stories"
+            })
+        );
+        let (status, _, response) = call(
+            &app,
+            "POST",
+            &jobs[0],
+            &alice,
+            Some(first["metadata"].clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        let (_, _, after) = call(&app, "GET", &jobs[1], &alice, None).await;
+        let metadata = &after["metadata"];
+        assert!(metadata["artists"][0]["id"].is_i64());
+        assert_eq!(metadata["artists"][0]["name"], "Coldplay");
+        assert_eq!(
+            metadata["releases"][0]["release"]["name"],
+            "Ghost Stories"
+        );
+        assert_eq!(metadata["releases"][0]["position"], 2);
+        let release_id =
+            metadata["releases"][0]["release"]["id"].as_i64().unwrap();
+        let album_cover =
+            db::metadata::artwork(&f.pool, EntityKind::Release, release_id)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(album_cover.data, cover);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(2, 2, image::Rgb([30, 60, 90]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let manual = artwork::validate(png.into_inner()).unwrap();
+        sqlx::query(
+            "INSERT INTO catalog_artwork
+             (entity_type,entity_id,mime,digest,data,source)
+             VALUES ('release',?,?,?,?,'manual_artwork')",
+        )
+        .bind(release_id)
+        .bind(manual.mime)
+        .bind(&manual.digest)
+        .bind(&manual.data)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let (status, _, response) =
+            call(&app, "POST", &jobs[1], &alice, Some(metadata.clone())).await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        let positions: Vec<i64> = sqlx::query_scalar(
+            "SELECT position FROM release_tracks WHERE release_id=? ORDER BY position",
+        ).bind(release_id).fetch_all(&f.pool).await.unwrap();
+        assert_eq!(positions, [1, 2]);
+        let album_cover =
+            db::metadata::artwork(&f.pool, EntityKind::Release, release_id)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(album_cover.digest, manual.digest);
+        sqlx::query("INSERT INTO releases(id,title,kind) VALUES (99,'Ghost Stories','album')")
+            .execute(&f.pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO release_artists SELECT 99,artist_id,position
+                     FROM release_artists WHERE release_id=?",
+        )
+        .bind(release_id)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let (_, _, ambiguous) =
+            call(&app, "GET", &jobs[2], &alice, None).await;
+        assert_eq!(
+            ambiguous["metadata"]["releases"][0]["release"],
+            json!({"name":"Ghost Stories"})
+        );
+        f.service.close().await;
+    }
+
+    #[tokio::test]
     async fn imports_stay_private_until_the_owner_saves_reviewed_metadata() {
         let f = Fixture::new().await;
         let (app, alice, bob) = app(&f).await;
@@ -1839,8 +2044,7 @@ mod tests {
                 "genre_edit":{"mode":"manual","genres":[{"name":"Should not exist"}]},
             })),
         ).await;
-        assert_eq!(status, StatusCode::OK, "{attached}");
-        assert_eq!(attached["recording_id"], 9);
+        assert_eq!(status, StatusCode::CONFLICT, "{attached}");
         let rows: Vec<(String, i64, bool)> = sqlx::query_as(
             "SELECT title, first_release_year, confirmed FROM recordings ORDER BY id",
         ).fetch_all(&f.pool).await.unwrap();
@@ -1855,7 +2059,7 @@ mod tests {
             "SELECT (SELECT count(*) FROM audio_files WHERE recording_id=9),
                     (SELECT count(*) FROM genres WHERE name='Should not exist')",
         ).fetch_one(&f.pool).await.unwrap();
-        assert_eq!((files, genres), (2, 0));
+        assert_eq!((files, genres), (1, 0));
         f.service.close().await;
     }
 
@@ -2120,6 +2324,51 @@ mod tests {
         f.service.close().await;
     }
 
+    #[tokio::test]
+    async fn wishlist_direct_link_keeps_its_private_target_on_retry() {
+        let f = Fixture::new().await;
+        let (app, alice, bob) = app(&f).await;
+        let saved = db::discovery::save_manual_wish(
+            &f.pool,
+            1,
+            "Saved song",
+            "Artist",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let uri = "/api/v1/me/imports/links";
+        let input = json!({
+            "url": "https://audio.example.invalid/sample.wav",
+            "candidate_id": saved.id,
+        });
+        let (status, _, _) =
+            call(&app, "POST", uri, &bob, Some(input.clone())).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _, job) =
+            call(&app, "POST", uri, &alice, Some(input)).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{job}");
+        let id = job["id"].as_i64().unwrap();
+        f.service.cancel(1, id).await.unwrap();
+        f.wait(1, id).await;
+        let (status, _, retried) = call(
+            &app,
+            "POST",
+            &format!("/api/v1/me/imports/{id}/retry"),
+            &alice,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{retried}");
+        for id in [id, retried["id"].as_i64().unwrap()] {
+            let job = db::imports::work(&f.pool, id).await.unwrap();
+            assert_eq!(job.target.candidate_id, Some(saved.id));
+            assert_eq!(job.target.title, "Saved song");
+        }
+        f.service.close().await;
+    }
+
     /// Repeating a link reuses a readable object or restores its missing bytes.
     #[tokio::test]
     async fn youtube_link_history_and_completed_retry() {
@@ -2202,9 +2451,9 @@ mod tests {
         f.service.close().await;
     }
 
-    /// One video can have distinct encodings on the same catalog recording.
+    /// One video keeps its existing catalog audio through alternate requests.
     #[tokio::test]
-    async fn alternate_formats_share_a_recording_and_survive_retry() {
+    async fn alternate_requests_reuse_the_existing_audio() {
         let f = Fixture::new().await;
         let (app, alice, _) = app(&f).await;
         let path = "/api/v1/me/imports/youtube";
@@ -2236,7 +2485,7 @@ mod tests {
             results.push(job);
         }
         let recording = results[0].recording_id.unwrap();
-        for (job, format) in results.iter().zip(["wav", "mp3", "flac"]) {
+        for job in &results {
             assert_eq!(job.recording_id, Some(recording));
             let file = db::audio_files::find(
                 &f.pool,
@@ -2246,7 +2495,8 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-            assert_eq!(file.format, format);
+            assert_eq!(file.format, "wav");
+            assert_eq!(job.file_id, results[0].file_id);
         }
         f.mode("fail");
         let (status, _, retry) = call(
@@ -2438,7 +2688,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(operations, 15);
+        assert_eq!(operations, 16);
         let disabled = crate::api::router(
             &crate::config::AuthConfig::default(),
             &crate::config::DocsConfig::default(),

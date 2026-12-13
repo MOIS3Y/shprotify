@@ -63,6 +63,9 @@ pub(crate) async fn router(
         "/artists",
         "/artists/{id}",
         "/tracks",
+        "/external-library/releases",
+        "/external-library/artists",
+        "/external-library/tracks",
         "/recordings/{id}",
         "/search",
         // Personal collections and listening history.
@@ -203,6 +206,9 @@ mod tests {
             ("/artists", StatusCode::OK, "text/html"),
             ("/artists/27", StatusCode::OK, "text/html"),
             ("/tracks", StatusCode::OK, "text/html"),
+            ("/external-library/releases", StatusCode::OK, "text/html"),
+            ("/external-library/artists", StatusCode::OK, "text/html"),
+            ("/external-library/tracks", StatusCode::OK, "text/html"),
             ("/recordings/27", StatusCode::OK, "text/html"),
             ("/search?q=Kino", StatusCode::OK, "text/html"),
             // Personal collections and listening history.

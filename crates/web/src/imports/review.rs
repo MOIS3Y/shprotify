@@ -259,7 +259,10 @@ pub(crate) fn preparation_label(job: &ImportJob) -> &'static str {
         (_, Some(ImportPhase::FindingSource)) => {
             "Looking for audio on YouTube…"
         }
-        (_, Some(ImportPhase::Downloading)) => "Downloading audio…",
+        (_, Some(ImportPhase::Downloading)) => match job.source {
+            ImportSource::Upload => "Uploading audio…",
+            _ => "Fetching audio…",
+        },
         (_, Some(ImportPhase::Converting)) => match job.format {
             ImportFormat::Mp3 => "Converting to MP3…",
             ImportFormat::Flac => "Converting to FLAC…",
@@ -299,6 +302,24 @@ fn ReviewDraft(
             }
         }
     })
+}
+
+#[component]
+fn PreviewArtwork(url: Option<String>) -> Element {
+    let mut loaded = use_signal(|| false);
+    rsx! {
+        div { class: "import-preview-icon", aria_hidden: "true",
+            if !loaded() {
+                Headphones { size: "1.25rem" }
+            }
+            if let Some(url) = url {
+                img { src: url, alt: "", hidden: !loaded(),
+                    onload: move |_| loaded.set(true),
+                    onerror: move |_| loaded.set(false),
+                }
+            }
+        }
+    }
 }
 
 #[component]
@@ -476,11 +497,13 @@ fn ReviewForm(
             }
         });
     });
+    let cover_url = stream.read().as_deref().and_then(|url| {
+        let (path, ticket) = url.split_once('?')?;
+        Some(format!("{path}/artwork?{ticket}"))
+    });
     rsx! {
         div { class: "import-audio-preview",
-            div { class: "import-preview-icon", aria_hidden: "true",
-                Headphones { size: "1.25rem" }
-            }
+            PreviewArtwork { key: "{cover_url.as_deref().unwrap_or_default()}", url: cover_url }
             div { class: "import-preview-controls",
                 div { class: "import-preview-heading",
                     strong {

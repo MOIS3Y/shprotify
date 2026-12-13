@@ -25,12 +25,12 @@ use shprotify_sdk::Client;
 pub use shprotify_sdk::{
     Account, AccountPage, AccountProfile, AccountRole, Artist, ArtistSummary,
     Artwork, AudioFile, AudioTags, AvatarSettings, BrowseRelease,
-    Capabilities, CatalogSort, Credential, DiscoveryPlaybackEvent, Engagement,
-    EntityKind, Error, FavoriteDirection, FavoriteFilter, FavoritePage,
-    FavoriteSort, Genre, MediaTicket, Page, PlaybackReport, PlaybackTarget,
-    Queue, Reaction, ReactionBatch, ReactionState, Recording, RecordingBatch,
-    Release, ReleasePage, ScanIssue, ScanJob, ScanPage, ScanStatus,
-    SearchPage, ServerAddress, Track,
+    Capabilities, CatalogSort, CatalogSource, Credential,
+    DiscoveryPlaybackEvent, Engagement, EntityKind, Error, FavoriteDirection,
+    FavoriteFilter, FavoritePage, FavoriteSort, Genre, MediaTicket, Page,
+    PlaybackReport, PlaybackTarget, Queue, Reaction, ReactionBatch,
+    ReactionState, Recording, RecordingBatch, Release, ReleasePage, ScanIssue,
+    ScanJob, ScanPage, ScanStatus, SearchPage, ServerAddress, Track,
 };
 pub use shprotify_sdk::{
     AchievementLevel, AchievementSeries, SecretAchievement, SecretUnlock,
@@ -477,6 +477,7 @@ impl Connection {
         &self,
         limit: i64,
         offset: i64,
+        source: Option<CatalogSource>,
         sort: CatalogSort,
         descending: bool,
     ) -> Result<ReleasePage, Error> {
@@ -485,6 +486,7 @@ impl Connection {
                 self.credential(),
                 limit,
                 offset,
+                source,
                 sort,
                 descending,
             )
@@ -531,11 +533,19 @@ impl Connection {
         &self,
         limit: i64,
         offset: i64,
+        source: Option<CatalogSource>,
         sort: CatalogSort,
         descending: bool,
     ) -> Result<Page<ArtistSummary>, Error> {
         self.client
-            .sorted_artists(self.credential(), limit, offset, sort, descending)
+            .sorted_artists(
+                self.credential(),
+                limit,
+                offset,
+                source,
+                sort,
+                descending,
+            )
             .await
     }
 
@@ -604,6 +614,7 @@ impl Connection {
         &self,
         limit: i64,
         offset: i64,
+        source: Option<CatalogSource>,
         sort: CatalogSort,
         descending: bool,
     ) -> Result<Page<Recording>, Error> {
@@ -612,6 +623,7 @@ impl Connection {
                 self.credential(),
                 limit,
                 offset,
+                source,
                 sort,
                 descending,
             )
@@ -868,9 +880,17 @@ impl Connection {
         phrase: &str,
         limit: i64,
         offset: i64,
+        source: Option<CatalogSource>,
     ) -> Result<SearchPage, Error> {
         self.client
-            .search_kind(self.credential(), kind, phrase, limit, offset)
+            .search_kind(
+                self.credential(),
+                kind,
+                phrase,
+                limit,
+                offset,
+                source,
+            )
             .await
     }
 
@@ -1627,6 +1647,27 @@ impl Connection {
     ) -> Result<ImportJob, Error> {
         self.client
             .import_link_with_format(self.require_credential()?, url, format)
+            .await
+    }
+
+    /// Queue a public audio URL for a saved wishlist track.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::import_link_for_candidate`] for admission errors.
+    pub async fn import_link_for_candidate(
+        &self,
+        url: &str,
+        id: i64,
+        format: Option<ImportFormat>,
+    ) -> Result<ImportJob, Error> {
+        self.client
+            .import_link_for_candidate(
+                self.require_credential()?,
+                url,
+                Some(id),
+                format,
+            )
             .await
     }
 

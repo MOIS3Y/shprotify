@@ -115,7 +115,13 @@ pub(super) fn ChoicePicker(
                         EntityKind::Release
                     };
                     connection
-                        .search_kind(entity, &term, limit, 0)
+                        .search_kind(
+                            entity,
+                            &term,
+                            limit,
+                            0,
+                            Some(shprotify_core::CatalogSource::Managed),
+                        )
                         .await?
                         .items
                         .into_iter()

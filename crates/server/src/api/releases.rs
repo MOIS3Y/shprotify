@@ -100,6 +100,11 @@ async fn create_release(
             db::releases::CreateReleaseError::UnknownArtist => {
                 ApiError::Validation("A credited artist does not exist")
             }
+            db::releases::CreateReleaseError::ExternalArtist => {
+                ApiError::Validation(
+                    "Choose an artist from the managed collection",
+                )
+            }
             db::releases::CreateReleaseError::Storage(error) => error.into(),
         },
     )?;

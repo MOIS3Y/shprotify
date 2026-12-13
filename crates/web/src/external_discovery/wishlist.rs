@@ -2,9 +2,8 @@
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
-    ArrowRight, Bookmark, BookmarkCheck, Compass, Copy, EllipsisVertical,
-    ExternalLink, Library, LibraryBig, LoaderCircle, Plus, RotateCw, Upload,
-    X,
+    Bookmark, BookmarkCheck, ClipboardCheck, CloudUpload, Compass, Copy,
+    EllipsisVertical, ExternalLink, Library, LoaderCircle, Plus, RotateCw, X,
 };
 use dioxus_primitives::{
     dialog::{DialogContent, DialogRoot, DialogTitle},
@@ -12,12 +11,14 @@ use dioxus_primitives::{
         DropdownMenu, DropdownMenuContent, DropdownMenuItem,
         DropdownMenuTrigger,
     },
+    tabs::{TabContent, TabList, TabTrigger, Tabs},
     toast::{ToastOptions, use_toast},
     tooltip::{Tooltip, TooltipContent, TooltipTrigger},
 };
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    CandidateKind, ImportSource, ImportStatus, Recommendation, WishlistSave,
+    CandidateKind, ImportSource, ImportStatus, Recommendation, UploadTarget,
+    WishlistSave,
 };
 
 use crate::{
@@ -26,11 +27,14 @@ use crate::{
     controls::{
         button::{Button, ButtonVariant},
         card::Card,
+        empty_state::EmptyState,
         input::Input,
     },
     imports::{
-        WishlistDownloadDialog, WishlistTarget, review::ReviewFlow,
-        uploads::WishlistUploadDialog, use_download_retry,
+        DownloadForm, WishlistTarget,
+        review::ReviewFlow,
+        uploads::{DirectForm, UploadForm},
+        use_download_retry,
     },
     session::AppState,
 };
@@ -236,20 +240,15 @@ fn WishlistItems() -> Element {
         section { class: "external-results", aria_label: "Saved music",
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
-                    if offset() == 0 {
-                        Card { class: "wishlist-empty",
-                            div { class: "wishlist-empty-icon", aria_hidden: "true",
-                                Compass { size: "1.5rem" }
-                            }
-                            h2 { "Your wishlist is empty" }
-                            p { "Save the music you discover to keep it handy for later." }
-                            Link { to: Route::BeyondLibrary {}, class: "picks-source-link",
-                                "Beyond your library"
-                                ArrowRight { size: "1rem" }
+                    EmptyState {
+                        title: if offset() == 0 { "Your wishlist is empty" } else { "No entries on this page" },
+                        icon: rsx! { Compass { size: "1.25rem" } },
+                        if offset() == 0 {
+                            p { "Save music you discover to find it again later." }
+                            Link { to: Route::BeyondLibrary {}, class: "for-you-link",
+                                "Explore Beyond your library"
                             }
                         }
-                    } else {
-                        p { class: "muted", "No entries on this page." }
                     }
                 } else {
                     div { class: "table-frame wishlist-frame",
@@ -394,10 +393,8 @@ fn WishlistAvailability(route: Option<Route>) -> Element {
 
 #[derive(Clone, Copy, PartialEq)]
 enum WishAction {
-    Download,
-    Retry(i64),
-    Upload,
-    Review,
+    Import,
+    Review(i64),
     Copy,
     Remove,
 }
@@ -405,10 +402,8 @@ enum WishAction {
 impl WishAction {
     fn label(self) -> &'static str {
         match self {
-            Self::Download => "Import from YouTube",
-            Self::Retry(_) => "Retry download",
-            Self::Upload => "Upload audio file",
-            Self::Review => "Review import",
+            Self::Import => "Import",
+            Self::Review(_) => "Continue review",
             Self::Copy => "Copy artist and title",
             Self::Remove => "Remove from wishlist",
         }
@@ -416,10 +411,8 @@ impl WishAction {
 
     fn icon(self) -> Element {
         match self {
-            Self::Download => rsx! { LibraryBig { size: "1rem" } },
-            Self::Retry(_) => rsx! { RotateCw { size: "1rem" } },
-            Self::Upload => rsx! { Upload { size: "1rem" } },
-            Self::Review => rsx! { ArrowRight { size: "1rem" } },
+            Self::Import => rsx! { CloudUpload { size: "1rem" } },
+            Self::Review(_) => rsx! { ClipboardCheck { size: "1rem" } },
             Self::Copy => rsx! { Copy { size: "1rem" } },
             Self::Remove => rsx! { BookmarkCheck { size: "1rem" } },
         }
@@ -437,26 +430,29 @@ fn WishlistActions(
     saving: Signal<bool>,
 ) -> Element {
     let app: AppState = use_context();
-    let navigator = use_navigator();
     let toast = use_toast();
     let mut open = use_signal(|| false);
-    let mut upload = use_signal(|| false);
     let mut was_active = use_signal(|| false);
-    let (mut review_id, retrying, retry) = use_download_retry();
-    let (youtube, upload_limit) = app
+    let (mut review_id, busy, retry) = use_download_retry();
+    let (youtube, links, upload_limit) = app
         .connection
         .read()
         .as_ref()
         .filter(|_| can_acquire)
         .map(|connection| {
             let limits = connection.capabilities();
-            (limits.youtube_imports_enabled, limits.upload_limit_bytes)
+            (
+                limits.youtube_imports_enabled,
+                limits.link_imports_enabled,
+                limits.upload_limit_bytes,
+            )
         })
         .unwrap_or_default();
 
+    let available = youtube || links || upload_limit.is_some();
     let id = item.id;
     let mut query = use_catalog(move |connection, _| async move {
-        if youtube || upload_limit.is_some() {
+        if available {
             Ok(connection
                 .import_jobs(1, 0, Some(id))
                 .await?
@@ -491,14 +487,15 @@ fn WishlistActions(
                 was_active.set(false);
                 if job.status == ImportStatus::Completed {
                     on_imported.call(());
-                } else if job.source == ImportSource::Upload
-                    && job.status != ImportStatus::Ready
-                {
+                } else if matches!(
+                    job.status,
+                    ImportStatus::Failed | ImportStatus::Interrupted
+                ) {
                     toast.error(
                         "Could not import audio".into(),
                         ToastOptions::new().description(
                             job.message.clone().unwrap_or_else(|| {
-                                "Select the file again.".into()
+                                "Try importing the track again.".into()
                             }),
                         ),
                     );
@@ -507,7 +504,7 @@ fn WishlistActions(
         }
     });
     use_future(move || async move {
-        if !youtube && upload_limit.is_none() {
+        if !available {
             return;
         }
         loop {
@@ -519,44 +516,35 @@ fn WishlistActions(
     });
 
     let mut actions = Vec::with_capacity(4);
-    if latest.is_some_and(|job| job.status == ImportStatus::Ready) {
-        actions.push(WishAction::Review);
-    } else if !active {
-        if youtube {
-            let attempt = latest.filter(|job| {
-                job.source == ImportSource::Youtube
-                    && job.status != ImportStatus::Completed
-            });
-            actions.push(attempt.map_or(WishAction::Download, |job| {
-                WishAction::Retry(job.id)
-            }));
-        }
-        if upload_limit.is_some() {
-            actions.push(WishAction::Upload);
-        }
+    if let Some(job) = latest.filter(|job| job.status == ImportStatus::Ready) {
+        actions.push(WishAction::Review(job.id));
+    } else if !active && available {
+        actions.push(WishAction::Import);
     }
+    let retry_id = latest
+        .filter(|job| {
+            job.source == ImportSource::Youtube
+                && matches!(
+                    job.status,
+                    ImportStatus::Failed
+                        | ImportStatus::Cancelled
+                        | ImportStatus::Expired
+                        | ImportStatus::Interrupted
+                )
+        })
+        .map(|job| job.id);
     if copy.is_some() {
         actions.push(WishAction::Copy);
     }
     actions.push(WishAction::Remove);
     let disabled = |action| match action {
         WishAction::Remove => saving(),
-        WishAction::Retry(_) => retrying() || review_id().is_some(),
+        WishAction::Import => busy() || review_id().is_some(),
         _ => false,
     };
-    let action_title = |action: WishAction| match action {
-        WishAction::Retry(_) => latest
-            .and_then(|job| job.message.as_deref())
-            .unwrap_or_else(|| action.label()),
-        _ => action.label(),
-    };
     let select = use_callback(move |action: WishAction| match action {
-        WishAction::Download => open.set(true),
-        WishAction::Retry(id) => retry.call(id),
-        WishAction::Upload => upload.set(true),
-        WishAction::Review => {
-            navigator.push(Route::ImportHistory {});
-        }
+        WishAction::Import => open.set(true),
+        WishAction::Review(id) => review_id.set(Some(id)),
         WishAction::Copy => {
             if let Some(copy) = copy {
                 copy.call(());
@@ -577,7 +565,7 @@ fn WishlistActions(
                 for action in actions.iter().copied() {
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        aria_label: action.label(), title: action_title(action),
+                        aria_label: action.label(), title: action.label(),
                         aria_pressed: (action == WishAction::Remove).then_some("true"),
                         disabled: disabled(action), onclick: move |_| select.call(action),
                         {action.icon()}
@@ -594,7 +582,7 @@ fn WishlistActions(
                     for (index, action) in actions.into_iter().enumerate() {
                         DropdownMenuItem::<WishAction> {
                             class: "track-menu-item", index, value: action,
-                            title: action_title(action),
+                            title: action.label(),
                             disabled: disabled(action), on_select: select,
                             {action.icon()}
                             {action.label()}
@@ -605,26 +593,144 @@ fn WishlistActions(
         }
         if review_id().is_some() {
             ReviewFlow { job_id: review_id, on_changed: move |_| {
+                open.set(false);
                 review_id.set(None);
                 was_active.set(true);
                 query.restart();
             }}
-        }
-        if upload() && let Some(limit) = upload_limit {
-            WishlistUploadDialog {
-                item: item.clone(), limit, open: upload,
-                on_queued: move |_| {
+        } else if open() && available {
+            WishlistImportDialog {
+                item, youtube, links, upload_limit, busy, retry_id, retry,
+                on_close: move |_| open.set(false),
+                on_job: move |job| {
+                    open.set(false);
                     was_active.set(true);
                     query.restart();
+                    review_id.set(Some(job));
                 },
             }
         }
-        if open() {
-            WishlistDownloadDialog {
-                item, open, on_queued: move |_| {
-                    was_active.set(true);
-                    query.restart();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ImportMethod {
+    File(u64),
+    Link,
+    Youtube,
+}
+
+impl ImportMethod {
+    fn value(self) -> &'static str {
+        match self {
+            Self::File(_) => "file",
+            Self::Link => "link",
+            Self::Youtube => "youtube",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::File(_) => "Upload file",
+            Self::Link => "Direct link",
+            Self::Youtube => "YouTube",
+        }
+    }
+}
+
+#[component]
+fn WishlistImportDialog(
+    item: WishlistTarget,
+    youtube: bool,
+    links: bool,
+    upload_limit: Option<u64>,
+    busy: Signal<bool>,
+    retry_id: Option<i64>,
+    retry: Callback<i64>,
+    on_close: EventHandler<()>,
+    on_job: EventHandler<i64>,
+) -> Element {
+    let methods: Vec<_> = [
+        upload_limit.map(ImportMethod::File),
+        links.then_some(ImportMethod::Link),
+        youtube.then_some(ImportMethod::Youtube),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let Some(&first) = methods.first() else {
+        return rsx! {};
+    };
+    let artists = item.artists.join(", ");
+    let form = |method| {
+        rsx! {
+            match method {
+                ImportMethod::File(limit) => rsx! {
+                    UploadForm {
+                        limit, target: Some(UploadTarget::Candidate(item.id)),
+                        busy_state: busy, on_job, on_queued: move |_| {},
+                    }
                 },
+                ImportMethod::Link => rsx! {
+                    DirectForm {
+                        target: item.id, busy_state: busy, on_job,
+                        on_changed: move |_| {},
+                    }
+                },
+                ImportMethod::Youtube => rsx! {
+                    DownloadForm {
+                        target: item.clone(), busy_state: busy,
+                        on_job, on_queued: move |_| {},
+                    }
+                    if let Some(id) = retry_id {
+                        Button {
+                            variant: ButtonVariant::Ghost,
+                            disabled: busy(), onclick: move |_| retry.call(id),
+                            RotateCw { size: "1rem" } "Retry last download"
+                        }
+                    }
+                },
+            }
+        }
+    };
+    rsx! {
+        DialogRoot {
+            class: "metadata-overlay", open: true,
+            on_open_change: move |visible: bool| {
+                if !visible && !*busy.peek() { on_close.call(()); }
+            },
+            DialogContent { class: "metadata-dialog wishlist-upload-dialog", tabindex: "-1",
+                header {
+                    DialogTitle { "Import audio" }
+                    Button {
+                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                        aria_label: "Close import", disabled: busy(),
+                        onclick: move |_| on_close.call(()),
+                        X { size: "1rem" }
+                    }
+                }
+                div { class: "download-dialog-body wishlist-import-body",
+                    p {
+                        strong { "{item.title}" }
+                        if !artists.is_empty() {
+                            span { class: "muted", " · {artists}" }
+                        }
+                    }
+                    if methods.len() == 1 {
+                        {form(first)}
+                    } else {
+                        Tabs { class: "download-tabs", default_value: first.value(), disabled: busy,
+                            TabList { class: "download-tab-list", aria_label: "Import source",
+                                for (index, method) in methods.iter().copied().enumerate() {
+                                    TabTrigger { value: method.value(), index, {method.label()} }
+                                }
+                            }
+                            for (index, method) in methods.iter().copied().enumerate() {
+                                TabContent { value: method.value(), index, {form(method)} }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

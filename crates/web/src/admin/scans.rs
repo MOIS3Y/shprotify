@@ -12,6 +12,7 @@ use crate::{
     controls::{
         button::{Button, ButtonVariant},
         card::{Card, CardDescription, CardHeader, CardTitle},
+        empty_state::EmptyState,
     },
     session::AppState,
 };
@@ -80,7 +81,7 @@ pub(super) fn LibraryScans() -> Element {
                             h2 { id: "scan-heading", "Library scans" }
                         }
                         CardDescription {
-                            "Index new and changed files in your music folders."
+                            "Index files from connected folders. To change how they appear, edit their tags and scan again."
                         }
                     }
                     div { class: "scan-actions",
@@ -116,7 +117,7 @@ pub(super) fn LibraryScans() -> Element {
                 {query_view(history, |page| {
                     let finished = page.items.iter()
                         .filter(|scan| scan.status != ScanStatus::Running);
-                    scan_table(finished, selected, "No finished scans yet.")
+                    scan_table(finished, selected, "No finished scans yet")
                 })}
             }
         }
@@ -141,7 +142,7 @@ pub(super) fn FullScanHistory() -> Element {
     rsx! {
         div { class: "scan-history",
             {query_view(query, |page| rsx! {
-                {scan_table(page.items.iter(), selected, "No scans yet.")}
+                {scan_table(page.items.iter(), selected, "No scans yet")}
                 Pagination {
                     offset,
                     limit: page.limit,
@@ -218,7 +219,13 @@ fn scan_table<'a>(
     empty_message: &str,
 ) -> Element {
     if reports.clone().next().is_none() {
-        return rsx! { p { class: "muted", "{empty_message}" } };
+        return rsx! {
+            EmptyState {
+                title: empty_message.to_owned(),
+                icon: rsx! { ScanLine { size: "1.25rem" } },
+                p { "Completed scans will appear here with their results." }
+            }
+        };
     }
 
     let current = selected();

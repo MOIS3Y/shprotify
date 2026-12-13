@@ -193,6 +193,9 @@ pub enum ImportCredit {
     Existing {
         /// Stable entity ID.
         id: i64,
+        /// Display name returned when the server suggests an existing entity.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     /// Use the supplied display name.
     Named {
@@ -665,10 +668,31 @@ impl Client {
         url: &str,
         format: Option<ImportFormat>,
     ) -> Result<ImportJob, Error> {
+        self.import_link_for_candidate(session, url, None, format)
+            .await
+    }
+
+    /// Queue a public audio URL, optionally targeting a wishlist candidate.
+    ///
+    /// # Errors
+    ///
+    /// Returns errors for invalid URLs, inaccessible targets or admission.
+    pub async fn import_link_for_candidate(
+        &self,
+        session: &Credential,
+        url: &str,
+        candidate_id: Option<i64>,
+        format: Option<ImportFormat>,
+    ) -> Result<ImportJob, Error> {
         self.download_action(
             session,
             &format!("{IMPORTS}/links"),
-            Some(json!({"url":url,"format":format}).to_string()),
+            Some(
+                json!({
+                    "url":url,"format":format,"candidate_id":candidate_id,
+                })
+                .to_string(),
+            ),
         )
         .await
     }

@@ -86,15 +86,17 @@ pub(super) fn AvatarPreference() -> Element {
     rsx! {
         div { class: "account-avatar-setting",
             div { class: "account-avatar-toggle",
-                span { id: "account-gravatar-label", "Use Gravatar" }
-                Tooltip { class: "account-avatar-help",
-                    TooltipTrigger {
-                        class: "icon-button", aria_label: "About Gravatar",
-                        CircleQuestionMark { size: "1rem" }
-                    }
-                    TooltipContent {
-                        class: "picks-warning-tooltip account-avatar-tooltip",
-                        "The server shares a hash of your email with Gravatar to load your avatar."
+                div { class: "account-avatar-label",
+                    span { id: "account-gravatar-label", "Use Gravatar" }
+                    Tooltip { class: "account-avatar-help",
+                        TooltipTrigger {
+                            class: "icon-button", aria_label: "About Gravatar",
+                            CircleQuestionMark { size: "1rem" }
+                        }
+                        TooltipContent {
+                            class: "picks-warning-tooltip account-avatar-tooltip",
+                            "The server shares a hash of your email with Gravatar to load your avatar."
+                        }
                     }
                 }
                 Switch {

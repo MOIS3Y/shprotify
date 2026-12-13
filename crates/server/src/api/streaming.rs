@@ -30,6 +30,7 @@ use tokio_util::io::ReaderStream;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 mod archives;
+mod export;
 
 /// Register file streaming with the same canonical roots used by the scanner.
 pub(super) fn router(
@@ -156,6 +157,7 @@ async fn stream_audio(
         ("ticket" = Option<String>, Query, description = "Scoped media ticket"),
         ("format" = Option<String>, Query, description = "mp3, aac, opus or flac; omit for original"),
         ("bitrate" = Option<u16>, Query, description = "Target kbit/s for lossy encoding"),
+        ("metadata" = Option<String>, Query, description = "library to apply catalog tags; omit for originals"),
         ("Range" = Option<String>, Header, description = "Single byte range for originals")
     ), responses(
         (status = 200, description = "Original or transcoded audio attachment",
@@ -181,9 +183,11 @@ async fn download_audio(
     headers: HeaderMap,
     query: DownloadParams,
 ) -> Result<Response, ApiError> {
-    let delivery = match download_encoding(query)? {
-        Some(output) => Delivery::Encoded(output),
-        None => Delivery::Original,
+    let (output, tagged) = download_options(query)?;
+    let delivery = match (output, tagged) {
+        (output, true) => Delivery::Catalog(output),
+        (Some(output), false) => Delivery::Encoded(output),
+        (None, false) => Delivery::Original,
     };
     deliver_audio(access, state, ids, method, headers, delivery).await
 }
@@ -197,6 +201,16 @@ struct DownloadQuery {
     ticket: Option<String>,
     format: Option<String>,
     bitrate: Option<u16>,
+    #[serde(default)]
+    metadata: MetadataMode,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MetadataMode {
+    #[default]
+    Original,
+    Library,
 }
 
 struct EncodedOutput {
@@ -212,14 +226,15 @@ impl EncodedOutput {
     }
 }
 
-fn download_encoding(
+fn download_options(
     query: DownloadParams,
-) -> Result<Option<EncodedOutput>, ApiError> {
+) -> Result<(Option<EncodedOutput>, bool), ApiError> {
     let Query(query) = query
         .map_err(|_| ApiError::BadRequest("Invalid download parameters"))?;
+    let tagged = query.metadata == MetadataMode::Library;
     let (format, extension, content_type) =
         match (query.format.as_deref(), query.bitrate) {
-            (None, None) => return Ok(None),
+            (None, None) => return Ok((None, tagged)),
             (Some("flac"), None) => ("flac", "flac", "audio/flac"),
             (Some("mp3"), Some(_)) => ("mp3", "mp3", "audio/mpeg"),
             (Some("aac"), Some(_)) => ("aac", "m4a", "audio/mp4"),
@@ -232,17 +247,21 @@ fn download_encoding(
         };
     let encoding = audio::transcode::Encoding::new(format, query.bitrate)
         .map_err(|_| ApiError::BadRequest("Invalid download bitrate"))?;
-    Ok(Some(EncodedOutput {
-        encoding,
-        extension,
-        content_type,
-    }))
+    Ok((
+        Some(EncodedOutput {
+            encoding,
+            extension,
+            content_type,
+        }),
+        tagged,
+    ))
 }
 
 enum Delivery {
     Playback,
     Original,
     Encoded(EncodedOutput),
+    Catalog(Option<EncodedOutput>),
 }
 
 async fn deliver_audio(
@@ -274,7 +293,10 @@ async fn deliver_audio(
                 &state.pool,
                 recording_id,
                 &match &delivery {
-                    Delivery::Encoded(output) => output.extension.into(),
+                    Delivery::Encoded(output)
+                    | Delivery::Catalog(Some(output)) => {
+                        output.extension.into()
+                    }
                     _ => file_extension(&metadata.path, &metadata.format),
                 },
             )
@@ -283,28 +305,72 @@ async fn deliver_audio(
     } else {
         None
     };
-    let opened = tokio::task::spawn_blocking(move || {
-        audio::open(&roots, FilePath::new(&metadata.path))
-    })
-    .await
-    .map_err(anyhow::Error::from)?
-    .map_err(|error| match error {
-        audio::OpenError::Unavailable => ApiError::NotFound,
-        audio::OpenError::Io(error) => ApiError::Internal(error.into()),
-    })?;
-    let mut response = if let Delivery::Encoded(output) = delivery {
-        let stereo = output.stereo(metadata.properties.channels);
-        serve_encoded(
-            state,
-            opened.file,
-            output.encoding,
-            output.content_type,
-            method,
-            stereo,
-        )
-        .await?
-    } else {
-        serve_opened(opened, &metadata.format, method, headers).await?
+    let source_path = PathBuf::from(&metadata.path);
+    let opened =
+        tokio::task::spawn_blocking(move || audio::open(&roots, &source_path))
+            .await
+            .map_err(anyhow::Error::from)?
+            .map_err(|error| match error {
+                audio::OpenError::Unavailable => ApiError::NotFound,
+                audio::OpenError::Io(error) => {
+                    ApiError::Internal(error.into())
+                }
+            })?;
+    let mut response = match delivery {
+        Delivery::Encoded(output) => {
+            let stereo = output.stereo(metadata.properties.channels);
+            serve_encoded(
+                state,
+                opened.file,
+                output.encoding,
+                output.content_type,
+                method,
+                stereo,
+            )
+            .await?
+        }
+        Delivery::Catalog(output) => {
+            let tags =
+                export::TrackTags::load(&state.pool, recording_id, None)
+                    .await?;
+            let cover = tags.cover(&state.pool, recording_id).await?;
+            let permit =
+                state.transcode_slots.try_acquire_owned().map_err(|_| {
+                    ApiError::Conflict(
+                        "Too many prepared downloads; retry later",
+                    )
+                })?;
+            let (file, copy, format) = if let Some(output) = output {
+                let stereo = output.stereo(metadata.properties.channels);
+                let file = export::encode(&output, opened.file, stereo)
+                    .await
+                    .map_err(ApiError::Internal)?;
+                let format = match output.extension {
+                    "m4a" => "mp4",
+                    extension => extension,
+                };
+                (file, false, format.to_owned())
+            } else {
+                (opened.file, true, metadata.format)
+            };
+            let roots = state.roots.clone();
+            let prepared = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                let file = if copy { export::copy(file)? } else { file };
+                let lyrics =
+                    export::lyrics(&roots, FilePath::new(&metadata.path));
+                export::prepared(
+                    file,
+                    tags,
+                    cover.as_ref().map(|art| art.data.as_slice()),
+                    lyrics,
+                )
+            })
+            .await
+            .map_err(anyhow::Error::from)??;
+            serve_opened(prepared, &format, method, headers).await?
+        }
+        _ => serve_opened(opened, &metadata.format, method, headers).await?,
     };
     if response.status().is_success()
         && let Some(filename) = filename

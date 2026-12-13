@@ -9,7 +9,7 @@ use dioxus_primitives::{
     },
     toast::{ToastOptions, use_toast},
 };
-use shprotify_core::{AudioFile, ImportAudioProperties};
+use shprotify_core::{AudioFile, ImportAudioProperties, Recording};
 use wasm_bindgen_futures::JsFuture;
 
 use crate::{
@@ -18,6 +18,7 @@ use crate::{
     controls::{
         button::{Button, ButtonVariant},
         card::{Card, CardHeader},
+        switch::Switch,
     },
     session::AppState,
 };
@@ -61,44 +62,56 @@ pub(crate) fn audio_quality_badge(
     }
 }
 
-/// Show measured properties separately for each registered audio file.
+/// Show the audio file's properties and last known source location.
 pub(crate) fn audio_details(
-    recording_id: i64,
-    files: &[AudioFile],
-    show_paths: bool,
-    title: &str,
-    artist: &str,
+    recording: &Recording,
+    editable: bool,
     on_changed: EventHandler<()>,
 ) -> Element {
+    let source = recording.external_source.as_ref();
+    let file = recording.files.first();
+    let path = source.map(|source| {
+        format!("{}/{}", source.library.trim_end_matches('/'), source.path)
+    });
+    let sha256 = source.and_then(|source| source.sha256.as_deref());
+
     rsx! {
         section { class: "audio-details", aria_labelledby: "audio-details",
-            h2 { id: "audio-details", "Audio files" }
-            if files.is_empty() {
-                p { class: "muted", "No audio files are registered for this track." }
-            }
-            for (index, file) in files.iter().enumerate() {
-                Card { key: "{file.id}", "data-audio-file": "true",
-                    CardHeader {
-                        h3 {
-                            if files.len() == 1 { "Audio properties" }
-                            else { "File {index + 1}" }
-                        }
-                        div { class: "audio-file-header-actions",
-                            {quality_badge(std::slice::from_ref(file))}
-                            if show_paths {
-                                ManagedFileActions {
-                                    file: file.id, title: title.to_owned(),
-                                    artist: artist.to_owned(), on_changed,
+            h2 { id: "audio-details", "Audio file" }
+            if file.is_some() || path.is_some() {
+                Card { "data-audio-file": "true",
+                    if let Some(file) = file {
+                        CardHeader {
+                            h3 { "Audio properties" }
+                            div { class: "audio-file-header-actions",
+                                {quality_badge(std::slice::from_ref(file))}
+                                if editable {
+                                    ManagedFileActions {
+                                        file: file.id, title: recording.title.clone(),
+                                        artist: recording.artists.iter()
+                                            .map(|artist| artist.name.as_str())
+                                            .collect::<Vec<_>>().join(", "),
+                                        on_changed,
+                                    }
                                 }
                             }
                         }
+                        {file_properties(file)}
                     }
-                    {file_properties(file)}
-                    if show_paths {
-                        FilePath { recording_id, file_id: file.id }
+                    if let Some(path) = path {
+                        FileLocation {
+                            path, sha256: sha256.map(str::to_owned),
+                            missing: file.is_none(),
+                        }
+                    } else if editable && let Some(file) = file {
+                        FilePath { recording_id: recording.id, file_id: file.id }
                     }
-                    SourceTags { recording_id, file_id: file.id }
+                    if let Some(file) = file {
+                        SourceTags { recording_id: recording.id, file_id: file.id }
+                    }
                 }
+            } else {
+                p { class: "muted", "No audio file is registered for this track." }
             }
         }
     }
@@ -126,6 +139,7 @@ fn DownloadDialog(
     let mut selected = use_signal(|| None::<i64>);
     let mut format = use_signal(String::new);
     let mut bitrate = use_signal(|| 192_u16);
+    let mut library_metadata = use_signal(|| true);
     let mut busy = use_signal(|| false);
     let toast = use_toast();
     let app: AppState = use_context();
@@ -192,6 +206,15 @@ fn DownloadDialog(
                         }
                     }
                 }
+                div { class: "metadata-review-status",
+                    span { "Include library metadata" }
+                    Switch {
+                        aria_label: "Include library metadata",
+                        checked: Some(library_metadata()),
+                        disabled: busy(),
+                        on_checked_change: move |checked| library_metadata.set(checked),
+                    }
+                }
                 footer { class: "audio-download-actions",
                     Button { variant: ButtonVariant::Ghost,
                         onclick: move |_| on_close.call(()), "Cancel" }
@@ -201,6 +224,7 @@ fn DownloadDialog(
                             if *busy.peek() { return; }
                             let Some((revision, connection)) = app.snapshot() else { return; };
                             let format = format();
+                            let include_metadata = library_metadata();
                             let bitrate = (format != "flac").then_some(bitrate());
                             busy.set(true);
                             let original = format.is_empty();
@@ -231,6 +255,10 @@ fn DownloadDialog(
                                         id, &format, bitrate,
                                     ).await,
                             };
+                            let result = result.and_then(|ticket| {
+                                if include_metadata { ticket.with_library_metadata() }
+                                else { Ok(ticket) }
+                            });
                             let ticket = app.check(revision, result);
                             busy.set(false);
                             if let Ok(ticket) = ticket
@@ -461,43 +489,51 @@ fn properties_view(
 
 #[component]
 fn FilePath(recording_id: i64, file_id: i64) -> Element {
-    let toast = use_toast();
     let query = use_catalog(move |connection, _| async move {
         connection.audio_file_path(recording_id, file_id).await
     });
+    query_view(query, |path| rsx! { FileLocation { path: path.clone() } })
+}
+
+#[component]
+fn FileLocation(
+    path: String,
+    #[props(default)] sha256: Option<String>,
+    #[props(default)] missing: bool,
+) -> Element {
+    let toast = use_toast();
     rsx! {
         div { class: "audio-file-location",
-            {query_view(query, |path| {
-                let path = path.clone();
-                rsx! {
-                    dl { class: "audio-file-path",
-                        dt { "File path" }
-                        dd { code { "{path}" } }
-                    }
-                    Button {
-                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        aria_label: "Copy file path", title: "Copy file path",
-                        onclick: move |_| {
-                            let writing = write_clipboard(&path);
-                            spawn(async move {
-                                if let Some(writing) = writing
-                                    && JsFuture::from(writing).await.is_ok()
-                                {
-                                    toast.success("File path copied".into(), ToastOptions::new());
-                                } else {
-                                    toast.error(
-                                        "Could not copy file path".into(),
-                                        ToastOptions::new().description(
-                                            "Select the path and copy it manually.",
-                                        ),
-                                    );
-                                }
-                            });
-                        },
-                        Copy { size: "1rem" }
-                    }
+            dl { class: "audio-file-path",
+                dt { if missing { "Last known file path" } else { "File path" } }
+                dd { code { "{path}" } }
+                if let Some(hash) = sha256 {
+                    dt { "SHA-256" }
+                    dd { code { "{hash}" } }
                 }
-            })}
+            }
+            Button {
+                variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                aria_label: "Copy file path", title: "Copy file path",
+                onclick: move |_| {
+                    let writing = write_clipboard(&path);
+                    spawn(async move {
+                        if let Some(writing) = writing
+                            && JsFuture::from(writing).await.is_ok()
+                        {
+                            toast.success("File path copied".into(), ToastOptions::new());
+                        } else {
+                            toast.error(
+                                "Could not copy file path".into(),
+                                ToastOptions::new().description(
+                                    "Select the path and copy it manually.",
+                                ),
+                            );
+                        }
+                    });
+                },
+                Copy { size: "1rem" }
+            }
         }
     }
 }

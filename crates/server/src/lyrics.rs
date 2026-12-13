@@ -99,10 +99,13 @@ impl LyricsService {
     ) -> anyhow::Result<Lyrics> {
         if self.policy.local {
             let roots = self.roots.clone();
-            let path = Path::new(&file.path).with_extension("lrc");
-            if let Some(lyrics) =
-                tokio::task::spawn_blocking(move || local(&roots, &path))
-                    .await?
+            let path = PathBuf::from(&file.path);
+            if let Some(lyrics) = tokio::task::spawn_blocking(move || {
+                local(&roots, &path.with_extension("lrc")).or_else(|| {
+                    embedded(&roots, &path).and_then(|text| parse_local(&text))
+                })
+            })
+            .await?
             {
                 return Ok(lyrics);
             }
@@ -260,16 +263,52 @@ impl LyricsService {
 }
 
 fn local(roots: &[PathBuf], path: &Path) -> Option<Lyrics> {
+    parse_local(&read_sidecar(roots, path)?)
+}
+
+/// Read the UTF-8 lyric sidecar of a registered file within its audio root.
+pub(crate) fn read_sidecar(roots: &[PathBuf], path: &Path) -> Option<String> {
     let file = audio::open(roots, path).ok()?;
     let mut text = String::new();
     file.file
         .take((MAX_LYRICS_BYTES + 1) as u64)
         .read_to_string(&mut text)
         .ok()?;
+    (!text.trim().is_empty() && text.len() <= MAX_LYRICS_BYTES).then_some(text)
+}
+
+/// Read embedded lyrics without changing the source or contacting a provider.
+pub(crate) fn embedded(roots: &[PathBuf], path: &Path) -> Option<String> {
+    use lofty::{
+        config::ParseOptions, file::TaggedFileExt, probe::Probe, tag::ItemKey,
+    };
+
+    let file = audio::open(roots, path).ok()?;
+    let tagged = Probe::new(std::io::BufReader::new(file.file))
+        .options(
+            ParseOptions::new()
+                .read_properties(false)
+                .read_cover_art(false),
+        )
+        .guess_file_type()
+        .ok()?
+        .read()
+        .ok()?;
+    tagged
+        .tags()
+        .iter()
+        .find_map(|tag| tag.get_string(ItemKey::Lyrics))
+        .filter(|text| {
+            !text.trim().is_empty() && text.len() <= MAX_LYRICS_BYTES
+        })
+        .map(str::to_owned)
+}
+
+fn parse_local(text: &str) -> Option<Lyrics> {
     if text.len() > MAX_LYRICS_BYTES {
         return None;
     }
-    let lines = lrc::parse(&text);
+    let lines = lrc::parse(text);
     if lines.iter().any(|line| !line.text.is_empty()) {
         return Some(Lyrics::Synced {
             source: LyricsSource::Local,

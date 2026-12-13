@@ -44,11 +44,11 @@ pkgs.dockerTools.buildLayeredImage {
       "PATH=${shprotify}/bin:/bin"
       "HOME=/data"
       "XDG_CACHE_HOME=/data/cache"
+      "XDG_CONFIG_HOME=/config"
       "TMPDIR=/tmp"
       "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"
       "SHPROTIFY_HTTP__BIND=0.0.0.0:3000"
       "SHPROTIFY_DATABASE__PATH=/data/shprotify.db"
-      "SHPROTIFY_DOWNLOADS__DIRECTORY=/data/imports"
       "SHPROTIFY_LOGGING__FORMAT=json"
     ];
     Labels = {

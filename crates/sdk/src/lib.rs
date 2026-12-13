@@ -65,7 +65,7 @@ pub use audio_analysis::{
 };
 pub use catalog::{
     Artist, ArtistSummary, Artwork, AudioTags, BrowseRelease, CatalogSort,
-    EntityKind, Genre, GenreCollection, GenreCollectionsPage,
+    CatalogSource, EntityKind, Genre, GenreCollection, GenreCollectionsPage,
     GenreRecordingsPage, Page, Recording, RecordingBatch, Release,
     ReleasePage, SearchHit, SearchPage, Track,
 };
@@ -130,6 +130,9 @@ pub struct Client {
 pub struct Capabilities {
     /// Allow catalog reads without a session.
     pub public_catalog: bool,
+    /// At least one external library folder is configured.
+    #[serde(default)]
+    pub external_library_enabled: bool,
     /// Whether accounts may opt into Gravatar.
     #[serde(default)]
     pub gravatar_enabled: bool,

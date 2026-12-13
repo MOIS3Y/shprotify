@@ -35,22 +35,29 @@ pub(crate) async fn recordings(
             WHERE a.recording_id=r.id AND a.artist_id=?1)) \
         AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t \
             WHERE t.recording_id=r.id AND t.release_id=?2)) \
-        AND (?3 IS NULL OR r.has_audio=?3) AND (?4 IS NULL OR c.confirmed=?4)
+        AND (?3 IS NULL OR r.has_audio=?3)
+        AND (?3 IS NOT NULL OR r.has_audio OR NOT EXISTS(
+            SELECT 1 FROM audio_files f JOIN external_audio_sources e
+                ON e.file_id=f.id WHERE f.recording_id=r.id)) AND (?4 IS NULL OR c.confirmed=?4)
         AND (NOT ?5 OR EXISTS(SELECT 1 FROM playback_events h
             WHERE h.recording_id=r.id AND h.kind='full')
             OR EXISTS(SELECT 1 FROM recording_reactions v
-                WHERE v.recording_id=r.id AND v.reaction='like'))",
+                WHERE v.recording_id=r.id AND v.reaction='like'))
+        AND (?6 IS NULL OR ?6=EXISTS(SELECT 1 FROM audio_files f JOIN external_audio_sources e ON e.file_id=f.id WHERE f.recording_id=r.id))",
     )
     .bind(q.artist_id)
     .bind(q.release_id)
     .bind(q.has_audio)
     .bind(q.confirmed)
     .bind(q.engaged)
+    .bind(q.source.map(|source| source.external()))
     .fetch_one(&mut *tx)
     .await?;
     let items = sqlx::query_as(
         "WITH candidates AS (
             SELECT r.*, c.confirmed, album.id AS release_id,
+                EXISTS(SELECT 1 FROM audio_files f JOIN external_audio_sources e
+                    ON e.file_id=f.id WHERE f.recording_id=r.id) AS external,
                 album.title AS release_title,
                 COALESCE(c.first_release_year, album.release_year) AS year,
                 CASE WHEN ?4='popularity' THEN (
@@ -77,11 +84,15 @@ pub(crate) async fn recordings(
                 WHERE a.recording_id=r.id AND a.artist_id=?1))
             AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t
                 WHERE t.recording_id=r.id AND t.release_id=?2))
-            AND (?3 IS NULL OR r.has_audio=?3) AND (?8 IS NULL OR c.confirmed=?8)
+            AND (?3 IS NULL OR r.has_audio=?3)
+        AND (?3 IS NOT NULL OR r.has_audio OR NOT EXISTS(
+            SELECT 1 FROM audio_files f JOIN external_audio_sources e
+                ON e.file_id=f.id WHERE f.recording_id=r.id)) AND (?8 IS NULL OR c.confirmed=?8)
         AND (NOT ?9 OR EXISTS(SELECT 1 FROM playback_events h
             WHERE h.recording_id=r.id AND h.kind='full')
             OR EXISTS(SELECT 1 FROM recording_reactions v
                 WHERE v.recording_id=r.id AND v.reaction='like'))
+        AND (?10 IS NULL OR ?10=EXISTS(SELECT 1 FROM audio_files f JOIN external_audio_sources e ON e.file_id=f.id WHERE f.recording_id=r.id))
         )
         SELECT *, CASE WHEN release_id IS NOT NULL THEN
             json_object('id', release_id, 'title', release_title)
@@ -117,6 +128,7 @@ pub(crate) async fn recordings(
     .bind(q.offset)
     .bind(q.confirmed)
     .bind(q.engaged)
+    .bind(q.source.map(|source| source.external()))
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -147,7 +159,16 @@ pub(crate) async fn recording(
     id: i64,
 ) -> Result<Option<RecordingDetail>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT r.*, m.mbid, c.first_release_year, c.confirmed \
+        "SELECT r.*, m.mbid, c.first_release_year, c.confirmed,
+            (SELECT json_object(
+                'library',e.root,'path',e.relative_path,
+                'sha256',h.sha256,'available',json(
+                    CASE WHEN e.available THEN 'true' ELSE 'false' END)
+             ) FROM external_audio_sources e
+               JOIN audio_files f ON f.id=e.file_id
+               LEFT JOIN audio_file_hashes h ON h.file_id=f.id
+               WHERE f.recording_id=r.id ORDER BY f.id LIMIT 1
+            ) AS external_source \
          FROM client_recordings r \
          JOIN recordings c ON c.id=r.id \
          LEFT JOIN catalog_metadata m \
@@ -171,12 +192,15 @@ pub(crate) async fn releases(
             WHERE a.release_id=r.id AND a.artist_id=?1)) \
         AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t \
             WHERE t.release_id=r.id AND t.recording_id=?2)) \
-        AND (?3 IS NULL OR r.kind=?3) AND (?4 IS NULL OR r.has_audio=?4)",
+        AND (?3 IS NULL OR r.kind=?3) AND (?4 IS NULL OR r.has_audio=?4)
+        AND (?4 IS NOT NULL OR NOT r.external OR r.has_audio)
+        AND (?5 IS NULL OR ?5=r.external)",
     )
     .bind(q.artist_id)
     .bind(q.recording_id)
     .bind(q.kind)
     .bind(q.has_audio)
+    .bind(q.source.map(|source| source.external()))
     .fetch_one(&mut *tx)
     .await?;
     let items = sqlx::query_as(
@@ -199,6 +223,8 @@ pub(crate) async fn releases(
             AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t
                 WHERE t.release_id=r.id AND t.recording_id=?2))
             AND (?3 IS NULL OR r.kind=?3) AND (?4 IS NULL OR r.has_audio=?4)
+        AND (?4 IS NOT NULL OR NOT r.external OR r.has_audio)
+        AND (?9 IS NULL OR ?9=r.external)
         )
         SELECT * FROM candidates
         ORDER BY CASE ?5 WHEN 'duration' THEN duration_ms IS NULL
@@ -224,6 +250,7 @@ pub(crate) async fn releases(
     .bind(q.order.descending())
     .bind(q.limit)
     .bind(q.offset)
+    .bind(q.source.map(|source| source.external()))
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -253,14 +280,20 @@ pub(crate) async fn artists(
     q: &ArtistQuery,
 ) -> Result<(Vec<ArtistSummary>, i64), sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let total = sqlx::query_scalar("SELECT count(*) FROM artists")
-        .fetch_one(&mut *tx)
-        .await?;
+    let total = sqlx::query_scalar(
+        "SELECT count(*) FROM client_artists WHERE (NOT external OR has_audio)
+         AND (?1 IS NULL OR ?1=external)",
+    )
+    .bind(q.source.map(|source| source.external()))
+    .fetch_one(&mut *tx)
+    .await?;
     let items = sqlx::query_as(
         "SELECT a.*, c.description, m.mbid FROM client_artists a
         JOIN artists c ON c.id=a.id
         LEFT JOIN catalog_metadata m
             ON m.entity_type='artist' AND m.entity_id=a.id
+        WHERE (NOT a.external OR a.has_audio)
+        AND (?5 IS NULL OR ?5=a.external)
         ORDER BY \
         CASE WHEN ?1='name' AND ?2=0 THEN a.name END COLLATE catalog_name ASC, \
         CASE WHEN ?1='name' AND ?2=1 THEN a.name END COLLATE catalog_name DESC, \
@@ -275,6 +308,7 @@ pub(crate) async fn artists(
     .bind(q.order.descending())
     .bind(q.limit)
     .bind(q.offset)
+    .bind(q.source.map(|source| source.external()))
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;

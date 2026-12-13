@@ -13,6 +13,9 @@ pub(crate) enum FileError {
     /// The normalized path is already assigned to a catalog file.
     #[error("File path is already registered")]
     PathConflict,
+    /// The one audio slot is already occupied.
+    #[error("This track already has an audio file")]
+    RecordingHasAudio,
     /// Unexpected storage failure, reserved for server logs.
     #[error(transparent)]
     Storage(#[from] sqlx::Error),
@@ -38,7 +41,7 @@ pub(crate) async fn create(
                    sample_rate_hz, channels, bit_depth, bitrate_bps",
     )
     .bind(recording_id)
-    .bind(input.path)
+    .bind(&input.path)
     .bind(input.format)
     .bind(properties.size_bytes)
     .bind(properties.duration_ms)
@@ -53,11 +56,20 @@ pub(crate) async fn create(
         Ok(Some(file)) => Ok(file),
         Ok(None) => Err(FileError::MissingRecording),
         Err(error) => {
-            if error
-                .as_database_error()
-                .is_some_and(|cause| cause.is_unique_violation())
+            if let Some(cause) = error.as_database_error()
+                && cause.is_unique_violation()
             {
-                return Err(FileError::PathConflict);
+                let path_registered: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM audio_files WHERE path=?)",
+                )
+                .bind(&input.path)
+                .fetch_one(pool)
+                .await?;
+                return Err(if path_registered {
+                    FileError::PathConflict
+                } else {
+                    FileError::RecordingHasAudio
+                });
             }
             Err(error.into())
         }
@@ -71,11 +83,9 @@ pub(crate) async fn find(
     file_id: i64,
 ) -> Result<Option<AudioFile>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, recording_id, path, format, size_bytes, duration_ms, \
+        "SELECT id, recording_id, (SELECT path FROM resolved_audio_paths WHERE id=files.id) path, format, size_bytes, duration_ms, \
                 sample_rate_hz, channels, bit_depth, bitrate_bps \
-         FROM audio_files WHERE recording_id = ? AND id = ? \
-         AND NOT EXISTS(SELECT 1 FROM file_removals d \
-             WHERE d.file_id=audio_files.id AND d.status='pending')",
+         FROM playable_audio_files files WHERE recording_id = ? AND id = ?",
     )
     .bind(recording_id)
     .bind(file_id)
@@ -104,12 +114,12 @@ pub(crate) async fn list(
         return Err(FileError::MissingRecording);
     }
     let files = sqlx::query_as(
-        "SELECT id, recording_id, path, format, size_bytes, duration_ms, \
+        "SELECT id, recording_id, (SELECT path FROM resolved_audio_paths WHERE id=files.id) path, format, size_bytes, duration_ms, \
                 sample_rate_hz, channels, bit_depth, bitrate_bps \
-         FROM audio_files WHERE recording_id = ? \
+         FROM audio_files files WHERE recording_id = ? \
          AND NOT EXISTS(SELECT 1 FROM file_removals d \
-             WHERE d.file_id=audio_files.id AND d.status='pending') \
-         ORDER BY COALESCE(playback_order,id),id LIMIT ? OFFSET ?",
+             WHERE d.file_id=files.id AND d.status='pending') \
+         ORDER BY id LIMIT ? OFFSET ?",
     )
     .bind(recording_id)
     .bind(limit)
@@ -145,9 +155,9 @@ mod tests {
         (directory, pool, recording.id)
     }
 
-    /// Files of different formats persist without reading or modifying bytes.
+    /// Only one file may be registered, without reading or modifying bytes.
     #[tokio::test]
-    async fn persists_multiple_formats_and_declared_properties() {
+    async fn persists_only_one_file_and_declared_properties() {
         let (directory, pool, recording) = setup().await;
         let physical = directory.path().join("track.flac");
         std::fs::write(&physical, b"untouched bytes").unwrap();
@@ -171,7 +181,7 @@ mod tests {
         .await
         .unwrap();
         let absent = directory.path().join("track.mp3");
-        let other = create(
+        let result = create(
             &pool,
             recording,
             NewAudioFile::new(
@@ -181,8 +191,8 @@ mod tests {
             )
             .unwrap(),
         )
-        .await
-        .unwrap();
+        .await;
+        assert!(matches!(result, Err(FileError::RecordingHasAudio)));
         assert!(!absent.exists());
         assert_eq!(std::fs::read(&physical).unwrap(), b"untouched bytes");
         pool.close().await;
@@ -198,10 +208,7 @@ mod tests {
         assert_eq!(stored.properties.channels, Some(2));
         assert_eq!(stored.properties.bit_depth, Some(16));
         assert_eq!(stored.properties.bitrate_bps, Some(900000));
-        let page = list(&pool, recording, 1, 1).await.unwrap();
-        assert_eq!(page[0].id, other.id);
-        assert!(page[0].properties.bit_depth.is_none());
-        assert!(list(&pool, recording, 50, 2).await.unwrap().is_empty());
+        assert!(list(&pool, recording, 1, 1).await.unwrap().is_empty());
         pool.close().await;
     }
 

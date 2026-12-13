@@ -74,12 +74,27 @@ pub(crate) fn run(
 /// summary; no audio event or tag read occurs for unchanged files.
 pub(crate) fn run_incremental(
     roots: &[PathBuf],
+    unchanged: impl FnMut(&Path) -> Result<bool>,
+    emit: impl FnMut(Event) -> Result<()>,
+) -> Result<Summary> {
+    run_with_directories(roots, unchanged, emit, |_| Ok(()))
+}
+
+/// Observe each listed directory after processing its subtree.
+pub(crate) fn run_with_directories(
+    roots: &[PathBuf],
     mut unchanged: impl FnMut(&Path) -> Result<bool>,
     mut emit: impl FnMut(Event) -> Result<()>,
+    mut directory_done: impl FnMut(&Path) -> Result<()>,
 ) -> Result<Summary> {
-    let mut pending = roots.to_vec();
+    let mut pending: Vec<_> =
+        roots.iter().cloned().map(|root| (root, false)).collect();
     let mut counts = Summary::default();
-    while let Some(directory) = pending.pop() {
+    while let Some((directory, listed)) = pending.pop() {
+        if listed {
+            directory_done(&directory)?;
+            continue;
+        }
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) => {
@@ -92,6 +107,7 @@ pub(crate) fn run_incremental(
                 continue;
             }
         };
+        pending.push((directory.clone(), true));
         for entry in entries {
             let entry = match entry {
                 Ok(entry) => entry,
@@ -114,13 +130,17 @@ pub(crate) fn run_incremental(
                 }
             };
             if kind.is_dir() {
-                pending.push(path);
+                pending.push((path, false));
             } else if kind.is_file() {
+                if is_sidecar(&path) {
+                    counts.skipped += 1;
+                    continue;
+                }
                 if unchanged(&path)? {
                     counts.unchanged += 1;
                     continue;
                 }
-                match metadata::read(&path) {
+                match metadata::read_external(&path) {
                     Ok(Some(file)) => {
                         emit(Event::Audio {
                             file: Box::new(file),
@@ -139,6 +159,18 @@ pub(crate) fn run_incremental(
     }
     emit(Event::Summary { counts })?;
     Ok(counts)
+}
+
+/// Sidecars are consumed by their own readers. In particular,
+/// JPEG markers can resemble an MPEG frame signature to the audio probe.
+fn is_sidecar(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ["jpg", "jpeg", "png", "lrc"]
+                .iter()
+                .any(|supported| ext.eq_ignore_ascii_case(supported))
+        })
 }
 
 /// Count and emit a filesystem/probe failure, preserving its error chain.

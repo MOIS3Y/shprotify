@@ -455,7 +455,13 @@ mod tests {
         }
         let list = &paths["/api/v1/releases"]["get"];
         assert_eq!(list["operationId"], "list_releases");
-        assert_eq!(list["parameters"].as_array().unwrap().len(), 8);
+        assert!(
+            list["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|parameter| { parameter["name"] == "source" })
+        );
         let detail = &paths["/api/v1/releases/{id}"]["get"];
         assert_eq!(detail["operationId"], "get_release");
         assert!(detail["responses"]["404"].is_object());
@@ -495,7 +501,13 @@ mod tests {
         }
         let list = &paths["/api/v1/recordings"]["get"];
         assert_eq!(list["operationId"], "list_recordings");
-        assert_eq!(list["parameters"].as_array().unwrap().len(), 9);
+        assert!(
+            list["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|parameter| { parameter["name"] == "source" })
+        );
         let detail = &paths["/api/v1/recordings/{id}"]["get"];
         assert_eq!(detail["operationId"], "get_recording");
         assert!(detail["responses"]["404"].is_object());
