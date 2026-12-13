@@ -565,7 +565,7 @@ fn DownloadHistory(
                 history_filters::HistoryControls { filter, offset }
             } else {
                 header { class: "scan-history-header",
-                    h2 { if source == Some(ImportSource::Upload) { "Recent uploads" } else { "Recent downloads" } }
+                    h2 { if source == Some(ImportSource::Upload) { "Recent uploads" } else { "Recent imports" } }
                     Link { to: Route::ImportHistory {}, class: "scan-history-link",
                         "View import history" ChevronRight { size: "1rem" }
                     }
@@ -579,7 +579,6 @@ fn DownloadHistory(
                             "No matching imports"
                         } else if offset() > 0 { "No imports on this page" }
                         else if source == Some(ImportSource::Upload) { "No uploads yet" }
-                        else if source.is_some() { "No downloads yet" }
                         else { "No imports yet" },
                         if offset() == 0 && filter.read().query.is_empty() && filter.read().status.is_none() {
                             p { "Your activity will appear here when you start an import." }
