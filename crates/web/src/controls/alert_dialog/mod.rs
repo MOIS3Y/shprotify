@@ -19,6 +19,7 @@ pub(crate) fn ConfirmDialog(
     description: String,
     action_label: String,
     on_confirm: EventHandler<()>,
+    #[props(default)] content: Option<Element>,
 ) -> Element {
     rsx! {
         AlertDialogRoot {
@@ -33,6 +34,7 @@ pub(crate) fn ConfirmDialog(
                     class: Styles::dx_alert_dialog_description,
                     "{description}"
                 }
+                {content}
                 AlertDialogActions { class: Styles::dx_alert_dialog_actions,
                     AlertDialogCancel { class: Styles::dx_alert_dialog_cancel, "Cancel" }
                     AlertDialogAction {

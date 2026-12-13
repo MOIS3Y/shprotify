@@ -16,7 +16,9 @@ mod playlists;
 
 pub use player::{Listening, PlaybackOrder, Repeat};
 pub use playlists::PlaylistSnapshot;
-pub use shprotify_sdk::{AutomationSchedule, AutomationStatus};
+pub use shprotify_sdk::{
+    AutomationSchedule, AutomationStatus, ClearedHistory,
+};
 pub use shprotify_sdk::{
     LyricLine, Lyrics, LyricsSource, Mood, MoodMix, MoodShelfItem, MoodStatus,
     PersonalMix,
@@ -299,6 +301,23 @@ impl Connection {
     ) -> Result<ScanPage<ScanJob>, Error> {
         self.client
             .library_scans(self.require_credential()?, limit, offset)
+            .await
+    }
+
+    /// Clear old scan reports with the current administrator session.
+    ///
+    /// # Errors
+    ///
+    /// See [Client::clear_library_scan_history].
+    pub async fn clear_library_scan_history(
+        &self,
+        older_than_days: u32,
+    ) -> Result<ClearedHistory, Error> {
+        self.client
+            .clear_library_scan_history(
+                self.require_credential()?,
+                older_than_days,
+            )
             .await
     }
 
@@ -1033,6 +1052,23 @@ impl Connection {
     ) -> Result<ScanPage<AudioAnalysisJob>, Error> {
         self.client
             .audio_analysis_history(self.require_credential()?, limit, offset)
+            .await
+    }
+
+    /// Clear old analysis reports with the current administrator session.
+    ///
+    /// # Errors
+    ///
+    /// See [Client::clear_audio_analysis_history].
+    pub async fn clear_audio_analysis_history(
+        &self,
+        older_than_days: u32,
+    ) -> Result<ClearedHistory, Error> {
+        self.client
+            .clear_audio_analysis_history(
+                self.require_credential()?,
+                older_than_days,
+            )
             .await
     }
 

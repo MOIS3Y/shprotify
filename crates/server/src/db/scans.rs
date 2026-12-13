@@ -9,6 +9,26 @@ use crate::{
     library::browse::Order,
 };
 
+/// Delete only terminal reports outside the retention window. Diagnostics
+/// follow through their foreign key; catalog and worker data are independent.
+pub(crate) async fn clear_history(
+    pool: &SqlitePool,
+    retention_seconds: i64,
+) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query(
+        "DELETE FROM library_scans
+         WHERE status!='running' AND unixepoch(finished_at)<unixepoch()-?
+           AND NOT EXISTS (
+               SELECT 1 FROM automation_schedules
+               WHERE kind='library' AND last_job_id=library_scans.id
+           )",
+    )
+    .bind(retention_seconds)
+    .execute(pool)
+    .await?
+    .rows_affected())
+}
+
 /// Atomically admit one scan and capture the configured canonical roots.
 pub(crate) async fn create(
     pool: &SqlitePool,

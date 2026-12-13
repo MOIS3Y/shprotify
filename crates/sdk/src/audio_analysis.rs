@@ -4,7 +4,8 @@ use http::{Method, StatusCode};
 use serde::Deserialize;
 
 use crate::{
-    Client, Credential, Error, Recording, ScanIssue, ScanPage, ScanStatus,
+    ClearedHistory, Client, Credential, Error, Recording, ScanIssue, ScanPage,
+    ScanStatus,
 };
 
 const ANALYSIS: &str = "library/audio-analysis";
@@ -119,6 +120,24 @@ impl Client {
             limit,
             offset,
             None,
+        )
+        .await
+    }
+
+    /// Clear old audio analysis reports and diagnostics as an administrator.
+    ///
+    /// # Errors
+    ///
+    /// Requires administrator access and a positive age in days.
+    pub async fn clear_audio_analysis_history(
+        &self,
+        session: &Credential,
+        older_than_days: u32,
+    ) -> Result<ClearedHistory, Error> {
+        self.clear_report_history(
+            session,
+            "library/audio-analysis/jobs",
+            older_than_days,
         )
         .await
     }

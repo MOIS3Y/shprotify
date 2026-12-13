@@ -28,6 +28,7 @@ use crate::{
 
 use super::{
     error::{ApiError, ErrorResponse},
+    job_history::{ClearedHistory, HistoryCutoff},
     pagination::Pagination,
 };
 
@@ -50,7 +51,7 @@ pub(super) fn admin(
 ) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(status, start))
-        .routes(routes!(history))
+        .routes(routes!(history, clear_history))
         .routes(routes!(errors))
         .with_state(AnalysisState { pool, service })
 }
@@ -225,6 +226,30 @@ async fn history(
         limit,
         offset,
     }))
+}
+
+/// Delete old reports and diagnostics, preserving active and scheduled runs.
+#[utoipa::path(
+    delete, path = "/library/audio-analysis/jobs", tag = "Admin: Library",
+    operation_id = "clear_audio_analysis_history", params(HistoryCutoff),
+    security(("personal_key" = [])),
+    responses(
+        (status = 200, body = ClearedHistory, description = "Reports deleted"),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 403, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    )
+)]
+async fn clear_history(
+    _admin: Admin,
+    State(state): State<AnalysisState>,
+    query: Result<Query<HistoryCutoff>, QueryRejection>,
+) -> Result<Json<ClearedHistory>, ApiError> {
+    let retention = HistoryCutoff::retention_seconds(query)?;
+    let deleted =
+        db::audio_analysis::clear_history(&state.pool, retention).await?;
+    Ok(Json(ClearedHistory { deleted }))
 }
 
 #[utoipa::path(

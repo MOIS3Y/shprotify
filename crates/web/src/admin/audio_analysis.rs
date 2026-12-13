@@ -139,9 +139,9 @@ pub(super) fn AudioAnalysis() -> Element {
 /// Browse all finished analysis runs with their saved diagnostics.
 #[component]
 pub(super) fn FullAnalysisHistory() -> Element {
-    let offset = use_signal(|| 0);
-    let selected = use_signal(|| None);
-    let query = use_catalog(move |connection, _| {
+    let mut offset = use_signal(|| 0);
+    let mut selected = use_signal(|| None);
+    let mut query = use_catalog(move |connection, _| {
         let start = offset();
         let limit = connection
             .capabilities()
@@ -152,6 +152,17 @@ pub(super) fn FullAnalysisHistory() -> Element {
     });
     rsx! {
         div { class: "scan-history",
+            super::job_history::ClearOldRuns {
+                audio_analysis: true,
+                on_cleared: move |_| {
+                    selected.set(None);
+                    if offset() == 0 {
+                        query.restart();
+                    } else {
+                        offset.set(0);
+                    }
+                },
+            }
             {query_view(query, |page| rsx! {
                 {analysis_table(&page.items, selected)}
                 Pagination { offset, limit: page.limit, total: page.total,
@@ -255,7 +266,7 @@ fn analysis_table(
             table { class: "catalog-table scan-history-table", role: "table",
                 thead { role: "rowgroup", tr { role: "row",
                     th { scope: "col", "Run" }
-                    th { scope: "col", "Started (UTC)" }
+                    th { scope: "col", "Started" }
                     th { scope: "col", "Status" }
                     th { scope: "col", "Profile" }
                     for label in ["Queued", "Analyzed", "Failed"] {
@@ -267,8 +278,7 @@ fn analysis_table(
                         tr { key: "{job.id}", role: "row",
                             th { scope: "row", role: "rowheader", class: "scan-run-cell", "#{job.id}" }
                             td { role: "cell", class: "scan-start-cell",
-                                "{job.created_at}"
-                                span { class: "compact-cell-label", "UTC" }
+                                {super::job_history::started_at(&job.created_at)}
                             }
                             td { role: "cell", class: "scan-status-cell",
                                 ScanState { status: job.status }

@@ -15,6 +15,7 @@ pub(crate) mod error;
 mod genres;
 mod history;
 mod imports;
+mod job_history;
 mod lyrics;
 mod metadata;
 mod pagination;

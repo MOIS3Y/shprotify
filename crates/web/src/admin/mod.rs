@@ -1,6 +1,7 @@
 //! Server administration and its administrator-only page shell.
 
 mod audio_analysis;
+mod job_history;
 mod scans;
 mod schedule;
 

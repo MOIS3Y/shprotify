@@ -73,6 +73,26 @@ pub(crate) async fn pending(
     .await
 }
 
+/// Delete only terminal reports outside the retention window. Diagnostics
+/// follow through their foreign key; catalog and worker data are independent.
+pub(crate) async fn clear_history(
+    pool: &SqlitePool,
+    retention_seconds: i64,
+) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query(
+        "DELETE FROM audio_analysis_jobs
+         WHERE status!='running' AND unixepoch(finished_at)<unixepoch()-?
+           AND NOT EXISTS (
+               SELECT 1 FROM automation_schedules
+               WHERE kind='audio_analysis' AND last_job_id=audio_analysis_jobs.id
+           )",
+    )
+    .bind(retention_seconds)
+    .execute(pool)
+    .await?
+    .rows_affected())
+}
+
 /// Return the latest durable progress report, if analysis has been requested.
 pub(crate) async fn latest(
     pool: &SqlitePool,

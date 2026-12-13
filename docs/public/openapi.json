@@ -1082,6 +1082,20 @@
         ],
         "type": "object"
       },
+      "ClearedHistory": {
+        "properties": {
+          "deleted": {
+            "description": "Number of job reports deleted, excluding related diagnostic rows.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "type": "object"
+      },
       "CollectionStatus": {
         "description": "Current version and refresh status of a shared collection.",
         "properties": {
@@ -8676,6 +8690,55 @@
       }
     },
     "/api/v1/library/audio-analysis/jobs": {
+      "delete": {
+        "operationId": "clear_audio_analysis_history",
+        "parameters": [
+          {
+            "description": "Delete runs that finished more than this many days ago.",
+            "in": "query",
+            "name": "older_than_days",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClearedHistory"
+                }
+              }
+            },
+            "description": "Reports deleted"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Delete old reports and diagnostics, preserving active and scheduled runs.",
+        "tags": [
+          "Admin: Library"
+        ]
+      },
       "get": {
         "operationId": "list_audio_analysis_jobs",
         "parameters": [
@@ -9002,6 +9065,55 @@
       }
     },
     "/api/v1/library/scans": {
+      "delete": {
+        "operationId": "clear_library_scan_history",
+        "parameters": [
+          {
+            "description": "Delete runs that finished more than this many days ago.",
+            "in": "query",
+            "name": "older_than_days",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClearedHistory"
+                }
+              }
+            },
+            "description": "Reports deleted"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Delete old reports and diagnostics, preserving active and scheduled runs.",
+        "tags": [
+          "Admin: Library"
+        ]
+      },
       "get": {
         "description": "Requires the administrator role.",
         "operationId": "list_library_scans",

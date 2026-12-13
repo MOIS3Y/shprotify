@@ -74,6 +74,13 @@ pub struct ScanPage<T> {
     pub total: Option<i64>,
 }
 
+/// Number of job reports removed by an administrator.
+#[derive(Deserialize)]
+pub struct ClearedHistory {
+    /// Deleted reports, excluding their diagnostic rows.
+    pub deleted: u64,
+}
+
 impl Client {
     /// Request a scan of all configured library roots as an administrator.
     ///
@@ -110,6 +117,35 @@ impl Client {
     ) -> Result<ScanPage<ScanJob>, Error> {
         self.report_page(session, SCANS, limit, offset, Some("desc"))
             .await
+    }
+
+    /// Clear old scan reports and diagnostics as an administrator.
+    ///
+    /// # Errors
+    ///
+    /// Requires administrator access and a positive age in days.
+    pub async fn clear_library_scan_history(
+        &self,
+        session: &Credential,
+        older_than_days: u32,
+    ) -> Result<ClearedHistory, Error> {
+        self.clear_report_history(session, SCANS, older_than_days)
+            .await
+    }
+
+    pub(crate) async fn clear_report_history(
+        &self,
+        session: &Credential,
+        path: &str,
+        older_than_days: u32,
+    ) -> Result<ClearedHistory, Error> {
+        let mut url = self.address.endpoint(path);
+        url.query_pairs_mut()
+            .append_pair("older_than_days", &older_than_days.to_string());
+        self.transport
+            .send(Method::DELETE, url, Some(&session.access_token), None)
+            .await?
+            .json()
     }
 
     /// Read the current snapshot of one scan as an administrator.

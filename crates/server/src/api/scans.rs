@@ -22,6 +22,7 @@ use crate::{
 
 use super::{
     error::{ApiError, ErrorResponse},
+    job_history::{ClearedHistory, HistoryCutoff},
     pagination::Pagination,
 };
 
@@ -44,7 +45,7 @@ impl axum::extract::FromRef<ScanState> for SqlitePool {
 /// Register version-local scan operations and their shared OpenAPI schemas.
 pub(super) fn router(pool: SqlitePool, service: ScanService) -> OpenApiRouter {
     OpenApiRouter::new()
-        .routes(routes!(start_scan, list_scans))
+        .routes(routes!(start_scan, list_scans, clear_history))
         .routes(routes!(get_scan))
         .routes(routes!(list_scan_errors))
         .with_state(ScanState { pool, service })
@@ -229,6 +230,29 @@ async fn list_scans(
         offset,
         total,
     }))
+}
+
+/// Delete old reports and diagnostics, preserving active and scheduled runs.
+#[utoipa::path(
+    delete, path = "/library/scans", tag = "Admin: Library",
+    operation_id = "clear_library_scan_history", params(HistoryCutoff),
+    security(("personal_key" = [])),
+    responses(
+        (status = 200, body = ClearedHistory, description = "Reports deleted"),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 403, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    )
+)]
+async fn clear_history(
+    _admin: crate::auth::Admin,
+    State(state): State<ScanState>,
+    query: Result<Query<HistoryCutoff>, QueryRejection>,
+) -> Result<Json<ClearedHistory>, ApiError> {
+    let retention = HistoryCutoff::retention_seconds(query)?;
+    let deleted = db::scans::clear_history(&state.pool, retention).await?;
+    Ok(Json(ClearedHistory { deleted }))
 }
 
 /// Read file errors and matching issues without exposing SQL diagnostics.

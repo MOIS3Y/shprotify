@@ -45,6 +45,107 @@ async fn request(
     (status, headers, body)
 }
 
+#[tokio::test]
+async fn clears_only_old_terminal_job_reports_and_their_diagnostics() {
+    let directory = tempfile::tempdir().unwrap();
+    let pool = db::connect(&directory.path().join("catalog.db"))
+        .await
+        .unwrap();
+    let token = auth::token().unwrap();
+    db::users::create(&pool, "operator", &auth::digest(&token))
+        .await
+        .unwrap();
+    db::users::set_role(&pool, "operator", Role::Admin)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO library_scans(id,status,roots,finished_at) VALUES
+           (1,'completed','[]',datetime('now','-120 days')),
+           (2,'completed','[]',datetime('now','-2 days')),
+           (3,'running','[]',NULL),
+           (4,'completed','[]',datetime('now','-120 days')),
+           (5,'failed','[]',datetime('now','-20 days')),
+           (6,'interrupted','[]',datetime('now','-45 days'));
+         INSERT INTO audio_analysis_jobs
+           (id,status,max_audio_seconds,total,finished_at)
+           SELECT id,status,0,0,finished_at FROM library_scans;
+         INSERT INTO library_scan_errors(scan_id,path,message)
+           SELECT id,'file','diagnostic' FROM library_scans;
+         INSERT INTO audio_analysis_errors(job_id,path,message)
+           SELECT id,'file','diagnostic' FROM audio_analysis_jobs;
+         INSERT INTO automation_schedules
+           (kind,enabled,interval_seconds,last_job_id)
+           VALUES ('library',1,3600,1),('audio_analysis',1,1800,1);
+         INSERT INTO audio_analysis_results VALUES
+           (hex(zeroblob(32)),'test',0,zeroblob(4));",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = super::router(
+        &crate::config::AuthConfig::default(),
+        &crate::config::DocsConfig { enabled: false },
+        &pool,
+        crate::jobs::ScanService::new(pool.clone(), vec![]),
+    );
+
+    for path in [
+        "/api/v1/library/scans",
+        "/api/v1/library/audio-analysis/jobs",
+    ] {
+        for query in ["", "?older_than_days=0", "?older_than_days=-1"] {
+            let (status, _, _) = request(
+                &app,
+                "DELETE",
+                &format!("{path}{query}"),
+                Some(&token),
+                Value::Null,
+            )
+            .await;
+            assert_eq!(status, 400);
+        }
+        for (days, deleted) in [(90, 1), (30, 1), (7, 1), (7, 0)] {
+            let (status, _, body) = request(
+                &app,
+                "DELETE",
+                &format!("{path}?older_than_days={days}"),
+                Some(&token),
+                Value::Null,
+            )
+            .await;
+            assert_eq!(status, 200);
+            assert_eq!(body, json!({"deleted": deleted}));
+        }
+    }
+
+    for query in [
+        "SELECT id FROM library_scans ORDER BY id",
+        "SELECT id FROM audio_analysis_jobs ORDER BY id",
+        "SELECT scan_id FROM library_scan_errors ORDER BY scan_id",
+        "SELECT job_id FROM audio_analysis_errors ORDER BY job_id",
+    ] {
+        let ids: Vec<i64> =
+            sqlx::query_scalar(query).fetch_all(&pool).await.unwrap();
+        assert_eq!(ids, [1, 2, 3]);
+    }
+    let cached: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audio_analysis_results")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(cached, 1);
+
+    // Clearing the latest report must not recycle a public job ID.
+    let next: i64 = sqlx::query_scalar(
+        "INSERT INTO audio_analysis_jobs(status,max_audio_seconds,total)
+         VALUES ('completed',0,0) RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(next > 6);
+}
+
 /// Every administrative route rejects anonymous/member requests before writes.
 #[tokio::test]
 async fn enforces_the_complete_shared_operation_policy() {
@@ -83,9 +184,14 @@ async fn enforces_the_complete_shared_operation_policy() {
         ("POST", "/api/v1/library/audio-analysis"),
         ("GET", "/api/v1/library/audio-analysis"),
         ("GET", "/api/v1/library/audio-analysis/jobs"),
+        (
+            "DELETE",
+            "/api/v1/library/audio-analysis/jobs?older_than_days=30",
+        ),
         ("GET", "/api/v1/library/audio-analysis/jobs/1/errors"),
         ("POST", "/api/v1/library/scans"),
         ("GET", "/api/v1/library/scans"),
+        ("DELETE", "/api/v1/library/scans?older_than_days=30"),
         ("GET", "/api/v1/library/scans/1"),
         ("GET", "/api/v1/library/scans/1/errors"),
         ("GET", "/api/v1/library/duplicates"),
@@ -282,7 +388,7 @@ async fn schema_documents_every_administrative_operation() {
             }
         }
     }
-    assert_eq!(count, 44);
+    assert_eq!(count, 46);
     assert!(schema["paths"]["/api/v1/artists"]["get"]["security"].is_null());
     assert_eq!(
         schema["components"]["schemas"]["Role"]["enum"],

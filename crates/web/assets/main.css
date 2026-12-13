@@ -2650,6 +2650,13 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 
 .server-section { gap: 1.5rem; }
 .scan-history { gap: .75rem; }
+.job-history-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.job-history-retention { align-self: flex-start; }
+
 .scan-history-header, .scan-history-link {
   display: flex;
   align-items: center;

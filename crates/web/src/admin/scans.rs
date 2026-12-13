@@ -142,9 +142,9 @@ pub(super) fn LibraryScans() -> Element {
 /// Browse persisted jobs from newest to oldest in numbered pages.
 #[component]
 pub(super) fn FullScanHistory() -> Element {
-    let offset = use_signal(|| 0);
-    let selected = use_signal(|| None);
-    let query = use_catalog(move |connection, _| {
+    let mut offset = use_signal(|| 0);
+    let mut selected = use_signal(|| None);
+    let mut query = use_catalog(move |connection, _| {
         let start = offset();
         let limit = connection
             .capabilities()
@@ -156,6 +156,17 @@ pub(super) fn FullScanHistory() -> Element {
 
     rsx! {
         div { class: "scan-history",
+            super::job_history::ClearOldRuns {
+                audio_analysis: false,
+                on_cleared: move |_| {
+                    selected.set(None);
+                    if offset() == 0 {
+                        query.restart();
+                    } else {
+                        offset.set(0);
+                    }
+                },
+            }
             {query_view(query, |page| rsx! {
                 {scan_table(page.items.iter(), selected, "No scans yet")}
                 Pagination {
@@ -254,7 +265,7 @@ fn scan_table<'a>(
             table { class: "catalog-table scan-history-table", role: "table",
                 thead { role: "rowgroup", tr { role: "row",
                     th { scope: "col", "Scan" }
-                    th { scope: "col", "Started (UTC)" }
+                    th { scope: "col", "Started" }
                     th { scope: "col", "Status" }
                     for label in ["Imported", "Refreshed", "Unchanged", "Skipped", "Issues"] {
                         th { scope: "col", class: "table-number", "{label}" }
@@ -265,8 +276,7 @@ fn scan_table<'a>(
                         tr { key: "{scan.id}", role: "row",
                             th { scope: "row", role: "rowheader", class: "scan-run-cell", "#{scan.id}" }
                             td { role: "cell", class: "scan-start-cell",
-                                "{scan.created_at}"
-                                span { class: "compact-cell-label", "UTC" }
+                                {super::job_history::started_at(&scan.created_at)}
                             }
                             td { role: "cell", class: "scan-status-cell",
                                 ScanState { status: scan.status }
