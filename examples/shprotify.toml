@@ -254,15 +254,20 @@ enabled = false
 # Example: user_agent = "shprotify/0.1.0 (mailto:operator@example.org)"
 # Env: SHPROTIFY_METADATA__USER_AGENT='shprotify/0.1.0 (mailto:operator@example.org)'
 user_agent = ""
-# Optional AcoustID application key; never use a user submission key here.
-# Prefer SHPROTIFY_METADATA__ACOUSTID_KEY to a shared configuration file.
-# Example: acoustid_key = ""
-# Env: SHPROTIFY_METADATA__ACOUSTID_KEY=
-acoustid_key = ""
+
+[metadata.acoustid]
+# Both keys and fpcalc_path are required for audio identification.
+# Example: app_key = "YOUR_APPLICATION_KEY"
+# Env: SHPROTIFY_METADATA__ACOUSTID__APP_KEY=
+app_key = ""
+# Personal key of the server administrator.
+# Example: user_key = "YOUR_USER_KEY"
+# Env: SHPROTIFY_METADATA__ACOUSTID__USER_KEY=
+user_key = ""
 # Optional Chromaprint executable; Nix package/dev shell supplies fpcalc.
 # Empty disables execution.
 # Example: fpcalc_path = "/run/current-system/sw/bin/fpcalc"
-# Env: SHPROTIFY_METADATA__FPCALC_PATH=/run/current-system/sw/bin/fpcalc
+# Env: SHPROTIFY_METADATA__ACOUSTID__FPCALC_PATH=/run/current-system/sw/bin/fpcalc
 fpcalc_path = ""
 
 [discovery]

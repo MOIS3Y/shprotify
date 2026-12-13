@@ -63,7 +63,7 @@ pub(crate) struct JobRequest {
     pub(crate) artist: Option<String>,
     /// Exact ID, required only for lookup.
     pub(crate) mbid: Option<String>,
-    /// Registered source ID, required for embedded artwork or fingerprint.
+    /// Registered source ID, required only for embedded artwork.
     pub(crate) file_id: Option<i64>,
     /// Public HTTP(S) image URL, required only for artwork_url.
     pub(crate) url: Option<String>,
@@ -134,6 +134,11 @@ impl MetadataService {
         })
     }
 
+    /// Whether acoustic identification is configured.
+    pub(crate) fn acoustid_enabled(&self) -> bool {
+        self.http.is_some() && self.config.acoustid_enabled()
+    }
+
     /// Validate inputs and target, persist admission, then supervise the
     /// worker.
     pub(crate) async fn start(
@@ -166,11 +171,8 @@ impl MetadataService {
         automatic: bool,
     ) -> Result<MetadataJob, StartError> {
         let entity = db::metadata::get(&self.pool, kind, target).await?;
-        let file_action = matches!(
-            input.action,
-            Action::EmbeddedArtwork | Action::Fingerprint
-        );
-        if file_action != input.file_id.is_some()
+        let requires_file_id = matches!(input.action, Action::EmbeddedArtwork);
+        if requires_file_id != input.file_id.is_some()
             || (!matches!(input.action, Action::Search)
                 && input.query.is_some())
             || (input.artist.is_some()
@@ -219,12 +221,10 @@ impl MetadataService {
             return Err(StartError::Invalid("External metadata is disabled"));
         }
         if matches!(input.action, Action::Fingerprint)
-            && (kind != EntityKind::Recording
-                || self.config.fpcalc_path.is_empty()
-                || self.config.acoustid_key.is_empty())
+            && (kind != EntityKind::Recording || !self.acoustid_enabled())
         {
             return Err(StartError::Invalid(
-                "Fingerprint requires recording, fpcalc_path and acoustid_key",
+                "Audio identification requires a recording and configured AcoustID",
             ));
         }
         if matches!(input.action, Action::CoverArt)
@@ -234,7 +234,9 @@ impl MetadataService {
                 "Cover art requires a release with a confirmed MusicBrainz ID",
             ));
         }
-        let path = if let Some(file) = input.file_id {
+        let path = if matches!(input.action, Action::Fingerprint) {
+            Some(db::metadata::fingerprint_source(&self.pool, target).await?)
+        } else if let Some(file) = input.file_id {
             let path: Option<String> = sqlx::query_scalar(match kind {
                 EntityKind::Recording => {
                     "SELECT (SELECT path FROM resolved_audio_paths WHERE id=f.id) FROM audio_files f \
@@ -383,16 +385,11 @@ impl MetadataService {
                     .as_ref()
                     .ok_or_else(|| anyhow::anyhow!("Provider disabled"))?;
                 let file = file.ok_or_else(|| anyhow::anyhow!("No source"))?;
-                Ok(acoustid::identify(
-                    http,
-                    &self.config.fpcalc_path,
-                    &self.config.acoustid_key,
-                    file,
-                )
-                .await?
-                .into_iter()
-                .map(|p| (p, None))
-                .collect())
+                Ok(acoustid::identify(http, &self.config.acoustid, file)
+                    .await?
+                    .into_iter()
+                    .map(|p| (p, None))
+                    .collect())
             }
             Action::EmbeddedArtwork
             | Action::CoverArt
@@ -485,8 +482,15 @@ fn failure_message(action: Action, error: &anyhow::Error) -> &'static str {
             _ => "Could not load a valid cover from Cover Art Archive.",
         };
     }
-    if matches!(action, Action::Search | Action::Lookup)
-        && let Some(error) = error.downcast_ref::<reqwest::Error>()
+    if matches!(action, Action::Fingerprint)
+        && let Some(error) = error.downcast_ref::<acoustid::LookupError>()
+    {
+        return error.message();
+    }
+    if matches!(
+        action,
+        Action::Search | Action::Lookup | Action::Fingerprint
+    ) && let Some(error) = error.downcast_ref::<reqwest::Error>()
     {
         return match error.status() {
             Some(reqwest::StatusCode::TOO_MANY_REQUESTS) => {
@@ -504,6 +508,9 @@ fn failure_message(action: Action, error: &anyhow::Error) -> &'static str {
             None => "The MusicBrainz connection was interrupted.",
         };
     }
+    if matches!(action, Action::Fingerprint) {
+        return "Could not identify this audio. Check the file and server logs.";
+    }
     "Metadata operation failed; see server logs"
 }
 
@@ -511,6 +518,68 @@ fn failure_message(action: Action, error: &anyhow::Error) -> &'static str {
 mod tests {
     //! Real file extraction, admission recovery and proposal-only semantics.
     use super::*;
+
+    #[test]
+    fn fingerprint_reports_musicbrainz_unavailability() {
+        let response = axum::http::Response::builder()
+            .status(503)
+            .body("")
+            .unwrap();
+        let response: reqwest::Response = response.into();
+        let error = response.error_for_status().unwrap_err().into();
+        assert_eq!(
+            failure_message(Action::Fingerprint, &error),
+            "MusicBrainz is temporarily unavailable.",
+        );
+    }
+
+    #[tokio::test]
+    async fn admits_fingerprint_job_without_client_file_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.wav");
+        artwork::Artwork::tagged_wave(&path);
+        let pool = db::connect(&dir.path().join("db.sqlite")).await.unwrap();
+        sqlx::query("INSERT INTO recordings (id,title) VALUES (1,'Track')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO audio_files (recording_id,path,format)
+             VALUES (1,?,'wav')",
+        )
+        .bind(path.to_str().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let service = MetadataService::new(
+            pool.clone(),
+            Arc::new(vec![dir.path().to_path_buf()]),
+            MetadataConfig {
+                enabled: true,
+                user_agent: "shprotify/test (test@example.org)".into(),
+                acoustid: crate::config::AcoustIdConfig {
+                    app_key: "test-app-key".into(),
+                    user_key: "test-user-key".into(),
+                    // Fail locally after admission, without contacting AcoustID.
+                    fpcalc_path: dir
+                        .path()
+                        .join("missing-fpcalc")
+                        .to_str()
+                        .unwrap()
+                        .into(),
+                },
+            },
+        )
+        .unwrap();
+        let input =
+            serde_json::from_str(r#"{"action":"fingerprint"}"#).unwrap();
+        let job = service
+            .start(EntityKind::Recording, 1, input)
+            .await
+            .unwrap();
+        assert_eq!(job.status, "running");
+        service.close().await;
+    }
 
     /// Artwork jobs use configured roots, retain bytes and require acceptance.
     #[tokio::test]

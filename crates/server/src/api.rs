@@ -173,6 +173,7 @@ pub(crate) fn router_with_services(
             clients::LibraryFeatures {
                 external: !scans.roots().is_empty(),
                 audio_analysis: audio_analysis.enabled(),
+                acoustid: metadata_service.acoustid_enabled(),
             },
         ))
         .merge(catalog)

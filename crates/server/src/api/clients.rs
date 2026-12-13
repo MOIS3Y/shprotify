@@ -28,6 +28,8 @@ struct Capabilities {
     public_catalog: bool,
     /// At least one external library folder is configured.
     external_library_enabled: bool,
+    /// Whether administrators may identify tracks by audio.
+    acoustid_enabled: bool,
     /// Whether accounts may opt into Gravatar.
     gravatar_enabled: bool,
     /// Default and maximum catalog page sizes.
@@ -61,10 +63,11 @@ struct PageLimits {
     maximum: i64,
 }
 
-/// Availability of the two library features exposed to clients.
+/// Availability of library features exposed to clients.
 pub(super) struct LibraryFeatures {
     pub(super) external: bool,
     pub(super) audio_analysis: bool,
+    pub(super) acoustid: bool,
 }
 
 /// Register public policy discovery separately from protected catalog reads.
@@ -97,6 +100,7 @@ pub(super) fn router(
             import_format,
             automation_enabled,
             audio_analysis_enabled: library.audio_analysis,
+            acoustid_enabled: library.acoustid,
             external_library_enabled: library.external,
         })
 }

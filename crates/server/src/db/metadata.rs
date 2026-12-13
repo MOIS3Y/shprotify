@@ -226,6 +226,27 @@ pub(super) async fn require_managed(
     Ok(())
 }
 
+/// Resolve the single available file belonging to a managed recording.
+pub(crate) async fn fingerprint_source(
+    pool: &SqlitePool,
+    recording: i64,
+) -> Result<String, MetadataError> {
+    let mut connection = pool.acquire().await?;
+    require_managed(&mut connection, EntityKind::Recording, recording).await?;
+    sqlx::query_scalar(
+        "SELECT p.path FROM audio_files f
+         JOIN resolved_audio_paths p ON p.id=f.id
+         WHERE f.recording_id=? AND NOT EXISTS (
+             SELECT 1 FROM file_removals d
+             WHERE d.file_id=f.id AND d.status='pending'
+         )",
+    )
+    .bind(recording)
+    .fetch_optional(&mut *connection)
+    .await?
+    .ok_or(MetadataError::Invalid("No available audio file"))
+}
+
 /// Capture the original snapshot once and every subsequent accepted version.
 async fn audit(
     c: &mut SqliteConnection,
@@ -1238,6 +1259,47 @@ mod tests {
     use super::*;
     use crate::library::enrichment::{ArtistCredit, LinkCorrection, LinkKind};
     const ID: &str = "12345678-1234-1234-1234-123456789abc";
+
+    #[tokio::test]
+    async fn fingerprint_source_requires_managed_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::db::connect_catalog(
+            &dir.path().join("db.sqlite"),
+            Some(dir.path()),
+        )
+        .await
+        .unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO recordings (id,title) VALUES (1,'Track'),(2,'Empty');
+             INSERT INTO audio_files (id,recording_id,path,format)
+             VALUES (1,1,'objects/' || hex(zeroblob(32)) || '.flac','flac');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            fingerprint_source(&pool, 1).await.unwrap(),
+            dir.path()
+                .join(format!("objects/{}.flac", "0".repeat(64)))
+                .to_str()
+                .unwrap(),
+        );
+        assert!(fingerprint_source(&pool, 2).await.is_err());
+        sqlx::query(
+            "INSERT INTO external_audio_sources
+             (file_id,root,relative_path,seen_in_scan)
+             VALUES (1,'/music','test.flac',1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(matches!(
+            fingerprint_source(&pool, 1).await,
+            Err(MetadataError::Invalid(
+                "Edit tags in the external library and rescan"
+            ))
+        ));
+    }
 
     /// Seed shared entities and one administrator without external services.
     async fn setup() -> (tempfile::TempDir, SqlitePool) {

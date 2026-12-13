@@ -386,10 +386,38 @@ pub(crate) struct MetadataConfig {
     pub(crate) enabled: bool,
     /// Application identity with operator contact, required when enabled.
     pub(crate) user_agent: String,
-    /// AcoustID application key; blank disables acoustic identification.
-    pub(crate) acoustid_key: String,
-    /// Chromaprint executable; empty disables fingerprint execution.
+    /// Optional acoustic identification settings.
+    pub(crate) acoustid: AcoustIdConfig,
+}
+
+/// Server-side credentials and executable for acoustic identification.
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AcoustIdConfig {
+    pub(crate) app_key: String,
+    pub(crate) user_key: String,
     pub(crate) fpcalc_path: String,
+}
+
+impl std::fmt::Debug for AcoustIdConfig {
+    fn fmt(
+        &self,
+        formatter: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+        formatter
+            .debug_struct("AcoustIdConfig")
+            .finish_non_exhaustive()
+    }
+}
+
+impl MetadataConfig {
+    /// Whether acoustic identification is configured.
+    pub(crate) fn acoustid_enabled(&self) -> bool {
+        self.enabled
+            && !self.acoustid.app_key.is_empty()
+            && !self.acoustid.user_key.is_empty()
+            && !self.acoustid.fpcalc_path.trim().is_empty()
+    }
 }
 
 impl Default for MetadataConfig {
@@ -398,8 +426,7 @@ impl Default for MetadataConfig {
         Self {
             enabled: false,
             user_agent: String::new(),
-            acoustid_key: String::new(),
-            fpcalc_path: String::new(),
+            acoustid: AcoustIdConfig::default(),
         }
     }
 }
@@ -801,11 +828,15 @@ impl Config {
                         .any(char::is_control)),
             "metadata.user_agent must identify the app and operator contact"
         );
-        ensure!(
-            config.metadata.acoustid_key.len() <= 255
-                && !config.metadata.acoustid_key.chars().any(char::is_control),
-            "Invalid metadata.acoustid_key"
-        );
+        for (name, key) in [
+            ("app_key", &config.metadata.acoustid.app_key),
+            ("user_key", &config.metadata.acoustid.user_key),
+        ] {
+            ensure!(
+                key.len() <= 255 && key.bytes().all(|b| b.is_ascii_graphic()),
+                "Invalid metadata.acoustid.{name}"
+            );
+        }
         ensure!(
             !config.discovery.enabled
                 || (config.discovery.user_agent.len() >= 10
@@ -1107,7 +1138,7 @@ mod tests {
         assert_eq!(config.discovery.cache_ttl_seconds, 3600);
         assert_eq!(config.discovery.refresh_interval_seconds, 60);
         assert!(!config.metadata.enabled);
-        assert!(config.metadata.acoustid_key.is_empty());
+        assert!(!config.metadata.acoustid_enabled());
     }
 
     /// Partial TOML preserves defaults for unspecified fields.

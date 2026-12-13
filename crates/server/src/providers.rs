@@ -37,7 +37,12 @@ impl Transport {
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= 5 || !allowed(attempt.url()) {
                     attempt.error("Disallowed provider redirect")
-                } else if attempt.url().host_str() == Some("musicbrainz.org") {
+                } else if attempt.url().host_str() == Some("musicbrainz.org")
+                    || attempt
+                        .previous()
+                        .iter()
+                        .any(|url| url.host_str() == Some("api.acoustid.org"))
+                {
                     attempt.stop()
                 } else {
                     attempt.follow()

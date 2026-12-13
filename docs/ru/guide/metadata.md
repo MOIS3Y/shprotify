@@ -112,24 +112,25 @@ user_agent = "shprotify/0.1.0 (mailto:you@example.org)"
 а Shprotify отправляет его и длительность трека в AcoustID. Аудиофайл
 остаётся у вас. Найденные совпадения сервер уточняет в MusicBrainz.
 
-Включите внешний поиск, как показано выше, и добавьте ключ,
-полученный после регистрации приложения в AcoustID.
-Для этого нужен ключ приложения, а не личный ключ для отправки отпечатков.
+Включите внешний поиск, как показано выше, и задайте ключ приложения
+AcoustID и личный ключ администратора сервера.
 [Документация AcoustID](https://acoustid.org/webservice)
 
 ::: code-group
 ```yaml [Compose]
 # В блоке environment сервиса shprotify
-SHPROTIFY_METADATA__ACOUSTID_KEY: "YOUR_APPLICATION_KEY"
-SHPROTIFY_METADATA__FPCALC_PATH: "fpcalc"
+SHPROTIFY_METADATA__ACOUSTID__APP_KEY: "YOUR_APPLICATION_KEY"
+SHPROTIFY_METADATA__ACOUSTID__USER_KEY: "YOUR_USER_KEY"
+SHPROTIFY_METADATA__ACOUSTID__FPCALC_PATH: "fpcalc"
 ```
 ```toml [TOML]
-[metadata]
-acoustid_key = "YOUR_APPLICATION_KEY"
+[metadata.acoustid]
+app_key = "YOUR_APPLICATION_KEY"
+user_key = "YOUR_USER_KEY"
 fpcalc_path = "fpcalc"
 ```
 :::
 
-Выберите запись и её аудиофайл, затем запустите поиск по отпечатку
-(`fingerprint`). Проверьте совпадение перед применением, как при обычном
-поиске. Пустой `fpcalc_path` отключает поиск по отпечатку.
+Откройте **Edit metadata → MusicBrainz** у управляемого трека и нажмите
+**Identify by audio**. Выберите совпадение, отметьте нужные поля и
+сохраните изменения.

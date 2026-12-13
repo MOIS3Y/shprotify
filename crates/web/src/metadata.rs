@@ -7,7 +7,8 @@ pub(crate) mod placements;
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
-    Check, ChevronDown, ExternalLink, Pencil, Search, Trash2, X,
+    AudioLines, Check, ChevronDown, ExternalLink, LoaderCircle, Pencil,
+    Search, Trash2, X,
 };
 use dioxus_primitives::{
     checkbox::CheckboxState,
@@ -681,6 +682,94 @@ fn LookupMetadata(
     let mut import_credits = use_signal(|| false);
     let mut import_year = use_signal(|| false);
     let mut error = use_signal(|| None::<(String, bool)>);
+    let mut identifying = use_signal(|| false);
+    let can_identify = kind == EntityKind::Recording
+        && app.snapshot().is_some_and(|(_, connection)| {
+            connection.capabilities().acoustid_enabled
+        });
+    let lookup = use_callback(move |by_audio: bool| {
+        if *searching.peek() || *saving.peek() {
+            return;
+        }
+        let Some((revision, connection)) = app.snapshot() else {
+            return;
+        };
+        let input = input().trim().to_owned();
+        let artist = artist().trim().to_owned();
+        identifying.set(by_audio);
+        searching.set(true);
+        error.set(None);
+        found.set(None);
+        selected.set(None);
+        import_name.set(false);
+        import_credits.set(false);
+        import_year.set(false);
+        spawn(async move {
+            let lookup = if by_audio {
+                MetadataLookup::Fingerprint
+            } else if looks_like_mbid(&input) {
+                MetadataLookup::MusicBrainzId(&input)
+            } else {
+                let title = (!input.is_empty()).then_some(input.as_str());
+                if kind == EntityKind::Recording && !artist.is_empty() {
+                    MetadataLookup::RecordingByArtist {
+                        title,
+                        artist: &artist,
+                    }
+                } else {
+                    MetadataLookup::Name(title)
+                }
+            };
+            let result = app.check(
+                revision,
+                connection.start_metadata_lookup(kind, id, lookup).await,
+            );
+            let result = match result {
+                Ok(job) => loop {
+                    let result = app.check(
+                        revision,
+                        connection.metadata_job(job.id).await,
+                    );
+                    if matches!(&result, Ok(details) if details.job.status == MetadataJobStatus::Running)
+                    {
+                        TimeoutFuture::new(1_000).await;
+                    } else {
+                        break result;
+                    }
+                },
+                Err(error_value) => Err(error_value),
+            };
+            if revision != *app.revision.peek() {
+                return;
+            }
+            searching.set(false);
+            match result {
+                Ok(details)
+                    if details.job.status == MetadataJobStatus::Completed =>
+                {
+                    found.set(Some(
+                        details
+                            .candidates
+                            .into_iter()
+                            .filter(|item| {
+                                item.state == "pending"
+                                    && item.proposal.mbid.is_some()
+                            })
+                            .collect(),
+                    ));
+                }
+                Ok(details) => error.set(Some((
+                    details.job.message.unwrap_or_else(|| {
+                        "Metadata lookup did not finish.".to_owned()
+                    }),
+                    false,
+                ))),
+                Err(error_value) => {
+                    error.set(Some((message(&error_value), false)))
+                }
+            }
+        });
+    });
     let candidate_id = input.read().trim().to_owned();
     let can_unlink = saved_id.is_some() && candidate_id.is_empty();
     let can_link = looks_like_mbid(&candidate_id)
@@ -757,53 +846,7 @@ fn LookupMetadata(
             form { class: "metadata-fields",
                 onsubmit: move |event: FormEvent| {
                     event.prevent_default();
-                    if *searching.peek() || *saving.peek() { return; }
-                    let Some((revision, connection)) = app.snapshot() else { return };
-                    let input = input().trim().to_owned();
-                    let artist = artist().trim().to_owned();
-                    searching.set(true);
-                    error.set(None);
-                    found.set(None);
-                    selected.set(None);
-                    import_name.set(false);
-                    import_credits.set(false);
-                    import_year.set(false);
-                    spawn(async move {
-                        let lookup = if looks_like_mbid(&input) {
-                            MetadataLookup::MusicBrainzId(&input)
-                        } else {
-                            let title = (!input.is_empty()).then_some(input.as_str());
-                            if kind == EntityKind::Recording && !artist.is_empty() {
-                                MetadataLookup::RecordingByArtist { title, artist: &artist }
-                            } else {
-                                MetadataLookup::Name(title)
-                            }
-                        };
-                        let result = app.check(revision, connection.start_metadata_lookup(kind, id, lookup).await);
-                        let result = match result {
-                            Ok(job) => loop {
-                                let result = app.check(revision, connection.metadata_job(job.id).await);
-                                if matches!(&result, Ok(details) if details.job.status == MetadataJobStatus::Running) {
-                                    TimeoutFuture::new(1_000).await;
-                                } else {
-                                    break result;
-                                }
-                            },
-                            Err(error_value) => Err(error_value),
-                        };
-                        if revision != *app.revision.peek() { return; }
-                        searching.set(false);
-                        match result {
-                            Ok(details) if details.job.status == MetadataJobStatus::Completed => {
-                                found.set(Some(details.candidates.into_iter()
-                                    .filter(|item| item.state == "pending" && item.proposal.mbid.is_some())
-                                    .collect()));
-                            }
-                            Ok(details) => error.set(Some((details.job.message
-                                .unwrap_or_else(|| "MusicBrainz lookup did not finish.".to_owned()), false))),
-                            Err(error_value) => error.set(Some((message(&error_value), false))),
-                        }
-                    });
+                    lookup.call(false);
                 },
                 label { r#for: "metadata-lookup-query", "Name or MusicBrainz ID" }
                 Input { id: "metadata-lookup-query", r#type: "search", maxlength: "255",
@@ -821,19 +864,38 @@ fn LookupMetadata(
                         oninput: move |event: FormEvent| artist.set(event.value()),
                     }
                 }
-                Button { class: "metadata-lookup-submit", r#type: "submit",
-                    disabled: searching() || saving(),
-                    Search { size: "1rem" }
-                    if looks_like_mbid(input.read().trim()) { "Look up ID" }
-                    else { "Search" }
+                div { class: "metadata-lookup-actions",
+                    if can_identify {
+                        Button { r#type: "button", variant: ButtonVariant::Outline,
+                            disabled: searching() || saving(),
+                            onclick: move |_| lookup.call(true),
+                            AudioLines { size: "1rem" }
+                            "Identify by audio"
+                        }
+                    }
+                    Button { r#type: "submit",
+                        disabled: searching() || saving(),
+                        Search { size: "1rem" }
+                        if looks_like_mbid(input.read().trim()) { "Look up ID" }
+                        else { "Search" }
+                    }
                 }
             }
             if searching() {
-                p { role: "status", class: "muted", "Searching MusicBrainz…" }
+                span { role: "status", class: "picks-loading",
+                    span { class: "picks-spinner", aria_hidden: "true",
+                        LoaderCircle { size: "1rem" }
+                    }
+                    if identifying() { "Identifying audio…" }
+                    else { "Searching MusicBrainz…" }
+                }
             }
             if let Some(items) = found.read().as_ref() {
                 if items.is_empty() {
-                    p { class: "muted", "No matches found. Try a different name or a MusicBrainz ID." }
+                    p { class: "muted",
+                        if identifying() { "No audio matches found. Try searching by name." }
+                        else { "No matches found. Try a different name or a MusicBrainz ID." }
+                    }
                 } else {
                     ul { class: "metadata-candidates", aria_label: "MusicBrainz matches",
                         for item in items {

@@ -964,6 +964,10 @@
       "Capabilities": {
         "description": "Immutable subset of server policy useful before a client signs in.",
         "properties": {
+          "acoustid_enabled": {
+            "description": "Whether administrators may identify tracks by audio.",
+            "type": "boolean"
+          },
           "api_version": {
             "description": "Public API namespace, independent of package version.",
             "type": "string"
@@ -1039,6 +1043,7 @@
           "server_version",
           "public_catalog",
           "external_library_enabled",
+          "acoustid_enabled",
           "gravatar_enabled",
           "pagination",
           "batch_limit",
@@ -3336,7 +3341,7 @@
             ]
           },
           "file_id": {
-            "description": "Registered source ID, required for embedded artwork or fingerprint.",
+            "description": "Registered source ID, required only for embedded artwork.",
             "format": "int64",
             "type": [
               "integer",

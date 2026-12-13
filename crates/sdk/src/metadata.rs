@@ -126,6 +126,8 @@ pub struct CatalogMetadata {
 
 /// Query for a catalog match or an artwork candidate.
 pub enum MetadataLookup<'a> {
+    /// Identify a managed recording by its audio fingerprint.
+    Fingerprint,
     /// Search by name. An empty query uses the current catalog name.
     Name(Option<&'a str>),
     /// Search for a recording title with a literal artist-name filter.
@@ -301,6 +303,7 @@ impl Client {
         lookup: MetadataLookup<'_>,
     ) -> Result<MetadataJob, Error> {
         let body = match lookup {
+            MetadataLookup::Fingerprint => json!({"action":"fingerprint"}),
             MetadataLookup::Name(query) => {
                 json!({"action":"search","query":query})
             }

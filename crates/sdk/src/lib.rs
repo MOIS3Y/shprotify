@@ -133,6 +133,9 @@ pub struct Capabilities {
     /// At least one external library folder is configured.
     #[serde(default)]
     pub external_library_enabled: bool,
+    /// Whether administrators may identify tracks by audio.
+    #[serde(default)]
+    pub acoustid_enabled: bool,
     /// Whether accounts may opt into Gravatar.
     #[serde(default)]
     pub gravatar_enabled: bool,

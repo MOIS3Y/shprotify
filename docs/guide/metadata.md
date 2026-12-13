@@ -111,23 +111,25 @@ image includes `fpcalc`, which computes the fingerprint on your server.
 Shprotify sends the fingerprint and track duration to AcoustID. The
 audio file stays on your server. Shprotify looks up the matches in MusicBrainz.
 
-Enable online lookup as shown above and add the key you get when you
-register an application in AcoustID. Use an application key.
-Personal keys are for submitting fingerprints. [AcoustID documentation](https://acoustid.org/webservice)
+Enable online lookup as shown above, then configure the AcoustID
+application key and the server administrator's personal key.
+[AcoustID documentation](https://acoustid.org/webservice)
 
 ::: code-group
 ```yaml [Compose]
 # Under environment for the shprotify service
-SHPROTIFY_METADATA__ACOUSTID_KEY: "YOUR_APPLICATION_KEY"
-SHPROTIFY_METADATA__FPCALC_PATH: "fpcalc"
+SHPROTIFY_METADATA__ACOUSTID__APP_KEY: "YOUR_APPLICATION_KEY"
+SHPROTIFY_METADATA__ACOUSTID__USER_KEY: "YOUR_USER_KEY"
+SHPROTIFY_METADATA__ACOUSTID__FPCALC_PATH: "fpcalc"
 ```
 ```toml [TOML]
-[metadata]
-acoustid_key = "YOUR_APPLICATION_KEY"
+[metadata.acoustid]
+app_key = "YOUR_APPLICATION_KEY"
+user_key = "YOUR_USER_KEY"
 fpcalc_path = "fpcalc"
 ```
 :::
 
-Choose the recording and its audio file, then run a fingerprint lookup
-(`fingerprint`). Review the match before applying it, just as you would
-with a text search. An empty `fpcalc_path` disables fingerprint lookup.
+For a managed track, open **Edit metadata → MusicBrainz** and select
+**Identify by audio**. Choose a match, select the fields you want to use,
+and save the changes.

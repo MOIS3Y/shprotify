@@ -822,6 +822,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fingerprint_requires_admin_and_configured_provider() {
+        let f = Fixture::new().await;
+        for (token, status) in [
+            (None, 401),
+            (Some(f.bob.as_str()), 403),
+            (Some(f.alice.as_str()), 422),
+        ] {
+            assert_eq!(
+                request(
+                    &f.app,
+                    "POST",
+                    "/api/v1/metadata/recording/1/jobs",
+                    token,
+                    Some(json!({"action": "fingerprint"})),
+                )
+                .await
+                .0,
+                status,
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn genres_are_shared_but_entity_assignments_are_independent() {
         let f = Fixture::new().await;
         sqlx::raw_sql(

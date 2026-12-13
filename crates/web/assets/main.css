@@ -2945,7 +2945,12 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 .metadata-review-status div { display: grid; gap: .15rem; }
 .metadata-review-status .muted { font-size: .875rem; }
 .metadata-musicbrainz-link { flex-wrap: wrap; }
-.metadata-lookup-submit { justify-self: end; }
+.metadata-lookup-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: .5rem;
+}
 .metadata-release-type-trigger { inline-size: 100%; }
 .metadata-release-type-options {
   max-block-size: min(13rem, 27dvh);

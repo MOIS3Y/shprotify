@@ -66,14 +66,17 @@ async fn fingerprint_with_timeout(
 /// Identify audio and resolve up to five distinct Recording IDs through MB.
 pub(crate) async fn identify(
     http: &Transport,
-    binary: &str,
-    key: &str,
+    config: &crate::config::AcoustIdConfig,
     file: File,
 ) -> Result<Vec<Proposal>> {
-    let fingerprint = fingerprint(binary, file).await?;
-    let ids =
-        lookup(http, "https://api.acoustid.org/v2/lookup", key, fingerprint)
-            .await?;
+    let fingerprint = fingerprint(&config.fpcalc_path, file).await?;
+    let ids = lookup(
+        http,
+        "https://api.acoustid.org/v2/lookup",
+        config,
+        fingerprint,
+    )
+    .await?;
     let mut proposals = Vec::new();
     for (id, score) in ids {
         let mut found = musicbrainz::search(
@@ -93,19 +96,53 @@ pub(crate) async fn identify(
     Ok(proposals)
 }
 
-/// Bounded form POST keeps the application key out of URL diagnostics.
+/// User-facing failures from the AcoustID request.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LookupError {
+    #[error("AcoustID rejected the configured keys.")]
+    Credentials,
+    #[error("AcoustID is rate limiting requests. Try again shortly.")]
+    RateLimited,
+    #[error("Could not reach AcoustID. Try again shortly.")]
+    Unavailable,
+    #[error("AcoustID could not complete the lookup.")]
+    Rejected,
+}
+
+impl LookupError {
+    pub(crate) fn message(&self) -> &'static str {
+        match self {
+            Self::Credentials => "AcoustID rejected the configured keys.",
+            Self::RateLimited => {
+                "AcoustID is rate limiting requests. Try again shortly."
+            }
+            Self::Unavailable => {
+                "Could not reach AcoustID. Try again shortly."
+            }
+            Self::Rejected => "AcoustID could not complete the lookup.",
+        }
+    }
+}
+
+/// Send the fingerprint in the body and keep credentials in headers.
 async fn lookup(
     http: &Transport,
     endpoint: &str,
-    key: &str,
+    config: &crate::config::AcoustIdConfig,
     fingerprint: Fingerprint,
 ) -> Result<Vec<(String, f64)>> {
     http.pace().await;
+    let mut app_key = reqwest::header::HeaderValue::from_str(&config.app_key)?;
+    app_key.set_sensitive(true);
+    let mut user_key =
+        reqwest::header::HeaderValue::from_str(&config.user_key)?;
+    user_key.set_sensitive(true);
     let response = http
         .client
         .post(endpoint)
+        .header("Acoustid-App-Key", app_key)
+        .header("Acoustid-User-Key", user_key)
         .form(&[
-            ("client", key.to_owned()),
             ("meta", "recordingids".into()),
             (
                 "duration",
@@ -114,10 +151,30 @@ async fn lookup(
             ("fingerprint", fingerprint.fingerprint),
         ])
         .send()
-        .await?;
+        .await
+        .map_err(|_| LookupError::Unavailable)?;
+    match response.status() {
+        reqwest::StatusCode::TOO_MANY_REQUESTS => {
+            return Err(LookupError::RateLimited.into());
+        }
+        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN => {
+            return Err(LookupError::Credentials.into());
+        }
+        status if status.is_server_error() => {
+            return Err(LookupError::Unavailable.into());
+        }
+        _ => {}
+    }
     let data = Transport::bytes(response, 1024 * 1024).await?;
     let value: Value = serde_json::from_slice(&data)?;
-    ensure!(value["status"] == "ok", "AcoustID lookup failed");
+    if value["status"] != "ok" {
+        return Err(match value["error"]["code"].as_u64() {
+            Some(14) => LookupError::RateLimited,
+            Some(21) => LookupError::Credentials,
+            _ => LookupError::Rejected,
+        }
+        .into());
+    }
     let results = value["results"].as_array().context("Missing results")?;
     let mut ids = Vec::new();
     for result in results {
@@ -198,7 +255,9 @@ mod tests {
     /// Verify form transport, score validation and empty-match handling.
     #[tokio::test]
     async fn posts_fingerprint_without_key_in_url() {
-        use axum::{Json, Router, extract::OriginalUri, routing::post};
+        use axum::{
+            Json, Router, extract::OriginalUri, http::HeaderMap, routing::post,
+        };
         use serde_json::json;
         let listener =
             tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -207,9 +266,20 @@ mod tests {
             .route(
                 "/lookup",
                 post(
-                    |OriginalUri(uri): OriginalUri, body: String| async move {
+                    |OriginalUri(uri): OriginalUri,
+                     headers: HeaderMap,
+                     body: String| async move {
                         assert!(uri.query().is_none());
-                        assert!(body.contains("client=test-key"));
+                        assert_eq!(
+                            headers["acoustid-app-key"],
+                            "test-app-key"
+                        );
+                        assert_eq!(
+                            headers["acoustid-user-key"],
+                            "test-user-key"
+                        );
+                        assert!(!body.contains("test-app-key"));
+                        assert!(!body.contains("test-user-key"));
                         assert!(body.contains("fingerprint=abc"));
                         assert!(body.contains("duration=42"));
                         Json(json!({"status":"ok","results":[{"score":0.95,
@@ -234,40 +304,31 @@ mod tests {
         });
         let http =
             Transport::new("shprotify/test (test@example.org)").unwrap();
+        let config = crate::config::AcoustIdConfig {
+            app_key: "test-app-key".into(),
+            user_key: "test-user-key".into(),
+            ..Default::default()
+        };
         let fp = || Fingerprint {
             duration: 42.0,
             fingerprint: "abc".into(),
         };
-        let ids = lookup(
-            &http,
-            &format!("http://{address}/lookup"),
-            "test-key",
-            fp(),
-        )
-        .await
-        .unwrap();
+        let ids =
+            lookup(&http, &format!("http://{address}/lookup"), &config, fp())
+                .await
+                .unwrap();
         assert_eq!(ids.len(), 1);
         assert_eq!(ids[0].1, 0.95);
         assert!(
-            lookup(
-                &http,
-                &format!("http://{address}/error"),
-                "test-key",
-                fp()
-            )
-            .await
-            .is_err()
+            lookup(&http, &format!("http://{address}/error"), &config, fp())
+                .await
+                .is_err()
         );
         assert!(
-            lookup(
-                &http,
-                &format!("http://{address}/empty"),
-                "test-key",
-                fp()
-            )
-            .await
-            .unwrap()
-            .is_empty()
+            lookup(&http, &format!("http://{address}/empty"), &config, fp())
+                .await
+                .unwrap()
+                .is_empty()
         );
         server.abort();
     }
