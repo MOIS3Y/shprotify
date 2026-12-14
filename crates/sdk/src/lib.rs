@@ -57,6 +57,8 @@ mod metadata;
 mod playback;
 mod playlists;
 mod scans;
+mod storage;
+pub use storage::{MissingObject, MissingPage, StorageCheck, StorageStatus};
 mod transport;
 mod users;
 mod wave;

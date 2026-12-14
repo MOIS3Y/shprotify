@@ -80,7 +80,7 @@ pub(crate) async fn run() -> Result<()> {
     let database =
         db::connect_catalog(Path::new(&config.database.path), Some(&managed))
             .await?;
-    verify_managed_storage(&database, &managed).await?;
+
     tracing::info!("SQLite database initialized; migrations applied");
     if let Err(error) = db::scans::recover(&database).await {
         database.close().await;
@@ -114,17 +114,13 @@ pub(crate) async fn run() -> Result<()> {
                 .context("Failed to initialize discovery adapters");
         }
     };
-    let path = managed;
-    let external = scans.roots();
-    let storage = Some(
-        tokio::task::spawn_blocking(move || {
-            crate::imports::storage::Storage::prepare(&path, &external)
-        })
-        .await
-        .context("Managed storage worker failed")??,
-    );
+    let storage = crate::imports::storage::Storage::locate(
+        &managed,
+        &scans.roots(),
+        db::storage::identity(&database).await?,
+    )?;
     let mut media_roots = scans.roots().as_ref().clone();
-    media_roots.extend(storage.as_ref().map(|storage| storage.root.clone()));
+    media_roots.push(storage.root.clone());
     let metadata = match crate::jobs::metadata::MetadataService::new(
         database.clone(),
         std::sync::Arc::new(media_roots.clone()),
@@ -139,21 +135,26 @@ pub(crate) async fn run() -> Result<()> {
     };
     let removals = crate::jobs::removals::RemovalService::new(
         database.clone(),
-        storage.clone(),
+        Some(storage.clone()),
     );
-    removals
-        .recover()
-        .await
-        .context("Failed to recover file removals")?;
     let imports = crate::jobs::imports::ImportService::new(
         database.clone(),
         config.library.imports.clone(),
-        storage,
+        Some(storage.clone()),
     );
-    if let Err(error) = imports.recover().await {
-        database.close().await;
-        return Err(error).context("Failed to recover acquisition jobs");
-    }
+    let interval = if config.automation.enabled {
+        config.automation.library.storage_check_interval_seconds
+    } else {
+        0
+    };
+    let storage = crate::jobs::storage::StorageService::new(
+        database.clone(),
+        storage,
+        imports.clone(),
+        removals.clone(),
+        interval,
+    );
+    storage.startup().await?;
     imports.start_draft_cleanup().await;
     let discovery = discovery.with_preview_imports(imports.clone());
     let audio_analysis = crate::jobs::audio_analysis::AnalysisService::new(
@@ -172,11 +173,13 @@ pub(crate) async fn run() -> Result<()> {
         discovery.clone(),
         metadata.clone(),
     )
+    .with_storage(storage.clone())
     .start()
     .await;
     let automation = match automation {
         Ok(worker) => worker,
         Err(error) => {
+            storage.close().await;
             imports.close().await;
             discovery.close().await;
             metadata.close().await;
@@ -195,6 +198,7 @@ pub(crate) async fn run() -> Result<()> {
         &config,
         &database,
         api::Services {
+            storage: Some(storage.clone()),
             lyrics: config.lyrics.clone(),
             scans: scans.clone(),
             audio_analysis: audio_analysis.clone(),
@@ -210,6 +214,7 @@ pub(crate) async fn run() -> Result<()> {
     )
     .await;
     automation.close().await;
+    storage.close().await;
     audio_analysis.close().await;
     removals.close().await;
     imports.close().await;
@@ -218,38 +223,6 @@ pub(crate) async fn run() -> Result<()> {
     scans.close().await;
     database.close().await;
     result
-}
-
-/// Reject a moved or disconnected root before initializing an empty store.
-async fn verify_managed_storage(
-    database: &sqlx::SqlitePool,
-    managed: &Path,
-) -> Result<()> {
-    use futures_util::TryStreamExt;
-    let roots = [managed.to_path_buf()];
-    let mut objects = sqlx::query_scalar::<_, String>(
-        "SELECT f.path FROM audio_files f WHERE substr(f.path,1,8)='objects/'
-         AND NOT EXISTS (SELECT 1 FROM file_removals r WHERE r.file_id=f.id
-                         AND r.status='pending' AND r.remove_file=1)",
-    )
-    .fetch(database);
-    if let Some(first) = objects.try_next().await? {
-        let mut current = Some(first);
-        let mut available = false;
-        while let Some(path) = current {
-            if crate::audio::open(&roots, &managed.join(path)).is_ok() {
-                available = true;
-                break;
-            }
-            current = objects.try_next().await?;
-        }
-        anyhow::ensure!(
-            available,
-            "Managed audio was not found in {}. Restore the storage or correct library.managed.directory.",
-            managed.display()
-        );
-    }
-    Ok(())
 }
 
 /// Stream scan results to stdout without opening SQLite or an HTTP listener.

@@ -47,6 +47,27 @@ pub(crate) fn open(
     open_optional(roots, path)?.ok_or(OpenError::Unavailable)
 }
 
+/// Use the same cheap stat check and digest fallback for streams,
+/// archive exports and radio. Unindexed registrations have no digest.
+pub(crate) fn open_indexed(
+    roots: &[PathBuf],
+    path: &Path,
+    state: Option<&str>,
+    sha256: Option<&str>,
+) -> Result<OpenedAudio, OpenError> {
+    let mut opened = open(roots, path)?;
+    if let Some(hash) = sha256 {
+        crate::library::file_state::FileState::verify_indexed(
+            &mut opened.file,
+            path,
+            state.unwrap_or_default(),
+            hash,
+        )
+        .map_err(|_| OpenError::Unavailable)?;
+    }
+    Ok(opened)
+}
+
 /// Only a missing leaf in an accessible directory counts as absent.
 /// Losing access to the parent must not invalidate cached folder artwork.
 pub(crate) fn open_optional(

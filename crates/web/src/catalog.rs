@@ -18,6 +18,7 @@ use dioxus_primitives::{
         SelectValue,
     },
     toggle_group::{ToggleGroup, ToggleItem},
+    tooltip::{Tooltip, TooltipContent, TooltipTrigger},
 };
 use shprotify_core::{
     ArtistSummary, CatalogSort, CatalogSource, Connection, EntityKind, Error,
@@ -1376,9 +1377,6 @@ fn recording_table_row(
         tr { key: "{key}", aria_current: current.then_some("true"),
             td {
                 {recording_title_with_metadata(recording, show_status && recording.confirmed, length.as_deref())}
-                if !recording.has_audio {
-                    span { class: "track-availability-note muted", "Audio unavailable" }
-                }
                 if (show_release && recording.release.is_some()) || (show_year && recording.year.is_some()) {
                     div { class: "track-release-inline muted",
                         if show_release && recording.release.is_some() {
@@ -1432,6 +1430,21 @@ fn recording_release(recording: &Recording) -> Element {
     }
 }
 
+/// Explain an unavailable or removed track without adding a table row line.
+pub(crate) fn availability_warning(label: &'static str) -> Element {
+    rsx! {
+        Tooltip { class: "history-tooltip-anchor track-availability",
+            TooltipTrigger {
+                class: "track-availability-trigger", role: "img", aria_label: label,
+                TriangleAlert { size: "1rem", "aria-hidden": "true" }
+            }
+            TooltipContent { class: "history-tooltip history-status-tooltip",
+                "{label}"
+            }
+        }
+    }
+}
+
 /// Render the track link and the narrow layout's artist and quality labels.
 pub(crate) fn recording_title(recording: &Recording) -> Element {
     recording_title_with_metadata(recording, false, None)
@@ -1446,6 +1459,9 @@ fn recording_title_with_metadata(
         div { class: "track-title-line",
             Link { to: Route::RecordingDetail { id: recording.id },
                 class: "table-title", "{recording.title}"
+            }
+            if !recording.has_audio {
+                {availability_warning("Audio unavailable")}
             }
             if confirmed {
                 span { class: "track-status-inline", {confirmed_icon()} }

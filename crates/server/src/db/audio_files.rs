@@ -76,17 +76,43 @@ pub(crate) async fn create(
     }
 }
 
-/// Scanner identity for checking a stream opened between two scans.
-pub(crate) async fn external_identity(
+/// Import and removal must also find a missing object by its original ID.
+pub(crate) async fn registered(
+    pool: &SqlitePool,
+    recording: i64,
+    file: i64,
+) -> Result<Option<(String, Option<String>)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT f.path,h.sha256 FROM audio_files f
+         LEFT JOIN audio_file_hashes h ON h.file_id=f.id
+         WHERE f.recording_id=? AND f.id=? AND f.path IS NOT NULL
+           AND NOT EXISTS(SELECT 1 FROM external_audio_sources e
+                          WHERE e.file_id=f.id)",
+    )
+    .bind(recording)
+    .bind(file)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Validate streams for indexed sources, including managed objects.
+#[derive(sqlx::FromRow)]
+pub(crate) struct IndexedIdentity {
+    pub(crate) state: Option<String>,
+    pub(crate) sha256: String,
+    pub(crate) managed: bool,
+}
+
+pub(crate) async fn indexed_identity(
     pool: &SqlitePool,
     file: i64,
-) -> Result<Option<(String, String)>, sqlx::Error> {
+) -> Result<Option<IndexedIdentity>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT coalesce(s.state,''), h.sha256
-         FROM external_audio_sources e
-         JOIN audio_file_hashes h USING(file_id)
-         LEFT JOIN audio_file_states s USING(file_id)
-         WHERE e.file_id=?",
+        "SELECT s.state,h.sha256,f.path GLOB 'objects/*' AS managed
+         FROM audio_files f JOIN audio_file_hashes h ON h.file_id=f.id
+         LEFT JOIN audio_file_states s ON s.file_id=f.id
+         WHERE f.id=? AND (f.path GLOB 'objects/*' OR
+            EXISTS(SELECT 1 FROM external_audio_sources WHERE file_id=f.id))",
     )
     .bind(file)
     .fetch_optional(pool)

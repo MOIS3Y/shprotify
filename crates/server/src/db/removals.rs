@@ -32,7 +32,7 @@ pub(crate) struct Removal {
 pub(crate) struct Intent {
     /// Durable operation identity.
     pub(crate) id: i64,
-    /// Server-registered absolute object path.
+    /// Server-registered object path, resolved inside managed storage.
     pub(crate) path: String,
     /// Previously measured content identity, required for physical removal.
     pub(crate) sha256: Option<String>,
@@ -61,8 +61,7 @@ pub(crate) async fn start(
         AND NOT EXISTS(SELECT 1 FROM download_imports i \
             JOIN download_jobs j ON j.id=i.job_id \
             WHERE i.path=f.path AND j.status='importing') \
-        AND (?3=0 OR (h.sha256 IS NOT NULL AND EXISTS( \
-            SELECT 1 FROM downloaded_sources s WHERE s.file_id=f.id))) \
+        AND (?3=0 OR h.sha256 IS NOT NULL) \
         RETURNING id,path,sha256,remove_file",
     )
     .bind(recording)

@@ -61,7 +61,7 @@ struct RemoveQuery {
 
 /// Accept a durable operation; recording and all personal references survive.
 /// Physical removal is limited to verified managed acquisition objects.
-/// Unregistered external files may be rediscovered by subsequent scans.
+/// External files are owned exclusively by the scanner.
 #[utoipa::path(delete,path="/recordings/{id}/files/{file_id}",
     tag="Admin: Library",security(("personal_key"=[])),
     params(("id"=i64,Path,minimum=1),("file_id"=i64,Path,minimum=1),

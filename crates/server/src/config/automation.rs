@@ -29,6 +29,9 @@ pub(crate) struct LibraryAutomation {
     pub(crate) scan_interval_seconds: u32,
     /// Zero or 60 seconds through thirty days; analysis is incremental.
     pub(crate) audio_analysis_interval_seconds: u32,
+    /// Optional managed object verification, zero or 60..2592000 seconds.
+    #[serde(default)]
+    pub(crate) storage_check_interval_seconds: u32,
 }
 
 /// Personal schedules are explicitly enabled per existing feed through HTTP.
@@ -82,6 +85,10 @@ impl AutomationConfig {
     /// Reject invalid resource limits even while dispatch is disabled.
     pub(super) fn validate(&self) -> Result<()> {
         for (setting, interval) in [
+            (
+                "storage_check_interval_seconds",
+                self.library.storage_check_interval_seconds,
+            ),
             ("scan_interval_seconds", self.library.scan_interval_seconds),
             (
                 "audio_analysis_interval_seconds",

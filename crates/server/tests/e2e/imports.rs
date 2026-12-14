@@ -129,5 +129,36 @@ async fn failed_acquisition_is_isolated_and_retry_publishes_shared_audio()
         .await?;
     assert_eq!(audio.bytes().await?.as_ref(), acquired_wave());
     assert_eq!(fs::read(server.path("music/song.wav"))?, wave());
+    server.stop().await?;
+
+    // A disconnected mount must not block startup or break external audio.
+    let root = server.path("managed");
+    let detached = server.path("detached");
+    fs::rename(&root, &detached)?;
+    server.start().await?;
+    let status = server.get("/api/v1/library/storage", &server.admin).await?;
+    assert_eq!(status["online"], false);
+    assert_eq!(status["missing"], 0);
+    assert!(!root.exists());
+    server
+        .response(
+            server.request(Method::GET, stream, &bob),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+    let audio = server
+        .response(
+            server.request(Method::GET, original_stream, &bob),
+            StatusCode::OK,
+        )
+        .await?;
+    assert_eq!(audio.bytes().await?.as_ref(), wave());
+    server.stop().await?;
+    fs::rename(&detached, &root)?;
+    server.start().await?;
+    let audio = server
+        .response(server.request(Method::GET, stream, &bob), StatusCode::OK)
+        .await?;
+    assert_eq!(audio.bytes().await?.as_ref(), acquired_wave());
     server.stop().await
 }

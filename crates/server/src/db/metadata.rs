@@ -234,12 +234,9 @@ pub(crate) async fn fingerprint_source(
     let mut connection = pool.acquire().await?;
     require_managed(&mut connection, EntityKind::Recording, recording).await?;
     sqlx::query_scalar(
-        "SELECT p.path FROM audio_files f
+        "SELECT p.path FROM playable_audio_files f
          JOIN resolved_audio_paths p ON p.id=f.id
-         WHERE f.recording_id=? AND NOT EXISTS (
-             SELECT 1 FROM file_removals d
-             WHERE d.file_id=f.id AND d.status='pending'
-         )",
+         WHERE f.recording_id=?",
     )
     .bind(recording)
     .fetch_optional(&mut *connection)

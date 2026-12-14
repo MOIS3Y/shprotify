@@ -1052,6 +1052,35 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   flex-wrap: nowrap;
   justify-content: end;
 }
+.track-title-line {
+  display: flex;
+  align-items: baseline;
+  gap: .35rem;
+}
+
+.track-title-line :is(.table-title, strong) { min-inline-size: 0; }
+
+.track-availability {
+  flex: none;
+  align-self: flex-start;
+  margin-block-start: .15em;
+}
+
+.track-availability-trigger {
+  display: flex;
+  color: var(--color-warning);
+  cursor: help;
+}
+
+.track-availability-trigger:focus-visible {
+  outline: 2px solid var(--color-accent-focus);
+  outline-offset: 2px;
+}
+
+.table-frame:has(.track-availability[data-state="open"]) {
+  overflow: visible;
+}
+
 .track-artist-inline { display: none; }
 .track-availability-note {
   display: block;
@@ -2717,6 +2746,11 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   font-size: 1.125rem;
   line-height: 1.25;
 }
+.storage-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .server-schedule {
   display: grid;
   gap: .75rem;
@@ -4953,13 +4987,6 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
     display: none;
   }
   .catalog-table .track-controls-cell { padding-inline-start: .15rem; }
-  .track-title-line {
-    display: inline-flex;
-    max-inline-size: 100%;
-    align-items: baseline;
-    gap: .35rem;
-  }
-  .track-title-line .table-title { min-inline-size: 0; }
   .track-title-line .track-status-inline {
     display: inline-flex;
     flex: none;

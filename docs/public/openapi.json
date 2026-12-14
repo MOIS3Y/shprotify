@@ -3289,6 +3289,19 @@
         ],
         "type": "string"
       },
+      "InitializeStorage": {
+        "additionalProperties": false,
+        "properties": {
+          "directory": {
+            "description": "Confirm the exact server-configured empty directory. Never sets a path.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "directory"
+        ],
+        "type": "object"
+      },
       "IssuedKey": {
         "description": "One-time key delivery; the database stores only the credential digest.",
         "properties": {
@@ -3423,6 +3436,12 @@
           },
           "scan_interval_seconds": {
             "description": "Zero or 60 seconds through thirty days; scans use incremental mode.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "storage_check_interval_seconds": {
+            "description": "Optional managed object verification, zero or 60..2592000 seconds.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -4017,6 +4036,64 @@
           "items",
           "limit",
           "offset"
+        ],
+        "type": "object"
+      },
+      "MissingObject": {
+        "properties": {
+          "file_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "recording_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "since": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_id",
+          "recording_id",
+          "title",
+          "sha256",
+          "since"
+        ],
+        "type": "object"
+      },
+      "MissingPage": {
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MissingObject"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "offset": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "has_more"
         ],
         "type": "object"
       },
@@ -6681,6 +6758,86 @@
           "video_id",
           "url",
           "title"
+        ],
+        "type": "object"
+      },
+      "StorageCheck": {
+        "properties": {
+          "checked": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "finished_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "missing": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "started_at",
+          "checked",
+          "missing"
+        ],
+        "type": "object"
+      },
+      "StorageStatus": {
+        "description": "Only previously observed individual failures count as missing.\nA disconnected volume never changes these per-file observations.",
+        "properties": {
+          "directory": {
+            "type": "string"
+          },
+          "interval_seconds": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_check": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StorageCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "directory",
+          "online",
+          "total",
+          "missing",
+          "interval_seconds"
         ],
         "type": "object"
       },
@@ -9478,6 +9635,257 @@
         "summary": "Count catalog identities separately from recordings with registered audio.",
         "tags": [
           "Search"
+        ]
+      }
+    },
+    "/api/v1/library/storage": {
+      "get": {
+        "operationId": "status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Read managed storage status and its latest check.",
+        "tags": [
+          "Admin: Library"
+        ]
+      }
+    },
+    "/api/v1/library/storage/checks": {
+      "post": {
+        "operationId": "start",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCheck"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Verify registered objects without modifying their metadata.",
+        "tags": [
+          "Admin: Library"
+        ]
+      }
+    },
+    "/api/v1/library/storage/checks/{id}": {
+      "get": {
+        "operationId": "get_check",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCheck"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Read progress or a recent outcome (last 20 checks).",
+        "tags": [
+          "Admin: Library"
+        ]
+      }
+    },
+    "/api/v1/library/storage/initialize": {
+      "post": {
+        "operationId": "initialize",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InitializeStorage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCheck"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Initialize an empty replacement volume and verify registered files.",
+        "tags": [
+          "Admin: Library"
+        ]
+      }
+    },
+    "/api/v1/library/storage/missing": {
+      "get": {
+        "operationId": "missing",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "recording_id",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissingPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "List missing or changed managed audio in file ID order.",
+        "tags": [
+          "Admin: Library"
         ]
       }
     },
@@ -15297,7 +15705,7 @@
             "personal_key": []
           }
         ],
-        "summary": "Accept a durable operation; recording and all personal references survive.\nPhysical removal is limited to verified managed acquisition objects.\nUnregistered external files may be rediscovered by subsequent scans.",
+        "summary": "Accept a durable operation; recording and all personal references survive.\nPhysical removal is limited to verified managed acquisition objects.\nExternal files are owned exclusively by the scanner.",
         "tags": [
           "Admin: Library"
         ]

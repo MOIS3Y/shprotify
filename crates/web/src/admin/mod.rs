@@ -4,6 +4,7 @@ mod audio_analysis;
 mod job_history;
 mod scans;
 mod schedule;
+mod storage;
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::ArrowLeft;
@@ -24,6 +25,7 @@ pub(crate) fn ServerPage(#[props(default)] audio_analysis: bool) -> Element {
                     TabTrigger { value: "audio-analysis", index: 1usize,
                         "Audio analysis"
                     }
+                    TabTrigger { value: "storage", index: 2usize, "Storage" }
                 }
                 TabContent { value: "library-scans", index: 0usize,
                     class: "server-operation-panel",
@@ -32,6 +34,10 @@ pub(crate) fn ServerPage(#[props(default)] audio_analysis: bool) -> Element {
                 TabContent { value: "audio-analysis", index: 1usize,
                     class: "server-operation-panel",
                     audio_analysis::AudioAnalysis {}
+                }
+                TabContent { value: "storage", index: 2usize,
+                    class: "server-operation-panel",
+                    storage::ManagedStorage {}
                 }
             }
         }

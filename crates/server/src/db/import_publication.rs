@@ -57,6 +57,26 @@ pub(crate) async fn journal(
                 "Import is not ready for review",
             ));
         }
+        // Returning identical bytes restores the original recording. Its
+        // MBID and album position are already occupied by that recording.
+        let mut target = target.clone();
+        if target.review.is_some() {
+            let restore: Option<i64> = sqlx::query_scalar(
+                "SELECT f.recording_id FROM audio_files f
+                 JOIN audio_file_hashes h ON h.file_id=f.id
+                 JOIN missing_objects m ON m.file_id=f.id
+                 WHERE f.path=? AND h.sha256=?",
+            )
+            .bind(path)
+            .bind(hash)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some(recording) = restore {
+                compatible(&target, recording)?;
+                target.recording_id = Some(recording);
+                target.review = None;
+            }
+        }
         if let Some(review) = &target.review {
             if let Some(mbid) = &review.mbid {
                 ensure_unused_mbid(&mut tx, mbid).await?;
@@ -274,6 +294,10 @@ pub(crate) async fn reuse(
         return Err(ImportError::Conflict("File removal is pending"));
     }
     reconcile(&mut tx, &work.target, recording).await?;
+    sqlx::query("DELETE FROM missing_objects WHERE file_id=?")
+        .bind(file)
+        .execute(&mut *tx)
+        .await?;
     provenance(&mut tx, work, recording, file, Some("Already in library"))
         .await?;
     tx.commit().await?;
@@ -320,8 +344,23 @@ pub(crate) async fn commit(
     if let Some(old) = replaced {
         replacement_target(&mut tx, &work.target, old).await?;
     }
+    let mut restoring = false;
     let (recording, file) = if let Some(pair) = duplicate {
+        let (path, missing): (String, bool) = sqlx::query_as(
+            "SELECT path, EXISTS(SELECT 1 FROM missing_objects WHERE file_id=?1)
+             FROM audio_files WHERE id=?1",
+        )
+        .bind(pair.1)
+        .fetch_one(&mut *tx)
+        .await?;
+        if path != source.path {
+            return Err(ImportError::Conflict(
+                "The source is already associated with a different audio file",
+            ));
+        }
+        restoring = missing;
         if policy.duplicates == DuplicatePolicy::Reject
+            && !restoring
             && replaced != Some(pair.1)
         {
             return Err(ImportError::Conflict(
@@ -329,17 +368,13 @@ pub(crate) async fn commit(
             ));
         }
         compatible(&work.target, pair.0)?;
-        if replaced.is_some() {
-            let path: String =
-                sqlx::query_scalar("SELECT path FROM audio_files WHERE id=?")
-                    .bind(pair.1)
-                    .fetch_one(&mut *tx)
-                    .await?;
-            if path != source.path {
-                return Err(ImportError::Conflict(
-                    "The replacement is already indexed from another storage location",
-                ));
-            }
+        if let Some(state) = source.state.as_ref() {
+            super::storage::restored(
+                &mut tx,
+                pair.1,
+                &serde_json::to_string(state)?,
+            )
+            .await?;
         }
         pair
     } else {
@@ -443,11 +478,13 @@ pub(crate) async fn commit(
         .bind(work.job.format)
         .fetch_one(&mut *tx)
         .await?;
-        Some(if known_source && work.job.retry_of.is_some() {
-            "Restored missing audio"
-        } else {
-            "Already in library"
-        })
+        Some(
+            if restoring || (known_source && work.job.retry_of.is_some()) {
+                "Restored missing audio"
+            } else {
+                "Already in library"
+            },
+        )
     } else {
         None
     };

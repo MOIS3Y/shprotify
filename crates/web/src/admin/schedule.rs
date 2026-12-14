@@ -182,7 +182,7 @@ fn unix_seconds() -> i64 {
     (js_sys::Date::now() / 1_000.0) as i64
 }
 
-fn elapsed(seconds: i64) -> String {
+pub(super) fn elapsed(seconds: i64) -> String {
     match seconds {
         0..=59 => format!("{seconds} s"),
         60..=3_599 => format!("{} min", seconds / 60),

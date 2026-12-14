@@ -34,6 +34,7 @@ pub(crate) mod removals;
 pub(crate) mod scans;
 pub(crate) mod search;
 pub(crate) mod sessions;
+pub(crate) mod storage;
 pub(crate) mod taste;
 pub(crate) mod users;
 pub(crate) mod wave;

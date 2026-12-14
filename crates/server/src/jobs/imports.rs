@@ -98,6 +98,27 @@ impl ImportService {
         }))
     }
 
+    pub(crate) fn disk(&self) -> Option<Storage> {
+        self.0.storage.clone()
+    }
+
+    async fn require_storage(&self) -> Result<()> {
+        if !self.storage()?.refresh(&self.0.pool).await? {
+            return Err(ImportError::Conflict("Managed storage unavailable"));
+        }
+        Ok(())
+    }
+
+    /// New writes wait for recovery after a mount change. Publication
+    /// recovery itself must be able to run before the first check.
+    async fn require_online(&self) -> Result<()> {
+        self.require_storage().await?;
+        if !db::storage::is_online(&self.0.pool).await? {
+            return Err(ImportError::Conflict("Managed storage unavailable"));
+        }
+        Ok(())
+    }
+
     fn accepting(&self) -> bool {
         self.0.config.enabled && self.0.storage.is_some()
     }
@@ -129,6 +150,7 @@ impl ImportService {
     ) -> Result<ImportJob> {
         self.upload_limit()
             .ok_or(ImportError::Invalid("File uploads are disabled"))?;
+        self.require_online().await?;
         let mut target =
             db::imports::target(&self.0.pool, user, request).await?;
         target.stage_audio = stage_audio;
@@ -178,6 +200,7 @@ impl ImportService {
                 "Direct link imports are disabled",
             ));
         }
+        self.require_online().await?;
         let mut target = db::imports::target(
             &self.0.pool,
             user,
@@ -288,6 +311,11 @@ impl ImportService {
         let Some(storage) = &self.0.storage else {
             return Ok(None);
         };
+        if !storage.refresh(&self.0.pool).await?
+            || !db::storage::is_online(&self.0.pool).await?
+        {
+            return Ok(None);
+        }
         let row: Option<(i64, String, String)> = sqlx::query_as(
             "SELECT f.recording_id,f.path,h.sha256 FROM audio_files f
              JOIN audio_file_hashes h ON h.file_id=f.id WHERE f.id=?",
@@ -329,6 +357,7 @@ impl ImportService {
                 "Import is not ready for review",
             ));
         }
+        self.require_online().await?;
         let mut work = db::imports::work(&self.0.pool, id).await?;
         // A returned-to-review job must not inherit an earlier confirmation.
         work.target.replace_file = None;
@@ -532,6 +561,9 @@ impl ImportService {
                     _ = shutdown.wait_for(|stopping| *stopping) => return,
                     _ = tokio::time::sleep(Duration::from_secs(60)) => {}
                 }
+                if !matches!(storage.refresh(&pool).await, Ok(true)) {
+                    continue;
+                }
                 if let Err(error) =
                     Self::cleanup_expired(&pool, &storage, retention).await
                 {
@@ -623,6 +655,7 @@ impl ImportService {
         .fetch_one(&self.0.pool)
         .await?;
         if !retained
+            && storage.verify().is_ok()
             && let Err(error) = std::fs::remove_file(object)
             && error.kind() != std::io::ErrorKind::NotFound
         {
@@ -640,6 +673,7 @@ impl ImportService {
         path: &str,
     ) -> Result<()> {
         let storage = self.storage()?.clone();
+        self.require_storage().await?;
         let object = storage.checked_object(path, hash).map_err(|_| {
             ImportError::Failed("Invalid import recovery path")
         })?;
@@ -685,6 +719,7 @@ impl ImportService {
         let work = db::imports::work(&self.0.pool, id).await?;
         let mut source = self.probe(object.clone(), true).await?;
         source.path = path.to_owned();
+        self.require_storage().await?;
         let result = db::import_publication::commit(
             &self.0.pool,
             &work,
@@ -1100,6 +1135,9 @@ impl ImportService {
         retry: Option<i64>,
         format: ImportFormat,
     ) -> Result<ImportJob> {
+        if video.is_some() {
+            self.require_online().await?;
+        }
         let mut workers = self.0.workers.lock().await;
         if workers.stopping {
             return Err(ImportError::Conflict("Server is stopping"));
@@ -1760,40 +1798,42 @@ impl ImportService {
         else {
             return Ok(ExistingAudio::New);
         };
-        if self.0.config.policy.duplicates
-            == crate::imports::policy::DuplicatePolicy::Reject
-        {
-            return Err(ImportError::Conflict(
-                "Import policy rejects duplicates",
-            ));
-        }
-        let existing = db::audio_files::find(&self.0.pool, recording, file)
+        let (path, registered) =
+            db::audio_files::registered(&self.0.pool, recording, file)
+                .await?
+                .ok_or(ImportError::NotFound)?;
+        let registered = registered.ok_or(ImportError::Conflict(
+            "Existing audio has no verified hash",
+        ))?;
+        let path = self
+            .storage()?
+            .checked_object(&path, &registered)
+            .map_err(|_| ImportError::Conflict("Invalid managed object"))?;
+        let indexed = db::audio_files::indexed_identity(&self.0.pool, file)
             .await?
             .ok_or(ImportError::NotFound)?;
-        let registered: Option<String> = sqlx::query_scalar(
-            "SELECT sha256 FROM audio_file_hashes WHERE file_id=?",
-        )
-        .bind(file)
-        .fetch_optional(&self.0.pool)
-        .await?;
-        if work.job.retry_of.is_some()
-            && let Some(registered) = registered.as_deref()
-            && let Ok(path) =
-                self.storage()?.checked_object(&existing.path, registered)
-            && matches!(tokio::fs::symlink_metadata(path).await,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        if matches!(tokio::fs::symlink_metadata(&path).await,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound)
         {
             if hash.is_some_and(|hash| hash != registered) {
                 return Err(ImportError::Failed(
-                    "YouTube returned different audio; existing entry was kept",
+                    "Source returned different audio; existing entry was kept",
                 ));
             }
-            // Let the normal journal publish the exact missing object.
+            self.require_storage().await?;
+            let mut conn = self.0.pool.acquire().await?;
+            db::storage::mark_missing(
+                &mut conn,
+                file,
+                indexed.state.as_deref(),
+            )
+            .await?;
             return Ok(ExistingAudio::Missing);
         }
-        let actual = self.probe(PathBuf::from(existing.path), false).await?;
-        let expected = hash.or(registered.as_deref());
-        if expected.is_none() || actual.sha256.as_deref() != expected {
+        let actual = self.probe(path, false).await?;
+        if actual.sha256.as_deref() != Some(&registered)
+            || hash.is_some_and(|digest| digest != registered)
+        {
             return Err(ImportError::Failed(
                 "Registered duplicate is unavailable or changed",
             ));
@@ -2071,6 +2111,13 @@ pub(crate) mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(Path::new(&resolved.path), moved.join(raw));
+        let files = db::wave::files(&pool, &[recording], &["wav".into()])
+            .await
+            .unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].recording_id, recording);
+        assert_eq!(files[0].id, file);
+        assert_eq!(files[0].path, resolved.path);
         assert!(
             crate::audio::open(&[moved], Path::new(&resolved.path)).is_ok()
         );

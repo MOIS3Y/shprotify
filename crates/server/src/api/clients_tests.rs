@@ -116,6 +116,7 @@ async fn setup(public: bool) -> Fixture {
         &DocsConfig { enabled: true },
         &pool,
         crate::api::Services {
+            storage: None,
             lyrics: Default::default(),
             scans,
             audio_analysis:
@@ -767,6 +768,11 @@ async fn private_catalog_openapi_matches_runtime_policy() {
 #[tokio::test]
 async fn physical_removal_finishes_and_history_is_admin_only() {
     let f = setup(true).await;
+    // Uploaded files have no YouTube provenance.
+    sqlx::query("DELETE FROM downloaded_sources")
+        .execute(&f.pool)
+        .await
+        .unwrap();
     let (status, _, job) = request(
         &f,
         "DELETE",

@@ -31,6 +31,7 @@ mod removals;
 mod scans;
 mod search;
 mod sessions;
+mod storage;
 mod streaming;
 mod users;
 mod wave;
@@ -78,6 +79,7 @@ pub(crate) fn router(
         config,
         pool,
         Services {
+            storage: None,
             lyrics: Default::default(),
             scans,
             audio_analysis:
@@ -97,6 +99,7 @@ pub(crate) fn router(
 
 /// Application-owned services and immutable scheduling policy for HTTP routes.
 pub(crate) struct Services {
+    pub(crate) storage: Option<crate::jobs::storage::StorageService>,
     /// Playback lyrics source policy.
     pub(crate) lyrics: crate::config::LyricsConfig,
     /// Supervised collection scanner and configured external roots.
@@ -126,6 +129,7 @@ pub(crate) fn router_with_services(
     services: Services,
 ) -> Router {
     let Services {
+        storage,
         lyrics: lyrics_config,
         scans,
         audio_analysis,
@@ -139,12 +143,14 @@ pub(crate) fn router_with_services(
     let imports_enabled = imports_service.youtube_enabled()
         || imports_service.links_enabled()
         || imports_service.upload_limit().is_some();
+    let disk = imports_service.disk();
     let import_policy = imports_service.import_policy().clone();
     let mut media_roots = scans.roots().as_ref().clone();
     if let Some(root) = imports_service.media_root() {
         media_roots.push(root);
     }
     let catalog = OpenApiRouter::new()
+        .merge(storage::router(pool.clone(), storage))
         .merge(artists::router(pool.clone()))
         .merge(releases::router(pool.clone()))
         .merge(recordings::router(pool.clone()))
@@ -210,6 +216,7 @@ pub(crate) fn router_with_services(
             pool.clone(),
             media_roots.clone(),
             client_settings.ticket_ttl_seconds,
+            disk.clone(),
         ))
         .merge(sessions::router(pool.clone(), *auth))
         .merge(personal::router(pool.clone()))
@@ -220,7 +227,12 @@ pub(crate) fn router_with_services(
         .merge(history::router(pool.clone()))
         .merge(engagement::router(pool.clone()))
         .merge(queue::router(pool.clone()))
-        .merge(wave::router(pool.clone(), media_roots, audio_analysis))
+        .merge(wave::router(
+            pool.clone(),
+            media_roots,
+            audio_analysis,
+            disk,
+        ))
         .merge(playlists::router(pool.clone()))
         .merge(users::router(pool.clone()))
         .merge(duplicates::router(pool.clone()))

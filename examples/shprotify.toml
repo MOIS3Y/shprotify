@@ -345,6 +345,11 @@ scan_interval_seconds = 0
 # Example: audio_analysis_interval_seconds = 1800
 # Env: SHPROTIFY_AUTOMATION__LIBRARY__AUDIO_ANALYSIS_INTERVAL_SECONDS=1800
 audio_analysis_interval_seconds = 0
+# Check managed objects every 60..2592000 seconds. Zero disables periodic checks.
+# Startup and manual checks remain available.
+# Example: storage_check_interval_seconds = 86400
+# Env: SHPROTIFY_AUTOMATION__LIBRARY__STORAGE_CHECK_INTERVAL_SECONDS=86400
+storage_check_interval_seconds = 0
 
 [automation.discovery]
 # Each owner explicitly enables existing feeds through their schedule API.

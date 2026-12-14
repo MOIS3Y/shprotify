@@ -454,17 +454,31 @@ pub(crate) async fn daily(
     .await
 }
 
+/// Bounded candidate batch, including the identity required for playback.
+#[derive(sqlx::FromRow)]
+pub(crate) struct WaveFile {
+    pub(crate) recording_id: i64,
+    pub(crate) id: i64,
+    pub(crate) path: String,
+    pub(crate) state: Option<String>,
+    pub(crate) sha256: Option<String>,
+}
+
 /// Return only candidate files in a format the requesting player accepts.
 pub(crate) async fn files(
     pool: &SqlitePool,
     recordings: &[i64],
     formats: &[String],
-) -> Result<Vec<(i64, i64, String)>, sqlx::Error> {
+) -> Result<Vec<WaveFile>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT recording_id, id, path FROM playable_audio_files
+        "SELECT recording_id, f.id, p.path, s.state, h.sha256
+         FROM playable_audio_files f
+         JOIN resolved_audio_paths p ON p.id=f.id
+         LEFT JOIN audio_file_states s ON s.file_id=f.id
+         LEFT JOIN audio_file_hashes h ON h.file_id=f.id
          WHERE recording_id IN (SELECT value FROM json_each(?))
             AND format IN (SELECT value FROM json_each(?))
-         ORDER BY id",
+         ORDER BY f.id",
     )
     .bind(Json(recordings))
     .bind(Json(formats))

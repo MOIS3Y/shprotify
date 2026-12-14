@@ -37,6 +37,7 @@ pub(super) fn router(
     pool: SqlitePool,
     roots: Arc<Vec<PathBuf>>,
     ticket_ttl: u32,
+    storage: Option<crate::imports::storage::Storage>,
 ) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(stream_audio))
@@ -50,6 +51,7 @@ pub(super) fn router(
             pool,
             roots,
             ticket_ttl,
+            storage,
             archive_slots: Arc::new(tokio::sync::Semaphore::new(4)),
             archive_tickets: Default::default(),
             transcode_slots: Arc::new(tokio::sync::Semaphore::new(2)),
@@ -59,6 +61,7 @@ pub(super) fn router(
 /// Shared storage and configured filesystem boundaries for media access.
 #[derive(Clone)]
 struct StreamState {
+    storage: Option<crate::imports::storage::Storage>,
     /// Catalog lookup and credential authentication.
     pool: SqlitePool,
     /// Canonical collection roots prepared before serving HTTP.
@@ -307,23 +310,37 @@ async fn deliver_audio(
     };
     let source_path = PathBuf::from(&metadata.path);
     let identity =
-        db::audio_files::external_identity(&state.pool, file_id).await?;
+        db::audio_files::indexed_identity(&state.pool, file_id).await?;
+    let managed = identity
+        .as_ref()
+        .filter(|i| i.managed)
+        .map(|i| i.state.clone());
+    if managed.is_some()
+        && let Some(disk) = &state.storage
+        && !disk.refresh(&state.pool).await?
+    {
+        return Err(ApiError::NotFound);
+    }
     let opened = tokio::task::spawn_blocking(move || {
-        let mut opened = audio::open(&roots, &source_path)?;
-        if let Some((expected, hash)) = identity {
-            crate::library::file_state::FileState::verify_indexed(
-                &mut opened.file,
-                &source_path,
-                &expected,
-                &hash,
-            )
-            .map_err(|_| audio::OpenError::Unavailable)?;
-        }
-        Ok(opened)
+        audio::open_indexed(
+            &roots,
+            &source_path,
+            identity.as_ref().and_then(|i| i.state.as_deref()),
+            identity.as_ref().map(|i| i.sha256.as_str()),
+        )
     })
     .await
-    .map_err(anyhow::Error::from)?
-    .map_err(|error| match error {
+    .map_err(anyhow::Error::from)?;
+    if opened.is_err()
+        && let Some(expected) = managed
+        && let Some(disk) = &state.storage
+        && disk.refresh(&state.pool).await?
+    {
+        let mut conn = state.pool.acquire().await?;
+        db::storage::mark_missing(&mut conn, file_id, expected.as_deref())
+            .await?;
+    }
+    let opened = opened.map_err(|error| match error {
         audio::OpenError::Unavailable => ApiError::NotFound,
         audio::OpenError::Io(error) => ApiError::Internal(error.into()),
     })?;

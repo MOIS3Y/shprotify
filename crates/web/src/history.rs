@@ -24,8 +24,8 @@ use crate::{
     Route,
     audio_details::quality_badge,
     catalog::{
-        Pagination, credits, duration, query_view, recording_actions,
-        recording_title, use_catalog,
+        Pagination, availability_warning, credits, duration, query_view,
+        recording_actions, recording_title, use_catalog,
     },
     controls::{
         button::{Button, ButtonVariant},
@@ -533,13 +533,13 @@ fn history_row(
                 if let Some(recording) = recording {
                     {recording_title(recording)}
                 } else {
-                    strong { "{event.title}" }
+                    div { class: "track-title-line",
+                        strong { "{event.title}" }
+                        {availability_warning(status)}
+                    }
                     if let Some(artist) = &event.artist {
                         div { class: "track-artist-inline muted", "{artist}" }
                     }
-                }
-                if !recording.is_some_and(|track| track.has_audio) {
-                    span { class: "track-availability-note muted", "{status}" }
                 }
                 div { class: "history-inline muted",
                     time { datetime: "{utc}", "{local}" }

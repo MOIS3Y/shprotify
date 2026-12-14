@@ -17,7 +17,8 @@ mod playlists;
 pub use player::{Listening, PlaybackOrder, Repeat};
 pub use playlists::PlaylistSnapshot;
 pub use shprotify_sdk::{
-    AutomationSchedule, AutomationStatus, ClearedHistory,
+    AutomationSchedule, AutomationStatus, ClearedHistory, MissingObject,
+    MissingPage, StorageCheck, StorageStatus,
 };
 pub use shprotify_sdk::{
     LyricLine, Lyrics, LyricsSource, Mood, MoodMix, MoodShelfItem, MoodStatus,
@@ -272,6 +273,57 @@ impl Connection {
     ) -> Result<AccountPage, Error> {
         self.client
             .accounts(self.require_credential()?, limit, offset)
+            .await
+    }
+
+    /// Read managed storage availability.
+    ///
+    /// # Errors
+    /// See [`Client::storage_status`].
+    pub async fn storage_status(&self) -> Result<StorageStatus, Error> {
+        self.client.storage_status(self.require_credential()?).await
+    }
+
+    /// Start a check. Only pass a directory after confirming initialization.
+    ///
+    /// # Errors
+    /// See [`Client::start_storage_check`].
+    pub async fn start_storage_check(
+        &self,
+        initialize: Option<&str>,
+    ) -> Result<StorageCheck, Error> {
+        self.client
+            .start_storage_check(self.require_credential()?, initialize)
+            .await
+    }
+
+    /// Read one check report.
+    ///
+    /// # Errors
+    /// See [`Client::storage_check`].
+    pub async fn storage_check(&self, id: i64) -> Result<StorageCheck, Error> {
+        self.client
+            .storage_check(self.require_credential()?, id)
+            .await
+    }
+
+    /// Read one page of missing managed files.
+    ///
+    /// # Errors
+    /// See [`Client::missing_objects`].
+    pub async fn missing_objects(
+        &self,
+        limit: i64,
+        offset: i64,
+        recording: Option<i64>,
+    ) -> Result<MissingPage, Error> {
+        self.client
+            .missing_objects(
+                self.require_credential()?,
+                limit,
+                offset,
+                recording,
+            )
             .await
     }
 

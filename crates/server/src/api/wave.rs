@@ -28,6 +28,7 @@ struct WaveState {
     pool: SqlitePool,
     roots: Arc<Vec<PathBuf>>,
     analysis: AnalysisService,
+    storage: Option<crate::imports::storage::Storage>,
 }
 
 impl FromRef<WaveState> for SqlitePool {
@@ -41,6 +42,7 @@ pub(super) fn router(
     pool: SqlitePool,
     roots: Arc<Vec<PathBuf>>,
     analysis: AnalysisService,
+    storage: Option<crate::imports::storage::Storage>,
 ) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(next_wave_tracks))
@@ -49,6 +51,7 @@ pub(super) fn router(
             pool,
             roots,
             analysis,
+            storage,
         })
 }
 
@@ -129,6 +132,9 @@ async fn next_wave_tracks(
     }
     let mut items = Vec::new();
     if !input.formats.is_empty() && !state.roots.is_empty() {
+        if let Some(disk) = &state.storage {
+            disk.refresh(&state.pool).await?;
+        }
         let recent =
             input
                 .recent_ids
@@ -243,25 +249,29 @@ async fn arrange(
     Ok(items)
 }
 
-/// Try alternate encodings if a registered source is missing or inaccessible.
+/// A recording has a single source. Skip a stale or substituted file
+/// even if it disappeared between the last check and this request.
 fn available(
     roots: &[PathBuf],
     ordered: &[db::wave::Candidate],
-    files: Vec<(i64, i64, String)>,
+    files: Vec<db::wave::WaveFile>,
 ) -> Vec<(Option<i64>, WaveTrack)> {
-    let mut paths = HashMap::<_, Vec<_>>::new();
-    for (recording, file, path) in files {
-        paths.entry(recording).or_default().push((file, path));
-    }
+    let paths: HashMap<_, _> = files
+        .into_iter()
+        .map(|file| (file.recording_id, file))
+        .collect();
     ordered
         .iter()
         .filter_map(|candidate| {
-            let file_id =
-                paths.get(&candidate.id)?.iter().find_map(|(id, path)| {
-                    audio::open(roots, Path::new(path))
-                        .is_ok_and(|audio| audio.size > 0)
-                        .then_some(*id)
-                })?;
+            let source = paths.get(&candidate.id)?;
+            let opened = audio::open_indexed(
+                roots,
+                Path::new(&source.path),
+                source.state.as_deref(),
+                source.sha256.as_deref(),
+            )
+            .ok()?;
+            let file_id = (opened.size > 0).then_some(source.id)?;
             Some((
                 candidate.artist_id,
                 WaveTrack {
@@ -341,6 +351,7 @@ mod tests {
                 pool.clone(),
                 Arc::new(vec![root]),
                 AnalysisService::disabled(&pool),
+                None,
             )
             .split_for_parts()
             .0;
@@ -400,6 +411,21 @@ mod tests {
             let bytes = to_bytes(response.into_body(), 8192).await.unwrap();
             (status, serde_json::from_slice(&bytes).unwrap())
         }
+    }
+
+    #[tokio::test]
+    async fn skips_substituted_audio_before_the_next_check() {
+        let f = Fixture::new().await;
+        sqlx::query("INSERT INTO audio_file_hashes VALUES(1,?)")
+            .bind(crate::auth::digest("original"))
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        let (status, batch) = f.batch(Some(&f.alice), 20, &[], &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        let tracks = batch["items"].as_array().unwrap();
+        assert!(!tracks.is_empty());
+        assert!(tracks.iter().all(|t| t["recording_id"] != 1));
     }
 
     #[tokio::test]

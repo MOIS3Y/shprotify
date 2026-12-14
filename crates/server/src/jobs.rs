@@ -11,6 +11,7 @@ pub(crate) mod discovery;
 pub(crate) mod imports;
 pub(crate) mod metadata;
 pub(crate) mod removals;
+pub(crate) mod storage;
 
 use std::{
     path::{Path, PathBuf},

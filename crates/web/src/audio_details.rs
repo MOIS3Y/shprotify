@@ -110,11 +110,53 @@ pub(crate) fn audio_details(
                         SourceTags { recording_id: recording.id, file_id: file.id }
                     }
                 }
+            } else if editable {
+                MissingAudio { key: "{recording.id}", recording: recording.clone(), on_changed }
             } else {
-                p { class: "muted", "No audio file is registered for this track." }
+                p { class: "muted", "Audio unavailable" }
             }
         }
     }
+}
+
+#[component]
+fn MissingAudio(
+    recording: Recording,
+    on_changed: EventHandler<()>,
+) -> Element {
+    let id = recording.id;
+    let query = use_catalog(move |connection, _| async move {
+        let status = connection.storage_status().await?;
+        if !status.online {
+            return Ok(None);
+        }
+        connection.missing_objects(1, 0, Some(id)).await.map(Some)
+    });
+    query_view(query, |result| {
+        rsx! {
+            if let Some(page) = result {
+                if let Some(item) = page.items.first() {
+                    Card { "data-audio-file": "true",
+                        CardHeader {
+                            h3 { "Missing or changed audio" }
+                            ManagedFileActions {
+                                file: item.file_id, title: recording.title.clone(),
+                                artist: recording.artists.iter()
+                                    .map(|artist| artist.name.as_str())
+                                    .collect::<Vec<_>>().join(", "),
+                                on_changed,
+                            }
+                        }
+                        p { class: "muted storage-details", "Expected SHA-256 {item.sha256}" }
+                    }
+                } else {
+                    p { class: "muted", "No audio file is registered for this track." }
+                }
+            } else {
+                p { class: "scan-stall-warning", "Managed storage is offline. Check Storage in Server settings." }
+            }
+        }
+    })
 }
 
 /// Choose a source file and the format of its downloaded copy.

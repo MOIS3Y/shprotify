@@ -906,6 +906,7 @@ mod tests {
             &crate::config::DocsConfig { enabled: true },
             &f.pool,
             crate::api::Services {
+                storage: None,
                 lyrics: Default::default(),
                 scans,
                 audio_analysis:
@@ -988,6 +989,73 @@ mod tests {
         .unwrap();
         assert_eq!(job.status, "ready", "{:?}", job.message);
         job
+    }
+
+    #[tokio::test]
+    async fn returning_audio_preserves_catalog_and_does_not_count_twice() {
+        use db::achievements::{COLLECTING, progress};
+        let f = Fixture::new().await;
+        let (app, token, _) = app(&f).await;
+        let bytes = crate::library::metadata::tests::wave();
+        let upload = staged_upload(&f, bytes.clone(), 0).await;
+        let metadata = json!({"title":"Curated","artists":[],
+            "mbid":"12345678-9abc-4def-8123-123456789012"});
+        let (_, _, saved) = call(
+            &app,
+            "POST",
+            &format!("/api/v1/me/imports/{}/review", upload.id),
+            &token,
+            Some(metadata.clone()),
+        )
+        .await;
+        let rec = saved["recording_id"].as_i64().unwrap();
+        let file = saved["file_id"].as_i64().unwrap();
+        let path = db::audio_files::find(&f.pool, rec, file)
+            .await
+            .unwrap()
+            .unwrap()
+            .path;
+        std::fs::remove_file(&path).unwrap();
+        let indexed = db::audio_files::indexed_identity(&f.pool, file)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut conn = f.pool.acquire().await.unwrap();
+        db::storage::mark_missing(&mut conn, file, indexed.state.as_deref())
+            .await
+            .unwrap();
+        drop(conn);
+        let next = staged_upload(&f, bytes, 0).await;
+        let mut metadata = metadata;
+        metadata["title"] = json!("Different");
+        let (status, _, restored) = call(
+            &app,
+            "POST",
+            &format!("/api/v1/me/imports/{}/review", next.id),
+            &token,
+            Some(metadata),
+        )
+        .await;
+        assert_eq!(status, 200, "{restored}");
+        assert_eq!(restored["file_id"], file);
+        assert_eq!(restored["recording_id"], rec);
+        assert_eq!(restored["message"], "Restored missing audio");
+        assert!(std::path::Path::new(&path).is_file());
+        assert!(
+            db::audio_files::find(&f.pool, rec, file)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            db::recordings::find(&f.pool, rec)
+                .await
+                .unwrap()
+                .unwrap()
+                .title,
+            "Curated"
+        );
+        assert_eq!(progress(&f.pool, 1, &COLLECTING).await.unwrap().0, 1);
     }
 
     #[tokio::test]

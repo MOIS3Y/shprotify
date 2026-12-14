@@ -30,6 +30,7 @@ pub(crate) struct AutomationService {
     /// Incremental external-library scanner.
     scans: ScanService,
     audio_analysis: AnalysisService,
+    storage: Option<super::storage::StorageService>,
     /// Private feed refresher, retaining owner cooldown/provider pacing.
     discovery: DiscoveryService,
     /// Produces proposals for explicit targets; never applies corrections.
@@ -76,9 +77,18 @@ impl AutomationService {
             config,
             scans,
             audio_analysis,
+            storage: None,
             discovery,
             metadata,
         }
+    }
+
+    pub(crate) fn with_storage(
+        mut self,
+        storage: super::storage::StorageService,
+    ) -> Self {
+        self.storage = Some(storage);
+        self
     }
 
     /// Run after native job recovery; first automatic dispatch waits thirty
@@ -111,6 +121,11 @@ impl AutomationService {
     /// Reconcile bounded terminal outcomes before admitting a fair due batch.
     async fn tick(&self, stop: &watch::Receiver<bool>) -> Result<()> {
         self.poll().await?;
+        if let Some(storage) = &self.storage
+            && let Err(error) = storage.tick().await
+        {
+            tracing::warn!(%error,"Cannot check storage");
+        }
         if !self.config.enabled {
             return Ok(());
         }

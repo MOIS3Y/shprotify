@@ -49,6 +49,8 @@ struct CatalogFile {
     disc: i64,
     position: i64,
     path: Option<String>,
+    state: Option<String>,
+    sha256: Option<String>,
     format: Option<String>,
     channels: Option<i64>,
 }
@@ -58,6 +60,8 @@ struct ArchiveEntry {
     placement: Option<i64>,
     name: String,
     path: String,
+    state: Option<String>,
+    sha256: Option<String>,
     size: u64,
     channels: Option<i64>,
 }
@@ -331,6 +335,15 @@ async fn download(
     if files.is_empty() {
         return Err(ApiError::Conflict("The collection has no tracks"));
     }
+    if let Some(disk) = &state.storage
+        && files
+            .iter()
+            .filter_map(|f| f.path.as_ref())
+            .any(|p| Path::new(p).starts_with(&disk.root))
+        && !disk.refresh(&state.pool).await?
+    {
+        return Err(ApiError::Conflict(UNAVAILABLE));
+    }
     let roots = state.roots;
     let preflight_roots = roots.clone();
     let extension = output.as_ref().map(|output| output.extension);
@@ -415,16 +428,13 @@ async fn release_files(
         .map_or_else(|| title.clone(), |artist| format!("{artist}-{title}"));
     let files = sqlx::query_as(
         "SELECT r.id recording, rt.id placement, r.title, rt.disc_number AS disc, rt.position,
-                (SELECT path FROM resolved_audio_paths WHERE id=f.id) path, f.format, f.channels
+                (SELECT path FROM resolved_audio_paths WHERE id=f.id) path,
+                s.state, h.sha256, f.format, f.channels
          FROM release_tracks rt
          JOIN recordings r ON r.id = rt.recording_id
-         LEFT JOIN audio_files f ON f.id = (
-            SELECT a.id FROM audio_files a
-            WHERE a.recording_id = rt.recording_id
-              AND NOT EXISTS (SELECT 1 FROM file_removals d
-                  WHERE d.file_id = a.id AND d.status = 'pending')
-            ORDER BY a.id LIMIT 1
-         )
+         LEFT JOIN playable_audio_files f ON f.recording_id=rt.recording_id
+         LEFT JOIN audio_file_states s ON s.file_id=f.id
+         LEFT JOIN audio_file_hashes h ON h.file_id=f.id
          WHERE rt.release_id = ? ORDER BY rt.disc_number, rt.position",
     )
     .bind(id)
@@ -450,16 +460,13 @@ async fn artist_files(
         "SELECT r.id recording, t.id placement, r.title, 1 AS disc,
                 row_number() OVER (ORDER BY r.title COLLATE NOCASE, r.id)
                     AS position,
-                (SELECT path FROM resolved_audio_paths WHERE id=f.id) path, f.format, f.channels
+                (SELECT path FROM resolved_audio_paths WHERE id=f.id) path,
+                s.state, h.sha256, f.format, f.channels
          FROM recordings r
          LEFT JOIN release_tracks t ON ?2 AND t.recording_id=r.id
-         LEFT JOIN audio_files f ON f.id = (
-            SELECT a.id FROM audio_files a
-            WHERE a.recording_id = r.id
-              AND NOT EXISTS (SELECT 1 FROM file_removals d
-                  WHERE d.file_id = a.id AND d.status = 'pending')
-            ORDER BY a.id LIMIT 1
-         )
+         LEFT JOIN playable_audio_files f ON f.recording_id=r.id
+         LEFT JOIN audio_file_states s ON s.file_id=f.id
+         LEFT JOIN audio_file_hashes h ON h.file_id=f.id
          WHERE EXISTS (SELECT 1 FROM recording_artists credit
                        WHERE credit.recording_id=r.id AND credit.artist_id=?1)
             OR (?2 AND EXISTS (SELECT 1 FROM release_artists credit
@@ -487,17 +494,20 @@ fn preflight(
             let (Some(path), Some(format)) = (file.path, file.format) else {
                 return Err(ApiError::Conflict(UNAVAILABLE));
             };
-            let opened =
-                audio::open(roots, Path::new(&path)).map_err(|error| {
-                    match error {
-                        audio::OpenError::Unavailable => {
-                            ApiError::Conflict(UNAVAILABLE)
-                        }
-                        audio::OpenError::Io(error) => {
-                            ApiError::Internal(error.into())
-                        }
-                    }
-                })?;
+            let opened = audio::open_indexed(
+                roots,
+                Path::new(&path),
+                file.state.as_deref(),
+                file.sha256.as_deref(),
+            )
+            .map_err(|error| match error {
+                audio::OpenError::Unavailable => {
+                    ApiError::Conflict(UNAVAILABLE)
+                }
+                audio::OpenError::Io(error) => {
+                    ApiError::Internal(error.into())
+                }
+            })?;
             let mut title =
                 filename_part(&file.title).unwrap_or_else(|| "Track".into());
             title.truncate(title.floor_char_boundary(180));
@@ -512,6 +522,8 @@ fn preflight(
                 placement: file.placement,
                 name,
                 path,
+                state: file.state,
+                sha256: file.sha256,
                 size: opened.size,
                 channels: file.channels,
             })
@@ -565,7 +577,12 @@ fn write_archive(
         let mut folders = HashMap::new();
         for entry in entries {
             anyhow::ensure!(!sender.is_closed(), "Download cancelled");
-            let opened = audio::open(roots, Path::new(&entry.path))?;
+            let opened = audio::open_indexed(
+                roots,
+                Path::new(&entry.path),
+                entry.state.as_deref(),
+                entry.sha256.as_deref(),
+            )?;
             anyhow::ensure!(
                 opened.size == entry.size,
                 "Audio size changed during download"
@@ -869,6 +886,8 @@ mod tests {
             placement: Some(1),
             name: "original.wav".into(),
             path: path.to_str().unwrap().into(),
+            state: None,
+            sha256: None,
             size: fixture.len() as u64,
             channels: Some(1),
         };
@@ -940,6 +959,8 @@ mod tests {
             placement: None,
             name: "source.flac".into(),
             path: path.to_str().unwrap().into(),
+            state: None,
+            sha256: None,
             size: fixture.len() as u64,
             channels: Some(1),
         };

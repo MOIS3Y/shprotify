@@ -52,29 +52,27 @@ impl RemovalService {
         if !tasks.is_empty() {
             return Err(ApiError::Conflict("Another removal is running"));
         }
-        let registered = db::audio_files::find(&self.0.pool, recording, file)
-            .await?
-            .ok_or(ApiError::NotFound)?;
+        let (path, hash) =
+            db::audio_files::registered(&self.0.pool, recording, file)
+                .await?
+                .ok_or(ApiError::NotFound)?;
         if remove_file {
             let storage = self.0.storage.as_ref().ok_or(
                 ApiError::Conflict("Managed storage is not configured"),
             )?;
-            let hash: Option<String> = sqlx::query_scalar(
-                "SELECT sha256 FROM audio_file_hashes WHERE file_id=?",
-            )
-            .bind(file)
-            .fetch_optional(&self.0.pool)
-            .await?;
+            if !storage.refresh(&self.0.pool).await?
+                || !db::storage::is_online(&self.0.pool).await?
+            {
+                return Err(ApiError::Conflict("Managed storage unavailable"));
+            }
             let hash = hash.ok_or(ApiError::Conflict(
                 "Physical removal requires a verified managed import",
             ))?;
-            storage
-                .checked_object(&registered.path, &hash)
-                .map_err(|_| {
-                    ApiError::Conflict(
-                        "External collection files cannot be removed",
-                    )
-                })?;
+            storage.checked_object(&path, &hash).map_err(|_| {
+                ApiError::Conflict(
+                    "External collection files cannot be removed",
+                )
+            })?;
         }
         // Own admission as well as execution: client disconnects cannot leave
         // a committed intent without a registered worker in this process.

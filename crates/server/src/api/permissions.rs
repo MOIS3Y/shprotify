@@ -189,6 +189,11 @@ async fn enforces_the_complete_shared_operation_policy() {
             "/api/v1/library/audio-analysis/jobs?older_than_days=30",
         ),
         ("GET", "/api/v1/library/audio-analysis/jobs/1/errors"),
+        ("GET", "/api/v1/library/storage"),
+        ("POST", "/api/v1/library/storage/checks"),
+        ("GET", "/api/v1/library/storage/checks/1"),
+        ("GET", "/api/v1/library/storage/missing"),
+        ("POST", "/api/v1/library/storage/initialize"),
         ("POST", "/api/v1/library/scans"),
         ("GET", "/api/v1/library/scans"),
         ("DELETE", "/api/v1/library/scans?older_than_days=30"),
@@ -373,6 +378,7 @@ async fn schema_documents_every_administrative_operation() {
                 && catalog
                 && !path.ends_with("/playback-ticket")
                 && !path.ends_with("/download-ticket"))
+                || path.starts_with("/api/v1/library/storage")
                 || path.starts_with("/api/v1/library/scans")
                 || path.starts_with("/api/v1/library/audio-analysis")
                 || path.starts_with("/api/v1/library/file-removals")
@@ -388,7 +394,7 @@ async fn schema_documents_every_administrative_operation() {
             }
         }
     }
-    assert_eq!(count, 46);
+    assert_eq!(count, 51);
     assert!(schema["paths"]["/api/v1/artists"]["get"]["security"].is_null());
     assert_eq!(
         schema["components"]["schemas"]["Role"]["enum"],
