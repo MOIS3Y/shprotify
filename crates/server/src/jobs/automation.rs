@@ -408,6 +408,9 @@ mod tests {
         let (dir, pool) = db::discovery::tests::setup().await;
         let root = dir.path().join("music");
         std::fs::create_dir(&root).unwrap();
+        db::scans::configure(&pool, [("music", root.as_path())])
+            .await
+            .unwrap();
         let path = root.join("source.wav");
         let original = crate::library::metadata::tests::wave();
         std::fs::write(&path, &original).unwrap();
@@ -469,6 +472,9 @@ mod tests {
         let external = dir.path().join("music");
         let managed = dir.path().join("managed");
         std::fs::create_dir(&external).unwrap();
+        db::scans::configure(&pool, [("music", external.as_path())])
+            .await
+            .unwrap();
         std::fs::create_dir(&managed).unwrap();
         let mut wave = crate::library::metadata::tests::wave();
         std::fs::write(external.join("source.wav"), &wave).unwrap();

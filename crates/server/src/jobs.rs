@@ -9,6 +9,7 @@ pub(crate) mod audio_analysis;
 pub(crate) mod automation;
 pub(crate) mod discovery;
 pub(crate) mod imports;
+mod indexing;
 pub(crate) mod metadata;
 pub(crate) mod removals;
 pub(crate) mod storage;
@@ -110,8 +111,6 @@ pub(crate) struct ScanJob {
     pub(crate) duplicates: i64,
     /// Files newly marked missing.
     pub(crate) missing: i64,
-    /// Expired missing recordings removed.
-    pub(crate) purged: i64,
     /// Unsupported entries; final count becomes available on completion.
     pub(crate) skipped: i64,
     /// Entry errors and matching issues; an imported file can have an issue.
@@ -154,8 +153,6 @@ pub(crate) enum StartError {
 pub(crate) struct ScanService {
     /// Pool kept open until all accepted jobs finish.
     pool: SqlitePool,
-    /// Missing file retention after a successful scan.
-    retention_days: u32,
     /// Validated roots shared by the HTTP router and worker tasks.
     roots: Arc<Vec<PathBuf>>,
     /// Serializes admission with shutdown and owns every worker supervisor.
@@ -186,16 +183,9 @@ impl ScanService {
         Self {
             pool,
             roots: Arc::new(roots),
-            retention_days: 30,
             state: Arc::new(Mutex::new(Workers::default())),
             priority: Arc::new(ManualPriority::default()),
         }
-    }
-
-    /// Zero keeps unavailable recordings indefinitely.
-    pub(crate) fn with_retention(mut self, days: u32) -> Self {
-        self.retention_days = days;
-        self
     }
 
     /// Persist admission before spawning; a unique index rejects racing scans.
@@ -236,13 +226,10 @@ impl ScanService {
         let pool = self.pool.clone();
         let roots = self.roots.clone();
         let id = job.id;
-        let days = self.retention_days;
         let activity = scan::Activity::new();
         state.activity = Some((id, activity.clone()));
         job.idle_seconds = Some(0);
-        state
-            .tasks
-            .spawn(execute(pool, roots, id, force, days, activity));
+        state.tasks.spawn(execute(pool, roots, id, force, activity));
         Ok(job)
     }
 
@@ -274,46 +261,12 @@ async fn execute(
     roots: Arc<Vec<PathBuf>>,
     id: i64,
     force: bool,
-    days: u32,
     activity: scan::Activity,
 ) {
     tracing::info!(scan_id = id, "Library indexing started");
     let worker_pool = pool.clone();
-    let runtime = tokio::runtime::Handle::current();
     let result = tokio::task::spawn_blocking(move || {
-        let known = runtime.block_on(db::scans::known_paths(&worker_pool))?;
-        scan::run_with_directories(
-            &roots,
-            &known,
-            &activity,
-            |path| Ok(!force && unchanged(&worker_pool, path, &runtime, id)?),
-            |path| {
-                if force {
-                    return Ok(false);
-                }
-                let (Some(name), Ok(state)) =
-                    (path.to_str(), FileState::read(path))
-                else {
-                    return Ok(false);
-                };
-                Ok(runtime.block_on(db::scans::cached_copy(
-                    &worker_pool,
-                    id,
-                    name,
-                    &serde_json::to_string(&state)?,
-                ))?)
-            },
-            |event| runtime.block_on(process(&worker_pool, id, event)),
-            |directory| {
-                index_directory_artwork(
-                    &worker_pool,
-                    &roots,
-                    directory,
-                    id,
-                    &runtime,
-                )
-            },
-        )
+        indexing::run(&worker_pool, &roots, id, force, &activity)
     })
     .await;
     let (status, skipped, unchanged, message) = match result {
@@ -335,11 +288,10 @@ async fn execute(
         }
     };
     if let Err(error) =
-        db::scans::finish(&pool, id, status, skipped, unchanged, message, days)
-            .await
+        db::scans::finish(&pool, id, status, skipped, unchanged, message).await
     {
         tracing::error!(scan_id = id, %error, "Failed to finish scan job");
-        // Cleanup was rolled back. Release the admission slot for a retry.
+        // Reconciliation was rolled back. Release the admission slot for a retry.
         if let Err(error) = db::scans::finish(
             &pool,
             id,
@@ -347,7 +299,6 @@ async fn execute(
             skipped,
             unchanged,
             Some("Library reconciliation failed; see server logs"),
-            0,
         )
         .await
         {
@@ -361,19 +312,26 @@ async fn execute(
 /// Refresh folder images even when all audio probes hit the scan cache.
 fn index_directory_artwork(
     pool: &SqlitePool,
-    roots: &[PathBuf],
+    source: &db::indexing::Source,
     directory: &Path,
     scan: i64,
     runtime: &tokio::runtime::Handle,
 ) -> anyhow::Result<()> {
     use crate::library::artwork;
 
-    let Some(directory_str) = directory.to_str() else {
+    let roots = std::slice::from_ref(&source.root);
+    let Some(directory_str) = directory
+        .strip_prefix(&source.root)
+        .ok()
+        .and_then(Path::to_str)
+    else {
         return Ok(());
     };
-    let (release, artists) = runtime.block_on(
-        db::indexing::directory_artwork_targets(pool, directory_str),
-    )?;
+    let (release, artists) =
+        runtime.block_on(db::indexing::directory_artwork_targets(
+            pool,
+            &source.key(directory_str),
+        ))?;
     let refresh =
         |folder: &Path, stem: &str, kind: &str, id| match artwork::sidecar(
             roots, folder, stem,
@@ -436,32 +394,6 @@ fn unchanged(
     Ok(unchanged)
 }
 
-/// Index audio or persist an isolated entry error; unexpected SQL errors stop.
-async fn process(
-    pool: &SqlitePool,
-    id: i64,
-    event: scan::Event,
-) -> anyhow::Result<()> {
-    match event {
-        scan::Event::Audio { file } => {
-            let path = file.path.clone();
-            match db::indexing::store(pool, id, *file).await {
-                Ok(()) => Ok(()),
-                Err(db::indexing::IndexError::Invalid(message)) => {
-                    db::scans::record_error(pool, id, &path, message).await?;
-                    Ok(())
-                }
-                Err(error) => Err(error.into()),
-            }
-        }
-        scan::Event::Error { path, message } => {
-            db::scans::record_error(pool, id, &path, &message).await?;
-            Ok(())
-        }
-        scan::Event::Summary { .. } => Ok(()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     //! Worker supervision, repeat imports, shutdown, and safe fatal failures.
@@ -472,6 +404,7 @@ mod tests {
 
     /// Execute one job and await its terminal state without polling or sleeps.
     async fn run_once(pool: &SqlitePool, root: &Path, force: bool) -> ScanJob {
+        db::scans::configure(pool, [("music", root)]).await.unwrap();
         let service = ScanService::new(pool.clone(), vec![root.to_owned()]);
         let job = service.start(force).await.unwrap();
         service.close().await;
@@ -479,7 +412,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn renamed_and_retagged_file_can_reuse_a_missing_track_slot() {
+    async fn renamed_and_retagged_file_preserves_identity() {
         let dir = tempfile::tempdir().unwrap();
         let music = dir.path().join("music");
         fs::create_dir(&music).unwrap();
@@ -493,11 +426,149 @@ mod tests {
         bytes[pos] = b'X';
         fs::write(music.join("new.wav"), bytes).unwrap();
         let scan = run_once(&pool, &music, false).await;
-        assert_eq!((scan.imported, scan.missing, scan.errors), (1, 1, 0));
+        assert_eq!((scan.imported, scan.missing, scan.errors), (0, 0, 0));
         let (tracks, total) =
             db::browse::tracks(&pool, 1, 10, 0).await.unwrap();
         assert_eq!(total, 1);
-        assert_eq!(tracks[0].recording.id, 2);
+        assert_eq!(tracks[0].recording.id, 1);
+        assert_eq!(scan.moved, 1);
+    }
+
+    /// A complete album move must preserve likes, even when two editions
+    /// with the same title trade their directories in a single scan.
+    #[tokio::test]
+    async fn same_title_editions_can_exchange_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("music");
+        let pool = db::connect(&dir.path().join("catalog.db")).await.unwrap();
+        let a = music.join("first");
+        let b = music.join("second");
+        for (edition, folder) in [&a, &b].into_iter().enumerate() {
+            fs::create_dir_all(folder).unwrap();
+            for track in 1..=2 {
+                let mut bytes = crate::library::metadata::tests::wave();
+                let pos = bytes.windows(2).position(|w| w == b"7\0").unwrap();
+                bytes[pos] = b'0' + track;
+                *bytes.last_mut().unwrap() = edition as u8 * 2 + track;
+                fs::write(folder.join(format!("{track}.wav")), bytes).unwrap();
+            }
+        }
+        assert_eq!(run_once(&pool, &music, false).await.imported, 4);
+        sqlx::raw_sql(
+            "INSERT INTO users(name) VALUES ('alice');
+             INSERT INTO release_reactions VALUES (1,1,'like');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let swap = music.join("swap");
+        fs::rename(&a, &swap).unwrap();
+        fs::rename(&b, &a).unwrap();
+        fs::rename(&swap, &b).unwrap();
+        let result = run_once(&pool, &music, false).await;
+        assert_eq!((result.moved, result.errors), (4, 0));
+        let liked = sqlx::query_scalar::<_, i64>(
+            "SELECT recording_id FROM release_tracks
+             JOIN release_reactions USING(release_id) ORDER BY position",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(liked, [1, 2]);
+        // A later split must not transfer the like to the new group.
+        fs::rename(b.join("1.wav"), music.join("single.wav")).unwrap();
+        assert_eq!(run_once(&pool, &music, false).await.moved, 1);
+        let liked = sqlx::query_scalar::<_, i64>(
+            "SELECT recording_id FROM release_tracks
+             JOIN release_reactions USING(release_id)",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(liked, [2]);
+    }
+
+    /// The same bytes must remain isolated across different sources.
+    #[tokio::test]
+    async fn reconfigured_sources_keep_independent_personal_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = db::connect(&dir.path().join("catalog.db")).await.unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        for folder in [&a, &b] {
+            fs::create_dir(folder).unwrap();
+            fs::write(
+                folder.join("song.wav"),
+                crate::library::metadata::tests::wave(),
+            )
+            .unwrap();
+        }
+        let scan = |roots: Vec<PathBuf>| {
+            let service = ScanService::new(pool.clone(), roots);
+            async move {
+                service.start(false).await.unwrap();
+                service.close().await;
+            }
+        };
+        db::scans::configure(
+            &pool,
+            [("one", a.as_path()), ("two", b.as_path())],
+        )
+        .await
+        .unwrap();
+        scan(vec![a.clone(), b.clone()]).await;
+        let ids = || {
+            sqlx::query_as::<_, (i64, i64, i64)>(
+                "SELECT t.recording_id,t.release_id,a.artist_id
+             FROM release_tracks t JOIN recording_artists a USING(recording_id)
+             JOIN playable_audio_files f USING(recording_id) ORDER BY f.path",
+            )
+            .fetch_all(&pool)
+        };
+        assert_eq!(ids().await.unwrap(), [(1, 1, 1), (2, 2, 2)]);
+        db::scans::configure(
+            &pool,
+            [("two", a.as_path()), ("one", b.as_path())],
+        )
+        .await
+        .unwrap();
+        assert!(ids().await.unwrap().is_empty());
+        scan(vec![a.clone(), b.clone()]).await;
+        assert_eq!(ids().await.unwrap(), [(2, 2, 2), (1, 1, 1)]);
+        db::scans::configure(&pool, []).await.unwrap();
+        assert!(ids().await.unwrap().is_empty());
+        db::scans::configure(&pool, [("one", a.as_path())])
+            .await
+            .unwrap();
+        scan(vec![a]).await;
+        assert_eq!(ids().await.unwrap(), [(1, 1, 1)]);
+    }
+
+    /// One vanished original and two differently tagged copies do not
+    /// provide enough information to choose a new owner of the old ID.
+    #[tokio::test]
+    async fn ambiguous_packet_matches_never_steal_an_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = db::connect(&dir.path().join("catalog.db")).await.unwrap();
+        let root = dir.path().join("music");
+        fs::create_dir(&root).unwrap();
+        let original = root.join("old.wav");
+        let mut bytes = crate::library::metadata::tests::wave();
+        fs::write(&original, &bytes).unwrap();
+        run_once(&pool, &root, false).await;
+        fs::remove_file(original).unwrap();
+        let pos = bytes.windows(6).position(|w| w == b"Source").unwrap();
+        for key in ["a", "b"] {
+            bytes[pos] = key.as_bytes()[0];
+            fs::create_dir(root.join(key)).unwrap();
+            fs::write(root.join(key).join("song.wav"), &bytes).unwrap();
+        }
+        let job = run_once(&pool, &root, false).await;
+        assert_eq!((job.moved, job.missing, job.imported), (0, 1, 2));
+        let ids=sqlx::query_scalar::<_,i64>(
+            "SELECT recording_id FROM playable_audio_files ORDER BY recording_id"
+        ).fetch_all(&pool).await.unwrap();
+        assert_eq!(ids, [2, 3]);
     }
 
     /// A copy cannot take over a known path, even if it sorts earlier.
@@ -522,7 +593,8 @@ mod tests {
                 let paths: Vec<(i64,i64,String)> = sqlx::query_as(
                     "SELECT f.id,f.recording_id,f.path FROM audio_files f
                      JOIN external_audio_sources e ON e.file_id=f.id
-                     WHERE e.available=1 AND f.path=e.root||'/'||e.relative_path"
+                     JOIN external_libraries l ON l.id=e.library_id
+                     WHERE e.available=1 AND f.path=l.root||'/'||e.relative_path"
                 ).fetch_all(&pool).await.unwrap();
                 assert_eq!(
                     paths,
@@ -556,9 +628,9 @@ mod tests {
         );
     }
 
-    /// Missing tracks keep personal links until a healthy nonempty scan expires them.
+    /// A healthy scan never expires personal links, even years later.
     #[tokio::test]
-    async fn missing_tracks_return_or_expire_without_losing_listens() {
+    async fn missing_tracks_retain_personal_links_indefinitely() {
         let dir = tempfile::tempdir().unwrap();
         let music = dir.path().join("music");
         fs::create_dir(&music).unwrap();
@@ -611,23 +683,17 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        assert_eq!(run_once(&pool, &music, false).await.purged, 0);
-        let pos = bytes.windows(6).position(|w| w == b"Source").unwrap();
-        bytes[pos] = b'X';
+        *bytes.last_mut().unwrap() = 1;
         fs::create_dir(music.join("other")).unwrap();
         fs::write(music.join("other/new.wav"), bytes).unwrap();
-        let service = ScanService::new(pool.clone(), vec![music.clone()])
-            .with_retention(0);
-        service.start(false).await.unwrap();
-        service.close().await;
-        assert_eq!(run_once(&pool, &music, false).await.purged, 1);
+        assert_eq!(run_once(&pool, &music, false).await.imported, 1);
         let event: (Option<i64>, String, i64) = sqlx::query_as(
             "SELECT recording_id,title,listened_ms FROM playback_events",
         )
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(event, (None, "Source title".into(), 500));
+        assert_eq!(event, (Some(1), "Source title".into(), 500));
         let counts: (i64, i64, i64, i64) = sqlx::query_as(
             "SELECT (SELECT count(*) FROM playlist_tracks),
                     (SELECT count(*) FROM recording_reactions),
@@ -637,7 +703,7 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(counts, (0, 0, 1, 1));
+        assert_eq!(counts, (1, 1, 1, 2));
         let artist = db::engagement::read(
             &pool,
             db::engagement::CatalogEntity::Artist,
@@ -816,11 +882,12 @@ mod tests {
         let roots = [music.clone()];
         let job = db::scans::create(&pool, &roots, false).await.unwrap();
         let worker_pool = pool.clone();
+        let source = db::indexing::Source::load(&pool, &music).await.unwrap();
         let path = album.clone();
         tokio::task::spawn_blocking(move || {
             index_directory_artwork(
                 &worker_pool,
-                &roots,
+                &source,
                 &path,
                 job.id,
                 &tokio::runtime::Handle::current(),
@@ -838,7 +905,7 @@ mod tests {
             1
         );
         assert_eq!(cached().await.unwrap(), 1);
-        db::scans::finish(&pool, job.id, "completed", 0, 0, None, 30)
+        db::scans::finish(&pool, job.id, "completed", 0, 0, None)
             .await
             .unwrap();
         fs::rename(offline, album).unwrap();
@@ -905,6 +972,9 @@ mod tests {
         let pool = db::connect(&directory.path().join("catalog.db"))
             .await
             .unwrap();
+        db::scans::configure(&pool, [("music", music.as_path())])
+            .await
+            .unwrap();
         let service = ScanService::new(pool.clone(), vec![music.clone()]);
         let job = service.start(false).await.unwrap();
         service.close().await;
@@ -921,6 +991,9 @@ mod tests {
         ));
         assert_eq!(fs::read(audio).unwrap(), bytes);
         assert_eq!(fs::read_dir(&music).unwrap().count(), 3);
+        db::scans::configure(&pool, [("music", music.as_path())])
+            .await
+            .unwrap();
         let service = ScanService::new(pool.clone(), vec![music]);
         let repeat = service.start(false).await.unwrap();
         service.close().await;
@@ -952,6 +1025,9 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        db::scans::configure(&pool, [("music", music.as_path())])
+            .await
+            .unwrap();
         let service = ScanService::new(pool.clone(), vec![music]);
         let job = service.start(false).await.unwrap();
         service.close().await;
@@ -977,22 +1053,17 @@ mod tests {
         let pool = db::connect(&directory.path().join("catalog.db"))
             .await
             .unwrap();
-        let job = db::scans::create(&pool, &[], false).await.unwrap();
-        let path = directory.path().join("song.wav");
-        fs::write(&path, crate::library::metadata::tests::wave()).unwrap();
-        let mut source =
-            crate::library::metadata::read(&path).unwrap().unwrap();
-        source.tags.title = Some("a".repeat(256));
-        process(
-            &pool,
-            job.id,
-            scan::Event::Audio {
-                file: Box::new(source),
-            },
-        )
-        .await
-        .unwrap();
-        let job = db::scans::find(&pool, job.id).await.unwrap().unwrap();
+        let root = directory.path().join("music");
+        fs::create_dir(&root).unwrap();
+        let path = root.join("invalid.wav");
+        let mut bytes = crate::library::metadata::tests::wave();
+        let offset = bytes
+            .windows(12)
+            .position(|w| w == b"Source title")
+            .unwrap();
+        bytes[offset + 2] = b'\n';
+        fs::write(&path, bytes).unwrap();
+        let job = run_once(&pool, &root, false).await;
         assert_eq!(job.errors, 1);
         assert_eq!(job.imported, 0);
         pool.close().await;

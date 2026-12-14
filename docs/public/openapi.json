@@ -2098,6 +2098,13 @@
               "string",
               "null"
             ]
+          },
+          "source_id": {
+            "description": "Stable source name, absent until a legacy root is configured.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -6056,11 +6063,6 @@
             "format": "int64",
             "type": "integer"
           },
-          "purged": {
-            "description": "Expired missing recordings removed.",
-            "format": "int64",
-            "type": "integer"
-          },
           "refreshed": {
             "description": "Existing paths whose measured properties and tags were refreshed.",
             "format": "int64",
@@ -6099,7 +6101,6 @@
           "moved",
           "duplicates",
           "missing",
-          "purged",
           "skipped",
           "errors",
           "created_at"

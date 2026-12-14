@@ -58,21 +58,64 @@ pub(crate) async fn create(
     }
 }
 
-/// Keep the scan index when a library is removed from configuration.
-pub(crate) async fn disable_unconfigured_roots(
+/// Bind each configured ID to a stable key. Only legacy rows without an
+/// ID can be claimed by path. Clear path caches before a changed mount
+/// can serve audio, including when two sources exchange locations.
+pub(crate) async fn configure<'a>(
     pool: &SqlitePool,
-    roots: &[PathBuf],
+    sources: impl IntoIterator<Item = (&'a str, &'a std::path::Path)>,
 ) -> Result<(), sqlx::Error> {
-    let roots: Vec<_> =
-        roots.iter().map(|root| root.to_string_lossy()).collect();
-    sqlx::query(
-        "UPDATE external_audio_sources SET available=0 WHERE available=1
-         AND root NOT IN (SELECT value FROM json_each(?))",
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query("UPDATE external_libraries SET active=0")
+        .execute(&mut *tx)
+        .await?;
+    for (name, root) in sources {
+        let root = root.to_string_lossy();
+        sqlx::query(
+            "UPDATE external_libraries SET source_id=?1
+             WHERE root=?2 AND source_id IS NULL
+               AND NOT EXISTS (SELECT 1 FROM external_libraries
+                               WHERE source_id=?1)",
+        )
+        .bind(name)
+        .bind(root.as_ref())
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO external_libraries(source_id,root,active)
+             VALUES (?,?,1) ON CONFLICT(source_id) DO UPDATE SET
+             root=excluded.root,active=1",
+        )
+        .bind(name)
+        .bind(root.as_ref())
+        .execute(&mut *tx)
+        .await?;
+    }
+    // An absolute path is only a cache for the current occupant. Never
+    // attach an unverified file at the new location to a recording.
+    let reset = sqlx::query(
+        "UPDATE audio_files SET path=NULL WHERE id IN (
+             SELECT e.file_id FROM external_audio_sources e
+             JOIN external_libraries l ON l.id=e.library_id
+             JOIN audio_files f ON f.id=e.file_id
+             WHERE f.path IS NOT NULL AND (l.active=0 OR
+                 f.path<>rtrim(l.root,'/')||'/'||e.relative_path)
+         )",
     )
-    .bind(sqlx::types::Json(roots))
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    if reset.rows_affected() > 0 {
+        sqlx::query(
+            "UPDATE external_audio_sources SET available=0
+            WHERE file_id IN (SELECT id FROM audio_files WHERE path IS NULL)",
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM external_copy_cache")
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await
 }
 
 /// Mark unfinished jobs as interrupted once, before serving new API requests.
@@ -213,18 +256,20 @@ pub(crate) async fn errors(
 pub(crate) async fn cached_copy(
     pool: &SqlitePool,
     scan: i64,
+    library: i64,
     path: &str,
     state: &str,
 ) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
         "UPDATE external_copy_cache SET seen_in_scan=?1
-         WHERE path=?2 AND state=?3 AND EXISTS(
+         WHERE path=?3 AND state=?4 AND EXISTS(
              SELECT 1 FROM audio_file_hashes h
              JOIN external_audio_sources e ON e.file_id=h.file_id
-             WHERE h.sha256=external_copy_cache.sha256 AND e.seen_in_scan=?1
+             WHERE e.library_id=?2 AND h.sha256=external_copy_cache.sha256 AND e.seen_in_scan=?1
          )",
     )
     .bind(scan)
+    .bind(library)
     .bind(path)
     .bind(state)
     .execute(pool)
@@ -260,57 +305,6 @@ pub(crate) async fn observe_unchanged(
     Ok(())
 }
 
-/// A readable but empty mount point is not evidence that the disk is online.
-/// Only expire tracks in roots with a positive observation in this scan.
-async fn cleanup(
-    conn: &mut sqlx::SqliteConnection,
-    scan: i64,
-    days: u32,
-) -> Result<i64, sqlx::Error> {
-    let clean: bool = sqlx::query_scalar(
-        "SELECT errors=0 AND status='running' FROM library_scans WHERE id=?",
-    )
-    .bind(scan)
-    .fetch_one(&mut *conn)
-    .await?;
-    if !clean {
-        return Ok(0);
-    }
-    let expired: Vec<(i64, Option<String>)> = sqlx::query_as(
-        "SELECT f.recording_id,h.sha256 FROM external_audio_sources e
-         JOIN audio_files f ON f.id=e.file_id
-         LEFT JOIN audio_file_hashes h ON h.file_id=f.id
-         WHERE ?2>0 AND e.available=0 AND e.missing_since<=unixepoch()-?2*86400
-         AND e.root IN (SELECT root FROM external_audio_sources
-                        WHERE seen_in_scan=?1 AND available=1)",
-    )
-    .bind(scan)
-    .bind(days)
-    .fetch_all(&mut *conn)
-    .await?;
-    for (recording, hash) in &expired {
-        super::metadata::delete_recording(conn, *recording).await?;
-        // Imported files can share the same analysis.
-        for sql in [
-            "DELETE FROM audio_analysis_results WHERE sha256=?1 AND NOT EXISTS
-             (SELECT 1 FROM audio_file_hashes WHERE sha256=?1)",
-            "DELETE FROM neural_audio_results WHERE sha256=?1 AND NOT EXISTS
-             (SELECT 1 FROM audio_file_hashes WHERE sha256=?1)",
-        ] {
-            sqlx::query(sql).bind(hash).execute(&mut *conn).await?;
-        }
-    }
-    // Retagging can also leave empty scanner-owned groups.
-    sqlx::query("DELETE FROM releases WHERE id IN (SELECT release_id FROM scan_release_matches)
-        AND NOT EXISTS (SELECT 1 FROM release_tracks WHERE release_id=releases.id)")
-        .execute(&mut *conn).await?;
-    sqlx::query("DELETE FROM artists WHERE id IN (SELECT artist_id FROM scan_artist_matches)
-        AND NOT EXISTS (SELECT 1 FROM recording_artists WHERE artist_id=artists.id)
-        AND NOT EXISTS (SELECT 1 FROM release_artists WHERE artist_id=artists.id)")
-        .execute(conn).await?;
-    Ok(expired.len() as i64)
-}
-
 /// Persist terminal status and final counters after the worker joins.
 pub(crate) async fn finish(
     pool: &SqlitePool,
@@ -319,7 +313,6 @@ pub(crate) async fn finish(
     skipped: i64,
     unchanged: i64,
     message: Option<&str>,
-    days: u32,
 ) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     if status == "completed" {
@@ -327,8 +320,9 @@ pub(crate) async fn finish(
             "UPDATE external_audio_sources SET available=0, missing_since=unixepoch()
              WHERE seen_in_scan<>?1 AND (available=1 OR missing_since IS NULL)
              AND EXISTS (SELECT 1 FROM library_scans s, json_each(s.roots) r
+                 JOIN external_libraries l ON l.root=r.value AND l.active=1
                  WHERE s.id=?1 AND s.status='running'
-                 AND r.value=external_audio_sources.root)
+                 AND l.id=external_audio_sources.library_id)
              AND NOT EXISTS (
                  SELECT 1 FROM library_scan_errors issue
                  JOIN audio_files f ON f.id=external_audio_sources.file_id
@@ -346,12 +340,10 @@ pub(crate) async fn finish(
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        let purged = cleanup(&mut tx, id, days).await?;
-        sqlx::query("UPDATE library_scans SET missing=?1,purged=?2,
-            duplicates=(SELECT count(*) FROM external_copy_cache WHERE seen_in_scan=?3)
-            WHERE id=?3")
+        sqlx::query("UPDATE library_scans SET missing=?1,
+            duplicates=(SELECT count(*) FROM external_copy_cache WHERE seen_in_scan=?2)
+            WHERE id=?2")
             .bind(missing.rows_affected() as i64)
-            .bind(purged)
             .bind(id)
             .execute(&mut *tx)
             .await?;
@@ -409,7 +401,7 @@ mod tests {
         assert_eq!(report[0].path, "/music/broken");
         assert!(errors(&pool, job.id, 1, 1).await.unwrap().is_empty());
         let new = create(&pool, &[], false).await.unwrap();
-        finish(&pool, new.id, "completed", 5, 0, None, 30)
+        finish(&pool, new.id, "completed", 5, 0, None)
             .await
             .unwrap();
         recover(&pool).await.unwrap();

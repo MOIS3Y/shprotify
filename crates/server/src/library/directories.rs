@@ -5,7 +5,10 @@
 //! resolution. Validation opens each directory without traversing its tree
 //! and never creates, renames, moves, or writes collection files.
 
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, ensure};
 
@@ -26,6 +29,37 @@ pub(crate) fn prepare_server(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
     prepare_roots(paths, true)
 }
 
+fn offline(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+    )
+}
+
+/// A disconnected disk can take several parent directories with it.
+/// Resolve the accessible prefix without creating the missing tree.
+fn resolve_offline_root(path: &Path) -> Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    for parent in absolute.ancestors().skip(1) {
+        match fs::canonicalize(parent) {
+            Ok(base) => {
+                let suffix = absolute.strip_prefix(parent)?;
+                ensure!(
+                    suffix
+                        .components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_))),
+                    "Invalid unavailable directory: {}",
+                    path.display()
+                );
+                return Ok(base.join(suffix));
+            }
+            Err(error) if offline(&error) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    anyhow::bail!("Cannot resolve directory {}", path.display())
+}
+
 fn prepare_roots(
     paths: &[PathBuf],
     allow_missing: bool,
@@ -35,18 +69,8 @@ fn prepare_roots(
         ensure!(!path.as_os_str().is_empty(), "Library directory is empty");
         let root = match fs::canonicalize(path) {
             Ok(root) => root,
-            Err(error)
-                if allow_missing
-                    && error.kind() == std::io::ErrorKind::NotFound =>
-            {
-                let absolute = std::path::absolute(path)?;
-                let name = absolute
-                    .file_name()
-                    .context("Missing library directory has no name")?;
-                let parent = absolute
-                    .parent()
-                    .context("Missing library directory has no parent")?;
-                fs::canonicalize(parent)?.join(name)
+            Err(error) if allow_missing && offline(&error) => {
+                resolve_offline_root(path)?
             }
             Err(error) => {
                 return Err(error).with_context(|| {
@@ -66,12 +90,7 @@ fn prepare_roots(
             path.display()
         );
         if let Err(error) = fs::read_dir(&root)
-            && (!allow_missing
-                || !matches!(
-                    error.kind(),
-                    std::io::ErrorKind::NotFound
-                        | std::io::ErrorKind::PermissionDenied
-                ))
+            && (!allow_missing || !offline(&error))
         {
             return Err(error).with_context(|| {
                 format!("Cannot read library directory {}", path.display())
@@ -134,6 +153,21 @@ mod tests {
         assert!(!missing.parent().unwrap().exists());
         assert_eq!(fs::read(&file).unwrap(), b"keep");
         assert!(prepare(&[PathBuf::new()]).is_err());
+    }
+
+    #[test]
+    fn missing_mount_with_nested_folders_can_come_back_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("offline/disk/music");
+        let roots = prepare_server(std::slice::from_ref(&music)).unwrap();
+        assert_eq!(
+            roots,
+            [dir.path()
+                .canonicalize()
+                .unwrap()
+                .join("offline/disk/music")]
+        );
+        assert!(!music.exists());
     }
 
     /// Duplicate and nested roots fail independently of configuration order.

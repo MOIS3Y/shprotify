@@ -479,21 +479,48 @@ impl Default for LibraryConfig {
 }
 
 /// Read-only roots indexed by the external library scanner.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ExternalLibraryConfig {
-    /// Existing readable, nonoverlapping music directories.
-    pub(crate) directories: Vec<PathBuf>,
-    /// Days to retain missing entries. Zero disables automatic removal.
-    pub(crate) missing_retention_days: u32,
+    /// Each source has a unique, permanent identifier.
+    pub(crate) sources: Vec<ExternalLibrarySource>,
 }
 
-impl Default for ExternalLibraryConfig {
-    fn default() -> Self {
-        Self {
-            directories: Vec::new(),
-            missing_retention_days: 30,
+/// Moving a collection changes its directory, never its identity.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ExternalLibrarySource {
+    pub(crate) id: String,
+    pub(crate) directory: PathBuf,
+}
+
+impl ExternalLibraryConfig {
+    pub(crate) fn paths(&self) -> Vec<PathBuf> {
+        self.sources.iter().map(|s| s.directory.clone()).collect()
+    }
+
+    fn validate(&self) -> Result<()> {
+        let mut ids = std::collections::HashSet::new();
+        for source in &self.sources {
+            ensure!(
+                (1..=64).contains(&source.id.len())
+                    && source.id.bytes().all(|c| {
+                        c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')
+                    }),
+                "library.external.sources id must contain 1-64 letters, digits, '-' or '_'"
+            );
+            ensure!(
+                ids.insert(&source.id),
+                "Duplicate external source id: {}",
+                source.id
+            );
+            ensure!(
+                !source.directory.as_os_str().is_empty(),
+                "Empty directory for external source {}",
+                source.id
+            );
         }
+        Ok(())
     }
 }
 
@@ -801,15 +828,7 @@ impl Config {
             !config.database.path.trim().is_empty(),
             "database.path must not be empty"
         );
-        ensure!(
-            config
-                .library
-                .external
-                .directories
-                .iter()
-                .all(|path| !path.as_os_str().is_empty()),
-            "library.external.directories must not contain empty paths"
-        );
+        config.library.external.validate()?;
         ensure!(
             (1..=50)
                 .contains(&config.library.audio_analysis.similar_tracks_limit),
@@ -1158,7 +1177,7 @@ mod tests {
         assert!(matches!(config.logging.level, LogLevel::Info));
         assert!(matches!(config.logging.format, LogFormat::Pretty));
         assert!(!config.docs.enabled);
-        assert!(config.library.external.directories.is_empty());
+        assert!(config.library.external.paths().is_empty());
         assert!(!config.discovery.enabled);
         assert_eq!(config.discovery.cache_ttl_seconds, 3600);
         assert_eq!(config.discovery.refresh_interval_seconds, 60);
@@ -1211,8 +1230,11 @@ mod tests {
             "[docs]\nenabled = 'yes'",
             "[docs]\nunknown = true",
             "[library.external]\ndirectories = '/music'",
-            "[library.external]\ndirectories = [42]",
-            "[library.external]\ndirectories = ['']",
+            "[library.external]\nsources = [{id='x', directory=''}]",
+            "[library.external]\nsources = [{id='../x', directory='/m'}]",
+            "[library.external]\nsources = [{id='', directory='/m'}]",
+            "[library.external]\nsources = [{id='x', directory='/a'},\
+             {id='x', directory='/b'}]",
             "[library]\nunknown = true",
             "[http]\nport = 3000",
             "[unknown]\nenabled = true",
@@ -1363,7 +1385,7 @@ mod tests {
                 Some(Path::new("/bundled"))
             );
             assert_eq!(
-                config.library.external.directories,
+                config.library.external.paths(),
                 [PathBuf::from("/music files"), PathBuf::from("/archive")]
             );
             return;
@@ -1391,8 +1413,8 @@ mod tests {
             .env("SHPROTIFY_DOCS__ENABLED", "true")
             .env("SHPROTIFY_AUTH__SESSION_TTL_SECONDS", "3600")
             .env(
-                "SHPROTIFY_LIBRARY__EXTERNAL__DIRECTORIES",
-                r#"["/music files", "/archive"]"#,
+                "SHPROTIFY_LIBRARY__EXTERNAL__SOURCES",
+                r#"[{id="music",directory="/music files"},{id="archive",directory="/archive"}]"#,
             )
             .output()
             .unwrap();
@@ -1475,11 +1497,12 @@ countries = { de = "Германия", us = "США" }"#,
     #[test]
     fn loads_external_directory_paths_without_accessing_them() {
         let config = from_toml(
-            "[library.external]\ndirectories = ['dev/music', '/mnt/music archive']",
+            "[[library.external.sources]]\nid='music'\ndirectory='dev/music'\n\
+             [[library.external.sources]]\nid='archive'\ndirectory='/mnt/music archive'",
         )
         .unwrap();
         assert_eq!(
-            config.library.external.directories,
+            config.library.external.paths(),
             [
                 PathBuf::from("dev/music"),
                 PathBuf::from("/mnt/music archive")

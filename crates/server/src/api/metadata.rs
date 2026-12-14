@@ -877,6 +877,9 @@ mod tests {
         let path = root.join("External.flac");
         tokio::fs::create_dir(&root).await.unwrap();
         tokio::fs::write(&path, "test audio").await.unwrap();
+        db::scans::configure(&f.pool, [("music", root.as_path())])
+            .await
+            .unwrap();
         let store = || ScannedFile {
             path: path.to_str().unwrap().into(),
             format: "flac".into(),
@@ -896,7 +899,7 @@ mod tests {
             if path.exists() {
                 db::indexing::store(&f.pool, job.id, store()).await.unwrap();
             }
-            db::scans::finish(&f.pool, job.id, "completed", 0, 0, None, 30)
+            db::scans::finish(&f.pool, job.id, "completed", 0, 0, None)
                 .await
                 .unwrap();
         };

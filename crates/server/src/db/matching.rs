@@ -126,7 +126,7 @@ pub(super) async fn attach(
     Ok(None)
 }
 
-/// A missing track must not reserve a slot for the retention period.
+/// A missing track must not reserve a slot indefinitely.
 /// Force a fresh placement if the displaced file later returns.
 async fn reclaim_missing_position(
     conn: &mut SqliteConnection,
@@ -518,6 +518,9 @@ mod tests {
     #[tokio::test]
     async fn external_disc_folders_share_album_and_respect_explicit_tags() {
         let (_directory, pool, job) = setup().await;
+        db::scans::configure(&pool, [("music", Path::new("/music"))])
+            .await
+            .unwrap();
         sqlx::query("UPDATE library_scans SET roots='[\"/music\"]'")
             .execute(&pool)
             .await
@@ -539,7 +542,9 @@ mod tests {
              FROM scan_release_matches m
              JOIN releases r ON r.id=m.release_id
              JOIN release_tracks t ON t.release_id=r.id
-             WHERE m.directory='/music/Artist/Album'
+             JOIN external_libraries l
+             ON m.directory=l.id||'/Artist/Album'
+             WHERE l.source_id='music'
              ORDER BY t.disc_number,t.position",
         )
         .fetch_all(&pool)

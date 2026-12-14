@@ -12,6 +12,7 @@ pub(crate) mod matching;
 pub(crate) mod metadata;
 pub(crate) mod neural;
 pub(crate) mod reactions;
+pub(crate) mod reconcile;
 pub(crate) mod recordings;
 pub(crate) mod release_tracks;
 pub(crate) mod releases;
@@ -24,7 +25,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 /// Trim and validate a catalog title, counting Unicode scalar values.
-fn validate_title(title: &str) -> Result<&str, &'static str> {
+pub(crate) fn validate_title(title: &str) -> Result<&str, &'static str> {
     let title = title.trim();
     if title.is_empty()
         || title.chars().count() > 255

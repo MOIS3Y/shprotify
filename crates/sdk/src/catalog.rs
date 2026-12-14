@@ -278,6 +278,8 @@ pub struct Recording {
 /// Last known location of an external recording.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct ExternalSource {
+    /// Stable source name, absent until a legacy root is configured.
+    pub source_id: Option<String>,
     /// Configured library root.
     pub library: String,
     /// Path within the library.

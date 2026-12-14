@@ -157,10 +157,11 @@ pub(crate) async fn recording(
     sqlx::query_as(
         "SELECT r.*, m.mbid, c.first_release_year, c.confirmed,
             (SELECT json_object(
-                'library',e.root,'path',e.relative_path,
+                'source_id',l.source_id,'library',l.root,'path',e.relative_path,
                 'sha256',h.sha256,'available',json(
                     CASE WHEN e.available THEN 'true' ELSE 'false' END)
              ) FROM external_audio_sources e
+               JOIN external_libraries l ON l.id=e.library_id
                JOIN audio_files f ON f.id=e.file_id
                LEFT JOIN audio_file_hashes h ON h.file_id=f.id
                WHERE f.recording_id=r.id ORDER BY f.id LIMIT 1

@@ -5,10 +5,13 @@ bind = "0.0.0.0:3000"
 path = "/data/shprotify.db"
 
 [library]
-directories = ["/music"]
 public_catalog = false
 
-[downloads]
+[[library.external.sources]]
+id = "music"
+directory = "/music"
+
+[library.managed]
 directory = "/data/downloads"
 
 [logging]

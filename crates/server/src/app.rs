@@ -45,7 +45,7 @@ pub(crate) async fn run() -> Result<()> {
         .await;
     }
 
-    let paths = config.library.external.directories.clone();
+    let paths = config.library.external.paths();
     let scan_only = matches!(cli.command, Some(Command::Scan));
     let roots = tokio::task::spawn_blocking(move || {
         if scan_only {
@@ -94,11 +94,24 @@ pub(crate) async fn run() -> Result<()> {
         database.close().await;
         return Err(error).context("Failed to recover audio analysis jobs");
     }
-    db::scans::disable_unconfigured_roots(&database, &roots)
-        .await
-        .context("Failed to reconcile external library roots")?;
-    let scans = ScanService::new(database.clone(), roots)
-        .with_retention(config.library.external.missing_retention_days);
+    let storage = crate::imports::storage::Storage::locate(
+        &managed,
+        &roots,
+        db::storage::identity(&database).await?,
+    )?;
+    db::scans::configure(
+        &database,
+        config
+            .library
+            .external
+            .sources
+            .iter()
+            .zip(&roots)
+            .map(|(source, root)| (source.id.as_str(), root.as_path())),
+    )
+    .await
+    .context("Failed to reconcile external library roots")?;
+    let scans = ScanService::new(database.clone(), roots);
     if let Err(error) = db::discovery::recover(&database).await {
         database.close().await;
         return Err(error).context("Failed to recover discovery jobs");
@@ -114,11 +127,6 @@ pub(crate) async fn run() -> Result<()> {
                 .context("Failed to initialize discovery adapters");
         }
     };
-    let storage = crate::imports::storage::Storage::locate(
-        &managed,
-        &scans.roots(),
-        db::storage::identity(&database).await?,
-    )?;
     let mut media_roots = scans.roots().as_ref().clone();
     media_roots.push(storage.root.clone());
     let metadata = match crate::jobs::metadata::MetadataService::new(

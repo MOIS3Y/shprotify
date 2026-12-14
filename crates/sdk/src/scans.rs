@@ -46,8 +46,6 @@ pub struct ScanJob {
     pub duplicates: i64,
     /// Files newly marked missing.
     pub missing: i64,
-    /// Expired missing recordings removed.
-    pub purged: i64,
     /// Final number of unsupported entries skipped.
     pub skipped: i64,
     /// Number of file errors and nonfatal catalog association issues.

@@ -355,6 +355,9 @@ mod tests {
         let pool = db::connect(&directory.path().join("library.db"))
             .await
             .unwrap();
+        db::scans::configure(&pool, [("music", music.as_path())])
+            .await
+            .unwrap();
         let service = ScanService::new(pool.clone(), vec![music]);
         let app = crate::api::router(
             &crate::config::AuthConfig::default(),
@@ -599,6 +602,9 @@ mod tests {
         )
         .unwrap();
         let pool = db::connect(&directory.path().join("library.db"))
+            .await
+            .unwrap();
+        db::scans::configure(&pool, [("music", music.as_path())])
             .await
             .unwrap();
         for (query, force, refreshed, unchanged) in [

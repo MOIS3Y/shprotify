@@ -50,8 +50,9 @@ bind = "127.0.0.1:0"
 path = {database}
 [library]
 public_catalog = false
-[library.external]
-directories = [{music}]
+[[library.external.sources]]
+id = "music"
+directory = {music}
 [library.managed]
 directory = {managed}
 [logging]

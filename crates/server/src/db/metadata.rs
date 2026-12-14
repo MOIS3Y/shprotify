@@ -757,8 +757,8 @@ pub(crate) async fn delete_entity(
     Ok(())
 }
 
-/// Shared by managed deletion and scanner expiry. History keeps its snapshot.
-pub(super) async fn delete_recording(
+/// Explicit managed deletion keeps playback history and artist totals.
+async fn delete_recording(
     c: &mut SqliteConnection,
     id: i64,
 ) -> Result<(), sqlx::Error> {
@@ -1299,10 +1299,16 @@ mod tests {
                 .unwrap(),
         );
         assert!(fingerprint_source(&pool, 2).await.is_err());
+        super::super::scans::configure(
+            &pool,
+            [("music", std::path::Path::new("/music"))],
+        )
+        .await
+        .unwrap();
         sqlx::query(
             "INSERT INTO external_audio_sources
-             (file_id,root,relative_path,seen_in_scan)
-             VALUES (1,'/music','test.flac',1)",
+             (file_id,library_id,relative_path,seen_in_scan)
+             VALUES (1,1,'test.flac',1)",
         )
         .execute(&pool)
         .await

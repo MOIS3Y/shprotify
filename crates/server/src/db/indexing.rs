@@ -3,12 +3,18 @@
 //! Exact content identifies an external recording across moves. A path
 //! is reused for tag edits only if the encoded audio still matches.
 
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
 use sqlx::SqlitePool;
 
 use crate::library::{
     audio_files::NewAudioFile,
     file_state::FileState,
     metadata::{AudioTags, ScannedFile},
+    reconcile::{Album, Match, Previous},
 };
 
 /// Invalid source metadata can be isolated; storage failures stop the job.
@@ -25,144 +31,253 @@ pub(crate) enum IndexError {
     Serialization(#[from] serde_json::Error),
 }
 
-/// Prefer copies already observed in this scan.
-/// Never infer a move from a failed read or a disconnected library.
-async fn matching_file(
-    conn: &mut sqlx::SqliteConnection,
-    scan: i64,
-    hash: &str,
-) -> Result<Option<(i64, bool)>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT f.id, e.seen_in_scan=?1 FROM audio_file_hashes h
-         JOIN external_audio_sources e ON e.file_id=h.file_id
-         JOIN audio_files f ON f.id=e.file_id
-         JOIN library_scans s ON s.id=?1
-         WHERE h.sha256=?2 AND e.root IN (SELECT value FROM json_each(s.roots))
-         AND (e.seen_in_scan=?1 OR NOT EXISTS (
-            SELECT 1 FROM library_scan_errors err WHERE err.scan_id=s.id
-            AND (err.path=f.path OR instr(f.path, rtrim(err.path,'/')||'/')=1)
-         ))
-         ORDER BY e.seen_in_scan=?1 DESC, f.id LIMIT 1",
-    )
-    .bind(scan)
-    .bind(hash)
-    .fetch_optional(conn)
-    .await
+/// A mounted source. Only its numeric key participates in artist and
+/// release matching. Its absolute path is used for filesystem access.
+pub(crate) struct Source {
+    pub(crate) id: i64,
+    pub(crate) root: PathBuf,
 }
 
-/// Index one observation and increment the owning job counter atomically.
-///
-/// Write reservation precedes reads, avoiding SQLite read-to-write races with
-/// manual registration. A failed import rolls back recordings, files, tags,
-/// and counters together. Valid existing paths do not revalidate a title that
-/// will not be used, preserving manual corrections even with poor source tags.
+impl Source {
+    pub(crate) async fn load(
+        pool: &SqlitePool,
+        root: &Path,
+    ) -> Result<Self, sqlx::Error> {
+        let id = sqlx::query_scalar(
+            "SELECT id FROM external_libraries WHERE active=1 AND root=?",
+        )
+        .bind(root.to_string_lossy())
+        .fetch_one(pool)
+        .await?;
+        Ok(Self {
+            id,
+            root: root.to_owned(),
+        })
+    }
+
+    /// Virtual paths are used only for the existing directory-local tag
+    /// rules. The numeric first component separates independent sources.
+    pub(crate) fn key(&self, relative: &str) -> String {
+        if relative.is_empty() {
+            self.id.to_string()
+        } else {
+            format!("{}/{relative}", self.id)
+        }
+    }
+
+    /// Include missing and displaced identities, even after a restart.
+    pub(crate) async fn previous(
+        &self,
+        pool: &SqlitePool,
+        scan: i64,
+    ) -> Result<Vec<Previous>, sqlx::Error> {
+        sqlx::query_as(
+            "WITH known AS (
+                SELECT f.id,f.recording_id,h.sha256,e.audio_sha256,
+                    e.seen_in_scan=?1 AS seen,
+                    rtrim(l.root,'/')||'/'||e.relative_path AS path
+                FROM external_audio_sources e
+                JOIN external_libraries l ON l.id=e.library_id
+                JOIN audio_files f ON f.id=e.file_id
+                LEFT JOIN audio_file_hashes h ON h.file_id=f.id
+                WHERE e.library_id=?2
+             )
+             SELECT k.*,t.release_id,EXISTS(
+                SELECT 1 FROM library_scan_errors err WHERE err.scan_id=?1
+                AND (err.path=k.path OR
+                     instr(k.path,rtrim(err.path,'/')||'/')=1)
+             ) failed FROM known k
+             LEFT JOIN release_tracks t ON t.recording_id=k.recording_id",
+        )
+        .bind(scan)
+        .bind(self.id)
+        .fetch_all(pool)
+        .await
+    }
+
+    /// A move changes only the album key. Existing reactions, playback
+    /// events and the edition itself remain untouched.
+    pub(crate) async fn relocate(
+        &self,
+        pool: &SqlitePool,
+        moves: Vec<(i64, Album)>,
+    ) -> Result<(), sqlx::Error> {
+        if moves.is_empty() {
+            return Ok(());
+        }
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        // Reserve all destinations first. Two same-titled editions may
+        // exchange directories, but a stationary edition must keep its key.
+        let mut targets = HashMap::new();
+        for (id, album) in moves {
+            let directory = self.key(&album.folder);
+            let owner: Option<Option<i64>> = sqlx::query_scalar(
+                "SELECT dest.release_id FROM scan_release_matches src
+                 LEFT JOIN scan_release_matches dest ON dest.directory=?1
+                    AND dest.source_title=?3 AND dest.album_credit=?4
+                 WHERE src.release_id=?2 AND src.directory<>?1
+                    AND src.source_title=?3 AND src.album_credit=?4",
+            )
+            .bind(&directory)
+            .bind(id)
+            .bind(album.title)
+            .bind(album.credit)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some(owner) = owner {
+                targets.insert(id, (directory, owner));
+            }
+        }
+        // Exclude chains ending at an occupied, non-moving destination.
+        loop {
+            let blocked: Vec<_> = targets
+                .iter()
+                .filter_map(|(&id, (_, owner))| {
+                    owner
+                        .is_some_and(|o| !targets.contains_key(&o))
+                        .then_some(id)
+                })
+                .collect();
+            if blocked.is_empty() {
+                break;
+            }
+            for id in blocked {
+                targets.remove(&id);
+            }
+        }
+        // Temporary keys cannot collide with numeric source namespaces.
+        sqlx::query(
+            "UPDATE scan_release_matches SET directory='moving/'||release_id
+             WHERE release_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(sqlx::types::Json(targets.keys().collect::<Vec<_>>()))
+        .execute(&mut *tx)
+        .await?;
+        for (id, (directory, _)) in targets {
+            sqlx::query(
+                "UPDATE scan_release_matches SET directory=?
+                 WHERE release_id=?",
+            )
+            .bind(directory)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await
+    }
+}
+
+/// Synthetic probes in database tests also exercise path-only manual files.
+#[cfg(test)]
 pub(crate) async fn store(
     pool: &SqlitePool,
     scan_id: i64,
-    source: ScannedFile,
+    file: ScannedFile,
 ) -> Result<(), IndexError> {
     let roots: sqlx::types::Json<Vec<String>> =
         sqlx::query_scalar("SELECT roots FROM library_scans WHERE id=?")
             .bind(scan_id)
             .fetch_one(pool)
             .await?;
-    let path = std::path::Path::new(&source.path);
-    let origin = roots.iter().find_map(|root| {
-        let relative = path.strip_prefix(root).ok()?.to_str()?;
-        (!relative.is_empty()).then_some((root.as_str(), relative))
-    });
+    let root = roots.iter().find(|r| Path::new(&file.path).starts_with(r));
+    let source = match root {
+        Some(path) => Some(Source::load(pool, Path::new(path)).await?),
+        None => None,
+    };
+    apply(pool, scan_id, file, source.as_ref(), None).await
+}
+
+/// Atomically bind one planned identity, its tags and the progress counter.
+/// A displaced file stays addressable by ID even when its old path is reused.
+pub(crate) async fn apply(
+    pool: &SqlitePool,
+    scan_id: i64,
+    source: ScannedFile,
+    library: Option<&Source>,
+    identity: Option<Match>,
+) -> Result<(), IndexError> {
     let input =
         NewAudioFile::new(&source.path, &source.format, source.properties)
             .map_err(IndexError::Invalid)?;
+    let relative = library
+        .map(|l| {
+            Path::new(&source.path)
+                .strip_prefix(&l.root)
+                .ok()
+                .and_then(|p| p.to_str())
+                .ok_or(IndexError::Invalid("Audio path outside source"))
+        })
+        .transpose()?;
+    let scope = library.map(|s| s.id.to_string());
+    let key = library.zip(relative).map(|(s, path)| s.key(path));
+    let tag_path = key.as_deref().unwrap_or(&input.path);
     let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let mut existing: Option<i64> =
+    let occupant: Option<i64> =
         sqlx::query_scalar("SELECT id FROM audio_files WHERE path = ?")
             .bind(&input.path)
             .fetch_optional(&mut *transaction)
             .await?;
-    let mut moved = false;
-    if origin.is_some()
-        && let Some(hash) = &source.sha256
+    let (existing, moved) = match identity {
+        Some(Match::Existing { id, moved }) => (Some(id), moved),
+        Some(Match::New | Match::Copy) => (None, false),
+        None => (occupant, false),
+    };
+    if let Some(old) = occupant
+        && let Some(library) = library
     {
-        let exact = matching_file(&mut transaction, scan_id, hash).await?;
-        if let Some(old) = existing
-            && exact.map(|(id, _)| id) != Some(old)
-        {
-            let same_audio: Option<bool> = sqlx::query_scalar(
-                "SELECT coalesce(audio_sha256=?,0)
-                 FROM external_audio_sources WHERE file_id=?",
-            )
-            .bind(&source.audio_sha256)
-            .bind(old)
-            .fetch_optional(&mut *transaction)
-            .await?;
-            let Some(same_audio) = same_audio else {
-                return Err(IndexError::Invalid(
-                    "Path is already registered outside this library",
-                ));
-            };
-            if exact.is_some() || !same_audio {
-                // Keep the displaced identity searchable by hash. In a swap
-                // the next observation will claim it in the same scan.
-                sqlx::query("UPDATE audio_files SET path=NULL WHERE id=?")
-                    .bind(old)
-                    .execute(&mut *transaction)
-                    .await?;
-                sqlx::query(
-                    "UPDATE external_audio_sources SET available=0
-                             WHERE file_id=?",
-                )
+        let owned: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM external_audio_sources
+             WHERE file_id=? AND library_id=?)",
+        )
+        .bind(old)
+        .bind(library.id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if !owned {
+            return Err(IndexError::Invalid(
+                "Path is already registered outside this library",
+            ));
+        }
+        if Some(old) != existing {
+            sqlx::query("UPDATE audio_files SET path=NULL WHERE id=?")
                 .bind(old)
                 .execute(&mut *transaction)
                 .await?;
-                existing = None;
-            }
+            sqlx::query(
+                "UPDATE external_audio_sources SET available=0
+                         WHERE file_id=?",
+            )
+            .bind(old)
+            .execute(&mut *transaction)
+            .await?;
         }
-        if let Some((id, observed)) = exact {
-            if observed && existing != Some(id) {
-                sqlx::query(
-                    "INSERT OR REPLACE INTO external_copy_cache
-                 (path,state,sha256,seen_in_scan) VALUES (?,?,?,?)",
-                )
-                .bind(&input.path)
-                .bind(serde_json::to_string(&source.state)?)
-                .bind(hash)
-                .bind(scan_id)
-                .execute(&mut *transaction)
-                .await?;
-                transaction.commit().await?;
-                return Ok(());
-            }
-            if existing.is_none() {
-                sqlx::query("UPDATE audio_files SET path=? WHERE id=?")
-                    .bind(&input.path)
-                    .bind(id)
-                    .execute(&mut *transaction)
-                    .await?;
-                moved = true;
-                existing = Some(id);
-            }
-        }
+    }
+    if matches!(identity, Some(Match::Copy)) {
+        sqlx::query(
+            "INSERT OR REPLACE INTO external_copy_cache
+             (path,state,sha256,seen_in_scan) VALUES (?,?,?,?)",
+        )
+        .bind(&input.path)
+        .bind(serde_json::to_string(&source.state)?)
+        .bind(&source.sha256)
+        .bind(scan_id)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        return Ok(());
+    }
+    if let Some(id) = existing
+        && occupant != existing
+    {
+        sqlx::query("UPDATE audio_files SET path=? WHERE id=?")
+            .bind(&input.path)
+            .bind(id)
+            .execute(&mut *transaction)
+            .await?;
     }
     let imported = existing.is_none();
     let file_id = match existing {
-        Some(id) => {
-            if origin.is_some() {
-                let external: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM external_audio_sources
-                     WHERE file_id=?)",
-                )
-                .bind(id)
-                .fetch_one(&mut *transaction)
-                .await?;
-                if !external {
-                    return Err(IndexError::Invalid(
-                        "Path is already registered outside this library",
-                    ));
-                }
-            }
-            id
-        }
+        Some(id) => id,
         None => {
             let (recording_id, issue) = super::recording_matches::resolve(
                 &mut transaction,
@@ -182,10 +297,10 @@ pub(crate) async fn store(
             if let Some(message) = super::matching::attach(
                 &mut transaction,
                 recording_id,
-                &input.path,
+                tag_path,
                 &source.tags,
-                origin.map(|(root, _)| root),
-                origin.map(|_| scan_id),
+                scope.as_deref(),
+                library.map(|_| scan_id),
             )
             .await?
             {
@@ -208,13 +323,19 @@ pub(crate) async fn store(
             .await?
         }
     };
-    if origin.is_some() && !imported {
+    if library.is_some() && !imported {
         let recording: i64 = sqlx::query_scalar(
             "UPDATE recordings SET title=?,first_release_year=?
              WHERE id=(SELECT recording_id FROM audio_files WHERE id=?)
              RETURNING id",
         )
-        .bind(super::recording_matches::title(&source.path, &source.tags))
+        .bind(
+            crate::library::validate_title(super::recording_matches::title(
+                &source.path,
+                &source.tags,
+            ))
+            .map_err(IndexError::Invalid)?,
+        )
         .bind(source.tags.original_release_year.map(i64::from))
         .bind(file_id)
         .fetch_one(&mut *transaction)
@@ -230,9 +351,9 @@ pub(crate) async fn store(
         if let Some(message) = super::matching::attach(
             &mut transaction,
             recording,
-            &source.path,
+            tag_path,
             &source.tags,
-            origin.map(|(root, _)| root),
+            scope.as_deref(),
             moved.then_some(scan_id),
         )
         .await?
@@ -246,18 +367,18 @@ pub(crate) async fn store(
             .await?;
         }
     }
-    if let Some((root, relative_path)) = origin {
+    if let Some((library, relative_path)) = library.zip(relative) {
         sqlx::query(
             "INSERT INTO external_audio_sources
-                (file_id, root, relative_path, seen_in_scan, audio_sha256)
+                (file_id, library_id, relative_path, seen_in_scan, audio_sha256)
              VALUES (?, ?, ?, ?, ?)
              ON CONFLICT(file_id) DO UPDATE SET
                  seen_in_scan=excluded.seen_in_scan, available=1,
-                 root=excluded.root, relative_path=excluded.relative_path,
+                 relative_path=excluded.relative_path,
                  missing_since=NULL, audio_sha256=excluded.audio_sha256",
         )
         .bind(file_id)
-        .bind(root)
+        .bind(library.id)
         .bind(relative_path)
         .bind(scan_id)
         .bind(source.audio_sha256)
@@ -283,12 +404,12 @@ pub(crate) async fn store(
     store_source_tags(&mut transaction, file_id, &source.tags).await?;
     super::matching::fill_release_year(
         &mut transaction,
-        &source.path,
+        tag_path,
         &source.tags,
-        origin.map(|(root, _)| root),
+        scope.as_deref(),
     )
     .await?;
-    if origin.is_some() {
+    if library.is_some() {
         super::metadata::store_embedded_artwork(
             &mut transaction,
             file_id,
@@ -795,11 +916,14 @@ mod tests {
         let roots = [root.clone()];
         let path = root.join("song.wav");
         let title = path.to_str().unwrap();
+        db::scans::configure(&pool, [("music", root.as_path())])
+            .await
+            .unwrap();
         let scan = db::scans::create(&pool, &roots, false).await.unwrap();
         store(&pool, scan.id, source(title, Some("Before")))
             .await
             .unwrap();
-        db::scans::finish(&pool, scan.id, "completed", 0, 0, None, 30)
+        db::scans::finish(&pool, scan.id, "completed", 0, 0, None)
             .await
             .unwrap();
         let recording: i64 = sqlx::query_scalar("SELECT id FROM recordings")
@@ -817,7 +941,7 @@ mod tests {
         )
         .await
         .unwrap();
-        db::scans::finish(&pool, interrupted.id, "completed", 0, 0, None, 30)
+        db::scans::finish(&pool, interrupted.id, "completed", 0, 0, None)
             .await
             .unwrap();
         let detail = db::browse::recording(&pool, recording)
@@ -827,7 +951,7 @@ mod tests {
         assert!(detail.recording.has_audio);
 
         let missing = db::scans::create(&pool, &roots, false).await.unwrap();
-        db::scans::finish(&pool, missing.id, "completed", 0, 0, None, 30)
+        db::scans::finish(&pool, missing.id, "completed", 0, 0, None)
             .await
             .unwrap();
         let detail = db::browse::recording(&pool, recording)
@@ -841,7 +965,7 @@ mod tests {
         store(&pool, returned.id, source(title, Some("After")))
             .await
             .unwrap();
-        db::scans::finish(&pool, returned.id, "completed", 0, 0, None, 30)
+        db::scans::finish(&pool, returned.id, "completed", 0, 0, None)
             .await
             .unwrap();
         let detail = db::browse::recording(&pool, recording)

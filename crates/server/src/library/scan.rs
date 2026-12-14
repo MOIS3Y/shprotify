@@ -36,7 +36,7 @@ impl Activity {
         }
     }
 
-    pub(super) fn touch(&self) {
+    pub(crate) fn touch(&self) {
         self.last_ms.store(self.elapsed_ms(), Ordering::Relaxed);
     }
 

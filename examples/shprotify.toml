@@ -96,28 +96,17 @@ ticket_ttl_seconds = 300
 # Env: SHPROTIFY_LIBRARY__PUBLIC_CATALOG=true
 public_catalog = true
 
-[library.external]
-# Existing readable directories, relative to the working directory or absolute.
-# Files are never moved, renamed, or modified.
-# Startup resolves symlinks and rejects duplicate or overlapping roots.
-# Read tags/properties: cargo run -- --config dev/shprotify.toml scan
-# Scan writes JSON Lines to stdout; logs go to stderr. It does not open the DB.
-# Nested symlinks are skipped. File errors are reported; exit status is nonzero.
-# Scanning is explicit; normal server startup only validates these roots.
-# POST /api/v1/library/scans starts background indexing into the catalog.
-# Unchanged files are skipped; add ?force=true to reread all source metadata.
-# Existing paths keep their recording; measured properties/tags are refreshed.
-# Album folders can contain numbered disc subdirectories.
-# See docs/guide/library.md for how to scan and update the library.
-# Example: directories = ["/mnt/music"]
-# Env: SHPROTIFY_LIBRARY__EXTERNAL__DIRECTORIES='["/mnt/music"]'
-directories = []
-
-# Days to keep missing tracks and their personal links. Zero keeps them forever.
-# Cleanup requires an error-free scan with audio present in the same root.
-# Example: missing_retention_days = 30
-# Env: SHPROTIFY_LIBRARY__EXTERNAL__MISSING_RETENTION_DAYS=30
-missing_retention_days = 30
+# Read-only external collections. Repeat the table for each source.
+# Use a unique, stable ID (1-64 ASCII letters, digits, '-' or '_').
+# Keep the ID when moving a folder. On upgrade, first start with the old
+# directory so the server can associate existing tracks with this ID.
+# Paths may be absolute or relative to the working directory. Roots must
+# not overlap. A scan hides missing tracks and retains personal links.
+# Example:
+# [[library.external.sources]]
+# id = "music"
+# directory = "/mnt/music"
+# Env: SHPROTIFY_LIBRARY__EXTERNAL__SOURCES='[{id="music",directory="/mnt/music"}]'
 
 # --- Local audio analysis ---
 

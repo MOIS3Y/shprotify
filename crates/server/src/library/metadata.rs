@@ -47,7 +47,7 @@ pub(crate) struct ScannedFile {
     /// SHA-256 of the complete source bytes; absent for synthetic inputs.
     #[serde(skip)]
     pub(crate) sha256: Option<String>,
-    /// Encoded audio without container tags, for in-place tag edits only.
+    /// Encoded audio without container tags, for matching tag edits.
     #[serde(skip)]
     pub(crate) audio_sha256: Option<String>,
 }

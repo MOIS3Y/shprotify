@@ -276,7 +276,7 @@ fn scan_table<'a>(
                     th { scope: "col", "Scan" }
                     th { scope: "col", "Started" }
                     th { scope: "col", "Status" }
-                    for label in ["Imported", "Refreshed", "Unchanged", "Moved", "Duplicates", "Missing", "Purged", "Skipped", "Issues"] {
+                    for label in ["Imported", "Refreshed", "Unchanged", "Moved", "Duplicates", "Missing", "Skipped", "Issues"] {
                         th { scope: "col", class: "table-number", "{label}" }
                     }
                 } }
@@ -300,7 +300,7 @@ fn scan_table<'a>(
                                 ("Imported", scan.imported), ("Refreshed", scan.refreshed),
                                 ("Unchanged", scan.unchanged), ("Moved", scan.moved),
                                 ("Duplicates", scan.duplicates), ("Missing", scan.missing),
-                                ("Purged", scan.purged), ("Skipped", scan.skipped),
+                                ("Skipped", scan.skipped),
                             ] {
                                 td { role: "cell", class: "table-number scan-count-cell",
                                     span { class: "compact-cell-label", "{label}" }
