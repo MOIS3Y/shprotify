@@ -109,12 +109,10 @@ pub(crate) async fn candidates(
             LEFT JOIN json_each(?4) recent ON recent.value = r.id
             WHERE COALESCE(v.reaction, '') <> 'dislike'
                 AND r.id NOT IN (SELECT value FROM json_each(?3))
-                AND EXISTS (SELECT 1 FROM audio_files file
+                AND EXISTS (SELECT 1 FROM playable_audio_files file
                     WHERE file.recording_id = r.id
                     AND (json_array_length(?2)=0 OR file.format IN
-                      (SELECT value FROM json_each(?2)))
-                    AND NOT EXISTS (SELECT 1 FROM file_removals d
-                      WHERE d.file_id=file.id AND d.status='pending'))
+                      (SELECT value FROM json_each(?2))))
         ), diverse AS (
             SELECT *, ROW_NUMBER() OVER (
                 PARTITION BY (cooldown > 0), artist_id,
@@ -208,11 +206,9 @@ struct RecordingVector {
 const VECTORS: &str = "WITH sources AS (
        SELECT f.recording_id AS id,MIN(f.id) AS file_id
        FROM json_each(?2) ids
-       JOIN audio_files f ON f.recording_id=ids.value
+       JOIN playable_audio_files f ON f.recording_id=ids.value
        JOIN audio_file_hashes h ON h.file_id=f.id
        JOIN neural_audio_results n ON n.sha256=h.sha256 AND n.embedding_key=?1
-       WHERE NOT EXISTS (SELECT 1 FROM file_removals d
-         WHERE d.file_id=f.id AND d.status='pending')
        GROUP BY f.recording_id
      )
      SELECT s.id,n.embedding FROM sources s
@@ -257,13 +253,11 @@ async fn taste_anchors(
              WHERE r.user_id=?1 AND r.recording_id=s.recording_id
                AND r.reaction='dislike')
            AND EXISTS (
-             SELECT 1 FROM audio_files f
+             SELECT 1 FROM playable_audio_files f
              JOIN audio_file_hashes h ON h.file_id=f.id
              JOIN neural_audio_results n
                ON n.sha256=h.sha256 AND n.embedding_key=?2
-             WHERE f.recording_id=s.recording_id
-             AND NOT EXISTS (SELECT 1 FROM file_removals d
-               WHERE d.file_id=f.id AND d.status='pending'))
+             WHERE f.recording_id=s.recording_id)
            GROUP BY s.recording_id
          ), ranked AS (
            SELECT t.*,ROW_NUMBER() OVER (PARTITION BY a.artist_id,

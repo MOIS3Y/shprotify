@@ -892,7 +892,7 @@ fn PlaylistView(id: i64) -> Element {
 
 /// Open the playlist selection menu for a recording.
 #[component]
-pub(crate) fn AddToPlaylist(id: i64) -> Element {
+pub(crate) fn AddToPlaylist(id: Option<i64>) -> Element {
     let app: AppState = use_context();
     let mut ui: PlaylistUi = use_context();
     if !signed_in(app) {
@@ -903,7 +903,8 @@ pub(crate) fn AddToPlaylist(id: i64) -> Element {
             variant: ButtonVariant::Ghost, "data-size": "icon-sm",
             class: "track-playlist-action",
             aria_label: "Add to playlist", title: "Add to playlist",
-            onclick: move |_| ui.open(id),
+            disabled: id.is_none(),
+            onclick: move |_| if let Some(id) = id { ui.open(id) },
             ListMusic { size: "1rem" }
         }
     }

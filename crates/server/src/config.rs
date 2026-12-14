@@ -479,11 +479,22 @@ impl Default for LibraryConfig {
 }
 
 /// Read-only roots indexed by the external library scanner.
-#[derive(Debug, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct ExternalLibraryConfig {
     /// Existing readable, nonoverlapping music directories.
     pub(crate) directories: Vec<PathBuf>,
+    /// Days to retain missing entries. Zero disables automatic removal.
+    pub(crate) missing_retention_days: u32,
+}
+
+impl Default for ExternalLibraryConfig {
+    fn default() -> Self {
+        Self {
+            directories: Vec::new(),
+            missing_retention_days: 30,
+        }
+    }
 }
 
 /// Server-owned audio and import staging location.

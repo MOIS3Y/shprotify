@@ -20,7 +20,7 @@ pub(crate) struct DuplicateFile {
 /// List duplicate observations by digest and ID, with file-bounded pagination.
 ///
 /// Results describe the last successful probes, not a live filesystem check.
-/// Removed paths remain until catalog cleanup is explicitly implemented.
+/// Copies skipped during external indexing have no catalog file ID.
 pub(crate) async fn list(
     pool: &SqlitePool,
     limit: i64,

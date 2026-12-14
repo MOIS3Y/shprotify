@@ -160,7 +160,7 @@ impl Player {
         if !audio.paused() {
             let _ = audio.pause();
         } else if expiry <= unix_seconds() {
-            self.renew(connection, *self.position.peek(), true).await?;
+            self.retry_loaded(connection).await?;
         } else {
             self.play_audio(audio).await;
         }

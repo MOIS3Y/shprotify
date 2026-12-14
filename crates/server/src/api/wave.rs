@@ -499,8 +499,8 @@ mod tests {
         let f = Fixture::new().await;
         sqlx::query(
             "INSERT INTO playback_events
-                (user_id,event_id,recording_id,started_at,listened_ms,kind)
-                VALUES (1,'played',1,unixepoch(),120000,'full')",
+                (user_id,event_id,recording_id,reported_recording_id,title,started_at,listened_ms,kind)
+                VALUES (1,'played',1,1,'Track',unixepoch(),120000,'full')",
         )
         .execute(&f.pool)
         .await
@@ -521,8 +521,8 @@ mod tests {
                 (1,1,'like',CURRENT_TIMESTAMP),
                 (1,4,'dislike',CURRENT_TIMESTAMP);
              INSERT INTO playback_events
-                (user_id,event_id,recording_id,started_at,listened_ms,kind)
-                VALUES (1,'played',3,unixepoch(),1000,'short');",
+                (user_id,event_id,recording_id,reported_recording_id,title,started_at,listened_ms,kind)
+                VALUES (1,'played',3,3,'Track',unixepoch(),1000,'short');",
         )
         .execute(&f.pool)
         .await

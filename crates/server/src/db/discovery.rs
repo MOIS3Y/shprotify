@@ -993,10 +993,7 @@ async fn decorate(
             'mbid',NULL)) FROM (SELECT a.name FROM recording_artists ra \
             JOIN artists a ON a.id=ra.artist_id WHERE ra.recording_id=r.id \
             ORDER BY ra.position) a),'[]') artists, \
-          EXISTS(SELECT 1 FROM audio_files f WHERE f.recording_id=r.id \
-            AND NOT EXISTS( \
-                SELECT 1 FROM file_removals d WHERE d.file_id=f.id \
-                AND d.status='pending')) \
+          EXISTS(SELECT 1 FROM playable_audio_files f WHERE f.recording_id=r.id) \
             has_audio FROM recordings r LEFT JOIN catalog_metadata m \
           ON m.entity_type='recording' AND m.entity_id=r.id \
         WHERE r.title COLLATE NOCASE IN (SELECT title FROM wanted) \
@@ -1010,7 +1007,7 @@ async fn decorate(
           (EXISTS(SELECT 1 FROM release_tracks t WHERE t.release_id=r.id) \
             AND NOT EXISTS(SELECT 1 FROM release_tracks t \
               WHERE t.release_id=r.id AND NOT EXISTS(SELECT 1 \
-                FROM audio_files f WHERE f.recording_id=t.recording_id))) \
+                FROM playable_audio_files f WHERE f.recording_id=t.recording_id))) \
         FROM releases r LEFT JOIN catalog_metadata m \
           ON m.entity_type='release' AND m.entity_id=r.id \
         WHERE r.title COLLATE NOCASE IN (SELECT title FROM wanted) \

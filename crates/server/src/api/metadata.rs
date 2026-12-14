@@ -254,7 +254,8 @@ async fn correct_metadata(
     )))
 }
 
-/// Delete a catalog entry after the administrator has reviewed its version.
+/// Delete a catalog entry while keeping its listening history.
+/// Only managed entities can be deleted. The scanner owns external entries.
 #[utoipa::path(delete,path="/metadata/{kind}/{id}",tag="Admin: Metadata",
     params(("kind"=EntityKind,Path),("id"=i64,Path),Version),
     security(("personal_key"=[])),
@@ -789,6 +790,166 @@ mod tests {
                 bob,
             }
         }
+    }
+
+    #[tokio::test]
+    async fn deleted_recording_keeps_searchable_history_and_accepts_retries() {
+        let f = Fixture::new().await;
+        sqlx::raw_sql(
+            "INSERT INTO artists (id,name) VALUES (1,'Coldplay');
+             INSERT INTO recording_artists VALUES (1,1,0);",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let history = "/api/v1/me/history";
+        let report = json!({
+            "event_id":"played", "recording_id":1, "started_at":1000,
+            "listened_ms":90_000, "duration_ms":180_000
+        });
+        let (status, headers, first) = request(
+            &f.app,
+            "POST",
+            history,
+            Some(&f.bob),
+            Some(report.clone()),
+        )
+        .await;
+        assert_eq!(status, 201, "{first}");
+        let event_url = headers[header::LOCATION].to_str().unwrap();
+        let (status, _, body) = request(
+            &f.app,
+            "DELETE",
+            "/api/v1/metadata/recording/1?version=1",
+            Some(&f.alice),
+            None,
+        )
+        .await;
+        assert_eq!(status, 204, "{body}");
+
+        let (status, _, saved) =
+            request(&f.app, "GET", event_url, Some(&f.bob), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(saved["recording_id"], Value::Null);
+        assert_eq!(saved["title"], "Track");
+        assert_eq!(saved["artist"], "Coldplay");
+        assert_eq!(saved["listened_ms"], 90_000);
+        let (_, _, page) = request(
+            &f.app,
+            "GET",
+            "/api/v1/me/history?q=coldplay",
+            Some(&f.bob),
+            None,
+        )
+        .await;
+        assert_eq!(page["items"], json!([saved]));
+        let (status, _, retry) = request(
+            &f.app,
+            "POST",
+            history,
+            Some(&f.bob),
+            Some(report.clone()),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(retry, saved);
+
+        for (field, value, expected) in [
+            ("event_id", json!("new-event-for-old-track"), 422),
+            ("recording_id", json!(99), 409),
+        ] {
+            let mut changed = report.clone();
+            changed[field] = value;
+            let (status, _, body) =
+                request(&f.app, "POST", history, Some(&f.bob), Some(changed))
+                    .await;
+            assert_eq!(status, expected, "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn external_deletion_is_rejected_even_for_missing_files() {
+        use crate::library::metadata::{AudioTags, ScannedFile};
+
+        let f = Fixture::new().await;
+        let root = f._directory.path().join("music");
+        let roots = [root.clone()];
+        let path = root.join("External.flac");
+        tokio::fs::create_dir(&root).await.unwrap();
+        tokio::fs::write(&path, "test audio").await.unwrap();
+        let store = || ScannedFile {
+            path: path.to_str().unwrap().into(),
+            format: "flac".into(),
+            tags: AudioTags {
+                artist: Some("External artist".into()),
+                album: Some("External release".into()),
+                ..Default::default()
+            },
+            properties: Default::default(),
+            artwork: None,
+            state: None,
+            sha256: None,
+        };
+        let scan = || async {
+            let job = db::scans::create(&f.pool, &roots, false).await.unwrap();
+            if path.exists() {
+                db::indexing::store(&f.pool, job.id, store()).await.unwrap();
+            }
+            db::scans::finish(&f.pool, job.id, "completed", 0, 0, None, 30)
+                .await
+                .unwrap();
+        };
+        let delete =
+            |url| request(&f.app, "DELETE", url, Some(&f.alice), None);
+        let track = "/api/v1/metadata/recording/2?version=1";
+        scan().await;
+        let history = "/api/v1/me/history";
+        let (status, _, first) = request(
+            &f.app,
+            "POST",
+            history,
+            Some(&f.bob),
+            Some(json!({
+                "event_id":"external", "recording_id":2, "started_at":1000,
+                "listened_ms":90_000, "duration_ms":180_000
+            })),
+        )
+        .await;
+        assert_eq!(status, 201, "{first}");
+        assert_eq!(delete(track).await.0, 422);
+        for url in [
+            "/api/v1/metadata/artist/1?version=1",
+            "/api/v1/metadata/release/1?version=1",
+        ] {
+            let (status, _, body) = delete(url).await;
+            assert_eq!(status, 422, "{body}");
+        }
+
+        tokio::fs::remove_file(&path).await.unwrap();
+        assert_eq!(delete(track).await.0, 422);
+        scan().await;
+        tokio::fs::remove_dir(&root).await.unwrap();
+        assert_eq!(delete(track).await.0, 422);
+        tokio::fs::create_dir(&root).await.unwrap();
+        tokio::fs::write(&path, "test audio").await.unwrap();
+        assert_eq!(delete(track).await.0, 422);
+        scan().await;
+        assert!(
+            db::browse::recording(&f.pool, 2)
+                .await
+                .unwrap()
+                .unwrap()
+                .recording
+                .has_audio
+        );
+
+        tokio::fs::remove_file(&path).await.unwrap();
+        scan().await;
+        assert_eq!(delete(track).await.0, 422);
+        let (_, _, page) =
+            request(&f.app, "GET", history, Some(&f.bob), None).await;
+        assert_eq!(page["items"][0]["id"], first["id"]);
+        assert_eq!(page["items"][0]["recording_id"], 2);
     }
 
     /// URL previews are admin-only and reject invalid targets at admission.

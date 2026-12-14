@@ -27,10 +27,8 @@ pub(crate) async fn issue(
             WHERE digest=?3 AND user_id=?2 \
             UNION ALL SELECT expires_at FROM user_sessions \
             WHERE digest=?3 AND user_id=?2 AND expires_at>unixepoch()) parent \
-        WHERE EXISTS(SELECT 1 FROM audio_files f \
-            WHERE f.id=?5 AND f.recording_id=?4 AND NOT EXISTS( \
-                SELECT 1 FROM file_removals d \
-                WHERE d.file_id=f.id AND d.status='pending')) \
+        WHERE EXISTS(SELECT 1 FROM playable_audio_files f \
+            WHERE f.id=?5 AND f.recording_id=?4) \
         AND (SELECT count(*) FROM media_tickets WHERE user_id=?2)<100 \
         RETURNING expires_at",
     )
@@ -53,11 +51,9 @@ pub(crate) async fn redeem(
 ) -> Result<Option<(i64, i64)>, sqlx::Error> {
     sqlx::query_as(
         "SELECT t.recording_id,t.file_id FROM media_tickets t \
-        JOIN audio_files f ON f.id=t.file_id \
+        JOIN playable_audio_files f ON f.id=t.file_id \
             AND f.recording_id=t.recording_id \
         WHERE t.digest=? AND t.expires_at>unixepoch() \
-        AND NOT EXISTS(SELECT 1 FROM file_removals d \
-            WHERE d.file_id=f.id AND d.status='pending') \
         AND (EXISTS(SELECT 1 FROM user_keys k \
             WHERE k.digest=t.parent_digest AND k.user_id=t.user_id) \
         OR EXISTS(SELECT 1 FROM user_sessions s \

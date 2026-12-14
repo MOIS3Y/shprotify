@@ -404,9 +404,7 @@ impl Player {
                     return self.seek_radio(connection, offset).await;
                 }
                 Action::Retry => {
-                    return self
-                        .renew(connection, *self.position.peek(), true)
-                        .await;
+                    return self.retry_loaded(connection).await;
                 }
                 Action::Checkpoint | Action::Load => return Ok(()),
                 Action::Clear | Action::SignOut => {
@@ -507,7 +505,7 @@ impl Player {
             }
             Action::Retry => {
                 if self.loaded.peek().is_some() {
-                    self.renew(connection, *self.position.peek(), true).await
+                    self.retry_loaded(connection).await
                 } else {
                     self.toggle(connection, &queue).await
                 }
@@ -1051,6 +1049,12 @@ impl Player {
         }
         self.position.set(position);
         self.checkpoint(connection, queue).await
+    }
+
+    async fn retry_loaded(self, connection: &Connection) -> Result<(), Error> {
+        // Release the signal read before the new source writes its offset.
+        let offset = *self.position.peek();
+        self.renew(connection, offset, true).await
     }
 
     async fn renew(

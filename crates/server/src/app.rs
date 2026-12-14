@@ -97,7 +97,8 @@ pub(crate) async fn run() -> Result<()> {
     db::scans::disable_unconfigured_roots(&database, &roots)
         .await
         .context("Failed to reconcile external library roots")?;
-    let scans = ScanService::new(database.clone(), roots);
+    let scans = ScanService::new(database.clone(), roots)
+        .with_retention(config.library.external.missing_retention_days);
     if let Err(error) = db::discovery::recover(&database).await {
         database.close().await;
         return Err(error).context("Failed to recover discovery jobs");

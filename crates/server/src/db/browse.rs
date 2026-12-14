@@ -30,15 +30,13 @@ pub(crate) async fn recordings(
     let mut tx = pool.begin().await?;
     let total = sqlx::query_scalar(
         "SELECT count(*) FROM client_recordings r \
-        JOIN recordings c ON c.id=r.id \
+        JOIN visible_recordings c ON c.id=r.id \
         WHERE (?1 IS NULL OR EXISTS(SELECT 1 FROM recording_artists a \
             WHERE a.recording_id=r.id AND a.artist_id=?1)) \
         AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t \
             WHERE t.recording_id=r.id AND t.release_id=?2)) \
         AND (?3 IS NULL OR r.has_audio=?3)
-        AND (?3 IS NOT NULL OR r.has_audio OR NOT EXISTS(
-            SELECT 1 FROM audio_files f JOIN external_audio_sources e
-                ON e.file_id=f.id WHERE f.recording_id=r.id)) AND (?4 IS NULL OR c.confirmed=?4)
+        AND (?4 IS NULL OR c.confirmed=?4)
         AND (NOT ?5 OR EXISTS(SELECT 1 FROM playback_events h
             WHERE h.recording_id=r.id AND h.kind='full')
             OR EXISTS(SELECT 1 FROM recording_reactions v
@@ -75,7 +73,7 @@ pub(crate) async fn recordings(
                     ORDER BY credit.position LIMIT 1
                 ) END AS lead_artist
             FROM client_recordings r
-            JOIN recordings c ON c.id=r.id
+            JOIN visible_recordings c ON c.id=r.id
             LEFT JOIN releases album ON album.id=(
                 SELECT min(t.release_id) FROM release_tracks t
                 WHERE t.recording_id=r.id
@@ -85,9 +83,7 @@ pub(crate) async fn recordings(
             AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t
                 WHERE t.recording_id=r.id AND t.release_id=?2))
             AND (?3 IS NULL OR r.has_audio=?3)
-        AND (?3 IS NOT NULL OR r.has_audio OR NOT EXISTS(
-            SELECT 1 FROM audio_files f JOIN external_audio_sources e
-                ON e.file_id=f.id WHERE f.recording_id=r.id)) AND (?8 IS NULL OR c.confirmed=?8)
+        AND (?8 IS NULL OR c.confirmed=?8)
         AND (NOT ?9 OR EXISTS(SELECT 1 FROM playback_events h
             WHERE h.recording_id=r.id AND h.kind='full')
             OR EXISTS(SELECT 1 FROM recording_reactions v
@@ -193,7 +189,7 @@ pub(crate) async fn releases(
         AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t \
             WHERE t.release_id=r.id AND t.recording_id=?2)) \
         AND (?3 IS NULL OR r.kind=?3) AND (?4 IS NULL OR r.has_audio=?4)
-        AND (?4 IS NOT NULL OR NOT r.external OR r.has_audio)
+        AND (NOT r.external OR r.has_audio)
         AND (?5 IS NULL OR ?5=r.external)",
     )
     .bind(q.artist_id)
@@ -223,7 +219,7 @@ pub(crate) async fn releases(
             AND (?2 IS NULL OR EXISTS(SELECT 1 FROM release_tracks t
                 WHERE t.release_id=r.id AND t.recording_id=?2))
             AND (?3 IS NULL OR r.kind=?3) AND (?4 IS NULL OR r.has_audio=?4)
-        AND (?4 IS NOT NULL OR NOT r.external OR r.has_audio)
+        AND (NOT r.external OR r.has_audio)
         AND (?9 IS NULL OR ?9=r.external)
         )
         SELECT * FROM candidates
@@ -353,13 +349,13 @@ pub(crate) async fn tracks(
 ) -> Result<(Vec<TrackSummary>, i64), sqlx::Error> {
     let mut tx = pool.begin().await?;
     let total = sqlx::query_scalar(
-        "SELECT count(*) FROM release_tracks WHERE release_id=?",
+        "SELECT count(*) FROM visible_release_tracks WHERE release_id=?",
     )
     .bind(release)
     .fetch_one(&mut *tx)
     .await?;
     let tracks: Vec<ReleaseTrack> = sqlx::query_as(
-        "SELECT * FROM release_tracks \
+        "SELECT * FROM visible_release_tracks \
         WHERE release_id=? ORDER BY disc_number,position,id LIMIT ? OFFSET ?",
     )
     .bind(release)
@@ -398,14 +394,12 @@ pub(crate) async fn stats(
     pool: &SqlitePool,
 ) -> Result<LibraryStats, sqlx::Error> {
     sqlx::query_as(
-        "SELECT (SELECT count(*) FROM artists) artists, \
-        (SELECT count(*) FROM releases) releases, \
-        (SELECT count(*) FROM recordings) recordings, \
+        "SELECT (SELECT count(*) FROM client_artists WHERE NOT external OR has_audio) artists, \
+        (SELECT count(*) FROM client_releases WHERE NOT external OR has_audio) releases, \
+        (SELECT count(*) FROM visible_recordings) recordings, \
         (SELECT count(*) FROM client_recordings WHERE has_audio) \
             recordings_with_audio, \
-        (SELECT count(*) FROM audio_files f WHERE NOT EXISTS( \
-            SELECT 1 FROM file_removals d WHERE d.file_id=f.id \
-                AND d.status='pending')) audio_files",
+        (SELECT count(*) FROM playable_audio_files) audio_files",
     )
     .fetch_one(pool)
     .await

@@ -31,7 +31,7 @@ use super::{
 /// Show enqueue and playback controls, toggling the selected recording.
 #[component]
 pub(crate) fn PlayActions(
-    recording_id: i64,
+    recording_id: Option<i64>,
     release_id: Option<i64>,
     available: bool,
     current: bool,
@@ -42,21 +42,19 @@ pub(crate) fn PlayActions(
 ) -> Element {
     let player: Player = use_context();
     let app: AppState = use_context();
-    if !available {
-        return rsx! {
-            span { class: "muted", "No audio" }
-            {after_play}
-        };
-    }
     let signed_in = app
         .connection
         .read()
         .as_ref()
         .is_some_and(|c| c.account().is_some());
     if !signed_in {
-        return rsx! { Link { to: Route::Account {}, "Sign in to play" } };
+        return if available {
+            rsx! { Link { to: Route::Account {}, "Sign in to play" } }
+        } else {
+            rsx! {}
+        };
     }
-    let playing = current && (player.playing)();
+    let playing = available && current && (player.playing)();
     let label = if playlist.is_some() {
         "Play from this track"
     } else if playing {
@@ -70,26 +68,29 @@ pub(crate) fn PlayActions(
     } else {
         ButtonVariant::Ghost
     };
-    let action = if let Some(position) = playlist {
-        Action::Playlist {
-            id: position.id,
-            action: super::PlaylistAction::Play(Some(position)),
+    let action = recording_id.map(|recording_id| {
+        if let Some(position) = playlist {
+            Action::Playlist {
+                id: position.id,
+                action: super::PlaylistAction::Play(Some(position)),
+            }
+        } else if current {
+            Action::Toggle
+        } else {
+            Action::Play {
+                recording: recording_id,
+                release: release_id,
+            }
         }
-    } else if current {
-        Action::Toggle
-    } else {
-        Action::Play {
-            recording: recording_id,
-            release: release_id,
-        }
-    };
+    });
+    let disabled = !available || recording_id.is_none() || player.busy();
     rsx! {
         div { class: "track-actions",
             Button {
                 variant: play_variant, "data-size": size,
                 aria_label: label, title: label,
-                disabled: player.busy(),
-                onclick: move |_| player.dispatch(app, action),
+                disabled,
+                onclick: move |_| if let Some(action) = action { player.dispatch(app, action) },
                 if playing {
                     Pause { size: "1rem" }
                 } else {
@@ -102,9 +103,11 @@ pub(crate) fn PlayActions(
                 variant: ButtonVariant::Ghost, "data-size": "icon-sm",
                 class: "track-queue-action",
                 aria_label: "Add to queue", title: "Add to queue",
-                disabled: player.busy(),
+                disabled,
                 onclick: move |_| async move {
-                    player.run(app, Action::Enqueue { recording: recording_id, release: release_id }).await
+                    if let Some(recording) = recording_id {
+                        player.run(app, Action::Enqueue { recording, release: release_id }).await;
+                    }
                 },
                 ListPlus { size: "1rem" }
             }
@@ -115,7 +118,7 @@ pub(crate) fn PlayActions(
 /// Secondary track actions for compact catalog rows.
 #[component]
 pub(crate) fn TrackMoreActions(
-    recording_id: i64,
+    recording_id: Option<i64>,
     release_id: Option<i64>,
     available: bool,
     on_edit_metadata: Option<EventHandler<()>>,
@@ -131,13 +134,14 @@ pub(crate) fn TrackMoreActions(
     {
         return rsx! {};
     }
+    let recording = recording_id.filter(|_| available);
     rsx! {
         PlaybackMoreActions {
             label: "More track actions",
-            on_enqueue: available.then(|| EventHandler::new(move |_| {
-                player.dispatch(app, Action::Enqueue { recording: recording_id, release: release_id });
+            on_enqueue: recording.map(|recording| EventHandler::new(move |_| {
+                player.dispatch(app, Action::Enqueue { recording, release: release_id });
             })),
-            on_playlist: move |_| playlists.open(recording_id),
+            on_playlist: recording.map(|id| EventHandler::new(move |_| playlists.open(id))),
             on_edit_metadata,
         }
     }
@@ -147,13 +151,17 @@ pub(crate) fn TrackMoreActions(
 fn PlaybackMoreActions(
     label: &'static str,
     on_enqueue: Option<EventHandler<()>>,
-    on_playlist: EventHandler<()>,
+    on_playlist: Option<EventHandler<()>>,
     on_edit_metadata: Option<EventHandler<()>>,
 ) -> Element {
     let player: Player = use_context();
-    let queue_action = usize::from(on_enqueue.is_some());
+    let playlist_index = usize::from(on_enqueue.is_some());
+    let edit_index = playlist_index + usize::from(on_playlist.is_some());
+    let disabled = on_enqueue.is_none()
+        && on_playlist.is_none()
+        && on_edit_metadata.is_none();
     rsx! {
-        DropdownMenu { class: "track-menu",
+        DropdownMenu { class: "track-menu", disabled,
             DropdownMenuTrigger {
                 class: "icon-button track-menu-trigger",
                 aria_label: label,
@@ -169,17 +177,19 @@ fn PlaybackMoreActions(
                         "Add to queue"
                     }
                 }
-                DropdownMenuItem::<()> {
-                    class: "track-menu-item",
-                    index: queue_action, value: (),
-                    on_select: move |()| on_playlist.call(()),
-                    ListMusic { size: "1rem" }
-                    "Add to playlist"
+                if let Some(playlist) = on_playlist {
+                    DropdownMenuItem::<()> {
+                        class: "track-menu-item",
+                        index: playlist_index, value: (),
+                        on_select: move |()| playlist.call(()),
+                        ListMusic { size: "1rem" }
+                        "Add to playlist"
+                    }
                 }
                 if let Some(edit) = on_edit_metadata {
                     DropdownMenuItem::<()> {
                         class: "track-menu-item",
-                        index: queue_action + 1, value: (),
+                        index: edit_index, value: (),
                         on_select: move |()| edit.call(()),
                         Pencil { size: "1rem" }
                         "Edit metadata"

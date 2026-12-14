@@ -1327,10 +1327,10 @@ mod tests {
                  (1,3,'like',CURRENT_TIMESTAMP),
                  (1,4,'dislike',CURRENT_TIMESTAMP);
              INSERT INTO playback_events
-                 (user_id,event_id,recording_id,started_at,listened_ms,kind)
-                 VALUES (1,'short',1,unixepoch(),1000,'short'),
-                        (1,'full',2,unixepoch(),1000,'full'),
-                        (2,'other',1,unixepoch(),1000,'full');",
+                 (user_id,event_id,recording_id,reported_recording_id,title,started_at,listened_ms,kind)
+                 VALUES (1,'short',1,1,'Track',unixepoch(),1000,'short'),
+                        (1,'full',2,2,'Track',unixepoch(),1000,'full'),
+                        (2,'other',1,1,'Track',unixepoch(),1000,'full');",
         )
         .execute(&f.pool)
         .await
@@ -1378,10 +1378,10 @@ mod tests {
                  (1,1,'like',CURRENT_TIMESTAMP),
                  (1,4,'dislike',CURRENT_TIMESTAMP);
              INSERT INTO playback_events
-                 (user_id,event_id,recording_id,started_at,listened_ms,kind)
-                 VALUES (1,'short',3,unixepoch(),1000,'short'),
-                        (1,'old-full',2,1,1000,'full'),
-                        (2,'other-full',1,unixepoch(),1000,'full');",
+                 (user_id,event_id,recording_id,reported_recording_id,title,started_at,listened_ms,kind)
+                 VALUES (1,'short',3,3,'Track',unixepoch(),1000,'short'),
+                        (1,'old-full',2,2,'Track',1,1000,'full'),
+                        (2,'other-full',1,1,'Track',unixepoch(),1000,'full');",
         )
         .execute(&f.pool)
         .await

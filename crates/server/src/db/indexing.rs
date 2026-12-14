@@ -1,9 +1,7 @@
 //! Atomic file indexing with conservative, directory-local tag associations.
 //!
-//! New paths reuse explicit source IDs or create recordings. Known paths keep
-//! identities and curated metadata; only measured file properties and source
-//! tags are refreshed. Missing files are never removed by this importer.
-//! New recordings receive local source associations through `matching`.
+//! Known paths retain recording IDs. New external paths may represent a
+//! byte-identical copy or a move. Only the scanner owns those associations.
 
 use sqlx::SqlitePool;
 
@@ -25,6 +23,31 @@ pub(crate) enum IndexError {
     /// Unexpected tag serialization error.
     #[error(transparent)]
     Serialization(#[from] serde_json::Error),
+}
+
+/// Known paths have already been visited when new files reach this query.
+/// Never infer a move from a failed read or a disconnected library.
+async fn matching_file(
+    conn: &mut sqlx::SqliteConnection,
+    scan: i64,
+    hash: &str,
+) -> Result<Option<(i64, bool)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT f.id, e.seen_in_scan=?1 FROM audio_file_hashes h
+         JOIN external_audio_sources e ON e.file_id=h.file_id
+         JOIN audio_files f ON f.id=e.file_id
+         JOIN library_scans s ON s.id=?1
+         WHERE h.sha256=?2 AND e.root IN (SELECT value FROM json_each(s.roots))
+         AND (e.seen_in_scan=?1 OR NOT EXISTS (
+            SELECT 1 FROM library_scan_errors err WHERE err.scan_id=s.id
+            AND (err.path=f.path OR instr(f.path, rtrim(err.path,'/')||'/')=1)
+         ))
+         ORDER BY e.seen_in_scan=?1 DESC, f.id LIMIT 1",
+    )
+    .bind(scan)
+    .bind(hash)
+    .fetch_optional(conn)
+    .await
 }
 
 /// Index one observation and increment the owning job counter atomically.
@@ -52,11 +75,41 @@ pub(crate) async fn store(
         NewAudioFile::new(&source.path, &source.format, source.properties)
             .map_err(IndexError::Invalid)?;
     let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let existing: Option<i64> =
+    let mut existing: Option<i64> =
         sqlx::query_scalar("SELECT id FROM audio_files WHERE path = ?")
             .bind(&input.path)
             .fetch_optional(&mut *transaction)
             .await?;
+    let mut moved = false;
+    if origin.is_some()
+        && let Some(hash) = &source.sha256
+        && let Some((id, observed)) =
+            matching_file(&mut transaction, scan_id, hash).await?
+    {
+        if observed && existing != Some(id) {
+            sqlx::query(
+                "INSERT OR REPLACE INTO external_copy_cache
+                 (path,state,sha256,seen_in_scan) VALUES (?,?,?,?)",
+            )
+            .bind(&input.path)
+            .bind(serde_json::to_string(&source.state)?)
+            .bind(hash)
+            .bind(scan_id)
+            .execute(&mut *transaction)
+            .await?;
+            transaction.commit().await?;
+            return Ok(());
+        }
+        if existing.is_none() {
+            sqlx::query("UPDATE audio_files SET path=? WHERE id=?")
+                .bind(&input.path)
+                .bind(id)
+                .execute(&mut *transaction)
+                .await?;
+            moved = true;
+            existing = Some(id);
+        }
+    }
     let imported = existing.is_none();
     let file_id = match existing {
         Some(id) => {
@@ -98,6 +151,7 @@ pub(crate) async fn store(
                 &input.path,
                 &source.tags,
                 origin.map(|(root, _)| root),
+                origin.map(|_| scan_id),
             )
             .await?
             {
@@ -145,6 +199,7 @@ pub(crate) async fn store(
             &source.path,
             &source.tags,
             origin.map(|(root, _)| root),
+            moved.then_some(scan_id),
         )
         .await?
         {
@@ -163,7 +218,9 @@ pub(crate) async fn store(
                 (file_id, root, relative_path, seen_in_scan)
              VALUES (?, ?, ?, ?)
              ON CONFLICT(file_id) DO UPDATE SET
-                 seen_in_scan=excluded.seen_in_scan, available=1",
+                 seen_in_scan=excluded.seen_in_scan, available=1,
+                 root=excluded.root, relative_path=excluded.relative_path,
+                 missing_since=NULL",
         )
         .bind(file_id)
         .bind(root)
@@ -238,10 +295,11 @@ pub(crate) async fn store(
     }
     let updated = sqlx::query(
         "UPDATE library_scans SET imported = imported + ?, \
-         refreshed = refreshed + ? WHERE id = ? AND status = 'running'",
+         refreshed = refreshed + ?, moved=moved+? WHERE id = ? AND status = 'running'",
     )
     .bind(i64::from(imported))
-    .bind(i64::from(!imported))
+    .bind(!imported && !moved)
+    .bind(moved)
     .bind(scan_id)
     .execute(&mut *transaction)
     .await?;
@@ -705,7 +763,7 @@ mod tests {
         store(&pool, scan.id, source(title, Some("Before")))
             .await
             .unwrap();
-        db::scans::finish(&pool, scan.id, "completed", 0, 0, None)
+        db::scans::finish(&pool, scan.id, "completed", 0, 0, None, 30)
             .await
             .unwrap();
         let recording: i64 = sqlx::query_scalar("SELECT id FROM recordings")
@@ -723,7 +781,7 @@ mod tests {
         )
         .await
         .unwrap();
-        db::scans::finish(&pool, interrupted.id, "completed", 0, 0, None)
+        db::scans::finish(&pool, interrupted.id, "completed", 0, 0, None, 30)
             .await
             .unwrap();
         let detail = db::browse::recording(&pool, recording)
@@ -733,7 +791,7 @@ mod tests {
         assert!(detail.recording.has_audio);
 
         let missing = db::scans::create(&pool, &roots, false).await.unwrap();
-        db::scans::finish(&pool, missing.id, "completed", 0, 0, None)
+        db::scans::finish(&pool, missing.id, "completed", 0, 0, None, 30)
             .await
             .unwrap();
         let detail = db::browse::recording(&pool, recording)
@@ -747,7 +805,7 @@ mod tests {
         store(&pool, returned.id, source(title, Some("After")))
             .await
             .unwrap();
-        db::scans::finish(&pool, returned.id, "completed", 0, 0, None)
+        db::scans::finish(&pool, returned.id, "completed", 0, 0, None, 30)
             .await
             .unwrap();
         let detail = db::browse::recording(&pool, recording)

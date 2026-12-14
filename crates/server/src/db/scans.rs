@@ -199,6 +199,40 @@ pub(crate) async fn errors(
     .await
 }
 
+/// Only skip a cached copy after observing an identical original this run.
+/// If the original disappeared, probe the copy normally to promote it.
+pub(crate) async fn cached_copy(
+    pool: &SqlitePool,
+    scan: i64,
+    path: &str,
+    state: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE external_copy_cache SET seen_in_scan=?1
+         WHERE path=?2 AND state=?3 AND EXISTS(
+             SELECT 1 FROM audio_file_hashes h
+             JOIN external_audio_sources e ON e.file_id=h.file_id
+             WHERE h.sha256=external_copy_cache.sha256 AND e.seen_in_scan=?1
+         )",
+    )
+    .bind(scan)
+    .bind(path)
+    .bind(state)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Registered paths take precedence over newly discovered copies.
+pub(crate) async fn known_paths(
+    pool: &SqlitePool,
+) -> Result<std::collections::HashSet<PathBuf>, sqlx::Error> {
+    let paths: Vec<String> = sqlx::query_scalar(
+        "SELECT path FROM audio_files f JOIN external_audio_sources e ON e.file_id=f.id",
+    ).fetch_all(pool).await?;
+    Ok(paths.into_iter().map(PathBuf::from).collect())
+}
+
 /// Retain the identity of files skipped by a successful cached probe.
 pub(crate) async fn observe_unchanged(
     pool: &SqlitePool,
@@ -206,7 +240,7 @@ pub(crate) async fn observe_unchanged(
     scan_id: i64,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE external_audio_sources SET seen_in_scan=?, available=1
+        "UPDATE external_audio_sources SET seen_in_scan=?, available=1, missing_since=NULL
          WHERE file_id=(SELECT id FROM audio_files WHERE path=?)",
     )
     .bind(scan_id)
@@ -214,6 +248,57 @@ pub(crate) async fn observe_unchanged(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// A readable but empty mount point is not evidence that the disk is online.
+/// Only expire tracks in roots with a positive observation in this scan.
+async fn cleanup(
+    conn: &mut sqlx::SqliteConnection,
+    scan: i64,
+    days: u32,
+) -> Result<i64, sqlx::Error> {
+    let clean: bool = sqlx::query_scalar(
+        "SELECT errors=0 AND status='running' FROM library_scans WHERE id=?",
+    )
+    .bind(scan)
+    .fetch_one(&mut *conn)
+    .await?;
+    if !clean {
+        return Ok(0);
+    }
+    let expired: Vec<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT f.recording_id,h.sha256 FROM external_audio_sources e
+         JOIN audio_files f ON f.id=e.file_id
+         LEFT JOIN audio_file_hashes h ON h.file_id=f.id
+         WHERE ?2>0 AND e.available=0 AND e.missing_since<=unixepoch()-?2*86400
+         AND e.root IN (SELECT root FROM external_audio_sources
+                        WHERE seen_in_scan=?1 AND available=1)",
+    )
+    .bind(scan)
+    .bind(days)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (recording, hash) in &expired {
+        super::metadata::delete_recording(conn, *recording).await?;
+        // Imported files can share the same analysis.
+        for sql in [
+            "DELETE FROM audio_analysis_results WHERE sha256=?1 AND NOT EXISTS
+             (SELECT 1 FROM audio_file_hashes WHERE sha256=?1)",
+            "DELETE FROM neural_audio_results WHERE sha256=?1 AND NOT EXISTS
+             (SELECT 1 FROM audio_file_hashes WHERE sha256=?1)",
+        ] {
+            sqlx::query(sql).bind(hash).execute(&mut *conn).await?;
+        }
+    }
+    // Retagging can also leave empty scanner-owned groups.
+    sqlx::query("DELETE FROM releases WHERE id IN (SELECT release_id FROM scan_release_matches)
+        AND NOT EXISTS (SELECT 1 FROM release_tracks WHERE release_id=releases.id)")
+        .execute(&mut *conn).await?;
+    sqlx::query("DELETE FROM artists WHERE id IN (SELECT artist_id FROM scan_artist_matches)
+        AND NOT EXISTS (SELECT 1 FROM recording_artists WHERE artist_id=artists.id)
+        AND NOT EXISTS (SELECT 1 FROM release_artists WHERE artist_id=artists.id)")
+        .execute(conn).await?;
+    Ok(expired.len() as i64)
 }
 
 /// Persist terminal status and final counters after the worker joins.
@@ -224,12 +309,13 @@ pub(crate) async fn finish(
     skipped: i64,
     unchanged: i64,
     message: Option<&str>,
+    days: u32,
 ) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     if status == "completed" {
-        sqlx::query(
-            "UPDATE external_audio_sources SET available=0
-             WHERE seen_in_scan<>?1 AND available=1
+        let missing = sqlx::query(
+            "UPDATE external_audio_sources SET available=0, missing_since=unixepoch()
+             WHERE seen_in_scan<>?1 AND (available=1 OR missing_since IS NULL)
              AND EXISTS (SELECT 1 FROM library_scans s, json_each(s.roots) r
                  WHERE s.id=?1 AND s.status='running'
                  AND r.value=external_audio_sources.root)
@@ -246,6 +332,19 @@ pub(crate) async fn finish(
         .bind(id)
         .execute(&mut *tx)
         .await?;
+        sqlx::query("DELETE FROM external_copy_cache WHERE seen_in_scan<>?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        let purged = cleanup(&mut tx, id, days).await?;
+        sqlx::query("UPDATE library_scans SET missing=?1,purged=?2,
+            duplicates=(SELECT count(*) FROM external_copy_cache WHERE seen_in_scan=?3)
+            WHERE id=?3")
+            .bind(missing.rows_affected() as i64)
+            .bind(purged)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
     }
     sqlx::query(
         "UPDATE library_scans SET status = ?, skipped = ?, unchanged = ?, \
@@ -300,7 +399,7 @@ mod tests {
         assert_eq!(report[0].path, "/music/broken");
         assert!(errors(&pool, job.id, 1, 1).await.unwrap().is_empty());
         let new = create(&pool, &[], false).await.unwrap();
-        finish(&pool, new.id, "completed", 5, 0, None)
+        finish(&pool, new.id, "completed", 5, 0, None, 30)
             .await
             .unwrap();
         recover(&pool).await.unwrap();

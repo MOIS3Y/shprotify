@@ -77,22 +77,35 @@ pub(crate) fn run_incremental(
     unchanged: impl FnMut(&Path) -> Result<bool>,
     emit: impl FnMut(Event) -> Result<()>,
 ) -> Result<Summary> {
-    run_with_directories(roots, unchanged, emit, |_| Ok(()))
+    run_with_directories(
+        roots,
+        &Default::default(),
+        unchanged,
+        |_| Ok(false),
+        emit,
+        |_| Ok(()),
+    )
 }
 
 /// Observe each listed directory after processing its subtree.
 pub(crate) fn run_with_directories(
     roots: &[PathBuf],
+    known: &std::collections::HashSet<PathBuf>,
     mut unchanged: impl FnMut(&Path) -> Result<bool>,
+    mut duplicate: impl FnMut(&Path) -> Result<bool>,
     mut emit: impl FnMut(Event) -> Result<()>,
     mut directory_done: impl FnMut(&Path) -> Result<()>,
 ) -> Result<Summary> {
+    // Process registered paths before copies, even on a forced scan.
+    // Buffer paths only. Tags and artwork are read one file at a time.
+    let mut files = Vec::new();
+    let mut directories = Vec::new();
     let mut pending: Vec<_> =
         roots.iter().cloned().map(|root| (root, false)).collect();
     let mut counts = Summary::default();
     while let Some((directory, listed)) = pending.pop() {
         if listed {
-            directory_done(&directory)?;
+            directories.push(directory);
             continue;
         }
         let entries = match fs::read_dir(&directory) {
@@ -140,22 +153,32 @@ pub(crate) fn run_with_directories(
                     counts.unchanged += 1;
                     continue;
                 }
-                match metadata::read_external(&path) {
-                    Ok(Some(file)) => {
-                        emit(Event::Audio {
-                            file: Box::new(file),
-                        })?;
-                        counts.audio_files += 1;
-                    }
-                    Ok(None) => counts.skipped += 1,
-                    Err(error) => {
-                        report_error(&path, error, &mut counts, &mut emit)?;
-                    }
-                }
+                files.push((!known.contains(&path), path));
             } else {
                 counts.skipped += 1;
             }
         }
+    }
+    files.sort_unstable();
+    for (new_path, path) in files {
+        if new_path && duplicate(&path)? {
+            continue;
+        }
+        match metadata::read_external(&path) {
+            Ok(Some(file)) => {
+                emit(Event::Audio {
+                    file: Box::new(file),
+                })?;
+                counts.audio_files += 1;
+            }
+            Ok(None) => counts.skipped += 1,
+            Err(error) => {
+                report_error(&path, error, &mut counts, &mut emit)?;
+            }
+        }
+    }
+    for directory in directories {
+        directory_done(&directory)?;
     }
     emit(Event::Summary { counts })?;
     Ok(counts)

@@ -401,45 +401,6 @@ mod tests {
         pool.close().await;
     }
 
-    #[tokio::test]
-    async fn analysis_schedule_migration_preserves_existing_schedules() {
-        let directory = TempDir::new().unwrap();
-        let original = TempDir::new().unwrap();
-        let path = directory.path().join("catalog.db");
-        let v1 = migrator(
-            original.path(),
-            include_str!("../migrations/1_initial_schema.sql"),
-        )
-        .await;
-        let pool = connect_with_migrations(&path, &v1).await.unwrap();
-        sqlx::query(
-            "INSERT INTO automation_schedules
-             (id,kind,enabled,interval_seconds,last_status,last_job_id)
-             VALUES (9,'library',1,3600,'completed',7)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        pool.close().await;
-
-        let pool = connect(&path).await.unwrap();
-        let previous: (i64, i64, String, i64) = sqlx::query_as(
-            "SELECT id,interval_seconds,last_status,last_job_id
-             FROM automation_schedules WHERE kind='library'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(previous, (9, 3600, "completed".into(), 7));
-        sqlx::query(
-            "INSERT INTO automation_schedules (kind,enabled,interval_seconds)
-             VALUES ('audio_analysis',1,1800)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
-
     /// Resolve one test migration without adding test tables to the binary.
     async fn migrator(directory: &Path, sql: &str) -> Migrator {
         fs::write(directory.join("1_test.sql"), sql).unwrap();

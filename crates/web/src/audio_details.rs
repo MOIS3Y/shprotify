@@ -122,11 +122,10 @@ pub(crate) fn audio_details(
 pub(crate) fn RecordingDownload(
     recording: i64,
     files: Vec<AudioFile>,
+    available: bool,
 ) -> Element {
     rsx! {
-        if !files.is_empty() {
-            DownloadButton { source: DownloadSource::Track(recording), files }
-        }
+        DownloadButton { source: DownloadSource::Track(recording), files, disabled: !available }
     }
 }
 
@@ -379,17 +378,18 @@ impl DownloadSource {
 fn DownloadButton(
     source: DownloadSource,
     #[props(default)] files: Vec<AudioFile>,
+    #[props(default)] disabled: bool,
 ) -> Element {
     let mut choosing = use_signal(|| false);
     let label = source.label();
     rsx! {
         Button {
             variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-            aria_label: label, title: label,
+            aria_label: label, title: label, disabled,
             onclick: move |_| choosing.set(true),
             Download { size: "1rem" }
         }
-        if choosing() {
+        if choosing() && !disabled {
             DownloadDialog {
                 source, files, on_close: move |_| choosing.set(false),
             }

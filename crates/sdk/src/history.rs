@@ -22,12 +22,14 @@ pub struct PlaybackEvent {
     pub id: i64,
     /// Original client report idempotency key.
     pub event_id: String,
-    /// Catalog recording played, independent of file or release.
-    pub recording_id: i64,
+    /// Catalog recording, or null once it has been removed.
+    pub recording_id: Option<i64>,
     /// Release attributed by the server, if known.
     pub release_id: Option<i64>,
-    /// Current catalog title.
+    /// Current title, or the stored title if the recording was removed.
     pub title: String,
+    /// Ordered artist names recorded with the listen, when known.
+    pub artist: Option<String>,
     /// Playback start in Unix seconds.
     pub started_at: i64,
     /// Media time heard, excluding pauses and seeks.

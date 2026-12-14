@@ -53,9 +53,15 @@ pub(crate) async fn read<'e>(
             "FROM playback_events h WHERE h.release_id = c.id"
         }
         CatalogEntity::Artist => {
-            "FROM recording_artists a
-             JOIN playback_events h ON h.recording_id = a.recording_id
-             WHERE a.artist_id = c.id"
+            "FROM (
+                 SELECT p.user_id,p.kind FROM recording_artists a
+                 JOIN playback_events p ON p.recording_id=a.recording_id
+                 WHERE a.artist_id=?2
+                 UNION ALL
+                 SELECT p.user_id,p.kind FROM removed_track_plays a
+                 JOIN playback_events p ON p.id=a.event_id
+                 WHERE a.artist_id=?2
+             ) h WHERE 1"
         }
     };
     // These fragments come only from the closed entity enum.

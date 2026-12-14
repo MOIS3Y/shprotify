@@ -38,6 +38,14 @@ pub struct ScanJob {
     pub refreshed: i64,
     /// Final number of unchanged audio files bypassed.
     pub unchanged: i64,
+    /// Files relocated with their original recording identity.
+    pub moved: i64,
+    /// Byte-identical copies skipped.
+    pub duplicates: i64,
+    /// Files newly marked missing.
+    pub missing: i64,
+    /// Expired missing recordings removed.
+    pub purged: i64,
     /// Final number of unsupported entries skipped.
     pub skipped: i64,
     /// Number of file errors and nonfatal catalog association issues.

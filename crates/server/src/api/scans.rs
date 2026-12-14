@@ -115,8 +115,11 @@ struct ScanErrorPage {
 /// Start indexing all configured roots outside the HTTP request.
 ///
 /// No body is required. Roots come exclusively from server configuration.
-/// New paths receive separate recordings. Known paths refresh source tags
-/// and measured properties. Release matching uses the album directory.
+/// Known paths refresh tags and measurements. Identical external files
+/// share one catalog entry. A move preserves the recording ID by SHA-256.
+/// Missing tracks disappear from browse results until restored. Expired
+/// tracks are removed only after a clean scan with audio in their root.
+/// Release matching uses the album directory.
 /// Occupied track positions are reported without discarding imported files.
 /// Unchanged audio files are skipped unless `force=true` is requested.
 /// Folder artwork is refreshed on each scan. One scan runs at a time.

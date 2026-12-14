@@ -707,7 +707,7 @@ pub(crate) async fn set_artwork(
     Ok(saved)
 }
 
-/// Remove catalog metadata and relationships while retaining audio on disk.
+/// Remove a catalog entry while retaining audio on disk and listening events.
 pub(crate) async fn delete_entity(
     pool: &SqlitePool,
     kind: EntityKind,
@@ -716,6 +716,7 @@ pub(crate) async fn delete_entity(
 ) -> Result<(), MetadataError> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     editable(&mut tx, kind, id, version).await?;
+    require_managed(&mut tx, kind, id).await?;
     if kind == EntityKind::Artist {
         let linked: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM recording_artists WHERE artist_id=?1
@@ -746,25 +747,41 @@ pub(crate) async fn delete_entity(
                 "Wait for active jobs for this track",
             ));
         }
-        remove_recording_references(&mut tx, id).await?;
-        sqlx::query("DELETE FROM audio_files WHERE recording_id=?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("DELETE FROM release_tracks WHERE recording_id=?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        delete_recording(&mut tx, id).await?;
+    } else {
+        let sql = if kind == EntityKind::Artist {
+            "DELETE FROM artists WHERE id=?"
+        } else {
+            "DELETE FROM releases WHERE id=?"
+        };
+        sqlx::query(sql).bind(id).execute(&mut *tx).await?;
     }
-    sqlx::query(match kind {
-        EntityKind::Artist => "DELETE FROM artists WHERE id=?",
-        EntityKind::Release => "DELETE FROM releases WHERE id=?",
-        EntityKind::Recording => "DELETE FROM recordings WHERE id=?",
-    })
-    .bind(id)
-    .execute(&mut *tx)
-    .await?;
     tx.commit().await?;
+    Ok(())
+}
+
+/// Shared by managed deletion and scanner expiry. History keeps its snapshot.
+pub(super) async fn delete_recording(
+    c: &mut SqliteConnection,
+    id: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO removed_track_plays (artist_id,event_id)
+         SELECT a.artist_id,h.id FROM recording_artists a
+         JOIN playback_events h ON h.recording_id=a.recording_id
+         WHERE a.recording_id=? AND h.kind='full'",
+    )
+    .bind(id)
+    .execute(&mut *c)
+    .await?;
+    remove_recording_references(c, id).await?;
+    for sql in [
+        "DELETE FROM audio_files WHERE recording_id=?",
+        "DELETE FROM release_tracks WHERE recording_id=?",
+        "DELETE FROM recordings WHERE id=?",
+    ] {
+        sqlx::query(sql).bind(id).execute(&mut *c).await?;
+    }
     Ok(())
 }
 

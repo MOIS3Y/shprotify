@@ -322,11 +322,7 @@ pub(crate) async fn unheard(
             LEFT JOIN played p ON p.recording_id = r.id
             WHERE p.recording_id IS NULL AND v.reaction IS NOT 'dislike'
                 AND EXISTS (
-                    SELECT 1 FROM audio_files af WHERE af.recording_id = r.id
-                    AND NOT EXISTS (
-                        SELECT 1 FROM file_removals d
-                        WHERE d.file_id = af.id AND d.status = 'pending'
-                    )
+                    SELECT 1 FROM playable_audio_files af WHERE af.recording_id = r.id
                 )
         ), picked AS MATERIALIZED (
             SELECT id, weight, artist_position,
@@ -551,12 +547,9 @@ pub(crate) async fn picks_artists(
          LEFT JOIN albums ON albums.artist_id=a.id
          WHERE m.mbid IS NOT NULL AND (
            v.reaction IS NOT NULL OR albums.w IS NOT NULL OR EXISTS (
-             SELECT 1 FROM recording_artists credit JOIN audio_files f
+             SELECT 1 FROM recording_artists credit JOIN playable_audio_files f
                ON f.recording_id=credit.recording_id
-             WHERE credit.artist_id=a.id AND NOT EXISTS (
-               SELECT 1 FROM file_removals d
-               WHERE d.file_id=f.id AND d.status='pending'
-             )
+             WHERE credit.artist_id=a.id
            )
          )
          ORDER BY (v.reaction IS NOT NULL OR albums.w IS NOT NULL) DESC,
@@ -591,8 +584,8 @@ mod tests {
         for index in 0..20 {
             sqlx::query(
                 "INSERT INTO playback_events \
-                (user_id,event_id,recording_id,started_at,listened_ms,kind) \
-                VALUES (1,?,2,unixepoch(),1000,'full')",
+                (user_id,event_id,recording_id,reported_recording_id,title,started_at,listened_ms,kind) \
+                VALUES (1,?,2,2,'Track',unixepoch(),1000,'full')",
             )
             .bind(format!("repeat-{index}"))
             .execute(&pool)
@@ -601,8 +594,8 @@ mod tests {
         }
         sqlx::query(
             "INSERT INTO playback_events \
-            (user_id,event_id,recording_id,started_at,listened_ms,kind) \
-            VALUES (1,'preview',3,unixepoch(),100,'short')",
+            (user_id,event_id,recording_id,reported_recording_id,title,started_at,listened_ms,kind) \
+            VALUES (1,'preview',3,3,'Track',unixepoch(),100,'short')",
         )
         .execute(&pool)
         .await
@@ -702,8 +695,8 @@ mod tests {
         .unwrap();
         sqlx::query(
             "INSERT INTO playback_events \
-            (user_id,event_id,recording_id,started_at,listened_ms,kind) \
-            VALUES (1,'recent',2,unixepoch(),1000,'full')",
+            (user_id,event_id,recording_id,reported_recording_id,title,started_at,listened_ms,kind) \
+            VALUES (1,'recent',2,2,'Track',unixepoch(),1000,'full')",
         )
         .execute(&pool)
         .await

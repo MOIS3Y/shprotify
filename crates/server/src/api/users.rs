@@ -954,8 +954,8 @@ mod tests {
              VALUES (1,2,'Published',1),(2,1,'Other account',0);
              INSERT INTO playlist_tracks VALUES (1,1,1),(2,1,1);
              INSERT INTO playback_events
-                (user_id,event_id,recording_id,started_at,listened_ms,kind)
-             VALUES (2,'event',1,1,1,'full');
+                (user_id,event_id,recording_id,reported_recording_id,title,started_at,listened_ms,kind)
+             VALUES (2,'event',1,1,'Track',1,1,'full');
              INSERT INTO recording_reactions VALUES (2,1,'like','now');
              INSERT INTO playback_queues VALUES (2,1,1,0);
              INSERT INTO playback_queue_tracks VALUES (2,1,1);

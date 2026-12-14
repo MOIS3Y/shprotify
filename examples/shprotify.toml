@@ -113,6 +113,12 @@ public_catalog = true
 # Env: SHPROTIFY_LIBRARY__EXTERNAL__DIRECTORIES='["/mnt/music"]'
 directories = []
 
+# Days to keep missing tracks and their personal links. Zero keeps them forever.
+# Cleanup requires an error-free scan with audio present in the same root.
+# Example: missing_retention_days = 30
+# Env: SHPROTIFY_LIBRARY__EXTERNAL__MISSING_RETENTION_DAYS=30
+missing_retention_days = 30
+
 # --- Local audio analysis ---
 
 [library.audio_analysis]

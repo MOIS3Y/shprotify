@@ -9,8 +9,8 @@ use std::{collections::HashSet, future::Future};
 use dioxus::{hooks::UseResourceState, prelude::*, router::Navigator};
 use dioxus_icons::lucide::{
     ArrowDown, ArrowUp, AudioLines, BadgeCheck, Check, ChevronDown,
-    ChevronRight, Disc3, ExternalLink, FolderSymlink, LayoutGrid, Pencil,
-    Table2, Trash2, UserRound,
+    ChevronRight, Disc3, ExternalLink, FolderSymlink, Heart, LayoutGrid,
+    Pencil, Table2, TriangleAlert, UserRound,
 };
 use dioxus_primitives::{
     select::{
@@ -1079,7 +1079,7 @@ fn ArtistTracks(id: i64, recording_count: i64) -> Element {
 #[component]
 pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
     let app: AppState = use_context();
-    let show_status = can_edit(app);
+    let show_status = !browse.external && can_edit(app);
     let grid = LayoutSection::Tracks.is_grid();
     let browse = browse.validated(
         CatalogSort::Title,
@@ -1203,10 +1203,8 @@ fn TrackCard(
             actions: rsx! {
                 if signed_in {
                     div { class: "catalog-card-actions",
-                        if track.has_audio {
-                            PlayActions { recording_id: id, release_id, available: true, current, card: true, playlist }
-                        }
-                        AddToPlaylist { id }
+                        PlayActions { recording_id: Some(id), release_id, available: track.has_audio, current, card: true, playlist }
+                        AddToPlaylist { id: track.has_audio.then_some(id) }
                     }
                 }
             },
@@ -1223,8 +1221,11 @@ fn TrackCard(
                     }
                     {quality_badge(&track.files)}
                     if show_status && track.confirmed { {confirmed_icon()} }
+                    if !track.has_audio {
+                        span { class: "track-availability-note muted", "Audio unavailable" }
+                    }
                 }
-                FavoriteButton { id, load: false }
+                FavoriteButton { id, load: false, disabled: !track.has_audio }
             }
         }
     }
@@ -1290,7 +1291,8 @@ fn render_recordings<'a>(
     favorites: Option<crate::favorites::FavoriteBrowse>,
 ) -> Element {
     let app: AppState = consume_context();
-    let show_status = browse.is_some() && can_edit(app);
+    let show_status =
+        browse.is_some_and(|query| !query.external) && can_edit(app);
     let player: Player = consume_context();
     let current_id = player.current_recording();
     rsx! {
@@ -1374,6 +1376,9 @@ fn recording_table_row(
         tr { key: "{key}", aria_current: current.then_some("true"),
             td {
                 {recording_title_with_metadata(recording, show_status && recording.confirmed, length.as_deref())}
+                if !recording.has_audio {
+                    span { class: "track-availability-note muted", "Audio unavailable" }
+                }
                 if (show_release && recording.release.is_some()) || (show_year && recording.year.is_some()) {
                     div { class: "track-release-inline muted",
                         if show_release && recording.release.is_some() {
@@ -1405,7 +1410,7 @@ fn recording_table_row(
             }
             td { class: "track-controls-cell",
                 {recording_actions(
-                    id, None, recording.has_audio, current,
+                    Some(id), None, recording.has_audio, current,
                     playlist.map(|(id, version)| PlaylistPosition {
                         id, version, position: key,
                     }),
@@ -1460,17 +1465,26 @@ fn recording_title_with_metadata(
 
 /// Render the shared actions for a recording table row.
 pub(crate) fn recording_actions(
-    id: i64,
+    id: Option<i64>,
     release_id: Option<i64>,
     available: bool,
     current: bool,
     playlist: Option<PlaylistPosition>,
 ) -> Element {
+    let playable = id.filter(|_| available);
     rsx! {
         div { class: "recording-actions recording-row-actions",
-            FavoriteButton { id, load: false }
+            if let Some(id) = id {
+                FavoriteButton { id, load: false, disabled: !available }
+            } else {
+                Button {
+                    class: "favorite-toggle", variant: ButtonVariant::Ghost,
+                    "data-size": "icon-sm", aria_label: "Favorite", disabled: true,
+                    Heart { size: "1rem" }
+                }
+            }
             PlayActions { recording_id: id, release_id, available, current, playlist }
-            AddToPlaylist { id }
+            AddToPlaylist { id: playable }
             TrackMoreActions { recording_id: id, release_id, available }
         }
     }
@@ -1603,13 +1617,16 @@ fn TrackRow(
                 span { class: "track-entry-title",
                     strong { "{recording.title}" }
                     {quality_badge(&recording.files)}
+                    if !recording.has_audio {
+                        span { class: "track-availability-note muted", "Audio unavailable" }
+                    }
                 }
                 span { class: "muted row-meta track-entry-meta",
                     if let Some(length) = length { span { "{length}" } }
                     {quality_badge(&recording.files)}
                 }
             }
-            {recording_actions(recording_id, release_id, recording.has_audio, current, None)}
+            {recording_actions(Some(recording_id), release_id, recording.has_audio, current, None)}
         }
     }
 }
@@ -1667,9 +1684,6 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
             }
             {query_view(query, |recording| {
                 let external = recording.external_source.is_some();
-                let unavailable = recording.external_source.as_ref()
-                    .is_some_and(|source| !source.available);
-                let can_delete_external = editable && external;
                 let editable = editable && !external;
                 let artwork = recording.artwork_url.as_deref();
                 let release_artwork_id = artwork.and_then(artwork_release);
@@ -1703,8 +1717,11 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                                     span { "{length}" }
                                 }
                             }
-                            if unavailable {
-                                p { class: "release-format", "Audio unavailable" }
+                            if !recording.has_audio {
+                                p { class: "recording-availability",
+                                    TriangleAlert { size: "1rem", "aria-hidden": "true" }
+                                    "Audio unavailable"
+                                }
                             }
                             if let Some(year) = recording.first_release_year {
                                 p { class: "release-format", "First released in {year}" }
@@ -1712,16 +1729,19 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                         },
                         actions: rsx! {
                             div { class: "recording-actions recording-row-actions",
-                                if !unavailable {
-                                    PlayActions {
-                                        recording_id: id,
-                                        available: recording.has_audio,
-                                        current: player.current_recording() == Some(id),
-                                        show_labels: true,
-                                    }
+                                PlayActions {
+                                    recording_id: Some(id),
+                                    available: recording.has_audio,
+                                    current: player.current_recording() == Some(id),
+                                    show_labels: true,
                                 }
-                                AddToPlaylist { id }
-                                RecordingDownload { recording: id, files: recording.files.clone() }
+                                if recording.has_audio {
+                                    AddToPlaylist { id: Some(id) }
+                                }
+                                RecordingDownload {
+                                    recording: id, files: recording.files.clone(),
+                                    available: recording.has_audio,
+                                }
                                 if editable {
                                     Button {
                                         class: "track-edit-action",
@@ -1731,16 +1751,8 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                                         Pencil { size: "1rem" }
                                     }
                                 }
-                                if can_delete_external {
-                                    Button {
-                                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                                        aria_label: "Remove from library", title: "Remove from library",
-                                        onclick: move |_| open_metadata.call(()),
-                                        Trash2 { size: "1rem" }
-                                    }
-                                }
                                 TrackMoreActions {
-                                    recording_id: id,
+                                    recording_id: Some(id),
                                     available: recording.has_audio,
                                     on_edit_metadata: editable.then_some(open_metadata),
                                 }
@@ -1751,10 +1763,9 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                                 genres: recording.genres.clone(), mbid: recording.mbid.clone() }
                         },
                     }
-                    if editable || can_delete_external {
+                    if editable {
                         MetadataDialog { kind: EntityKind::Recording, id,
                             artists: recording.artists.clone(), open: edit,
-                            delete_only: can_delete_external,
                             files: recording.files.clone(),
                             on_changed: move |_| query.restart(),
                         }

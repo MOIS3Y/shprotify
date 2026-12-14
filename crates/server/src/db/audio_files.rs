@@ -116,9 +116,7 @@ pub(crate) async fn list(
     let files = sqlx::query_as(
         "SELECT id, recording_id, (SELECT path FROM resolved_audio_paths WHERE id=files.id) path, format, size_bytes, duration_ms, \
                 sample_rate_hz, channels, bit_depth, bitrate_bps \
-         FROM audio_files files WHERE recording_id = ? \
-         AND NOT EXISTS(SELECT 1 FROM file_removals d \
-             WHERE d.file_id=files.id AND d.status='pending') \
+         FROM playable_audio_files files WHERE recording_id = ? \
          ORDER BY id LIMIT ? OFFSET ?",
     )
     .bind(recording_id)

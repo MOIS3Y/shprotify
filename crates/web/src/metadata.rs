@@ -156,7 +156,6 @@ pub(crate) fn MetadataDialog(
     id: i64,
     artists: Vec<Artist>,
     #[props(default)] files: Vec<AudioFile>,
-    #[props(default)] delete_only: bool,
     mut open: Signal<bool>,
     on_changed: EventHandler<()>,
 ) -> Element {
@@ -171,7 +170,7 @@ pub(crate) fn MetadataDialog(
             },
             DialogContent { class: "metadata-dialog catalog-metadata-dialog", tabindex: "-1",
                 header {
-                    DialogTitle { if delete_only { "Remove from library" } else { "Edit metadata" } }
+                    DialogTitle { "Edit metadata" }
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
                         aria_label: "Close metadata editor", disabled: saving(),
@@ -181,8 +180,7 @@ pub(crate) fn MetadataDialog(
                 }
                 if open() {
                     MetadataBody {
-                        kind, id, artists, files, saving, delete_only,
-                        on_close: move |_| open.set(false),
+                        kind, id, artists, files, saving,
                         on_saved: move |notice: String| {
                             saving.set(false);
                             open.set(false);
@@ -203,16 +201,15 @@ fn MetadataBody(
     artists: Vec<Artist>,
     files: Vec<AudioFile>,
     saving: Signal<bool>,
-    delete_only: bool,
-    on_close: EventHandler<()>,
+
     on_saved: EventHandler<String>,
 ) -> Element {
     let mut query = use_catalog(move |connection, _| async move {
         connection.catalog_metadata(kind, id).await
     });
-    let mut deleting = use_signal(|| delete_only);
+    let mut deleting = use_signal(|| false);
     let reload = move |_| {
-        deleting.set(delete_only);
+        deleting.set(false);
         query.restart();
     };
     let on_delete = move |_| deleting.set(true);
@@ -224,7 +221,7 @@ fn MetadataBody(
     rsx! {
         div { class: "metadata-dialog-body",
             {query_view(query, |metadata| rsx! {
-                if !delete_only { Tabs { class: "metadata-tabs", default_value: "manual", disabled: saving,
+                Tabs { class: "metadata-tabs", default_value: "manual", disabled: saving,
                     hidden: deleting(),
                     TabList { class: "for-you-tabs", aria_label: "Metadata editor",
                         TabTrigger { value: "manual", index: 0usize, "Details" }
@@ -254,15 +251,10 @@ fn MetadataBody(
                         }
                     }
                 }
-                }
                 if deleting() {
                     DeleteCatalogEntity {
                         kind, id, metadata: metadata.clone(), saving,
-                        external: delete_only,
-                        on_cancel: move |_| {
-                            if delete_only { on_close.call(()); }
-                            else { deleting.set(false); }
-                        },
+                        on_cancel: move |_| deleting.set(false),
                         on_reload: reload,
                     }
                 }
@@ -297,7 +289,6 @@ fn DeleteCatalogEntity(
     id: i64,
     metadata: CatalogMetadata,
     mut saving: Signal<bool>,
-    external: bool,
     on_cancel: EventHandler<()>,
     on_reload: EventHandler<()>,
 ) -> Element {
@@ -317,10 +308,9 @@ fn DeleteCatalogEntity(
                         },
                         "Delete “{metadata.name}” from the library?"
                     }
-                    if external {
-                        p { "The file stays on disk. If it is still in the folder, the next scan can add it again." }
-                    } else {
-                        p { "Audio files stay on disk." }
+                    p { "Audio files stay on disk." }
+                    if kind == EntityKind::Recording {
+                        p { "Listening history is kept. This track is removed from favorites, playlists, and playback queues for everyone." }
                     }
                     if let Some((text, conflict)) = error() {
                         EditError { text, conflict, on_reload }
@@ -346,7 +336,7 @@ fn DeleteCatalogEntity(
                         match result {
                             Ok(()) => {
                                 toast.success("Deleted from library".into(), ToastOptions::new());
-                                let browse = Default::default();
+                                let browse = crate::catalog::BrowseQuery::default();
                                 navigator.push(match kind {
                                     EntityKind::Artist => Route::Artists { browse },
                                     EntityKind::Release => Route::Releases { browse },

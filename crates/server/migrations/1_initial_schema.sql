@@ -86,8 +86,17 @@ CREATE TABLE external_audio_sources (
     root TEXT NOT NULL,
     relative_path TEXT NOT NULL,
     seen_in_scan INTEGER NOT NULL,
+    missing_since INTEGER,
     available INTEGER NOT NULL DEFAULT 1 CHECK (available IN (0, 1)),
     UNIQUE (root, relative_path)
+) STRICT;
+
+-- Cache only a cheap stat snapshot for copies, never their media or tags.
+CREATE TABLE external_copy_cache (
+    path TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    seen_in_scan INTEGER NOT NULL
 ) STRICT;
 
 CREATE TABLE audio_file_tags (
@@ -103,6 +112,11 @@ CREATE TABLE library_scans (
         status IN ('running', 'completed', 'failed', 'interrupted')
     ),
     roots TEXT NOT NULL CHECK (json_valid(roots)),
+    moved INTEGER NOT NULL DEFAULT 0 CHECK (moved >= 0),
+    duplicates INTEGER NOT NULL DEFAULT 0 CHECK (duplicates >= 0),
+    missing INTEGER NOT NULL DEFAULT 0 CHECK (missing >= 0),
+    purged INTEGER NOT NULL DEFAULT 0 CHECK (purged >= 0),
+
     imported INTEGER NOT NULL DEFAULT 0 CHECK (imported >= 0),
     refreshed INTEGER NOT NULL DEFAULT 0 CHECK (refreshed >= 0),
     skipped INTEGER NOT NULL DEFAULT 0 CHECK (skipped >= 0),
@@ -220,19 +234,40 @@ CREATE TABLE playback_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     event_id TEXT NOT NULL CHECK (length(event_id) BETWEEN 1 AND 128),
-    recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    recording_id INTEGER REFERENCES recordings(id) ON DELETE SET NULL,
+    reported_recording_id INTEGER NOT NULL CHECK (reported_recording_id > 0),
+    title TEXT NOT NULL,
+    artist TEXT,
     started_at INTEGER NOT NULL CHECK (started_at >= 0),
     listened_ms INTEGER NOT NULL CHECK (listened_ms > 0),
     duration_ms INTEGER CHECK (duration_ms > 0),
     kind TEXT NOT NULL CHECK (kind IN ('full', 'short')),
-    received_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), release_id INTEGER
-    REFERENCES releases(id) ON DELETE SET NULL, reported_release_id INTEGER,
+    received_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    release_id INTEGER REFERENCES releases(id) ON DELETE SET NULL,
+    reported_release_id INTEGER,
     UNIQUE (user_id, event_id),
     CHECK (duration_ms IS NULL OR listened_ms <= duration_ms)
 ) STRICT;
 
 CREATE INDEX playback_events_history
     ON playback_events(user_id, started_at DESC, id DESC);
+CREATE INDEX playback_events_recording_full
+    ON playback_events(recording_id, user_id) WHERE kind='full';
+CREATE INDEX playback_events_release_full
+    ON playback_events(release_id, user_id) WHERE kind='full';
+CREATE INDEX playback_events_achievement_track
+    ON playback_events(user_id, recording_id, started_at) WHERE kind='full';
+CREATE INDEX playback_events_recording
+    ON playback_events(recording_id);
+
+-- Keep full plays attributable to surviving artists after a track expires.
+CREATE TABLE removed_track_plays (
+    artist_id INTEGER NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+    event_id INTEGER NOT NULL REFERENCES playback_events(id) ON DELETE CASCADE,
+    PRIMARY KEY (artist_id, event_id)
+) STRICT;
+
+CREATE INDEX removed_track_plays_event ON removed_track_plays(event_id);
 
 CREATE TABLE playlists (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -577,7 +612,7 @@ END;
 
 CREATE TABLE automation_schedules (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL CHECK (kind IN ('library','discovery','metadata')),
+    kind TEXT NOT NULL CHECK (kind IN ('library','audio_analysis','discovery','metadata')),
     owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
     feed_id INTEGER REFERENCES discovery_feeds(id) ON DELETE CASCADE,
     entity_type TEXT,
@@ -597,7 +632,7 @@ CREATE TABLE automation_schedules (
     FOREIGN KEY (entity_type,entity_id)
         REFERENCES catalog_metadata(entity_type,entity_id) ON DELETE CASCADE,
     CHECK (
-        (kind='library' AND owner_id IS NULL AND feed_id IS NULL
+        (kind IN ('library','audio_analysis') AND owner_id IS NULL AND feed_id IS NULL
             AND entity_type IS NULL AND entity_id IS NULL) OR
         (kind='discovery' AND owner_id IS NOT NULL AND feed_id IS NOT NULL
             AND entity_type IS NULL AND entity_id IS NULL) OR
@@ -608,6 +643,9 @@ CREATE TABLE automation_schedules (
 
 CREATE UNIQUE INDEX automation_library ON automation_schedules(kind)
     WHERE kind='library';
+
+CREATE UNIQUE INDEX automation_audio_analysis ON automation_schedules(kind)
+    WHERE kind='audio_analysis';
 
 CREATE UNIQUE INDEX automation_feed ON automation_schedules(feed_id)
     WHERE kind='discovery';
@@ -723,7 +761,7 @@ CREATE TABLE audio_analysis_results (
 ) STRICT;
 
 CREATE TABLE audio_analysis_jobs (
-    id INTEGER PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     status TEXT NOT NULL CHECK (
         status IN ('running', 'completed', 'failed', 'interrupted')
     ),
@@ -814,6 +852,17 @@ CREATE TABLE audio_file_genres (
 CREATE INDEX audio_file_tags_pending_genres ON audio_file_tags(file_id)
     WHERE genres_indexed=0;
 
+-- Keep unavailable external entries addressable by ID for personal history.
+CREATE VIEW visible_recordings AS
+SELECT r.* FROM recordings r WHERE NOT EXISTS (
+    SELECT 1 FROM audio_files f JOIN external_audio_sources e ON e.file_id=f.id
+    WHERE f.recording_id=r.id AND e.available=0
+);
+
+CREATE VIEW visible_release_tracks AS
+SELECT t.* FROM release_tracks t
+JOIN visible_recordings r ON r.id=t.recording_id;
+
 CREATE VIEW client_releases AS
 WITH data AS (
     SELECT r.id,r.title,r.kind,
@@ -832,21 +881,21 @@ WITH data AS (
             JOIN artists a ON a.id=ra.artist_id
             WHERE ra.release_id=r.id ORDER BY ra.position
         )) artists,
-        (SELECT count(*) FROM release_tracks t WHERE t.release_id=r.id)
+        (SELECT count(*) FROM visible_release_tracks t WHERE t.release_id=r.id)
             track_count,
-        (SELECT count(*) FROM release_tracks t
+        (SELECT count(*) FROM visible_release_tracks t
             JOIN client_recordings c ON c.id=t.recording_id
             WHERE t.release_id=r.id AND c.has_audio) available_track_count,
         (SELECT CASE WHEN count(*)>0 AND count(c.duration_ms)=count(*)
             THEN sum(c.duration_ms) ELSE NULL END
-            FROM release_tracks t
+            FROM visible_release_tracks t
             JOIN client_recordings c ON c.id=t.recording_id
             WHERE t.release_id=r.id) duration_ms,
         CASE WHEN EXISTS(
             SELECT 1 FROM catalog_artwork a
             WHERE a.entity_type='release' AND a.entity_id=r.id
             UNION ALL
-            SELECT 1 FROM release_tracks t JOIN catalog_artwork a
+            SELECT 1 FROM visible_release_tracks t JOIN catalog_artwork a
                 ON a.entity_type='recording' AND a.entity_id=t.recording_id
             WHERE t.release_id=r.id AND a.source='embedded'
         ) THEN '/api/v1/artwork/release/'||r.id END artwork_url
@@ -871,9 +920,10 @@ SELECT a.id,a.name,
             ORDER BY g.name_key)
         FROM artist_genres ag JOIN genres g ON g.id=ag.genre_id
         WHERE ag.artist_id=a.id) genres,
-    (SELECT count(*) FROM recording_artists r WHERE r.artist_id=a.id)
+    (SELECT count(*) FROM recording_artists r JOIN visible_recordings v ON v.id=r.recording_id WHERE r.artist_id=a.id)
         recording_count,
-    (SELECT count(*) FROM release_artists r WHERE r.artist_id=a.id)
+    (SELECT count(*) FROM release_artists r JOIN client_releases c ON c.id=r.release_id
+        WHERE r.artist_id=a.id AND (NOT c.external OR c.has_audio))
         release_count,
     (SELECT '/api/v1/artwork/artist/'||a.id FROM catalog_artwork c
         WHERE c.entity_type='artist' AND c.entity_id=a.id) artwork_url
@@ -937,12 +987,6 @@ CREATE INDEX artist_reactions_artist ON artist_reactions(artist_id);
 CREATE INDEX release_reactions_release ON release_reactions(release_id);
 
 CREATE INDEX recording_reactions_recording ON recording_reactions(recording_id);
-
-CREATE INDEX playback_events_recording_full
-    ON playback_events(recording_id, user_id) WHERE kind = 'full';
-
-CREATE INDEX playback_events_release_full
-    ON playback_events(release_id, user_id) WHERE kind = 'full';
 
 CREATE INDEX recording_genres_by_genre
     ON recording_genres(genre_id, recording_id);
@@ -1128,7 +1172,3 @@ CREATE TABLE achievement_unlocks (
     unlocked_at INTEGER NOT NULL DEFAULT (unixepoch()), notified_at INTEGER,
     PRIMARY KEY (user_id, achievement_id)
 ) STRICT;
-
-CREATE INDEX playback_events_achievement_track
-    ON playback_events(user_id, recording_id, started_at)
-    WHERE kind = 'full';

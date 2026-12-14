@@ -107,7 +107,7 @@ impl NewPlayback {
 
     /// Retrying the same key must preserve all originally reported facts.
     pub(crate) fn matches(&self, entry: &PlaybackEvent) -> bool {
-        self.recording_id == entry.recording_id
+        self.recording_id == entry.reported_recording_id
             && self.release_id == entry.reported_release_id
             && self.started_at == entry.started_at
             && self.listened_ms == entry.listened_ms
@@ -115,7 +115,7 @@ impl NewPlayback {
     }
 }
 
-/// A user-scoped history item, with its current shared catalog title.
+/// A user-scoped listen that can outlive its catalog recording.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct PlaybackEvent {
     /// Catalog release to which this playback was attributed.
@@ -128,10 +128,17 @@ pub(crate) struct PlaybackEvent {
     pub(crate) id: i64,
     /// Original client idempotency key.
     pub(crate) event_id: String,
-    /// Shared recording identity.
-    pub(crate) recording_id: i64,
-    /// Current catalog title, including manual corrections.
+    /// Catalog recording, or null once it has been removed.
+    #[schema(required = true)]
+    pub(crate) recording_id: Option<i64>,
+    /// Original recording identity, retained for idempotent retries.
+    #[serde(skip)]
+    #[schema(ignore)]
+    pub(crate) reported_recording_id: i64,
+    /// Current title, or the stored title if the recording was removed.
     pub(crate) title: String,
+    /// Ordered artist names recorded with the listen, when known.
+    pub(crate) artist: Option<String>,
     /// Reported playback start in Unix seconds, used to order history.
     pub(crate) started_at: i64,
     /// Accepted media time played, in milliseconds.

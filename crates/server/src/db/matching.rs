@@ -18,13 +18,15 @@ use crate::library::{
 /// Invalid matching tags leave associations absent. Occupied track positions
 /// leave that track unlinked, preserving the new file and performer credit.
 /// The returned issue must be persisted by the caller in the same transaction.
-/// Reused recordings retain their credits; only new recordings receive them.
+/// Only new paths are processed after all known files have been visited.
+/// At that point an absent track can safely yield its position.
 pub(super) async fn attach(
     connection: &mut SqliteConnection,
     recording_id: i64,
     path: &str,
     source: &AudioTags,
     library: Option<&str>,
+    new_path_scan: Option<i64>,
 ) -> Result<Option<&'static str>, sqlx::Error> {
     let tags = match MatchingTags::parse(source) {
         Ok(tags) => tags,
@@ -96,8 +98,22 @@ pub(super) async fn attach(
             .bind(release_id)
             .bind(i64::from(disc))
             .bind(position)
-            .fetch_one(connection)
+            .fetch_one(&mut *connection)
             .await?;
+            if let Some(scan) = new_path_scan
+                && reclaim_missing_position(
+                    connection,
+                    scan,
+                    occupied,
+                    recording_id,
+                    release_id,
+                    i64::from(disc),
+                    position,
+                )
+                .await?
+            {
+                return Ok(None);
+            }
             if occupied == recording_id {
                 return Ok(None);
             }
@@ -108,6 +124,49 @@ pub(super) async fn attach(
         }
     }
     Ok(None)
+}
+
+/// A missing track must not reserve a slot for the retention period.
+/// Force a fresh placement if the displaced file later returns.
+async fn reclaim_missing_position(
+    conn: &mut SqliteConnection,
+    scan: i64,
+    old: i64,
+    new: i64,
+    release: i64,
+    disc: i64,
+    position: i64,
+) -> Result<bool, sqlx::Error> {
+    let file: Option<i64> = sqlx::query_scalar(
+        "SELECT f.id FROM audio_files f
+         JOIN external_audio_sources e ON e.file_id=f.id
+         WHERE f.recording_id=?1 AND e.seen_in_scan<>?2
+         AND NOT EXISTS (SELECT 1 FROM library_scan_errors err
+           WHERE err.scan_id=?2 AND (err.path=f.path OR
+             instr(f.path, rtrim(err.path,'/')||'/')=1))",
+    )
+    .bind(old)
+    .bind(scan)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(file) = file else {
+        return Ok(false);
+    };
+    sqlx::query("DELETE FROM audio_file_states WHERE file_id=?")
+        .bind(file)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(
+        "UPDATE release_tracks SET recording_id=?
+         WHERE release_id=? AND disc_number=? AND position=?",
+    )
+    .bind(new)
+    .bind(release)
+    .bind(disc)
+    .bind(position)
+    .execute(conn)
+    .await?;
+    Ok(true)
 }
 
 /// Fill an edition year only for the existing directory-local match.

@@ -230,6 +230,7 @@ pub(crate) fn FavoriteButton(
     id: i64,
     #[props(default = true)] load: bool,
     #[props(default = true)] show_dislike: bool,
+    #[props(default)] disabled: bool,
 ) -> Element {
     let app: AppState = use_context();
     let favorites: Favorites = use_context();
@@ -264,7 +265,7 @@ pub(crate) fn FavoriteButton(
             "aria-description": disliked.then_some("Disliked"),
             aria_pressed: liked.map(|liked| liked.to_string()),
             title,
-            disabled: favorites.pending.read().contains(&id),
+            disabled: disabled || favorites.pending.read().contains(&id),
             onclick: move |_| favorites.toggle.call((id, Reaction::Like)),
             if disliked { HeartOff { size: "1rem" } }
             else { Heart { size: "1rem" } }

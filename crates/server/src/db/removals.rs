@@ -55,7 +55,8 @@ pub(crate) async fn start(
         (recording_id,file_id,path,sha256,remove_file,requested_by) \
         SELECT f.recording_id,f.id,f.path,h.sha256,?3,?4 \
         FROM audio_files f LEFT JOIN audio_file_hashes h ON h.file_id=f.id \
-        WHERE f.recording_id=?1 AND f.id=?2 \
+        WHERE f.recording_id=?1 AND f.id=?2
+        AND NOT EXISTS(SELECT 1 FROM external_audio_sources WHERE file_id=f.id) \
         AND NOT EXISTS(SELECT 1 FROM file_removals WHERE status='pending') \
         AND NOT EXISTS(SELECT 1 FROM download_imports i \
             JOIN download_jobs j ON j.id=i.job_id \

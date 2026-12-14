@@ -107,7 +107,7 @@ fn ListeningHistory(browse: HistoryBrowse) -> Element {
             let ids: Vec<_> = page
                 .items
                 .iter()
-                .map(|event| event.recording_id)
+                .filter_map(|event| event.recording_id)
                 .filter(|id| seen.insert(*id))
                 .collect();
             let recordings = if ids.is_empty() {
@@ -172,7 +172,7 @@ fn ListeningHistory(browse: HistoryBrowse) -> Element {
                                 } }
                                 tbody {
                                     for event in &page.items {
-                                        {history_row(event, recordings.get(&event.recording_id), current)}
+                                        {history_row(event, event.recording_id.and_then(|id| recordings.get(&id)), current)}
                                     }
                                 }
                             }
@@ -519,8 +519,11 @@ fn history_row(
     recording: Option<&Recording>,
     current: Option<i64>,
 ) -> Element {
-    let id = event.recording_id;
-    let active = Some(id) == current;
+    let status = if event.recording_id.is_none() {
+        "Removed from library"
+    } else {
+        "Audio unavailable"
+    };
     let (local, utc) = displayed_date(event.started_at);
     let heard = heard_duration(event.listened_ms);
 
@@ -531,6 +534,12 @@ fn history_row(
                     {recording_title(recording)}
                 } else {
                     strong { "{event.title}" }
+                    if let Some(artist) = &event.artist {
+                        div { class: "track-artist-inline muted", "{artist}" }
+                    }
+                }
+                if !recording.is_some_and(|track| track.has_audio) {
+                    span { class: "track-availability-note muted", "{status}" }
                 }
                 div { class: "history-inline muted",
                     time { datetime: "{utc}", "{local}" }
@@ -538,7 +547,11 @@ fn history_row(
                 }
             }
             td { class: "track-artist-cell",
-                if let Some(recording) = recording { {credits(&recording.artists)} }
+                if let Some(recording) = recording {
+                    {credits(&recording.artists)}
+                } else if let Some(artist) = &event.artist {
+                    "{artist}"
+                }
             }
             td { class: "history-date-cell muted", time { datetime: "{utc}", "{local}" } }
             td { class: "history-listened-cell", {listened(&heard, event.kind)} }
@@ -546,11 +559,12 @@ fn history_row(
                 if let Some(recording) = recording { {quality_badge(&recording.files)} }
             }
             td { class: "track-controls-cell",
-                if let Some(recording) = recording {
-                    {recording_actions(id, None, recording.has_audio, active, None)}
-                } else {
-                    span { class: "muted", "Unavailable" }
-                }
+                {recording_actions(
+                    event.recording_id, None,
+                    recording.is_some_and(|track| track.has_audio),
+                    event.recording_id.is_some() && event.recording_id == current,
+                    None,
+                )}
             }
         }
     }

@@ -2838,8 +2838,15 @@
           "items": {
             "description": "Events matching the requested filters and ordering.",
             "items": {
-              "description": "A user-scoped history item, with its current shared catalog title.",
+              "description": "A user-scoped listen that can outlive its catalog recording.",
               "properties": {
+                "artist": {
+                  "description": "Ordered artist names recorded with the listen, when known.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "duration_ms": {
                   "description": "Accepted duration, or null when unknown.",
                   "format": "int64",
@@ -2871,9 +2878,12 @@
                   "type": "string"
                 },
                 "recording_id": {
-                  "description": "Shared recording identity.",
+                  "description": "Catalog recording, or null once it has been removed.",
                   "format": "int64",
-                  "type": "integer"
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 },
                 "release_id": {
                   "description": "Catalog release to which this playback was attributed.",
@@ -2889,7 +2899,7 @@
                   "type": "integer"
                 },
                 "title": {
-                  "description": "Current catalog title, including manual corrections.",
+                  "description": "Current title, or the stored title if the recording was removed.",
                   "type": "string"
                 }
               },
@@ -4177,8 +4187,15 @@
         "type": "string"
       },
       "PlaybackEvent": {
-        "description": "A user-scoped history item, with its current shared catalog title.",
+        "description": "A user-scoped listen that can outlive its catalog recording.",
         "properties": {
+          "artist": {
+            "description": "Ordered artist names recorded with the listen, when known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "duration_ms": {
             "description": "Accepted duration, or null when unknown.",
             "format": "int64",
@@ -4210,9 +4227,12 @@
             "type": "string"
           },
           "recording_id": {
-            "description": "Shared recording identity.",
+            "description": "Catalog recording, or null once it has been removed.",
             "format": "int64",
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "release_id": {
             "description": "Catalog release to which this playback was attributed.",
@@ -4228,7 +4248,7 @@
             "type": "integer"
           },
           "title": {
-            "description": "Current catalog title, including manual corrections.",
+            "description": "Current title, or the stored title if the recording was removed.",
             "type": "string"
           }
         },
@@ -5897,6 +5917,11 @@
             "description": "UTC creation time in SQLite's `YYYY-MM-DD HH:MM:SS` format.",
             "type": "string"
           },
+          "duplicates": {
+            "description": "Byte-identical copies skipped.",
+            "format": "int64",
+            "type": "integer"
+          },
           "errors": {
             "description": "Entry errors and matching issues; an imported file can have an issue.",
             "format": "int64",
@@ -5929,6 +5954,21 @@
               "string",
               "null"
             ]
+          },
+          "missing": {
+            "description": "Files newly marked missing.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "moved": {
+            "description": "Files relocated with their original recording identity.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "purged": {
+            "description": "Expired missing recordings removed.",
+            "format": "int64",
+            "type": "integer"
           },
           "refreshed": {
             "description": "Existing paths whose measured properties and tags were refreshed.",
@@ -5965,6 +6005,10 @@
           "imported",
           "refreshed",
           "unchanged",
+          "moved",
+          "duplicates",
+          "missing",
+          "purged",
           "skipped",
           "errors",
           "created_at"
@@ -9201,7 +9245,7 @@
         ]
       },
       "post": {
-        "description": "No body is required. Roots come exclusively from server configuration.\nNew paths receive separate recordings. Known paths refresh source tags\nand measured properties. Release matching uses the album directory.\nOccupied track positions are reported without discarding imported files.\nUnchanged audio files are skipped unless `force=true` is requested.\nFolder artwork is refreshed on each scan. One scan runs at a time.\n\nRequires the administrator role.",
+        "description": "No body is required. Roots come exclusively from server configuration.\nKnown paths refresh tags and measurements. Identical external files\nshare one catalog entry. A move preserves the recording ID by SHA-256.\nMissing tracks disappear from browse results until restored. Expired\ntracks are removed only after a clean scan with audio in their root.\nRelease matching uses the album directory.\nOccupied track positions are reported without discarding imported files.\nUnchanged audio files are skipped unless `force=true` is requested.\nFolder artwork is refreshed on each scan. One scan runs at a time.\n\nRequires the administrator role.",
         "operationId": "start_library_scan",
         "parameters": [
           {
@@ -13586,7 +13630,7 @@
             "personal_key": []
           }
         ],
-        "summary": "Delete a catalog entry after the administrator has reviewed its version.",
+        "summary": "Delete a catalog entry while keeping its listening history.\nOnly managed entities can be deleted. The scanner owns external entries.",
         "tags": [
           "Admin: Metadata"
         ]

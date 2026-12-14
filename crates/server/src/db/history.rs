@@ -40,16 +40,16 @@ pub(crate) async fn record(
     input: NewPlayback,
 ) -> Result<SavedPlayback, HistoryError> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let existing: Option<PlaybackEvent> = sqlx::query_as(
-        "SELECT h.id, h.event_id, h.recording_id, r.title, h.started_at, \
-        h.listened_ms, h.duration_ms, h.kind, h.received_at, h.release_id, h.reported_release_id \
-        FROM playback_events h JOIN recordings r ON r.id = h.recording_id \
-        WHERE h.user_id = ? AND h.event_id = ?",
-    )
-    .bind(user)
-    .bind(&input.event_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let existing: Option<PlaybackEvent> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {EVENT_COLUMNS} FROM playback_events h
+             LEFT JOIN recordings r ON r.id=h.recording_id
+             WHERE h.user_id = ? AND h.event_id = ?"
+        )))
+        .bind(user)
+        .bind(&input.event_id)
+        .fetch_optional(&mut *tx)
+        .await?;
     if let Some(event) = existing {
         if !input.matches(&event) {
             return Err(HistoryError::Conflict);
@@ -78,17 +78,22 @@ pub(crate) async fn record(
         return Err(HistoryError::FutureTimestamp);
     }
     let id: Option<i64> = sqlx::query_scalar(
-        "INSERT INTO playback_events (user_id, event_id, recording_id, \
-        started_at, listened_ms, duration_ms, kind, release_id, \
-        reported_release_id) \
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, \
-        CASE WHEN ?8 IS NULL THEN ( \
-            SELECT min(release_id) FROM release_tracks WHERE recording_id=?3 \
-            HAVING count(DISTINCT release_id)=1 \
-        ) ELSE (SELECT release_id FROM release_tracks \
-            WHERE recording_id=?3 AND release_id=?8 LIMIT 1) END, ?8 \
-        WHERE EXISTS \
-        (SELECT 1 FROM recordings WHERE id = ?3) RETURNING id",
+        "INSERT INTO playback_events (
+            user_id, event_id, recording_id, reported_recording_id,
+            title, artist, started_at, listened_ms, duration_ms, kind,
+            release_id, reported_release_id
+         )
+         SELECT ?1, ?2, r.id, r.id, r.title,
+            (SELECT group_concat(a.name, ', ' ORDER BY ra.position)
+             FROM recording_artists ra JOIN artists a ON a.id=ra.artist_id
+             WHERE ra.recording_id=r.id),
+            ?4, ?5, ?6, ?7,
+            CASE WHEN ?8 IS NULL THEN (
+                SELECT min(release_id) FROM release_tracks WHERE recording_id=r.id
+                HAVING count(DISTINCT release_id)=1
+            ) ELSE (SELECT release_id FROM release_tracks
+                WHERE recording_id=r.id AND release_id=?8 LIMIT 1) END,
+            ?8 FROM recordings r WHERE r.id=?3 RETURNING id",
     )
     .bind(user)
     .bind(&input.event_id)
@@ -131,12 +136,11 @@ async fn read(
     user: i64,
     id: i64,
 ) -> Result<Option<PlaybackEvent>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT h.id, h.event_id, h.recording_id, r.title, h.started_at, \
-        h.listened_ms, h.duration_ms, h.kind, h.received_at, h.release_id, h.reported_release_id \
-        FROM playback_events h JOIN recordings r ON r.id = h.recording_id \
-        WHERE h.user_id = ? AND h.id = ?",
-    )
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {EVENT_COLUMNS} FROM playback_events h
+             LEFT JOIN recordings r ON r.id=h.recording_id
+             WHERE h.user_id = ? AND h.id = ?"
+    )))
     .bind(user)
     .bind(id)
     .fetch_optional(connection)
@@ -201,9 +205,7 @@ pub(crate) async fn list(
     .fetch_one(&mut *tx)
     .await?;
     let items = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT h.id, h.event_id, h.recording_id, r.title, h.started_at, \
-         h.listened_ms, h.duration_ms, h.kind, h.received_at, h.release_id, \
-         h.reported_release_id {FILTER_SQL} ORDER BY {order} LIMIT ?6 OFFSET ?7"
+        "SELECT {EVENT_COLUMNS} {FILTER_SQL} ORDER BY {order} LIMIT ?6 OFFSET ?7"
     )))
     .bind(user)
     .bind(filter.from)
@@ -218,15 +220,23 @@ pub(crate) async fn list(
     Ok((items, total))
 }
 
+const EVENT_COLUMNS: &str = "
+    h.id, h.event_id, h.recording_id, h.reported_recording_id,
+    COALESCE(r.title, h.title) AS title, h.artist, h.started_at,
+    h.listened_ms, h.duration_ms, h.kind, h.received_at, h.release_id,
+    h.reported_release_id
+";
+
 const FILTER_SQL: &str = r"
     FROM playback_events h
-    JOIN recordings r ON r.id = h.recording_id
+    LEFT JOIN recordings r ON r.id = h.recording_id
     LEFT JOIN releases rel ON rel.id = h.release_id
     WHERE h.user_id = ?1
         AND (?2 IS NULL OR h.started_at >= ?2)
         AND (?3 IS NULL OR h.started_at < ?3)
         AND (?4 IS NULL OR h.kind = ?4)
-        AND (?5 IS NULL OR r.title REGEXP ?5
+        AND (?5 IS NULL OR COALESCE(r.title, h.title) REGEXP ?5
+            OR (h.recording_id IS NULL AND h.artist REGEXP ?5)
             OR rel.title REGEXP ?5
             OR EXISTS (
                 SELECT 1 FROM recording_artists ra

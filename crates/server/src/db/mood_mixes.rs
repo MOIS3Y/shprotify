@@ -83,10 +83,8 @@ pub(crate) async fn tracks(
                 FROM json_each(?5) t)) AS score
            FROM neural_audio_results n
            JOIN audio_file_hashes h ON h.sha256=n.sha256
-           JOIN audio_files f ON f.id=h.file_id
+           JOIN playable_audio_files f ON f.id=h.file_id
            WHERE n.embedding_key=?1 AND n.mood_key=?2
-             AND NOT EXISTS (SELECT 1 FROM file_removals d
-               WHERE d.file_id=f.id AND d.status='pending')
            GROUP BY f.recording_id HAVING score>=?4
          )
          SELECT s.id,s.newest_file_id,a.artist_id AS artist,r.last_selected
@@ -199,7 +197,7 @@ async fn resolve(
         representative_release_sql!(),
         " FROM json_each(?1) j JOIN client_recordings r ON r.id=j.value
          WHERE EXISTS (
-           SELECT 1 FROM audio_files f
+           SELECT 1 FROM playable_audio_files f
            JOIN audio_file_hashes h ON h.file_id=f.id
            JOIN neural_audio_results n ON n.sha256=h.sha256
            WHERE f.recording_id=r.id AND n.embedding_key=?2 AND n.mood_key=?3
@@ -208,8 +206,6 @@ async fn resolve(
                  '$.' || json_extract(t.value,'$[0]')),0)
                  * json_extract(t.value,'$[1]'))
                FROM json_each(?4) t)>=?5
-             AND NOT EXISTS (SELECT 1 FROM file_removals d
-               WHERE d.file_id=f.id AND d.status='pending')
          ) ORDER BY CAST(j.key AS INTEGER)",
     ))
     .bind(Json(ids))

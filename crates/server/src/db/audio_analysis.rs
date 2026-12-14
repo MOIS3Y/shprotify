@@ -51,17 +51,13 @@ pub(crate) async fn pending(
              (?3 IS NOT NULL AND (n.sha256 IS NULL
                   OR (?4 IS NOT NULL AND n.mood_key IS NOT ?4)))
                 AS needs_neural
-           FROM audio_files f
+           FROM playable_audio_files f
            JOIN audio_file_hashes h ON h.file_id=f.id
            JOIN audio_file_states s ON s.file_id=f.id
            LEFT JOIN audio_analysis_results a ON a.sha256=h.sha256
              AND a.version=?1 AND a.max_audio_seconds=?2
            LEFT JOIN neural_audio_results n ON n.sha256=h.sha256
              AND n.embedding_key=?3
-           WHERE NOT EXISTS (SELECT 1 FROM external_audio_sources e
-             WHERE e.file_id=f.id AND e.available=0)
-             AND NOT EXISTS (SELECT 1 FROM file_removals d
-             WHERE d.file_id=f.id AND d.status='pending')
          ) WHERE needs_bliss OR needs_neural
          ORDER BY sha256,id",
     )
@@ -294,10 +290,8 @@ pub(crate) async fn vectors(
            ROW_NUMBER() OVER (PARTITION BY f.recording_id ORDER BY f.id) n \
          FROM audio_analysis_results a \
          JOIN audio_file_hashes h ON h.sha256=a.sha256 \
-         JOIN audio_files f ON f.id=h.file_id \
-         WHERE a.version=? AND a.max_audio_seconds=? \
-         AND NOT EXISTS (SELECT 1 FROM file_removals d \
-           WHERE d.file_id=f.id AND d.status='pending')) \
+         JOIN playable_audio_files f ON f.id=h.file_id \
+         WHERE a.version=? AND a.max_audio_seconds=?) \
          SELECT c.recording_id,c.sha256,c.features,a.artist_id \
          FROM candidates c LEFT JOIN recording_artists a \
            ON a.recording_id=c.recording_id AND a.position=0 WHERE c.n=1",
@@ -318,11 +312,9 @@ pub(crate) async fn recordings(
         representative_release_sql!(),
         " FROM json_each(?) j \
          JOIN client_recordings r ON r.id=json_extract(j.value,'$[0]') \
-         WHERE EXISTS (SELECT 1 FROM audio_files f \
+         WHERE EXISTS (SELECT 1 FROM playable_audio_files f \
            JOIN audio_file_hashes h ON h.file_id=f.id \
-           WHERE f.recording_id=r.id AND h.sha256=json_extract(j.value,'$[1]') \
-           AND NOT EXISTS (SELECT 1 FROM file_removals d \
-             WHERE d.file_id=f.id AND d.status='pending')) \
+           WHERE f.recording_id=r.id AND h.sha256=json_extract(j.value,'$[1]')) \
          ORDER BY CAST(j.key AS INTEGER)",
     ))
     .bind(Json(ranked))
@@ -339,9 +331,8 @@ pub(crate) async fn has_mood_scores(
         "SELECT EXISTS(SELECT 1
           FROM neural_audio_results n
           JOIN audio_file_hashes h ON h.sha256=n.sha256
-          WHERE n.embedding_key=? AND n.mood_key=?
-          AND NOT EXISTS (SELECT 1 FROM file_removals d
-            WHERE d.file_id=h.file_id AND d.status='pending'))",
+          JOIN playable_audio_files f ON f.id=h.file_id
+          WHERE n.embedding_key=? AND n.mood_key=?)",
     )
     .bind(&models.embedding)
     .bind(&models.mood)

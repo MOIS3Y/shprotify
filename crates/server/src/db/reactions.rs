@@ -121,7 +121,7 @@ fn favorites_filter(
     query
         .push(
             " FROM recording_reactions p
-        JOIN recordings r ON r.id=p.recording_id
+        JOIN visible_recordings r ON r.id=p.recording_id
         WHERE p.reaction='like' AND p.user_id=",
         )
         .push_bind(user);
@@ -231,7 +231,7 @@ pub(crate) async fn favorites<'e>(
     sqlx::query_as(
         "SELECT r.id AS recording_id, r.title, \
         p.changed_at AS added_at FROM recording_reactions p \
-        JOIN recordings r ON r.id = p.recording_id \
+        JOIN visible_recordings r ON r.id = p.recording_id \
         WHERE p.user_id = ? AND p.reaction = 'like' \
         ORDER BY p.changed_at DESC, p.recording_id DESC LIMIT ? OFFSET ?",
     )
