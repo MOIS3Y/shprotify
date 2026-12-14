@@ -35,7 +35,9 @@ async fn read(
     let (version, current_position, position_ms) =
         state.unwrap_or((0, None, 0));
     let items: Vec<QueueTrack> = sqlx::query_as(
-        "SELECT q.position, q.recording_id, r.title \
+        "SELECT q.position, q.recording_id, r.title,
+            EXISTS(SELECT 1 FROM playable_audio_files f
+                   WHERE f.recording_id=q.recording_id) AS has_audio \
         FROM playback_queue_tracks q JOIN recordings r \
         ON r.id = q.recording_id WHERE q.user_id = ? ORDER BY q.position",
     )

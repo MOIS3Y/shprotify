@@ -4713,6 +4713,10 @@
       "QueueTrack": {
         "description": "One occurrence in a queue; recording IDs may repeat at other positions.",
         "properties": {
+          "has_audio": {
+            "description": "Whether this recording has an available file at snapshot time.",
+            "type": "boolean"
+          },
           "position": {
             "description": "Dense one-based position within this version of the queue.",
             "format": "int64",
@@ -4731,7 +4735,8 @@
         "required": [
           "position",
           "recording_id",
-          "title"
+          "title",
+          "has_audio"
         ],
         "type": "object"
       },
@@ -5942,6 +5947,15 @@
             "description": "Stable positive job identifier.",
             "format": "int64",
             "type": "integer"
+          },
+          "idle_seconds": {
+            "description": "Seconds since the worker last made progress, only for live scans.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "imported": {
             "description": "New file paths committed so far, including alternate encodings.",

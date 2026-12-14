@@ -8,12 +8,47 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
 };
 
 use anyhow::Result;
 use serde::Serialize;
 
 use super::metadata::{self, ScannedFile};
+
+/// One monotonic progress clock per traversal, shared with the status API.
+/// File reads update only this counter, never the database.
+#[derive(Clone)]
+pub(crate) struct Activity {
+    start: Instant,
+    last_ms: Arc<AtomicU64>,
+}
+
+impl Activity {
+    pub(crate) fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            last_ms: Arc::default(),
+        }
+    }
+
+    pub(super) fn touch(&self) {
+        self.last_ms.store(self.elapsed_ms(), Ordering::Relaxed);
+    }
+
+    pub(crate) fn idle_seconds(&self) -> u64 {
+        let last = self.last_ms.load(Ordering::Relaxed);
+        self.elapsed_ms().saturating_sub(last) / 1000
+    }
+
+    fn elapsed_ms(&self) -> u64 {
+        self.start.elapsed().as_millis() as u64
+    }
+}
 
 /// Aggregate counts for one traversal; an empty collection is successful.
 #[derive(Debug, Default, Clone, Copy, Serialize)]
@@ -80,6 +115,7 @@ pub(crate) fn run_incremental(
     run_with_directories(
         roots,
         &Default::default(),
+        &Activity::new(),
         unchanged,
         |_| Ok(false),
         emit,
@@ -91,6 +127,7 @@ pub(crate) fn run_incremental(
 pub(crate) fn run_with_directories(
     roots: &[PathBuf],
     known: &std::collections::HashSet<PathBuf>,
+    activity: &Activity,
     mut unchanged: impl FnMut(&Path) -> Result<bool>,
     mut duplicate: impl FnMut(&Path) -> Result<bool>,
     mut emit: impl FnMut(Event) -> Result<()>,
@@ -108,6 +145,7 @@ pub(crate) fn run_with_directories(
             directories.push(directory);
             continue;
         }
+        activity.touch();
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) => {
@@ -122,6 +160,7 @@ pub(crate) fn run_with_directories(
         };
         pending.push((directory.clone(), true));
         for entry in entries {
+            activity.touch();
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(error) => {
@@ -161,10 +200,11 @@ pub(crate) fn run_with_directories(
     }
     files.sort_unstable();
     for (new_path, path) in files {
+        activity.touch();
         if new_path && duplicate(&path)? {
             continue;
         }
-        match metadata::read_external(&path) {
+        match metadata::read_external(&path, activity) {
             Ok(Some(file)) => {
                 emit(Event::Audio {
                     file: Box::new(file),
@@ -178,6 +218,7 @@ pub(crate) fn run_with_directories(
         }
     }
     for directory in directories {
+        activity.touch();
         directory_done(&directory)?;
     }
     emit(Event::Summary { counts })?;
@@ -215,6 +256,16 @@ mod tests {
     //! Traversal isolation, error reporting, and collection preservation.
 
     use super::*;
+
+    #[test]
+    fn activity_resets_the_shared_idle_clock() {
+        let mut clock = Activity::new();
+        clock.start -= std::time::Duration::from_secs(310);
+        let worker = clock.clone();
+        assert!(clock.idle_seconds() >= 310);
+        worker.touch();
+        assert!(clock.idle_seconds() < 1);
+    }
 
     /// A cache hit bypasses even a file whose contents would fail probing.
     #[test]

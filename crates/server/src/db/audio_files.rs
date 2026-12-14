@@ -76,6 +76,23 @@ pub(crate) async fn create(
     }
 }
 
+/// Scanner identity for checking a stream opened between two scans.
+pub(crate) async fn external_identity(
+    pool: &SqlitePool,
+    file: i64,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT coalesce(s.state,''), h.sha256
+         FROM external_audio_sources e
+         JOIN audio_file_hashes h USING(file_id)
+         LEFT JOIN audio_file_states s USING(file_id)
+         WHERE e.file_id=?",
+    )
+    .bind(file)
+    .fetch_optional(pool)
+    .await
+}
+
 /// Read metadata only if this file belongs to the requested recording.
 pub(crate) async fn find(
     pool: &SqlitePool,

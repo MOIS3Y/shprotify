@@ -89,35 +89,57 @@ impl PlaybackOrder {
         natural_end: bool,
         entropy: usize,
     ) -> Option<i64> {
+        self.next_available(current, size, natural_end, entropy, |_| true)
+    }
+
+    /// Skip unavailable occurrences without adding them to shuffle history.
+    /// A wrapped search visits the queue at most once.
+    pub fn next_available(
+        &mut self,
+        current: i64,
+        size: i64,
+        natural_end: bool,
+        entropy: usize,
+        playable: impl Fn(i64) -> bool,
+    ) -> Option<i64> {
         if size <= 0 {
             return None;
         }
-        if natural_end && self.repeat == Repeat::One {
+        if natural_end && self.repeat == Repeat::One && playable(current) {
             return Some(current);
         }
         if !self.shuffle {
-            return if current < size {
-                Some(current + 1)
-            } else if self.repeat == Repeat::All {
-                Some(1)
-            } else {
-                None
-            };
+            return (current + 1..=size).find(|&p| playable(p)).or_else(
+                || {
+                    if self.repeat == Repeat::All {
+                        (1..=current).find(|&p| playable(p))
+                    } else {
+                        None
+                    }
+                },
+            );
         }
-
-        self.selected(current);
+        if playable(current) {
+            self.selected(current);
+        }
         if let Some(index) = self.visited.iter().position(|p| *p == current)
-            && let Some(next) = self.visited.get(index + 1)
+            && let Some(next) =
+                self.visited[index + 1..].iter().find(|&&p| playable(p))
         {
             return Some(*next);
         }
         let mut available: Vec<_> = (1..=size)
-            .filter(|position| !self.visited.contains(position))
+            .filter(|position| {
+                playable(*position) && !self.visited.contains(position)
+            })
             .collect();
         if available.is_empty() && self.repeat == Repeat::All {
             self.reset();
             available
-                .extend((1..=size).filter(|p| *p != current || size == 1));
+                .extend((1..=size).filter(|&p| p != current && playable(p)));
+            if available.is_empty() && playable(current) {
+                return Some(current);
+            }
         }
         if available.is_empty() {
             return None;
@@ -217,6 +239,29 @@ impl Listening {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_items_do_not_block_or_loop_advancement() {
+        for shuffle in [false, true] {
+            let mut order = PlaybackOrder::default();
+            order.set_shuffle(shuffle);
+            assert_eq!(
+                order.next_available(1, 3, true, 0, |p| p != 2),
+                Some(3)
+            );
+            order.repeat = Repeat::All;
+            assert_eq!(order.next_available(3, 3, true, 0, |_| false), None);
+            assert_eq!(
+                order.next_available(3, 3, true, 0, |p| p == 1),
+                Some(1)
+            );
+            order.repeat = Repeat::One;
+            assert_eq!(
+                order.next_available(1, 3, true, 0, |p| p == 3),
+                Some(3)
+            );
+        }
+    }
 
     #[test]
     fn shuffle_visits_each_occurrence_and_repeat_one_only_handles_end() {

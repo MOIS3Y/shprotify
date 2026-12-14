@@ -154,6 +154,15 @@ pub(crate) async fn record_error(
     .bind(path)
     .execute(&mut *transaction)
     .await?;
+    // A failed probe invalidates playback at this exact path. A directory
+    // error is not proof that every file underneath it has disappeared.
+    sqlx::query(
+        "UPDATE external_audio_sources SET available=0
+         WHERE file_id=(SELECT id FROM audio_files WHERE path=?)",
+    )
+    .bind(path)
+    .execute(&mut *transaction)
+    .await?;
     record_error_in(&mut transaction, id, path, message).await?;
     transaction.commit().await
 }
@@ -228,7 +237,8 @@ pub(crate) async fn known_paths(
     pool: &SqlitePool,
 ) -> Result<std::collections::HashSet<PathBuf>, sqlx::Error> {
     let paths: Vec<String> = sqlx::query_scalar(
-        "SELECT path FROM audio_files f JOIN external_audio_sources e ON e.file_id=f.id",
+        "SELECT path FROM audio_files f JOIN external_audio_sources e ON e.file_id=f.id
+         WHERE f.path IS NOT NULL",
     ).fetch_all(pool).await?;
     Ok(paths.into_iter().map(PathBuf::from).collect())
 }

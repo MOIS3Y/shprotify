@@ -74,25 +74,40 @@ pub(super) fn from_tags(tags: &[lofty::tag::Tag]) -> Result<Artwork> {
     validate(picture.data().to_vec())
 }
 
-/// Read a standard folder image through the external audio root checks.
+/// Distinguish an absent folder image from a failed read or invalid image.
+/// Report the exact candidate path so the scanner can isolate the issue.
 pub(crate) fn sidecar(
     roots: &[std::path::PathBuf],
     directory: &std::path::Path,
     stem: &str,
-) -> Option<Artwork> {
+) -> Result<Option<Artwork>, (std::path::PathBuf, anyhow::Error)> {
+    for extension in ["jpg", "jpeg", "png"] {
+        let path = directory.join(format!("{stem}.{extension}"));
+        match read_image(roots, &path) {
+            Ok(None) => continue,
+            Ok(image) => return Ok(image),
+            Err(error) => return Err((path, error)),
+        }
+    }
+    Ok(None)
+}
+
+fn read_image(
+    roots: &[std::path::PathBuf],
+    path: &std::path::Path,
+) -> Result<Option<Artwork>> {
     use std::io::Read;
 
-    ["jpg", "jpeg", "png"].into_iter().find_map(|extension| {
-        let path = directory.join(format!("{stem}.{extension}"));
-        let opened = crate::audio::open(roots, &path).ok()?;
-        let mut bytes = Vec::new();
-        opened
-            .file
-            .take((MAX_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        validate(bytes).ok()
-    })
+    let Some(opened) = crate::audio::open_optional(roots, path)? else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    opened
+        .file
+        .take((MAX_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 == opened.size, "Incomplete artwork read");
+    Ok(Some(validate(bytes)?))
 }
 
 /// Compare original artist names with filesystem-safe export folder names.

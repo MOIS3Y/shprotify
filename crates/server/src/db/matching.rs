@@ -327,6 +327,7 @@ mod tests {
             path: path.into(),
             state: None,
             sha256: None,
+            audio_sha256: None,
             artwork: None,
             format: "flac".into(),
             tags: AudioTags {

@@ -2787,6 +2787,27 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   background: var(--color-control-surface);
 }
 
+.scan-stall-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: .55rem;
+  padding: .65rem .8rem;
+  border-radius: .4rem;
+  background: var(--color-warning-surface);
+  font-size: .875rem;
+}
+
+.scan-stall-warning svg {
+  flex: none;
+  margin-top: .15rem;
+  color: var(--color-warning);
+}
+
+.scan-stall-warning p {
+  margin: .15rem 0 0;
+  color: var(--color-muted-text);
+}
+
 .scan-totals {
   gap: .65rem 1.5rem;
   margin: 0;

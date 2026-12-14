@@ -60,6 +60,27 @@ impl FileState {
         })
     }
 
+    /// Rehash only when the file changed since scanning. A replacement
+    /// must never play or be analyzed under the previous recording ID.
+    pub(crate) fn verify_indexed(
+        file: &mut File,
+        path: &Path,
+        expected: &str,
+        sha256: &str,
+    ) -> anyhow::Result<Self> {
+        use std::io::Seek;
+        let state = Self::from_metadata(&file.metadata()?)?;
+        if serde_json::to_string(&state)? != expected {
+            anyhow::ensure!(
+                super::metadata::digest(file)? == sha256,
+                "File has changed since indexing"
+            );
+            file.rewind()?;
+            state.verify(file, path)?;
+        }
+        Ok(state)
+    }
+
     /// Reject observations changed during probing or replaced at their path.
     ///
     /// The open handle and current path must both still match. Later changes

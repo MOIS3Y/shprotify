@@ -28,6 +28,8 @@ pub(crate) struct QueueTrack {
     pub(crate) recording_id: i64,
     /// Live title from the catalog.
     pub(crate) title: String,
+    /// Whether this recording has an available file at snapshot time.
+    pub(crate) has_audio: bool,
 }
 
 /// Validate selection against the complete order; no duration is assumed.

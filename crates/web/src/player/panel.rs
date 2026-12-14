@@ -383,6 +383,13 @@ pub(crate) fn PlayerBar() -> Element {
                     match expiry {
                         Some(expiry) if expiry <= unix_seconds() => player.run(app, Action::Retry).await,
                         Some(_) => {
+                            if let Some(element) = audio() {
+                                if element.current_time() > 0.0 {
+                                    player.position.set(super::milliseconds(element.current_time()));
+                                }
+                                let _ = element.pause();
+                            }
+                            player.paused();
                             player.media_error.set(true);
                             player.notice.set(Some("Audio could not be loaded. Retry playback.".into()));
                         }
@@ -459,7 +466,12 @@ pub(crate) fn PlayerBar() -> Element {
                 }
                 button {
                     class: "icon-button", aria_label: "Queue", aria_expanded: show_queue, title: "Queue",
-                    onclick: move |_| player.show_queue.set(!show_queue),
+                    onclick: move |_| {
+                        player.show_queue.set(!show_queue);
+                        if !show_queue {
+                            player.dispatch(app, Action::Load);
+                        }
+                    },
                     ListMusic { size: "1.1rem" }
                 }
             }
@@ -813,7 +825,8 @@ pub(super) fn QueuePanel(
                         li { key: "{item.position}",
                             button { class: "queue-item",
                                 aria_current: (queue.current_position == Some(item.position)).then_some("true"),
-                                disabled: busy,
+                                disabled: busy || !item.has_audio,
+                                title: (!item.has_audio).then_some("Audio unavailable"),
                                 onclick: {
                                     let position = item.position;
                                     move |_| player.dispatch(app, Action::Select(position))

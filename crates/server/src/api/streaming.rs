@@ -306,16 +306,27 @@ async fn deliver_audio(
         None
     };
     let source_path = PathBuf::from(&metadata.path);
-    let opened =
-        tokio::task::spawn_blocking(move || audio::open(&roots, &source_path))
-            .await
-            .map_err(anyhow::Error::from)?
-            .map_err(|error| match error {
-                audio::OpenError::Unavailable => ApiError::NotFound,
-                audio::OpenError::Io(error) => {
-                    ApiError::Internal(error.into())
-                }
-            })?;
+    let identity =
+        db::audio_files::external_identity(&state.pool, file_id).await?;
+    let opened = tokio::task::spawn_blocking(move || {
+        let mut opened = audio::open(&roots, &source_path)?;
+        if let Some((expected, hash)) = identity {
+            crate::library::file_state::FileState::verify_indexed(
+                &mut opened.file,
+                &source_path,
+                &expected,
+                &hash,
+            )
+            .map_err(|_| audio::OpenError::Unavailable)?;
+        }
+        Ok(opened)
+    })
+    .await
+    .map_err(anyhow::Error::from)?
+    .map_err(|error| match error {
+        audio::OpenError::Unavailable => ApiError::NotFound,
+        audio::OpenError::Io(error) => ApiError::Internal(error.into()),
+    })?;
     let mut response = match delivery {
         Delivery::Encoded(output) => {
             let stereo = output.stereo(metadata.properties.channels);

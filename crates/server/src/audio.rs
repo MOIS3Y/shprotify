@@ -44,6 +44,15 @@ pub(crate) fn open(
     roots: &[PathBuf],
     path: &Path,
 ) -> Result<OpenedAudio, OpenError> {
+    open_optional(roots, path)?.ok_or(OpenError::Unavailable)
+}
+
+/// Only a missing leaf in an accessible directory counts as absent.
+/// Losing access to the parent must not invalidate cached folder artwork.
+pub(crate) fn open_optional(
+    roots: &[PathBuf],
+    path: &Path,
+) -> Result<Option<OpenedAudio>, OpenError> {
     let (root, relative) = roots
         .iter()
         .find_map(|root| {
@@ -62,22 +71,25 @@ pub(crate) fn open(
         root.strip_prefix("/").map_err(|_| OpenError::Unavailable)?;
     directory = walk(directory, absolute.components())?;
     directory = walk(directory, components)?;
-    let descriptor = openat(
+    let descriptor = match openat(
         &directory,
         name,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
         Mode::empty(),
-    )
-    .map_err(filesystem_error)?;
+    ) {
+        Ok(fd) => fd,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(filesystem_error(error)),
+    };
     let file = File::from(descriptor);
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(OpenError::Unavailable);
     }
-    Ok(OpenedAudio {
+    Ok(Some(OpenedAudio {
         file,
         size: metadata.len(),
-    })
+    }))
 }
 
 /// Walk normal directory components using descriptor-relative, nofollow opens.

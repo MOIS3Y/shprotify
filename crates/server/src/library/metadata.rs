@@ -4,7 +4,12 @@
 //! Artwork is optional. Unknown properties remain null; audio bitrate is
 //! converted from Lofty's kbit/s to the catalog's bit/s unit.
 
-use std::{fs::File, io::BufReader, path::Path};
+use std::{
+    fs::File,
+    io::{self, BufReader, Read, Seek},
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
 use anyhow::{Context, Result, bail, ensure};
 use lofty::{
@@ -15,9 +20,12 @@ use lofty::{
     tag::{ItemKey, items::Timestamp},
 };
 use serde::{Deserialize, Serialize};
+use symphonia::core::io::MediaSource;
 use utoipa::ToSchema;
 
-use super::{audio_files::AudioProperties, file_state::FileState};
+use super::{
+    audio_files::AudioProperties, file_state::FileState, scan::Activity,
+};
 
 /// Source metadata and measured properties of one successfully parsed file.
 #[derive(Debug, Serialize)]
@@ -39,6 +47,9 @@ pub(crate) struct ScannedFile {
     /// SHA-256 of the complete source bytes; absent for synthetic inputs.
     #[serde(skip)]
     pub(crate) sha256: Option<String>,
+    /// Encoded audio without container tags, for in-place tag edits only.
+    #[serde(skip)]
+    pub(crate) audio_sha256: Option<String>,
 }
 
 /// Common source tags; missing tags are represented explicitly as null.
@@ -79,15 +90,21 @@ pub(crate) struct AudioTags {
 /// blocking worker; this does filesystem IO and synchronous audio parsing.
 #[cfg(test)]
 pub(crate) fn read(path: &Path) -> Result<Option<ScannedFile>> {
-    read_path(path, false)
+    read_path(path, None)
 }
 
 /// Probe external audio with its embedded front cover.
-pub(super) fn read_external(path: &Path) -> Result<Option<ScannedFile>> {
-    read_path(path, true)
+pub(super) fn read_external(
+    path: &Path,
+    activity: &Activity,
+) -> Result<Option<ScannedFile>> {
+    read_path(path, Some(activity))
 }
 
-fn read_path(path: &Path, cover: bool) -> Result<Option<ScannedFile>> {
+fn read_path(
+    path: &Path,
+    activity: Option<&Activity>,
+) -> Result<Option<ScannedFile>> {
     let name = path.to_str().context("File path is not UTF-8")?;
     ensure!(
         path.is_absolute()
@@ -96,7 +113,7 @@ fn read_path(path: &Path, cover: bool) -> Result<Option<ScannedFile>> {
         "File path must be absolute, at most 4096 bytes, without controls"
     );
     let file = File::open(path).context("Cannot open file for reading")?;
-    probe_opened(path, file, cover)
+    probe_opened(path, file, activity.is_some(), activity)
 }
 
 /// Probe an already securely opened descriptor, verifying its path snapshot.
@@ -106,13 +123,14 @@ pub(crate) fn read_opened(
     file: File,
     cover: bool,
 ) -> Result<Option<ScannedFile>> {
-    probe_opened(path, file, cover)
+    probe_opened(path, file, cover, None)
 }
 
 fn probe_opened(
     path: &Path,
     file: File,
     cover: bool,
+    activity: Option<&Activity>,
 ) -> Result<Option<ScannedFile>> {
     let name = path.to_str().context("File path is not UTF-8")?;
     let metadata = file.metadata()?;
@@ -161,7 +179,12 @@ fn probe_opened(
     let properties = audio.properties();
     let duration = i64::try_from(properties.duration().as_millis())
         .context("Audio duration exceeds the catalog limit")?;
-    let sha256 = digest(&file)?;
+    let sha256 = digest_with_activity(&file, activity)?;
+    let audio_sha256 = if let Some(clock) = activity {
+        packet_digest(&file, clock).context("Cannot hash audio packets")?
+    } else {
+        None
+    };
     state.verify(&file, path)?;
     Ok(Some(ScannedFile {
         path: name.to_owned(),
@@ -170,6 +193,7 @@ fn probe_opened(
         artwork,
         state: Some(state),
         sha256: Some(sha256),
+        audio_sha256,
         properties: AudioProperties {
             size_bytes: Some(size).filter(|value| *value > 0),
             duration_ms: Some(duration).filter(|value| *value > 0),
@@ -212,8 +236,121 @@ fn recording_identity(tag: &lofty::tag::Tag) -> Option<String> {
     }
 }
 
+/// Symphonia can report a failed read as an unsupported format or EOF.
+/// Preserve the original filesystem error even if the demuxer consumes it.
+struct PacketSource {
+    file: File,
+    size: u64,
+    fault: Arc<OnceLock<io::Error>>,
+    activity: Activity,
+}
+
+impl PacketSource {
+    fn remember(&self, error: io::Error) -> io::Error {
+        let kind = error.kind();
+        let _ = self.fault.set(error);
+        kind.into()
+    }
+}
+
+impl Read for PacketSource {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.file.read(buf).map_err(|error| self.remember(error))?;
+        if n > 0 {
+            self.activity.touch();
+        }
+        Ok(n)
+    }
+}
+
+impl Seek for PacketSource {
+    fn seek(&mut self, pos: io::SeekFrom) -> io::Result<u64> {
+        self.file.seek(pos).map_err(|error| self.remember(error))
+    }
+}
+
+impl MediaSource for PacketSource {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.size)
+    }
+}
+
+/// A tag edit can rewrite the whole container. Compare encoded packets
+/// without decoding PCM. Unsupported streams require an exact file match.
+fn packet_digest(file: &File, activity: &Activity) -> Result<Option<String>> {
+    let mut file = file.try_clone()?;
+    file.rewind()?;
+    let fault = Arc::new(OnceLock::new());
+    let digest = hash_packets(PacketSource {
+        size: file.metadata()?.len(),
+        file,
+        fault: fault.clone(),
+        activity: activity.clone(),
+    });
+    if let Some(error) = fault.get() {
+        bail!("{error}");
+    }
+    Ok(digest)
+}
+
+fn hash_packets(source: PacketSource) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::ErrorKind;
+    use symphonia::core::{errors::Error, io::MediaSourceStream, probe::Hint};
+
+    let stream = MediaSourceStream::new(Box::new(source), Default::default());
+    let mut reader = symphonia::default::get_probe()
+        .format(
+            &Hint::new(),
+            stream,
+            &Default::default(),
+            &Default::default(),
+        )
+        .ok()?
+        .format;
+    let track = reader.default_track()?;
+    let id = track.id;
+    let params = &track.codec_params;
+    let mut hash = Sha256::new();
+    hash.update(format!(
+        "v1:{:?}:{:?}:{:?}:{:?}",
+        params.codec,
+        params.sample_rate,
+        params.channels,
+        params.bits_per_sample
+    ));
+    let mut bytes = 0;
+    loop {
+        match reader.next_packet() {
+            Ok(packet) if packet.track_id() == id => {
+                bytes += packet.data.len();
+                hash.update(&packet.data);
+            }
+            Ok(_) => {}
+            Err(Error::IoError(err))
+                if err.kind() == ErrorKind::UnexpectedEof =>
+            {
+                break;
+            }
+            Err(_) => return None,
+        }
+    }
+    (bytes > 0).then(|| hex_digest(hash))
+}
+
 /// Hash every source byte in bounded memory, starting before the audio header.
 pub(super) fn digest(file: &File) -> std::io::Result<String> {
+    digest_with_activity(file, None)
+}
+
+fn digest_with_activity(
+    file: &File,
+    activity: Option<&Activity>,
+) -> io::Result<String> {
     let mut reader = BufReader::new(file);
     use sha2::{Digest, Sha256};
     use std::io::{Read, Seek};
@@ -226,12 +363,19 @@ pub(super) fn digest(file: &File) -> std::io::Result<String> {
             break;
         }
         hash.update(&buffer[..count]);
+        if let Some(clock) = activity {
+            clock.touch();
+        }
     }
-    Ok(hash
-        .finalize()
+    Ok(hex_digest(hash))
+}
+
+fn hex_digest(hash: sha2::Sha256) -> String {
+    use sha2::Digest;
+    hash.finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect())
+        .collect()
 }
 
 /// Map detected formats to stable labels rather than Rust debug names.
@@ -258,6 +402,17 @@ pub(crate) mod tests {
     //! Independently constructed PCM/RIFF fixtures and malformed input.
 
     use super::*;
+
+    /// A failed first read can look like an unknown format to the probe.
+    #[test]
+    fn packet_hash_distinguishes_io_errors_from_unsupported_media() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test");
+        let write_only = File::create(&path).unwrap();
+        assert!(packet_digest(&write_only, &Activity::new()).is_err());
+        let readable = File::open(&path).unwrap();
+        assert_eq!(packet_digest(&readable, &Activity::new()).unwrap(), None);
+    }
 
     /// Full-file hashing matches SHA-256's standard abc vector after seeking.
     #[test]

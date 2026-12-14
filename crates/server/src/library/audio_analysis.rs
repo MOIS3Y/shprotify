@@ -2,7 +2,6 @@
 
 use std::{
     fs::File,
-    io::Seek,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
@@ -18,7 +17,7 @@ use tokio::{
     time::timeout,
 };
 
-use super::{file_state::FileState, metadata::digest};
+use super::file_state::FileState;
 
 /// Change this key when upgrading the descriptors or decode preprocessing.
 pub(crate) const VERSION: &str = "bliss-0.13.0-v2-mono-22050-v1";
@@ -137,15 +136,8 @@ pub(super) fn open_indexed_source(
     sha256: &str,
 ) -> Result<(File, FileState)> {
     let mut source = crate::audio::open(roots, path)?.file;
-    let state = FileState::from_metadata(&source.metadata()?)?;
-    if serde_json::to_string(&state)? != expected_state {
-        ensure!(
-            digest(&source)? == sha256,
-            "File has changed since indexing"
-        );
-        source.rewind()?;
-        state.verify(&source, path)?;
-    }
+    let state =
+        FileState::verify_indexed(&mut source, path, expected_state, sha256)?;
     Ok((source, state))
 }
 
@@ -188,7 +180,9 @@ mod tests {
         fs::hard_link(&path, &stage).unwrap();
         let state = FileState::read(&path).unwrap();
         let expected = serde_json::to_string(&state).unwrap();
-        let sha256 = digest(&File::open(&path).unwrap()).unwrap();
+        let sha256 =
+            crate::library::metadata::digest(&File::open(&path).unwrap())
+                .unwrap();
         fs::remove_file(stage).unwrap();
 
         let roots = [dir.path().to_path_buf()];

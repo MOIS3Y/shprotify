@@ -1,7 +1,7 @@
 //! Atomic file indexing with conservative, directory-local tag associations.
 //!
-//! Known paths retain recording IDs. New external paths may represent a
-//! byte-identical copy or a move. Only the scanner owns those associations.
+//! Exact content identifies an external recording across moves. A path
+//! is reused for tag edits only if the encoded audio still matches.
 
 use sqlx::SqlitePool;
 
@@ -25,7 +25,7 @@ pub(crate) enum IndexError {
     Serialization(#[from] serde_json::Error),
 }
 
-/// Known paths have already been visited when new files reach this query.
+/// Prefer copies already observed in this scan.
 /// Never infer a move from a failed read or a disconnected library.
 async fn matching_file(
     conn: &mut sqlx::SqliteConnection,
@@ -83,31 +83,65 @@ pub(crate) async fn store(
     let mut moved = false;
     if origin.is_some()
         && let Some(hash) = &source.sha256
-        && let Some((id, observed)) =
-            matching_file(&mut transaction, scan_id, hash).await?
     {
-        if observed && existing != Some(id) {
-            sqlx::query(
-                "INSERT OR REPLACE INTO external_copy_cache
-                 (path,state,sha256,seen_in_scan) VALUES (?,?,?,?)",
+        let exact = matching_file(&mut transaction, scan_id, hash).await?;
+        if let Some(old) = existing
+            && exact.map(|(id, _)| id) != Some(old)
+        {
+            let same_audio: Option<bool> = sqlx::query_scalar(
+                "SELECT coalesce(audio_sha256=?,0)
+                 FROM external_audio_sources WHERE file_id=?",
             )
-            .bind(&input.path)
-            .bind(serde_json::to_string(&source.state)?)
-            .bind(hash)
-            .bind(scan_id)
-            .execute(&mut *transaction)
+            .bind(&source.audio_sha256)
+            .bind(old)
+            .fetch_optional(&mut *transaction)
             .await?;
-            transaction.commit().await?;
-            return Ok(());
-        }
-        if existing.is_none() {
-            sqlx::query("UPDATE audio_files SET path=? WHERE id=?")
-                .bind(&input.path)
-                .bind(id)
+            let Some(same_audio) = same_audio else {
+                return Err(IndexError::Invalid(
+                    "Path is already registered outside this library",
+                ));
+            };
+            if exact.is_some() || !same_audio {
+                // Keep the displaced identity searchable by hash. In a swap
+                // the next observation will claim it in the same scan.
+                sqlx::query("UPDATE audio_files SET path=NULL WHERE id=?")
+                    .bind(old)
+                    .execute(&mut *transaction)
+                    .await?;
+                sqlx::query(
+                    "UPDATE external_audio_sources SET available=0
+                             WHERE file_id=?",
+                )
+                .bind(old)
                 .execute(&mut *transaction)
                 .await?;
-            moved = true;
-            existing = Some(id);
+                existing = None;
+            }
+        }
+        if let Some((id, observed)) = exact {
+            if observed && existing != Some(id) {
+                sqlx::query(
+                    "INSERT OR REPLACE INTO external_copy_cache
+                 (path,state,sha256,seen_in_scan) VALUES (?,?,?,?)",
+                )
+                .bind(&input.path)
+                .bind(serde_json::to_string(&source.state)?)
+                .bind(hash)
+                .bind(scan_id)
+                .execute(&mut *transaction)
+                .await?;
+                transaction.commit().await?;
+                return Ok(());
+            }
+            if existing.is_none() {
+                sqlx::query("UPDATE audio_files SET path=? WHERE id=?")
+                    .bind(&input.path)
+                    .bind(id)
+                    .execute(&mut *transaction)
+                    .await?;
+                moved = true;
+                existing = Some(id);
+            }
         }
     }
     let imported = existing.is_none();
@@ -215,17 +249,18 @@ pub(crate) async fn store(
     if let Some((root, relative_path)) = origin {
         sqlx::query(
             "INSERT INTO external_audio_sources
-                (file_id, root, relative_path, seen_in_scan)
-             VALUES (?, ?, ?, ?)
+                (file_id, root, relative_path, seen_in_scan, audio_sha256)
+             VALUES (?, ?, ?, ?, ?)
              ON CONFLICT(file_id) DO UPDATE SET
                  seen_in_scan=excluded.seen_in_scan, available=1,
                  root=excluded.root, relative_path=excluded.relative_path,
-                 missing_since=NULL",
+                 missing_since=NULL, audio_sha256=excluded.audio_sha256",
         )
         .bind(file_id)
         .bind(root)
         .bind(relative_path)
         .bind(scan_id)
+        .bind(source.audio_sha256)
         .execute(&mut *transaction)
         .await?;
     }
@@ -447,6 +482,7 @@ mod tests {
             path: path.into(),
             state: None,
             sha256: None,
+            audio_sha256: None,
             artwork: None,
             format: "flac".into(),
             tags: AudioTags {

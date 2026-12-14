@@ -889,6 +889,7 @@ mod tests {
             artwork: None,
             state: None,
             sha256: None,
+            audio_sha256: None,
         };
         let scan = || async {
             let job = db::scans::create(&f.pool, &roots, false).await.unwrap();

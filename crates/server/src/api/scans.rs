@@ -192,11 +192,11 @@ async fn get_scan(
 ) -> Result<Json<ScanJob>, ApiError> {
     let Path(id) =
         path.map_err(|_| ApiError::BadRequest("Invalid scan ID"))?;
-    Ok(Json(
-        db::scans::find(&state.pool, id)
-            .await?
-            .ok_or(ApiError::NotFound)?,
-    ))
+    let mut job = db::scans::find(&state.pool, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    state.service.add_progress(&mut job).await;
+    Ok(Json(job))
 }
 
 /// List history with bounded pagination, including jobs from older processes.
@@ -225,8 +225,11 @@ async fn list_scans(
         order,
     }) = query.map_err(|_| ApiError::BadRequest("Invalid query"))?;
     Pagination { limit, offset }.validate()?;
-    let (items, total) =
+    let (mut items, total) =
         db::scans::list(&state.pool, limit, offset, order).await?;
+    for job in &mut items {
+        state.service.add_progress(job).await;
+    }
     Ok(Json(ScanPage {
         items,
         limit,
@@ -370,6 +373,7 @@ mod tests {
         let (status, headers, job) = request(&app, "POST", path).await;
         assert_eq!(status, StatusCode::ACCEPTED);
         assert_eq!(job["status"], "running");
+        assert_eq!(job["idle_seconds"], 0);
         assert_eq!(job["roots"].as_array().unwrap().len(), 1);
         let location = headers[header::LOCATION].to_str().unwrap();
         assert_eq!(location, format!("{path}/{}", job["id"]));
@@ -377,6 +381,7 @@ mod tests {
         let (status, _, result) = request(&app, "GET", location).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(result["status"], "completed");
+        assert_eq!(result.get("idle_seconds"), Some(&Value::Null));
         assert_eq!(result["imported"], 1);
         assert_eq!(result["errors"], 1);
         assert!(result["finished_at"].is_string());
@@ -622,6 +627,7 @@ mod tests {
             assert!(!location.contains('?'));
             let (_, _, result) = request(&app, "GET", location).await;
             assert_eq!(result["status"], "completed");
+            assert_eq!(result.get("idle_seconds"), Some(&Value::Null));
             assert_eq!(result["refreshed"], refreshed);
             assert_eq!(result["unchanged"], unchanged);
         }

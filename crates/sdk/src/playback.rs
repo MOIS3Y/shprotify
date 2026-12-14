@@ -91,6 +91,8 @@ pub struct QueueItem {
     pub recording_id: i64,
     /// Current display title.
     pub title: String,
+    /// Whether this recording has an available file at snapshot time.
+    pub has_audio: bool,
 }
 
 /// Identity and source of a play, independent of the selected audio file.

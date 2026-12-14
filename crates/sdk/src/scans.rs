@@ -28,6 +28,8 @@ pub struct ScanJob {
     pub id: i64,
     /// Current lifecycle state.
     pub status: ScanStatus,
+    /// Seconds since the last observed progress, only for a live scan.
+    pub idle_seconds: Option<u64>,
     /// Library directories captured at admission.
     pub roots: Vec<String>,
     /// Whether the scan rereads unchanged files.

@@ -1,7 +1,7 @@
 //! Start library scans and inspect their live progress and persisted reports.
 
 use dioxus::{hooks::UseResourceState, prelude::*};
-use dioxus_icons::lucide::{ChevronRight, RefreshCw, ScanLine};
+use dioxus_icons::lucide::{ChevronRight, RefreshCw, ScanLine, TriangleAlert};
 use dioxus_primitives::toast::{ToastOptions, use_toast};
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{Error, ScanJob, ScanStatus};
@@ -20,6 +20,7 @@ use crate::{
 const RECENT_SCANS: i64 = 10;
 const HISTORY_PAGE_SIZE: i64 = 25;
 const POLL_INTERVAL_MS: u32 = 1_500;
+const STALL_WARNING_SECONDS: u64 = 5 * 60;
 
 /// Run incremental scans and show the latest reports.
 #[component]
@@ -233,6 +234,14 @@ fn LiveScan(initial: ScanJob, on_finish: EventHandler<()>) -> Element {
             if let Some(message) = notice.read().as_ref() {
                 p { class: "error", role: "status",
                     "Could not refresh scan status. Retrying. {message}"
+                }
+            } else if scan.idle_seconds.is_some_and(|s| s >= STALL_WARNING_SECONDS) {
+                div { class: "scan-stall-warning", role: "status",
+                    TriangleAlert { size: "1rem", "aria-hidden": "true" }
+                    div {
+                        strong { "Scan appears to be stalled" }
+                        p { "No progress for at least 5 minutes. Check your external storage connection." }
+                    }
                 }
             }
         }

@@ -89,6 +89,9 @@ pub(crate) struct ScanJob {
     pub(crate) id: i64,
     /// Current lifecycle state.
     pub(crate) status: ScanStatus,
+    /// Seconds since the worker last made progress, only for live scans.
+    #[sqlx(skip)]
+    pub(crate) idle_seconds: Option<u64>,
     /// Canonical collection roots captured when the job was accepted.
     #[sqlx(json)]
     pub(crate) roots: Vec<String>,
@@ -165,6 +168,8 @@ pub(crate) struct ScanService {
 struct Workers {
     /// Once set, new jobs cannot race with pool shutdown.
     stopping: bool,
+    /// Only the current scan can report live progress.
+    activity: Option<(i64, scan::Activity)>,
     /// Supervisors await blocking workers and persist final status.
     tasks: JoinSet<()>,
 }
@@ -225,15 +230,29 @@ impl ScanService {
                 tracing::error!(%error, "Scan supervisor failed");
             }
         }
-        let job = db::scans::create(&self.pool, &self.roots, force).await?;
+        let mut job =
+            db::scans::create(&self.pool, &self.roots, force).await?;
         let pool = self.pool.clone();
         let roots = self.roots.clone();
         let id = job.id;
         let days = self.retention_days;
+        let activity = scan::Activity::new();
+        state.activity = Some((id, activity.clone()));
+        job.idle_seconds = Some(0);
         state
             .tasks
-            .spawn(async move { execute(pool, roots, id, force, days).await });
+            .spawn(execute(pool, roots, id, force, days, activity));
         Ok(job)
+    }
+
+    /// Never attach another scan's clock to a stale database snapshot.
+    pub(crate) async fn add_progress(&self, job: &mut ScanJob) {
+        if job.status == ScanStatus::Running
+            && let Some((id, clock)) = &self.state.lock().await.activity
+            && *id == job.id
+        {
+            job.idle_seconds = Some(clock.idle_seconds());
+        }
     }
 
     /// Stop accepting work and wait for all imports before pool closure.
@@ -255,6 +274,7 @@ async fn execute(
     id: i64,
     force: bool,
     days: u32,
+    activity: scan::Activity,
 ) {
     tracing::info!(scan_id = id, "Library indexing started");
     let worker_pool = pool.clone();
@@ -264,6 +284,7 @@ async fn execute(
         scan::run_with_directories(
             &roots,
             &known,
+            &activity,
             |path| Ok(!force && unchanged(&worker_pool, path, &runtime, id)?),
             |path| {
                 if force {
@@ -287,6 +308,7 @@ async fn execute(
                     &worker_pool,
                     &roots,
                     directory,
+                    id,
                     &runtime,
                 )
             },
@@ -340,6 +362,7 @@ fn index_directory_artwork(
     pool: &SqlitePool,
     roots: &[PathBuf],
     directory: &Path,
+    scan: i64,
     runtime: &tokio::runtime::Handle,
 ) -> anyhow::Result<()> {
     use crate::library::artwork;
@@ -350,14 +373,25 @@ fn index_directory_artwork(
     let (release, artists) = runtime.block_on(
         db::indexing::directory_artwork_targets(pool, directory_str),
     )?;
+    let refresh =
+        |folder: &Path, stem: &str, kind: &str, id| match artwork::sidecar(
+            roots, folder, stem,
+        ) {
+            Ok(image) => runtime.block_on(db::indexing::update_sidecar(
+                pool,
+                kind,
+                id,
+                image.as_ref(),
+            )),
+            Err((path, error)) => runtime.block_on(db::scans::record_error(
+                pool,
+                scan,
+                &path.to_string_lossy(),
+                &format!("Cannot read folder artwork: {error:#}"),
+            )),
+        };
     if let Some(release) = release {
-        let cover = artwork::sidecar(roots, directory, "cover");
-        runtime.block_on(db::indexing::update_sidecar(
-            pool,
-            "release",
-            release,
-            cover.as_ref(),
-        ))?;
+        refresh(directory, "cover", "release", release)?;
     }
     let Some(parent) = directory.parent() else {
         return Ok(());
@@ -368,14 +402,9 @@ fn index_directory_artwork(
     };
     if let Some((id, _)) = artists.iter().find(|(_, name)| {
         artwork::folder_key(name) == artwork::folder_key(folder)
-    }) {
-        let portrait = artwork::sidecar(roots, parent, "folder");
-        runtime.block_on(db::indexing::update_sidecar(
-            pool,
-            "artist",
-            *id,
-            portrait.as_ref(),
-        ))?;
+    }) && roots.iter().any(|root| parent.starts_with(root))
+    {
+        refresh(parent, "folder", "artist", *id)?;
     }
     Ok(())
 }
@@ -662,7 +691,49 @@ mod tests {
         pool.close().await;
     }
 
-    /// Replacing one path refreshes properties while preserving curated data.
+    /// Swaps and replacements must never transfer personal associations.
+    #[tokio::test]
+    async fn audio_identity_survives_swaps_and_replacements() {
+        let directory = tempfile::tempdir().unwrap();
+        let music = directory.path().join("music");
+        fs::create_dir(&music).unwrap();
+        let pool = db::connect(&directory.path().join("catalog.db"))
+            .await
+            .unwrap();
+        let a = music.join("a.wav");
+        let b = music.join("b.wav");
+        let first = crate::library::metadata::tests::wave();
+        let mut second = first.clone();
+        let slot = second.windows(2).position(|w| w == b"7\0").unwrap();
+        second[slot] = b'8';
+        *second.last_mut().unwrap() = 1;
+        fs::write(&a, &first).unwrap();
+        fs::write(&b, &second).unwrap();
+        assert_eq!(run_once(&pool, &music, false).await.imported, 2);
+        fs::write(&a, &second).unwrap();
+        fs::write(&b, &first).unwrap();
+        let scan = run_once(&pool, &music, false).await;
+        assert_eq!((scan.moved, scan.errors, scan.missing), (2, 0, 0));
+        let ids = || {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT recording_id FROM playable_audio_files ORDER BY path",
+            )
+            .fetch_all(&pool)
+        };
+        assert_eq!(ids().await.unwrap(), [2, 1]);
+        let mut replacement = first.clone();
+        *replacement.last_mut().unwrap() = 2;
+        fs::write(&b, replacement).unwrap();
+        let scan = run_once(&pool, &music, false).await;
+        assert_eq!((scan.imported, scan.missing, scan.errors), (1, 1, 0));
+        assert_eq!(ids().await.unwrap(), [2, 3]);
+        fs::write(&b, first).unwrap();
+        run_once(&pool, &music, false).await;
+        assert_eq!(ids().await.unwrap(), [2, 1]);
+        assert_eq!(run_once(&pool, &music, false).await.unchanged, 2);
+    }
+
+    /// Editing tags alone preserves the recording and file identities.
     #[tokio::test]
     async fn changed_external_tags_refresh_the_same_recording() {
         let directory = tempfile::tempdir().unwrap();
@@ -713,6 +784,67 @@ mod tests {
         pool.close().await;
     }
 
+    /// Losing the album directory must not look like deleting cover.png.
+    #[tokio::test]
+    async fn sidecars_survive_io_errors_but_not_explicit_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("music");
+        let album = music.join("album");
+        fs::create_dir_all(&album).unwrap();
+        let cover = album.join("cover.png");
+        fs::write(&cover, crate::library::artwork::tests::png()).unwrap();
+        fs::write(
+            album.join("song.wav"),
+            crate::library::metadata::tests::wave(),
+        )
+        .unwrap();
+        let pool = db::connect(&dir.path().join("catalog.db")).await.unwrap();
+        let cached = || {
+            sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM catalog_artwork WHERE source='external_file'"
+        ).fetch_one(&pool)
+        };
+        assert_eq!(run_once(&pool, &music, false).await.errors, 0);
+        assert_eq!(cached().await.unwrap(), 1);
+        fs::write(&cover, b"broken").unwrap();
+        assert_eq!(run_once(&pool, &music, false).await.errors, 1);
+        assert_eq!(cached().await.unwrap(), 1);
+        fs::remove_file(cover).unwrap();
+        let offline = dir.path().join("offline");
+        fs::rename(&album, &offline).unwrap();
+        let roots = [music.clone()];
+        let job = db::scans::create(&pool, &roots, false).await.unwrap();
+        let worker_pool = pool.clone();
+        let path = album.clone();
+        tokio::task::spawn_blocking(move || {
+            index_directory_artwork(
+                &worker_pool,
+                &roots,
+                &path,
+                job.id,
+                &tokio::runtime::Handle::current(),
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            db::scans::find(&pool, job.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .errors,
+            1
+        );
+        assert_eq!(cached().await.unwrap(), 1);
+        db::scans::finish(&pool, job.id, "completed", 0, 0, None, 30)
+            .await
+            .unwrap();
+        fs::rename(offline, album).unwrap();
+        assert_eq!(run_once(&pool, &music, false).await.errors, 0);
+        assert_eq!(cached().await.unwrap(), 0);
+    }
+
     /// Corrupt changes keep old metadata and remain retryable on every scan.
     #[tokio::test]
     async fn corrupt_changes_are_never_cached_or_removed() {
@@ -739,6 +871,12 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(count, 1);
+        let playable: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM playable_audio_files")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(playable, 0);
         fs::write(&path, bytes).unwrap();
         assert_eq!(run_once(&pool, &music, false).await.refreshed, 1);
         fs::remove_file(path).unwrap();

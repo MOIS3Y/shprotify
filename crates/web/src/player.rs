@@ -320,9 +320,8 @@ impl Player {
 
         self.busy.set(true);
         let lock = ActionLock(self.busy);
-        if !matches!(action, Action::Checkpoint) {
+        if !matches!(action, Action::Checkpoint | Action::Load) {
             self.notice.set(None);
-            self.media_error.set(false);
         }
         let result = self.execute(&connection, action).await;
         if let Err(error) = &result {
@@ -340,6 +339,21 @@ impl Player {
                     self.adopt(queue);
                     self.order.write().reset();
                 }
+            } else if error.is_not_found()
+                && matches!(
+                    action,
+                    Action::Select(_)
+                        | Action::Retry
+                        | Action::Toggle
+                        | Action::Move { .. }
+                )
+                && !self.radio_active()
+            {
+                if let Ok(queue) = connection.queue().await {
+                    self.sync_queue(queue);
+                }
+                self.notice
+                    .set(Some("This track is no longer available.".into()));
             } else {
                 self.notice.set(Some(message(error)));
             }
@@ -416,7 +430,7 @@ impl Player {
             }
         }
         if self.queue.peek().is_none() || matches!(action, Action::Load) {
-            self.adopt(connection.queue().await?);
+            self.sync_queue(connection.queue().await?);
         }
         let queue = self.queue.peek().clone().unwrap_or_default();
         match action {
@@ -947,6 +961,9 @@ impl Player {
         queue: &Queue,
     ) -> Result<(), Error> {
         let Some(audio) = audio() else { return Ok(()) };
+        if *self.media_error.peek() {
+            return self.retry_loaded(connection).await;
+        }
         if !audio.paused() {
             let _ = audio.pause();
             return self.checkpoint(connection, queue).await;
@@ -962,7 +979,7 @@ impl Player {
                     .await
             }
             Some(false) => {
-                self.play_audio(audio).await;
+                self.play_audio(audio);
                 Ok(())
             }
             None => {
@@ -1000,24 +1017,62 @@ impl Player {
                 self.advance_wave(connection, queue, ended).await
             };
         }
-        let size = queue.items.len() as i64;
-        let mut order = self.order;
-        let next = if previous {
-            Some(if self.current_offset(queue) > 3000 {
-                current
-            } else {
-                order.peek().previous(current, size)
-            })
-        } else {
-            let entropy = (js_sys::Math::random() * u32::MAX as f64) as usize;
-            order.write().next(current, size, ended, entropy)
-        };
+        let restart = previous
+            && !*self.media_error.peek()
+            && self.current_offset(queue) > 3000;
         if ended {
             self.finish();
         }
+        let fresh = connection.queue().await?;
+        let changed = fresh.version != queue.version;
+        self.sync_queue(fresh.clone());
+        let Some(position) = fresh.current_position else {
+            return Ok(());
+        };
+        let selected = |snapshot: &Queue, p: i64| {
+            snapshot
+                .items
+                .iter()
+                .find(|item| item.position == p)
+                .map(|item| item.recording_id)
+        };
+        if changed && selected(&fresh, position) != selected(queue, current) {
+            self.notice
+                .set(Some("The queue changed and was reloaded.".into()));
+            return Ok(());
+        }
+        let queue = &fresh;
+        let size = queue.items.len() as i64;
+        let playable = |p: i64| {
+            queue
+                .items
+                .get(p as usize - 1)
+                .is_some_and(|item| item.has_audio)
+        };
+        let next = if previous && restart && playable(position) {
+            Some(position)
+        } else if previous {
+            let order = self.order.peek();
+            let mut cursor = position;
+            (0..size).find_map(|_| {
+                cursor = order.previous(cursor, size);
+                playable(cursor).then_some(cursor)
+            })
+        } else {
+            let entropy = (js_sys::Math::random() * u32::MAX as f64) as usize;
+            self.order
+                .write()
+                .next_available(position, size, ended, entropy, playable)
+        };
         if let Some(next) = next {
-            self.select(connection, queue, next, 0).await?;
-        } else if ended {
+            return self.select(connection, queue, next, 0).await;
+        }
+        if !ended {
+            self.notice.set(Some(
+                "No more playable tracks in this direction.".into(),
+            ));
+        }
+        if ended {
             self.stop();
             self.source.set(None);
             let mut position = self.position;
@@ -1042,7 +1097,7 @@ impl Player {
             position.clamp(0, self.duration.peek().unwrap_or(i64::MAX).max(0));
         let was_playing = *self.playing.peek();
         self.interrupt();
-        if expires_at <= unix_seconds() {
+        if *self.media_error.peek() || expires_at <= unix_seconds() {
             self.renew(connection, position, was_playing).await?;
         } else if let Some(audio) = audio() {
             audio.set_current_time(position as f64 / 1000.0);
@@ -1103,9 +1158,16 @@ impl Player {
                 Err(Error::Http(error)) if error.status().as_u16() == 404 => {
                     // A managed replacement publishes a fresh file ID.
                     let current = connection.recording(recording).await?;
-                    let replacement = compatible(&current)
-                        .filter(|id| *id != file)
-                        .ok_or(Error::Http(error))?;
+                    let Some(replacement) =
+                        compatible(&current).filter(|id| *id != file)
+                    else {
+                        self.media_error.set(true);
+                        self.notice.set(Some(
+                        "Audio unavailable. Restore the file and scan again."
+                            .into(),
+                    ));
+                        return Ok(());
+                    };
                     let ticket = connection
                         .media_ticket(recording, replacement)
                         .await?;
@@ -1133,6 +1195,7 @@ impl Player {
     ) {
         let Some(audio) = audio() else { return };
         self.position.set(offset);
+        self.media_error.set(false);
         self.loaded.set(Some(Loaded {
             source,
             expires_at: ticket.expires_at,
@@ -1158,21 +1221,31 @@ impl Player {
             }
             audio.set_current_time(offset as f64 / 1000.0);
             if play {
-                self.play_audio(audio).await;
+                self.play_audio(audio);
             }
         }
     }
 
-    async fn play_audio(mut self, audio: HtmlAudioElement) {
-        let result = match audio.play() {
-            Ok(promise) => JsFuture::from(promise).await.map(drop),
-            Err(error) => Err(error),
-        };
-        if result.is_err() && audio.paused() {
-            self.notice.set(Some(
-                "Playback could not start. Press Play to retry.".into(),
-            ));
-        }
+    /// Browser playback can remain pending indefinitely after a failed
+    /// range request. Never hold the queue action lock on that promise.
+    fn play_audio(mut self, audio: HtmlAudioElement) {
+        let src = audio.src();
+        let result = audio.play();
+        Runtime::current().spawn(self.owner, async move {
+            let failed = match result {
+                Ok(promise) => JsFuture::from(promise).await.is_err(),
+                Err(_) => true,
+            };
+            if failed
+                && audio.paused()
+                && audio.src() == src
+                && !*self.media_error.peek()
+            {
+                self.notice.set(Some(
+                    "Playback could not start. Press Play to retry.".into(),
+                ));
+            }
+        });
     }
 
     fn playing(mut self) {
@@ -1269,6 +1342,7 @@ impl Player {
 
     fn stop(mut self) {
         self.finish();
+        self.media_error.set(false);
         self.loaded.set(None);
         self.playing.set(false);
         self.duration.set(None);
@@ -1276,6 +1350,26 @@ impl Player {
             let _ = audio.pause();
             let _ = audio.remove_attribute("src");
             audio.load();
+        }
+    }
+
+    /// Scans can change availability without changing the queue version.
+    /// Keep the browser offset when refreshing the same selection.
+    fn sync_queue(mut self, queue: Queue) {
+        let previous = self.queue.peek();
+        let same_version = previous
+            .as_ref()
+            .is_some_and(|q| q.version == queue.version);
+        drop(previous);
+        if same_version {
+            self.queue.set(Some(queue));
+        } else {
+            self.stop();
+            self.wave.set(None);
+            self.source.set(None);
+            self.release_sources.write().clear();
+            self.order.write().reset();
+            self.adopt(queue);
         }
     }
 

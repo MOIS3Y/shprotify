@@ -159,10 +159,10 @@ impl Player {
         };
         if !audio.paused() {
             let _ = audio.pause();
-        } else if expiry <= unix_seconds() {
+        } else if *self.media_error.peek() || expiry <= unix_seconds() {
             self.retry_loaded(connection).await?;
         } else {
-            self.play_audio(audio).await;
+            self.play_audio(audio);
         }
         Ok(())
     }
