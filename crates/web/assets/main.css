@@ -1179,6 +1179,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   height: auto;
   padding: 7.5%;
   border-radius: 50%;
+  overflow: visible;
   background: var(--color-accent);
   color: var(--color-accent-text);
   stroke-width: 1.6;
@@ -1244,7 +1245,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   padding: clamp(1rem, 3vw, 2rem);
 }
 
-.year-dialog h2 { font-size: 1.1rem; margin: 0; }
+.year-dialog h2 { font-size: 1.1rem; margin: 0 auto 0 0; }
 .year-pages:focus { outline: none; }
 .year-pages {
   display: grid;
@@ -1271,7 +1272,24 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .year-progress [data-seen="true"]::before { transform: scaleX(1); }
 .year-pages footer small { text-align: center; color: var(--color-muted-text); }
-.year-stage { border-radius: 1rem; }
+.year-stage { border-radius: 1rem; padding-bottom: 3rem; }
+.year-playing {
+  position: absolute;
+  bottom: 1.25rem;
+  inset-inline: clamp(1.25rem, 5vw, 5rem);
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  font-size: .95rem;
+  color: var(--color-muted-text);
+}
+
+.year-playing svg { flex: none; color: var(--color-accent); }
+.year-playing span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .year-stage .year-vinyl { width: 60%; right: -17%; }
 .year-copy, .year-songs {
   padding: clamp(1.25rem, 5vw, 5rem);

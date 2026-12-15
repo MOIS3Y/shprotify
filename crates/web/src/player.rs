@@ -188,6 +188,21 @@ impl Player {
         (self.busy)()
     }
 
+    /// Leave the queue and offset intact while another audio element plays.
+    pub(crate) fn pause_for_story(mut self) {
+        if let Some(pending) = self.loaded.write().as_mut() {
+            pending.play_on_load = false;
+        }
+        if let Some(media) = audio() {
+            let _ = media.pause();
+        }
+    }
+
+    /// The main player may resume via system media controls.
+    pub(crate) fn is_playing(self) -> bool {
+        (self.playing)()
+    }
+
     /// The selected recording, including when playback is paused.
     pub(crate) fn current_recording(self) -> Option<i64> {
         if self.radio_active() {
@@ -1410,6 +1425,11 @@ fn audio() -> Option<HtmlAudioElement> {
         .ok()
 }
 
+/// Initial volume and sound preference for independent audio previews.
+pub(crate) fn audio_settings() -> (f64, bool) {
+    audio().map_or((1.0, false), |media| (media.volume(), !media.muted()))
+}
+
 /// Bind catalog format labels to the browser's native support probe.
 const AUDIO_FORMATS: &[(&str, &str)] = &[
     ("mp3", "audio/mpeg"),
@@ -1433,7 +1453,7 @@ fn supported_formats() -> Vec<&'static str> {
         .collect()
 }
 
-fn compatible(recording: &Recording) -> Option<i64> {
+pub(crate) fn compatible(recording: &Recording) -> Option<i64> {
     let formats = supported_formats();
     recording
         .files

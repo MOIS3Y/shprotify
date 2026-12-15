@@ -2,6 +2,16 @@
 
 use shprotify_sdk::{PlaybackReport, PlaybackTarget};
 
+/// Excerpt bounds in milliseconds for a Year in Music card. Prefer 35%
+/// into the recording, moving earlier to fit up to twenty seconds.
+#[must_use]
+pub fn story_excerpt(duration_ms: i64) -> std::ops::Range<i64> {
+    let duration = duration_ms.max(0);
+    let length = duration.min(20_000);
+    let start = (duration.saturating_mul(35) / 100).min(duration - length);
+    start..start + length
+}
+
 /// How automatic advancement handles the end of a track.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Repeat {
@@ -248,6 +258,14 @@ impl Listening {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn story_clips_fit_even_short_recordings() {
+        assert_eq!(story_excerpt(180_000), 63_000..83_000);
+        assert_eq!(story_excerpt(25_000), 5_000..25_000);
+        assert_eq!(story_excerpt(9_000), 0..9_000);
+        assert!(story_excerpt(0).is_empty());
+    }
 
     #[test]
     fn checkpoints_preserve_playback_identity_and_measurement() {

@@ -3,12 +3,15 @@
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, ArrowRight, CalendarDays, Compass, Disc3, Flame, Headphones,
-    History, Library, ListPlus, MicVocal, Music, Play, Repeat, X,
+    History, Library, ListPlus, MicVocal, Music, Play, Repeat, Volume2,
+    VolumeX, X,
 };
 use dioxus_primitives::dialog::{DialogContent, DialogRoot, DialogTitle};
 use shprotify_core::{
     Connection, Error, ListeningPeriod, TopTrack, YearCardKind,
 };
+
+mod audio;
 
 use super::{Zone, device_zone, elapsed, recordings};
 use crate::{
@@ -95,13 +98,6 @@ pub(super) fn Archive() -> Element {
                 DialogRoot {class:"year-overlay",open:true,
                     on_open_change:move |open:bool| if !open{close(())},
                     DialogContent { class:"year-dialog",tabindex:"-1",
-                        header {
-                            DialogTitle { "Year in music · {year}" }
-                            Button {variant:ButtonVariant::Ghost,"data-size":"icon-sm",
-                                aria_label:"Close story",onclick:move |_|close(()),
-                                X {size:"1.2rem"}
-                            }
-                        }
                         Edition {year,close}
                     }
                 }
@@ -117,7 +113,10 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
     });
     let mut page = use_signal(|| 0usize);
     let saved = use_signal(|| None::<i64>);
-    query_view(query, |edition| {
+    let (volume, audible) = use_hook(crate::player::audio_settings);
+    let mut enabled = use_signal(|| audible);
+    let mut has_music = false;
+    let pages = query_view(query, |edition| {
         let count = edition.cards.len();
         if count == 0 {
             return rsx! {
@@ -130,6 +129,8 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
         }
         let last = count - 1 + usize::from(!edition.tracks.is_empty());
         let index = page();
+        has_music = index < count
+            && edition.cards.iter().any(|c| c.recording_id.is_some());
         rsx! {
             div {class:"year-pages",tabindex:"-1",
                 onmounted:move |event:MountedEvent| async move {
@@ -159,6 +160,9 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
                                 p {"{card.caption}"}
                             }
                         }}
+                        if has_music {
+                            audio::StoryAudio { recording_id:card.recording_id, enabled, volume }
+                        }
                     }
                 } else {
                     Soundtrack {year,tracks:edition.tracks.clone(),saved}
@@ -183,7 +187,29 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
                 }
             }
         }
-    })
+    });
+    let label = if enabled() {
+        "Mute story"
+    } else {
+        "Enable story music"
+    };
+    rsx! {
+        header {
+            DialogTitle { "Year in music · {year}" }
+            if has_music {
+                Button {variant:ButtonVariant::Ghost,"data-size":"icon-sm",
+                    title:label,aria_label:label,
+                    onclick:move |_|enabled.toggle(),
+                    if enabled() {Volume2 {size:"1.2rem"}} else {VolumeX {size:"1.2rem"}}
+                }
+            }
+            Button {variant:ButtonVariant::Ghost,"data-size":"icon-sm",
+                aria_label:"Close story",onclick:move |_|close.call(()),
+                X {size:"1.2rem"}
+            }
+        }
+        {pages}
+    }
 }
 
 fn record_label(kind: YearCardKind) -> Element {

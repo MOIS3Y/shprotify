@@ -130,6 +130,8 @@ pub struct YearCard {
     /// Presentation hint. The text is sufficient for unknown subjects.
     #[serde(default)]
     pub kind: YearCardKind,
+    /// Optional library excerpt. Skip playback if this recording is unavailable.
+    pub recording_id: Option<i64>,
     /// Short heading.
     pub heading: String,
     /// Main fact, track title or artist name.

@@ -7983,6 +7983,11 @@
           "kind": {
             "$ref": "#/components/schemas/YearCardKind",
             "description": "Absent in editions saved before card kinds were introduced."
+          },
+          "recording_id": {
+            "description": "Original library ID for an optional excerpt. Never match by title.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [

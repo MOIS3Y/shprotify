@@ -31,6 +31,10 @@ pub(crate) struct YearCard {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub(crate) kind: Option<YearCardKind>,
+    /// Original library ID for an optional excerpt. Never match by title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub(crate) recording_id: Option<i64>,
     /// Short heading.
     pub(crate) heading: String,
     /// Main fact, track title or artist name.
@@ -130,7 +134,7 @@ async fn build(
     }
     let range = calendar.range(Period::Year, year)?;
     let data = summarize(db, user, calendar, &range, 100).await?;
-    let mut cards = story(&data);
+    let mut cards = story(db, user, calendar, &range, &data).await?;
     if data.plays >= 3 {
         add_library_facts(db, user, &range, &mut cards).await?;
     }
@@ -144,6 +148,7 @@ async fn build(
     let tracks = if cards.is_empty() {
         vec![]
     } else {
+        score_general_cards(&mut cards, &data.tracks);
         soundtrack(data.tracks)
     };
     Ok(Some(YearInMusic {
@@ -187,10 +192,16 @@ impl YearCard {
         };
         Self {
             kind: Some(kind),
+            recording_id: None,
             heading: heading.into(),
             highlight: highlight.into(),
             caption,
         }
+    }
+
+    fn with_track(mut self, id: i64) -> Self {
+        self.recording_id = Some(id);
+        self
     }
 }
 
@@ -202,7 +213,13 @@ fn time(ms: i64) -> String {
     }
 }
 
-fn story(data: &Insights) -> Vec<YearCard> {
+async fn story(
+    db: &mut SqliteConnection,
+    user: i64,
+    calendar: &Calendar,
+    range: &Range,
+    data: &Insights,
+) -> anyhow::Result<Vec<YearCard>> {
     let mut cards = vec![YearCard::new(
         YearCardKind::ListeningTime,
         time(data.listened_ms),
@@ -214,23 +231,32 @@ fn story(data: &Insights) -> Vec<YearCard> {
             .as_deref()
             .map(|a| format!(" by {a}"))
             .unwrap_or_default();
-        cards.push(YearCard::new(
-            YearCardKind::MostPlayedTrack,
-            &track.title,
-            format!("You played this track{artist} {} times.", track.plays),
-        ));
+        cards.push(
+            YearCard::new(
+                YearCardKind::MostPlayedTrack,
+                &track.title,
+                format!(
+                    "You played this track{artist} {} times.",
+                    track.plays
+                ),
+            )
+            .with_track(track.recording_id),
+        );
     }
     if let Some(artist) =
         data.artists.first().filter(|a| a.listened_ms >= 60000)
     {
-        cards.push(YearCard::new(
+        let mut card = YearCard::new(
             YearCardKind::TopArtist,
             &artist.name,
             format!(
                 "You spent {} with this artist in your library.",
                 time(artist.listened_ms)
             ),
-        ));
+        );
+        card.recording_id =
+            artist_track(db, user, range, artist.artist_id).await?;
+        cards.push(card);
     }
     if data.discoveries >= 2 {
         cards.push(YearCard::new(
@@ -262,17 +288,38 @@ fn story(data: &Insights) -> Vec<YearCard> {
         if let Some(peak) = data.days.iter().max_by_key(|day| day.listened_ms)
             && peak.listened_ms >= 600000
         {
-            cards.push(YearCard::new(
+            let start: chrono::NaiveDate = peak.date.parse()?;
+            let end = start + chrono::Days::new(1);
+            let day = Range {
+                start,
+                end,
+                from: super::midnight(calendar.zone, start)?,
+                until: super::midnight(calendar.zone, end)?.min(range.until),
+            };
+            let mut card = YearCard::new(
                 YearCardKind::PeakDay,
                 &peak.date,
                 format!(
                     "You fit {} of music into one day.",
                     time(peak.listened_ms)
                 ),
-            ));
+            );
+            card.recording_id = super::tracks(db, user, &day, 1)
+                .await?
+                .first()
+                .map(|track| track.recording_id);
+            cards.push(card);
         }
     }
-    cards
+    Ok(cards)
+}
+
+fn has_track_card(cards: &[YearCard], id: i64) -> bool {
+    use YearCardKind::{FirstTrack, MostPlayedTrack};
+    cards.iter().any(|card| {
+        matches!(card.kind, Some(MostPlayedTrack | FirstTrack))
+            && card.recording_id == Some(id)
+    })
 }
 
 /// Only report a specific edition when the playback context confirms it.
@@ -300,8 +347,8 @@ async fn add_library_facts(
                 range.start.year()
             ),
         ));
-        let (title, artist): (String, Option<String>) = sqlx::query_as(
-            "SELECT title,artist FROM playback_events
+        let (id, title, artist): (i64, String, Option<String>) = sqlx::query_as(
+            "SELECT reported_recording_id,title,artist FROM playback_events
              WHERE user_id=? AND started_at>=? AND started_at<?
                AND kind='full' ORDER BY started_at,id LIMIT 1",
         )
@@ -310,21 +357,25 @@ async fn add_library_facts(
         .bind(range.until)
         .fetch_one(&mut *db)
         .await?;
-        if !cards.iter().any(|c| c.highlight == title) {
+        if !has_track_card(cards, id) {
             let artist =
                 artist.map(|a| format!(" by {a}")).unwrap_or_default();
-            cards.push(YearCard::new(
-                YearCardKind::FirstTrack,
-                title,
-                format!(
-                    "Your first library play of {}{artist}.",
-                    range.start.year()
-                ),
-            ));
+            cards.push(
+                YearCard::new(
+                    YearCardKind::FirstTrack,
+                    title,
+                    format!(
+                        "Your first library play of {}{artist}.",
+                        range.start.year()
+                    ),
+                )
+                .with_track(id),
+            );
         }
     }
-    let release: Option<(String, i64, i64)> = sqlx::query_as(
-        "SELECT r.title,count(*) plays,count(DISTINCT h.reported_recording_id)
+    let release: Option<(i64, String, i64, i64)> = sqlx::query_as(
+        "SELECT r.id,r.title,count(*) plays,
+                count(DISTINCT h.reported_recording_id)
          FROM playback_events h JOIN releases r ON r.id=h.release_id
          WHERE h.user_id=? AND h.started_at>=? AND h.started_at<?
            AND h.kind='full' GROUP BY r.id
@@ -336,20 +387,40 @@ async fn add_library_facts(
     .bind(range.until)
     .fetch_optional(&mut *db)
     .await?;
-    if let Some((title, plays, tracks)) = release {
-        cards.push(YearCard::new(
-            YearCardKind::TopRelease,
-            title,
-            format!("{plays} plays across {tracks} tracks from this release."),
-        ));
+    if let Some((release, title, plays, tracks)) = release {
+        let id = sqlx::query_scalar(
+            "SELECT reported_recording_id FROM playback_events
+             WHERE user_id=? AND started_at>=? AND started_at<?
+               AND kind='full' AND release_id=?
+             GROUP BY reported_recording_id
+             ORDER BY count(*) DESC,reported_recording_id LIMIT 1",
+        )
+        .bind(user)
+        .bind(range.from)
+        .bind(range.until)
+        .bind(release)
+        .fetch_one(&mut *db)
+        .await?;
+        cards.push(
+            YearCard::new(
+                YearCardKind::TopRelease,
+                title,
+                format!(
+                    "{plays} plays across {tracks} tracks from this release."
+                ),
+            )
+            .with_track(id),
+        );
     }
-    let gap: Option<(String, i64)> = sqlx::query_as(
+    let gap: Option<(i64, String, i64)> = sqlx::query_as(
         "WITH returns AS (
-           SELECT title, id,started_at-lag(started_at) OVER (
+           SELECT reported_recording_id,title,id,
+                  started_at-lag(started_at) OVER (
               PARTITION BY reported_recording_id ORDER BY started_at,id
            ) AS gap FROM playback_events
            WHERE user_id=? AND started_at>=? AND started_at<? AND kind='full'
-         ) SELECT title,gap/86400 FROM returns WHERE gap>=30*86400
+         ) SELECT reported_recording_id,title,gap/86400 FROM returns
+           WHERE gap>=30*86400
            ORDER BY gap DESC,id LIMIT 1",
     )
     .bind(user)
@@ -357,19 +428,28 @@ async fn add_library_facts(
     .bind(range.until)
     .fetch_optional(&mut *db)
     .await?;
-    if let Some((title, days)) = gap
-        && !cards.iter().any(|card| card.highlight == title)
+    if let Some((id, title, days)) = gap
+        && !has_track_card(cards, id)
     {
-        cards.push(YearCard::new(
-            YearCardKind::RediscoveredTrack,
-            title,
-            format!("{days} days passed between two plays of this track."),
-        ));
+        cards.push(
+            YearCard::new(
+                YearCardKind::RediscoveredTrack,
+                title,
+                format!("{days} days passed between two plays of this track."),
+            )
+            .with_track(id),
+        );
     }
-    let added:i64=sqlx::query_scalar(
-        "SELECT count(*) FROM download_jobs WHERE user_id=? AND outcome='created'
-         AND status='completed' AND finished_at>=? AND finished_at<?",
-    ).bind(user).bind(range.from).bind(range.until).fetch_one(db).await?;
+    let added: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM download_jobs WHERE user_id=?
+         AND outcome='created' AND status='completed'
+         AND finished_at>=? AND finished_at<?",
+    )
+    .bind(user)
+    .bind(range.from)
+    .bind(range.until)
+    .fetch_one(db)
+    .await?;
     if added >= 3 {
         cards.push(YearCard::new(
             YearCardKind::LibraryAdditions,
@@ -381,6 +461,69 @@ async fn add_library_facts(
         ));
     }
     Ok(())
+}
+
+/// Count the same current and preserved credits as the artist ranking.
+async fn artist_track(
+    db: &mut SqliteConnection,
+    user: i64,
+    range: &Range,
+    artist: i64,
+) -> sqlx::Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT h.reported_recording_id FROM playback_events h
+        WHERE h.user_id=?1 AND h.started_at>=?2
+          AND h.started_at<?3 AND h.kind='full' AND (
+            EXISTS (SELECT 1 FROM recording_artists a
+              WHERE a.recording_id=h.recording_id
+                AND a.artist_id=?4)
+            OR (h.recording_id IS NULL AND EXISTS (
+              SELECT 1 FROM removed_track_plays a
+              WHERE a.event_id=h.id AND a.artist_id=?4)))
+        GROUP BY h.reported_recording_id
+        ORDER BY count(*) DESC,h.reported_recording_id LIMIT 1",
+    )
+    .bind(user)
+    .bind(range.from)
+    .bind(range.until)
+    .bind(artist)
+    .fetch_optional(&mut *db)
+    .await
+}
+
+/// Rotate through the top five for general facts, avoiding adjacent features.
+/// A missing subject-specific choice stays silent, even on a radio-only day.
+fn score_general_cards(cards: &mut [YearCard], tracks: &[TopTrack]) {
+    use YearCardKind::*;
+    let mut top: Vec<_> =
+        tracks.iter().take(5).map(|t| t.recording_id).collect();
+    if top.is_empty() {
+        return;
+    }
+    for i in 0..cards.len() {
+        if !matches!(
+            cards[i].kind,
+            Some(
+                ListeningTime
+                    | Discoveries
+                    | ActiveDays
+                    | UniqueTracks
+                    | LibraryAdditions
+            )
+        ) {
+            continue;
+        }
+        let previous = i.checked_sub(1).and_then(|j| cards[j].recording_id);
+        let following = cards.get(i + 1).and_then(|c| c.recording_id);
+        let position = top
+            .iter()
+            .position(|&id| Some(id) != previous && Some(id) != following)
+            .or_else(|| top.iter().position(|&id| Some(id) != previous))
+            .unwrap_or(0);
+        let id = top.remove(position);
+        cards[i].recording_id = Some(id);
+        top.push(id);
+    }
 }
 
 /// Keep the highest ranked tracks first. Defer frequent credits when there
@@ -457,9 +600,71 @@ mod tests {
         let cards = serde_json::to_value(&recap.cards).unwrap();
         assert_eq!(cards[1]["kind"], "most_played_track");
         assert_eq!(cards[1]["highlight"], "Song 2");
+        assert_ne!(cards[0]["recording_id"], 2);
+        for (kind, id) in [
+            ("most_played_track", 2),
+            ("top_artist", 2),
+            ("first_track", 1),
+            // The repeat play did not report a release.
+            ("top_release", 1),
+        ] {
+            let card = cards
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["kind"] == kind)
+                .unwrap();
+            assert_eq!(card["recording_id"], id, "{kind}");
+        }
         assert_eq!(recap.tracks.len(), 50);
         assert_eq!(recap.tracks[0].recording_id, 2);
         assert_eq!(recap.tracks[5].artist.as_deref(), Some("Two"));
+    }
+
+    #[tokio::test]
+    async fn song_identity_and_local_day_survive_identical_titles() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = db::connect(&dir.path().join("catalog.db")).await.unwrap();
+        db::users::create(&pool, "alice", &auth::digest("alice"))
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO recordings(id,title) VALUES
+                (1,'Same'),(2,'Same'),(3,'Same');
+             INSERT INTO artists(id,name) VALUES(1,'One'),(2,'Two');
+             INSERT INTO recording_artists VALUES(1,1,0),(2,2,0),(3,2,0);
+             WITH RECURSIVE d(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM d WHERE i<30)
+             INSERT INTO playback_events(user_id,event_id,recording_id,
+                 reported_recording_id,title,started_at,listened_ms,kind)
+             SELECT 1,'p'||i,1,1,'Same',unixepoch('2024-01-02')+i*86400,
+                    40000,'full' FROM d;
+             INSERT INTO playback_events(user_id,event_id,recording_id,
+                 reported_recording_id,title,started_at,listened_ms,kind)
+             VALUES
+              (1,'first',2,2,'Same',unixepoch('2023-12-31 16:00'),50000,'full'),
+              (1,'a',3,3,'Same',unixepoch('2024-01-01 15:10'),50000,'full'),
+              (1,'b',3,3,'Same',unixepoch('2024-04-01 15:10'),650000,'full'),
+              (1,'c',3,3,'Same',unixepoch('2024-04-02 01:10'),650000,'full');",
+        ).execute(&pool).await.unwrap();
+        let edition = open(&pool, 1, 2024, chrono_tz::Asia::Chita)
+            .await
+            .unwrap()
+            .unwrap();
+        let cards = serde_json::to_value(&edition.cards).unwrap();
+        let get = |kind: &str| {
+            cards
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["kind"] == kind)
+                .unwrap()
+        };
+        assert_eq!(get("peak_day")["highlight"], "2024-04-02");
+        assert_eq!(get("peak_day")["recording_id"], 3);
+        assert_eq!(get("top_artist")["recording_id"], 3);
+        assert_eq!(get("first_track")["recording_id"], 2);
+        assert_eq!(get("most_played_track")["recording_id"], 1);
+        assert_eq!(get("rediscovered_track")["recording_id"], 3);
     }
 
     #[tokio::test]
@@ -508,6 +713,7 @@ mod tests {
             .unwrap();
         assert!(!radio.preview);
         assert!(radio.tracks.is_empty());
+        assert!(radio.cards.iter().all(|c| c.recording_id.is_none()));
         assert!(radio.cards.len() >= 3);
         assert_eq!(
             sqlx::query_scalar::<_, i64>("SELECT count(*) FROM yearly_recaps")
@@ -524,6 +730,7 @@ mod tests {
         let one = a.unwrap().unwrap();
         assert_eq!(one.plays, 39);
         assert_eq!(one.tracks.len(), 1);
+        assert!(one.cards.iter().all(|c| c.recording_id == Some(1)));
         assert!(!one.preview);
         let json = serde_json::to_value(one).unwrap();
         assert_eq!(json, serde_json::to_value(b.unwrap().unwrap()).unwrap());

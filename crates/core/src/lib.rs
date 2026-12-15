@@ -23,7 +23,7 @@ pub use shprotify_sdk::{
     SharedMedia, SharedMusic, SharedTrack, SharingConfig,
 };
 
-pub use player::{Listening, PlaybackOrder, Repeat};
+pub use player::{Listening, PlaybackOrder, Repeat, story_excerpt};
 pub use playlists::PlaylistSnapshot;
 pub use shprotify_sdk::{
     AutomationSchedule, AutomationStatus, ClearedHistory, MissingObject,
