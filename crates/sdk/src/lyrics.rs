@@ -68,7 +68,7 @@ impl Client {
     /// transport failures, or an invalid response.
     pub async fn lyrics(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         recording: i64,
         file: i64,
         release: Option<i64>,
@@ -80,12 +80,7 @@ impl Client {
                 .append_pair("release_id", &release.to_string());
         }
         self.transport
-            .send(
-                Method::GET,
-                url,
-                session.map(|s| s.access_token.as_str()),
-                None,
-            )
+            .send(Method::GET, url, Some(session.access_token.as_str()), None)
             .await?
             .json()
     }

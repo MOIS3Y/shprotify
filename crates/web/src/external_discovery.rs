@@ -414,13 +414,6 @@ fn poll_shared<T: 'static>(
 
 #[component]
 fn CollectionPage(collection: ExternalCollection) -> Element {
-    let app: AppState = use_context();
-    let signed_in = app
-        .connection
-        .read()
-        .as_ref()
-        .is_some_and(|connection| connection.account().is_some());
-    let title = collection.title();
     rsx! {
         section { class: "for-you-page tracks-page",
             nav { aria_label: "External recommendations",
@@ -429,15 +422,10 @@ fn CollectionPage(collection: ExternalCollection) -> Element {
                     "Beyond your library"
                 }
             }
-            if signed_in {
-                if collection == ExternalCollection::CountryChart {
-                    CountryPicker {}
-                } else {
-                    CollectionContents {}
-                }
+            if collection == ExternalCollection::CountryChart {
+                CountryPicker {}
             } else {
-                h1 { "{title}" }
-                Link { to: Route::Account {}, "Sign in to see this mix" }
+                CollectionContents {}
             }
         }
     }

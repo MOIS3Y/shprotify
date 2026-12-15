@@ -240,9 +240,6 @@ pub(crate) fn FavoriteButton(
             favorites.load(app, &[id]).await;
         }
     });
-    if !signed_in(app) {
-        return rsx! {};
-    }
 
     let reaction = favorites.reactions.read().get(&id).copied();
     let liked = reaction.map(|reaction| reaction == Some(Reaction::Like));
@@ -295,41 +292,27 @@ pub(crate) fn DislikeButton(id: i64) -> Element {
     }
 }
 
-fn signed_in(app: AppState) -> bool {
-    app.connection
-        .read()
-        .as_ref()
-        .is_some_and(|connection| connection.account().is_some())
-}
-
 /// Show favorites in the order they were added by the current account.
 #[component]
 pub(crate) fn FavoritesPage(kind: EntityKind) -> Element {
-    let signed_in = signed_in(use_context());
     rsx! {
         section { class: "tracks-page",
             header { class: "catalog-toolbar",
                 h1 { "Favorites" }
-                if signed_in {
-                    LayoutPicker { section: LayoutSection::Favorites }
+                LayoutPicker { section: LayoutSection::Favorites }
+            }
+            nav { class: "for-you-tabs catalog-source-tabs", aria_label: "Favorites",
+                Link { to: Route::Favorites {},
+                    aria_current: (kind == EntityKind::Recording).then_some("page"), "Tracks"
+                }
+                Link { to: Route::FavoriteArtists {},
+                    aria_current: (kind == EntityKind::Artist).then_some("page"), "Artists"
+                }
+                Link { to: Route::FavoriteReleases {},
+                    aria_current: (kind == EntityKind::Release).then_some("page"), "Releases"
                 }
             }
-            if signed_in {
-                nav { class: "for-you-tabs catalog-source-tabs", aria_label: "Favorites",
-                    Link { to: Route::Favorites {},
-                        aria_current: (kind == EntityKind::Recording).then_some("page"), "Tracks"
-                    }
-                    Link { to: Route::FavoriteArtists {},
-                        aria_current: (kind == EntityKind::Artist).then_some("page"), "Artists"
-                    }
-                    Link { to: Route::FavoriteReleases {},
-                        aria_current: (kind == EntityKind::Release).then_some("page"), "Releases"
-                    }
-                }
-                FavoriteList { kind }
-            } else {
-                Link { to: Route::Account {}, "Sign in to view favorites" }
-            }
+            FavoriteList { kind }
         }
     }
 }

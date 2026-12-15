@@ -28,9 +28,8 @@ impl Drop for Reports {
 }
 
 impl Reports {
-    pub(super) fn new(account: Option<i64>) -> Self {
-        let (Some(window), Some(account)) = (web_sys::window(), account)
-        else {
+    pub(super) fn new(account: i64) -> Self {
+        let Some(window) = web_sys::window() else {
             return Self::default();
         };
         let key = format!("shprotify.playback-reports.{account}");

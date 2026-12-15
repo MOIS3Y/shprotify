@@ -35,7 +35,6 @@ use crate::{
     external_discovery::{CandidateAction, use_feedback},
     favorites::use_favorite_ids,
     player::Player,
-    session::AppState,
 };
 
 mod filters;
@@ -48,20 +47,8 @@ use shprotify_core::HistoryOrder;
 /// Browse the current account's listening history.
 #[component]
 pub(crate) fn HistoryPage() -> Element {
-    let app: AppState = use_context();
     let library = use_history_browse();
     let discovery = use_history_browse();
-    let signed_in = app
-        .connection
-        .read()
-        .as_ref()
-        .is_some_and(|connection| connection.account().is_some());
-    if !signed_in {
-        return rsx! {
-            h1 { "History" }
-            Link { to: Route::Account {}, "Sign in to view your history" }
-        };
-    }
     rsx! {
         section { class: "tracks-page",
             header { class: "catalog-toolbar", h1 { "History" } }

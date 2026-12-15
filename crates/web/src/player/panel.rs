@@ -23,7 +23,8 @@ use crate::{
 };
 
 use super::{
-    AUDIO_ID, Action, Player, PlaylistPosition, Repeat, audio, media_session,
+    AUDIO_ID, Action, Player, PlaylistPosition, Repeat, audio,
+    media_session::PublishMediaSession,
     stamp, unix_seconds,
     volume::{Volume, VolumeControl},
 };
@@ -42,18 +43,6 @@ pub(crate) fn PlayActions(
 ) -> Element {
     let player: Player = use_context();
     let app: AppState = use_context();
-    let signed_in = app
-        .connection
-        .read()
-        .as_ref()
-        .is_some_and(|c| c.account().is_some());
-    if !signed_in {
-        return if available {
-            rsx! { Link { to: Route::Account {}, "Sign in to play" } }
-        } else {
-            rsx! {}
-        };
-    }
     let playing = available && current && (player.playing)();
     let label = if playlist.is_some() {
         "Play from this track"
@@ -126,14 +115,6 @@ pub(crate) fn TrackMoreActions(
     let app: AppState = use_context();
     let player: Player = use_context();
     let mut playlists: PlaylistUi = use_context();
-    if !app
-        .connection
-        .read()
-        .as_ref()
-        .is_some_and(|connection| connection.account().is_some())
-    {
-        return rsx! {};
-    }
     let recording = recording_id.filter(|_| available);
     rsx! {
         PlaybackMoreActions {
@@ -207,17 +188,8 @@ pub(crate) fn PlayCollection(
     available: bool,
     #[props(default)] compact: bool,
 ) -> Element {
-    let app: AppState = use_context();
     if !available {
         return rsx! {};
-    }
-    if !app
-        .connection
-        .read()
-        .as_ref()
-        .is_some_and(|connection| connection.account().is_some())
-    {
-        return rsx! { Link { to: Route::Account {}, "Sign in to play" } };
     }
     rsx! { PlayCatalog { group, show_label: !compact, table: compact } }
 }
@@ -265,13 +237,7 @@ pub(crate) fn CatalogActions(
     let player: Player = use_context();
     let app: AppState = use_context();
     let mut playlists: PlaylistUi = use_context();
-    if !available
-        || !app
-            .connection
-            .read()
-            .as_ref()
-            .is_some_and(|connection| connection.account().is_some())
-    {
+    if !available {
         return rsx! {};
     }
     let enqueue = move |_| player.dispatch(app, Action::EnqueueCatalog(group));
@@ -760,22 +726,6 @@ pub(super) fn NowPlaying(
             }
         }
     }
-}
-
-#[component]
-fn PublishMediaSession(
-    title: String,
-    artist: String,
-    album: String,
-) -> Element {
-    use_effect(use_reactive(
-        (&title, &artist, &album),
-        |(title, artist, album)| {
-            media_session::publish(&title, &artist, &album);
-        },
-    ));
-    use_drop(media_session::clear);
-    rsx! {}
 }
 
 #[component]

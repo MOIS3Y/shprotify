@@ -9,7 +9,9 @@ pub(crate) mod clients;
 mod palette;
 pub(crate) mod recommendations;
 pub(crate) use automation::AutomationConfig;
-pub(crate) use clients::{ClientSettings, PlaybackConfig, ProfileConfig};
+pub(crate) use clients::{
+    ClientSettings, PlaybackConfig, ProfileConfig, SharingConfig,
+};
 pub(crate) use palette::WebPalette;
 
 use std::{
@@ -30,6 +32,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
+    /// Public sharing policy.
+    pub(crate) sharing: SharingConfig,
     /// Scoped browser/media credentials.
     pub(crate) playback: PlaybackConfig,
     /// Optional avatar providers.
@@ -449,11 +453,9 @@ impl Default for AuthConfig {
 }
 
 /// External music directories; an empty list keeps catalog-only use possible.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LibraryConfig {
-    /// Allow unauthenticated catalog/search/artwork reads; default true.
-    pub(crate) public_catalog: bool,
     /// Existing readable directories, relative to the working directory or
     /// absolute. Startup resolves aliases and rejects overlapping roots.
     pub(crate) external: ExternalLibraryConfig,
@@ -463,19 +465,6 @@ pub(crate) struct LibraryConfig {
     pub(crate) imports: ImportsConfig,
     /// Optional local audio analysis for recommendations.
     pub(crate) audio_analysis: AudioAnalysisConfig,
-}
-
-impl Default for LibraryConfig {
-    /// Preserve the initial catalog-read policy, with no directories attached.
-    fn default() -> Self {
-        Self {
-            public_catalog: true,
-            external: ExternalLibraryConfig::default(),
-            managed: ManagedLibraryConfig::default(),
-            imports: ImportsConfig::default(),
-            audio_analysis: AudioAnalysisConfig::default(),
-        }
-    }
 }
 
 /// Read-only roots indexed by the external library scanner.
@@ -726,7 +715,7 @@ impl Config {
     /// Project only nonsecret client-access settings into HTTP services.
     pub(crate) fn client_settings(&self) -> ClientSettings {
         ClientSettings {
-            public_catalog: self.library.public_catalog,
+            sharing: self.sharing.clone(),
             gravatar_enabled: self.profile.gravatar.enabled,
             cors_origins: self.http.cors_origins.clone(),
             ticket_ttl_seconds: self.playback.ticket_ttl_seconds,
@@ -893,9 +882,22 @@ impl Config {
             config.http.cors_origins.len() <= 32,
             "At most 32 CORS origins are supported"
         );
-        for origin in &config.http.cors_origins {
+        ensure!(
+            (1..=365).contains(&config.sharing.default_expiration_days),
+            "Invalid sharing.default_expiration_days"
+        );
+        ensure!(
+            (1..=1000).contains(&config.sharing.max_links_per_user),
+            "Invalid sharing.max_links_per_user"
+        );
+        for origin in config
+            .http
+            .cors_origins
+            .iter()
+            .chain(&config.sharing.public_url)
+        {
             let uri: reqwest::Url =
-                origin.parse().context("Invalid CORS origin")?;
+                origin.parse().context("Invalid HTTP origin")?;
             ensure!(
                 matches!(uri.scheme(), "http" | "https")
                     && uri.host_str().is_some()
@@ -906,7 +908,7 @@ impl Config {
                     && uri.path() == "/"
                     && origin.parse::<axum::http::HeaderValue>().is_ok()
                     && uri.origin().ascii_serialization() == *origin,
-                "CORS origins must be exact HTTP(S) origins without a path"
+                "CORS origins and sharing.public_url must be exact HTTP(S) origins without a path"
             );
         }
         config.discovery.apple_music.validate()?;
@@ -965,21 +967,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn public_links_are_opt_in_with_bounded_policy() {
+        assert!(!from_toml("").unwrap().sharing.enabled);
+        let allowed = from_toml(
+            "[sharing]\nenabled=true\npublic_url='https://music.example'",
+        )
+        .unwrap();
+        assert!(allowed.client_settings().sharing.enabled);
+        for bad in [
+            "public_url='https://example/path'",
+            "public_url='https://user:secret@example'",
+            "public_url='javascript:alert(1)'",
+            "default_expiration_days=0",
+            "default_expiration_days=366",
+            "max_links_per_user=0",
+            "max_links_per_user=1001",
+        ] {
+            assert!(from_toml(&format!("[sharing]\n{bad}")).is_err());
+        }
+    }
+
     /// Browser origins are exact canonical origins; media lifetimes are
     /// bounded.
     #[test]
     fn validates_client_access_policy() {
         let defaults = from_toml("").unwrap();
-        assert!(defaults.library.public_catalog);
         assert!(defaults.http.cors_origins.is_empty());
         assert_eq!(defaults.playback.ticket_ttl_seconds, 300);
         let config = from_toml(
             "[http]\ncors_origins=['http://localhost:5173']\n\
-            [library]\npublic_catalog=false\n\
             [playback]\nticket_ttl_seconds=1",
         )
         .unwrap();
-        assert!(!config.client_settings().public_catalog);
+        assert_eq!(config.client_settings().ticket_ttl_seconds, 1);
         for origin in [
             "*",
             "null",

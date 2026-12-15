@@ -32,6 +32,7 @@ mod removals;
 mod scans;
 mod search;
 mod sessions;
+mod shares;
 mod storage;
 mod streaming;
 mod users;
@@ -165,10 +166,17 @@ pub(crate) fn router_with_services(
         .merge(genres::router(pool.clone()))
         .merge(clients::catalog(pool.clone()));
     let media_roots = std::sync::Arc::new(media_roots);
-    let catalog = clients::protect(
-        catalog,
+    let catalog = clients::protect(catalog, pool.clone());
+    let lyrics = crate::lyrics::LyricsService::new(
         pool.clone(),
-        client_settings.public_catalog,
+        media_roots.clone(),
+        lyrics_config,
+    );
+    let stream = streaming::StreamState::new(
+        pool.clone(),
+        media_roots.clone(),
+        client_settings.ticket_ttl_seconds,
+        disk.clone(),
     );
     let v1 = OpenApiRouter::new()
         .merge(clients::router(
@@ -185,11 +193,7 @@ pub(crate) fn router_with_services(
             },
         ))
         .merge(catalog)
-        .merge(lyrics::router(
-            pool.clone(),
-            media_roots.clone(),
-            lyrics_config,
-        ))
+        .merge(lyrics::router(pool.clone(), lyrics.clone()))
         .merge(audio_analysis::mixes(pool.clone(), audio_analysis.clone()))
         .merge(audio_analysis::admin(pool.clone(), audio_analysis.clone()))
         .merge(removals::router(pool.clone(), removal_service))
@@ -208,16 +212,13 @@ pub(crate) fn router_with_services(
         ))
         .merge(imports::router(pool.clone(), imports_service))
         .merge(discovery::router(pool.clone(), discovery_service))
-        .merge(metadata::router(
+        .merge(metadata::router(pool.clone(), metadata_service))
+        .merge(streaming::router(stream.clone()))
+        .merge(shares::router(
             pool.clone(),
-            metadata_service,
-            client_settings.public_catalog,
-        ))
-        .merge(streaming::router(
-            pool.clone(),
-            media_roots.clone(),
-            client_settings.ticket_ttl_seconds,
-            disk.clone(),
+            client_settings.sharing.clone(),
+            stream,
+            lyrics,
         ))
         .merge(sessions::router(pool.clone(), *auth))
         .merge(personal::router(pool.clone()))
@@ -244,7 +245,7 @@ pub(crate) fn router_with_services(
             .nest("/api/v1", v1)
             .split_for_parts();
 
-    docs::catalog_policy(&mut schema, client_settings.public_catalog);
+    docs::catalog_policy(&mut schema);
     clients::cors(
         docs::attach(router, schema, config)
             .fallback(not_found)

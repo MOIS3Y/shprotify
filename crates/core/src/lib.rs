@@ -17,6 +17,11 @@ pub use shprotify_sdk::{
     YearCardKind, YearInMusic,
 };
 mod playlists;
+mod shares;
+pub use shprotify_sdk::{
+    Client as GuestClient, ShareKind, SharePage, ShareSettings, SharedLink,
+    SharedMedia, SharedMusic, SharedTrack, SharingConfig,
+};
 
 pub use player::{Listening, PlaybackOrder, Repeat};
 pub use playlists::PlaylistSnapshot;
@@ -179,14 +184,6 @@ impl Connection {
     /// Requires sign-in. A missing avatar returns HTTP 404.
     pub async fn account_avatar(&self) -> Result<Artwork, Error> {
         self.client.account_avatar(self.require_credential()?).await
-    }
-
-    /// Report whether local policy and session state allow catalog requests.
-    ///
-    /// A session held locally may since have expired or been revoked.
-    /// Handle authorization errors from the server when browsing.
-    pub fn can_browse(&self) -> bool {
-        self.capabilities.public_catalog || self.session.is_some()
     }
 
     /// Issue a password session and verify the account before installing it.
@@ -542,7 +539,9 @@ impl Connection {
         limit: i64,
         offset: i64,
     ) -> Result<ReleasePage, Error> {
-        self.client.releases(self.credential(), limit, offset).await
+        self.client
+            .releases(self.require_credential()?, limit, offset)
+            .await
     }
 
     /// Read a sorted page of releases with the current session.
@@ -560,7 +559,7 @@ impl Connection {
     ) -> Result<ReleasePage, Error> {
         self.client
             .sorted_releases(
-                self.credential(),
+                self.require_credential()?,
                 limit,
                 offset,
                 source,
@@ -576,7 +575,7 @@ impl Connection {
     ///
     /// See [`Client::release`] for lookup and authorization errors.
     pub async fn release(&self, id: i64) -> Result<Release, Error> {
-        self.client.release(self.credential(), id).await
+        self.client.release(self.require_credential()?, id).await
     }
 
     /// Read artwork for a release.
@@ -585,7 +584,7 @@ impl Connection {
     ///
     /// See [`Client::artwork`] for missing artwork and content types.
     pub async fn artwork(&self, id: i64) -> Result<Artwork, Error> {
-        self.client.artwork(self.credential(), id).await
+        self.client.artwork(self.require_credential()?, id).await
     }
 
     /// Read a page of artists with the current session, if present.
@@ -598,7 +597,9 @@ impl Connection {
         limit: i64,
         offset: i64,
     ) -> Result<Page<ArtistSummary>, Error> {
-        self.client.artists(self.credential(), limit, offset).await
+        self.client
+            .artists(self.require_credential()?, limit, offset)
+            .await
     }
 
     /// Read a sorted page of artists with the current session.
@@ -616,7 +617,7 @@ impl Connection {
     ) -> Result<Page<ArtistSummary>, Error> {
         self.client
             .sorted_artists(
-                self.credential(),
+                self.require_credential()?,
                 limit,
                 offset,
                 source,
@@ -632,7 +633,7 @@ impl Connection {
     ///
     /// See [`Client::artist`] for lookup and authorization errors.
     pub async fn artist(&self, id: i64) -> Result<ArtistSummary, Error> {
-        self.client.artist(self.credential(), id).await
+        self.client.artist(self.require_credential()?, id).await
     }
 
     /// Read one page of the artist's credited releases.
@@ -647,7 +648,7 @@ impl Connection {
         offset: i64,
     ) -> Result<ReleasePage, Error> {
         self.client
-            .artist_releases(self.credential(), id, limit, offset)
+            .artist_releases(self.require_credential()?, id, limit, offset)
             .await
     }
 
@@ -663,7 +664,7 @@ impl Connection {
         offset: i64,
     ) -> Result<ReleasePage, Error> {
         self.client
-            .recording_releases(self.credential(), id, limit, offset)
+            .recording_releases(self.require_credential()?, id, limit, offset)
             .await
     }
 
@@ -678,7 +679,7 @@ impl Connection {
         offset: i64,
     ) -> Result<Page<Recording>, Error> {
         self.client
-            .recordings(self.credential(), limit, offset)
+            .recordings(self.require_credential()?, limit, offset)
             .await
     }
 
@@ -697,7 +698,7 @@ impl Connection {
     ) -> Result<Page<Recording>, Error> {
         self.client
             .sorted_recordings(
-                self.credential(),
+                self.require_credential()?,
                 limit,
                 offset,
                 source,
@@ -722,7 +723,7 @@ impl Connection {
     ) -> Result<Page<Recording>, Error> {
         self.client
             .recordings_with_status(
-                self.credential(),
+                self.require_credential()?,
                 limit,
                 offset,
                 sort,
@@ -744,7 +745,7 @@ impl Connection {
         offset: i64,
     ) -> Result<Page<Recording>, Error> {
         self.client
-            .artist_recordings(self.credential(), id, limit, offset)
+            .artist_recordings(self.require_credential()?, id, limit, offset)
             .await
     }
 
@@ -762,7 +763,7 @@ impl Connection {
     ) -> Result<Page<Recording>, Error> {
         self.client
             .popular_artist_recordings(
-                self.credential(),
+                self.require_credential()?,
                 id,
                 limit,
                 offset,
@@ -783,7 +784,7 @@ impl Connection {
         offset: i64,
     ) -> Result<Page<Track>, Error> {
         self.client
-            .release_tracks(self.credential(), id, limit, offset)
+            .release_tracks(self.require_credential()?, id, limit, offset)
             .await
     }
 
@@ -793,7 +794,7 @@ impl Connection {
     ///
     /// See [`Client::recording`] for lookup and authorization errors.
     pub async fn recording(&self, id: i64) -> Result<Recording, Error> {
-        self.client.recording(self.credential(), id).await
+        self.client.recording(self.require_credential()?, id).await
     }
 
     /// Look up lyrics for the selected playback file and release.
@@ -808,7 +809,7 @@ impl Connection {
         release: Option<i64>,
     ) -> Result<Lyrics, Error> {
         self.client
-            .lyrics(self.credential(), recording, file, release)
+            .lyrics(self.require_credential()?, recording, file, release)
             .await
     }
 
@@ -832,9 +833,9 @@ impl Connection {
         &self,
         recording_id: i64,
         file_id: i64,
-    ) -> Result<String, Error> {
+    ) -> Result<Option<String>, Error> {
         self.client
-            .audio_file_path(self.credential(), recording_id, file_id)
+            .audio_file_path(self.require_credential()?, recording_id, file_id)
             .await
     }
 
@@ -849,7 +850,7 @@ impl Connection {
         file_id: i64,
     ) -> Result<Option<AudioTags>, Error> {
         self.client
-            .audio_file_tags(self.credential(), recording_id, file_id)
+            .audio_file_tags(self.require_credential()?, recording_id, file_id)
             .await
     }
 
@@ -862,7 +863,9 @@ impl Connection {
         &self,
         ids: &[i64],
     ) -> Result<RecordingBatch, Error> {
-        self.client.recording_batch(self.credential(), ids).await
+        self.client
+            .recording_batch(self.require_credential()?, ids)
+            .await
     }
 
     /// Browse the current account's favorite artists.
@@ -984,7 +987,7 @@ impl Connection {
         offset: i64,
     ) -> Result<SearchPage, Error> {
         self.client
-            .search(self.credential(), phrase, limit, offset)
+            .search(self.require_credential()?, phrase, limit, offset)
             .await
     }
 
@@ -1003,7 +1006,7 @@ impl Connection {
     ) -> Result<SearchPage, Error> {
         self.client
             .search_kind(
-                self.credential(),
+                self.require_credential()?,
                 kind,
                 phrase,
                 limit,
@@ -1025,7 +1028,7 @@ impl Connection {
         offset: i64,
     ) -> Result<Page<Genre>, Error> {
         self.client
-            .genres(self.credential(), phrase, limit, offset)
+            .genres(self.require_credential()?, phrase, limit, offset)
             .await
     }
 
@@ -1040,7 +1043,7 @@ impl Connection {
         offset: i64,
     ) -> Result<GenreCollectionsPage, Error> {
         self.client
-            .genre_collections(self.credential(), limit, offset)
+            .genre_collections(self.require_credential()?, limit, offset)
             .await
     }
 
@@ -1056,7 +1059,7 @@ impl Connection {
         offset: i64,
     ) -> Result<GenreRecordingsPage, Error> {
         self.client
-            .genre_collection(self.credential(), id, limit, offset)
+            .genre_collection(self.require_credential()?, id, limit, offset)
             .await
     }
 
@@ -1072,7 +1075,7 @@ impl Connection {
         limit: usize,
     ) -> Result<Vec<i64>, Error> {
         self.client
-            .genre_queue_ids(self.credential(), id, formats, limit)
+            .genre_queue_ids(self.require_credential()?, id, formats, limit)
             .await
     }
 
@@ -1087,7 +1090,7 @@ impl Connection {
         id: i64,
     ) -> Result<Artwork, Error> {
         self.client
-            .entity_artwork(self.credential(), kind, id)
+            .entity_artwork(self.require_credential()?, kind, id)
             .await
     }
 
@@ -1201,7 +1204,9 @@ impl Connection {
         &self,
         id: i64,
     ) -> Result<SimilarTracks, Error> {
-        self.client.similar_tracks(self.credential(), id).await
+        self.client
+            .similar_tracks(self.require_credential()?, id)
+            .await
     }
 
     /// Save a versioned correction to a catalog entity.

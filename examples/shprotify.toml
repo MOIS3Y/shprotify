@@ -79,6 +79,32 @@ ticket_ttl_seconds = 300
 
 # --- Database and music library ---
 
+[sharing]
+# Allow accounts to create public links to selected music.
+# Example: enabled = true
+# Env: SHPROTIFY_SHARING__ENABLED=true
+enabled = false
+# External origin for copied links. Defaults to the client’s server address.
+# Example: public_url = "https://music.example.com"
+# Env: SHPROTIFY_SHARING__PUBLIC_URL=https://music.example.com
+# public_url = "https://music.example.com"
+# Default expiry in days, 1..365.
+# Example: default_expiration_days = 7
+# Env: SHPROTIFY_SHARING__DEFAULT_EXPIRATION_DAYS=7
+default_expiration_days = 7
+# Allow a download button. Playback always delivers the original bytes.
+# Example: allow_downloads = true
+# Env: SHPROTIFY_SHARING__ALLOW_DOWNLOADS=true
+allow_downloads = false
+# Allow owners to create links that never expire.
+# Example: allow_permanent = true
+# Env: SHPROTIFY_SHARING__ALLOW_PERMANENT=true
+allow_permanent = false
+# Saved links per account including expired links, 1..1000.
+# Example: max_links_per_user = 100
+# Env: SHPROTIFY_SHARING__MAX_LINKS_PER_USER=100
+max_links_per_user = 100
+
 [database]
 # Relative paths use the process working directory.
 # Defaults to shprotify.db in the application data directory.
@@ -87,14 +113,6 @@ ticket_ttl_seconds = 300
 # Example: path = "/srv/shprotify/shprotify.db"
 # Env: SHPROTIFY_DATABASE__PATH=/srv/shprotify/shprotify.db
 # path = "/srv/shprotify/shprotify.db"
-
-[library]
-# Public catalog/search/artwork by default. False requires an active Bearer
-# credential for all catalog reads. Playback/personal routes always require
-# authentication. /api/v1/capabilities and /api/v1/health stay public.
-# Example: public_catalog = true
-# Env: SHPROTIFY_LIBRARY__PUBLIC_CATALOG=true
-public_catalog = true
 
 # Read-only external collections. Repeat the table for each source.
 # Use a unique, stable ID (1-64 ASCII letters, digits, '-' or '_').

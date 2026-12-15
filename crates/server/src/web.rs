@@ -75,6 +75,8 @@ pub(crate) async fn router(
         "/history",
         "/insights",
         "/insights/year",
+        "/share",
+        "/shares",
         "/playlists",
         "/playlists/new",
         "/playlists/{id}",

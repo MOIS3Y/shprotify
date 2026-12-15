@@ -2,8 +2,8 @@
 //!
 //! A [`Client`] uses one [`ServerAddress`] for API requests. Read
 //! [`Client::capabilities`] for server policy and page limits before
-//! browsing. Public catalog reads can omit a session. Use [`Client::login`]
-//! to obtain a [`Credential`] for private catalog reads and account actions.
+//! browsing. Use [`Client::login`]
+//! to obtain a [`Credential`] for catalog reads and account actions.
 //!
 //! Native builds use reqwest and the system trust roots. Browser builds use
 //! Fetch with ambient credentials disabled. Both reject redirects and use
@@ -27,7 +27,7 @@
 //!     let policy = client.capabilities().await?;
 //!     let session = client.login(name, password).await?;
 //!     let releases = client
-//!         .releases(Some(&session), policy.pagination.default, 0)
+//!         .releases(&session, policy.pagination.default, 0)
 //!         .await;
 //!     client.logout(&session).await?;
 //!     Ok(releases?)
@@ -59,6 +59,8 @@ mod metadata;
 mod playback;
 mod playlists;
 mod scans;
+mod shares;
+pub use shares::*;
 mod storage;
 pub use storage::{MissingObject, MissingPage, StorageCheck, StorageStatus};
 mod transport;
@@ -134,8 +136,8 @@ pub struct Client {
 /// Server identity and feature policy available before sign-in.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Capabilities {
-    /// Allow catalog reads without a session.
-    pub public_catalog: bool,
+    /// Public link policy.
+    pub sharing: SharingConfig,
     /// At least one external library folder is configured.
     #[serde(default)]
     pub external_library_enabled: bool,

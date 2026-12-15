@@ -24,9 +24,8 @@ All API operations are served under `/api/v1`.
 Sections follow the client workflow: sign in, browse the catalog, play music,
 manage personal collections, discover music and acquire selected tracks.
 Sections prefixed `Admin:` require the administrator role. Catalog reads,
-search and artwork follow `library.public_catalog`.
-Playback and personal data require
-an active Bearer credential. Each operation documents its own permissions.
+search, artwork, playback and personal data require an active Bearer
+credential. Each operation documents its own permissions.
 
 Library scans and shared catalog maintenance are under `Admin: Library`
 and `Admin: Catalog`. Metadata corrections and external proposal review are
@@ -55,6 +54,8 @@ HEAD responses have no body, including error responses."
             "Password login and session logout."),
         (name = "Account", description =
             "Current account identity and role."),
+        (name = "Sharing", description =
+            "Manage public snapshots, exchange link secrets for scoped media access."),
         (name = "Search", description =
             "Search the shared music catalog."),
         (name = "Artists", description =
@@ -133,7 +134,7 @@ impl utoipa::Modify for PersonalSecurity {
 
 /// Document the actual startup policy for every catalog read section.
 /// Media and administrator operations keep their independent security rules.
-pub(super) fn catalog_policy(api: &mut openapi::OpenApi, public: bool) {
+pub(super) fn catalog_policy(api: &mut openapi::OpenApi) {
     const CATALOG: [&str; 7] = [
         "Search",
         "Artists",
@@ -157,13 +158,11 @@ pub(super) fn catalog_policy(api: &mut openapi::OpenApi, public: bool) {
                 openapi::Ref::new("#/components/responses/ErrorResponse")
                     .into(),
             );
-            if !public {
-                operation.security =
-                    Some(vec![openapi::security::SecurityRequirement::new(
-                        "personal_key",
-                        std::iter::empty::<String>(),
-                    )]);
-            }
+            operation.security =
+                Some(vec![openapi::security::SecurityRequirement::new(
+                    "personal_key",
+                    std::iter::empty::<String>(),
+                )]);
         }
     }
 }

@@ -398,10 +398,10 @@ pub(crate) struct RecordingDetail {
 pub(crate) struct ExternalSource {
     /// Stable source name, absent until a legacy root is configured.
     source_id: Option<String>,
-    /// Configured external library root.
-    library: String,
-    /// Last indexed path relative to the library.
-    path: String,
+    /// Configured external library root (administrators only).
+    pub(crate) library: Option<String>,
+    /// Last indexed path relative to the library (administrators only).
+    pub(crate) path: Option<String>,
     /// Last successfully observed content digest.
     sha256: Option<String>,
     /// Whether this path was present at the last complete scan.

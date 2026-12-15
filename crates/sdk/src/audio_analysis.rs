@@ -168,14 +168,14 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns errors for a missing recording, a private catalog without a
+    /// Returns errors for a missing recording, a request without a
     /// valid session, or transport and response failures.
     pub async fn similar_tracks(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         recording_id: i64,
     ) -> Result<SimilarTracks, Error> {
-        self.get(&format!("recordings/{recording_id}/similar"), session)
+        self.get(&format!("recordings/{recording_id}/similar"), Some(session))
             .await?
             .json()
     }

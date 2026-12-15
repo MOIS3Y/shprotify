@@ -10,10 +10,9 @@ use std::collections::{HashMap, HashSet};
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, ListMusic, ListOrdered, ListPlus, Pause, Pencil, Play, Plus,
-    Shuffle, Trash2, UserRound, Users, X,
+    Shuffle, Trash2, UserRound, Users,
 };
 use dioxus_primitives::{
-    dialog::{DialogContent, DialogRoot, DialogTitle},
     toast::{ToastOptions, use_toast},
     tooltip::{Tooltip, TooltipContent, TooltipTrigger},
 };
@@ -29,6 +28,7 @@ use crate::{
         alert_dialog::ConfirmDialog,
         button::{Button, ButtonVariant},
         card::Card,
+        edit_dialog::EditDialog,
         empty_state::EmptyState,
         input::Input,
         switch::Switch,
@@ -80,13 +80,6 @@ impl PlaylistUi {
     }
 }
 
-fn signed_in(app: AppState) -> bool {
-    app.connection
-        .read()
-        .as_ref()
-        .is_some_and(|connection| connection.account().is_some())
-}
-
 fn use_playlists(
     offset: Signal<i64>,
     shared: bool,
@@ -114,18 +107,15 @@ fn use_playlists(
 /// Browse and manage the signed-in account's playlists.
 #[component]
 pub(crate) fn PlaylistsPage(#[props(default)] shared: bool) -> Element {
-    let app: AppState = use_context();
     let mut creating = use_signal(|| false);
     let busy = use_signal(|| false);
     let nav = use_navigator();
     rsx! {
         section { class: "playlist-page",
             h1 { "Playlists" }
-            if signed_in(app) {
-                nav { class: "for-you-tabs playlist-tabs", aria_label: "Playlist visibility",
-                    Link { to: Route::Playlists {}, aria_current: (!shared).then_some("page"), "My playlists" }
-                    Link { to: Route::SharedPlaylists {}, aria_current: shared.then_some("page"), "Shared playlists" }
-                }
+            nav { class: "for-you-tabs playlist-tabs", aria_label: "Playlist visibility",
+                Link { to: Route::Playlists {}, aria_current: (!shared).then_some("page"), "My playlists" }
+                Link { to: Route::SharedPlaylists {}, aria_current: shared.then_some("page"), "Shared playlists" }
             }
             Card { class: "for-you-wave playlist-hero playlist-list-hero",
                 div { class: "for-you-wave-copy",
@@ -136,9 +126,7 @@ pub(crate) fn PlaylistsPage(#[props(default)] shared: bool) -> Element {
                         h2 { "Your playlists" }
                         p { "Collect tracks for any mood and play them in the order you choose." }
                     }
-                    if !signed_in(app) {
-                        Link { to: Route::Account {}, "Sign in to view playlists" }
-                    } else if !shared {
+                    if !shared {
                         Button { onclick: move |_| creating.set(true),
                             Plus { size: "1rem" }
                             "New playlist"
@@ -150,20 +138,18 @@ pub(crate) fn PlaylistsPage(#[props(default)] shared: bool) -> Element {
                     else { ListMusic { size: "3.25rem" } }
                 }
             }
-            if signed_in(app) {
-                PlaylistList { key: "{shared}", shared }
-                if creating() {
-                    PlaylistDialog {
-                        title: "New playlist", busy,
-                        on_close: move |_| creating.set(false),
-                        PlaylistForm {
-                            busy,
-                            on_saved: move |playlist: Playlist| {
-                                creating.set(false);
-                                nav.push(Route::PlaylistDetail { id: playlist.id });
-                            },
-                            on_cancel: move |_| creating.set(false),
-                        }
+            PlaylistList { key: "{shared}", shared }
+            if creating() {
+                EditDialog {
+                    title: "New playlist", busy,
+                    on_close: move |_| creating.set(false),
+                    PlaylistForm {
+                        busy,
+                        on_saved: move |playlist: Playlist| {
+                            creating.set(false);
+                            nav.push(Route::PlaylistDetail { id: playlist.id });
+                        },
+                        on_cancel: move |_| creating.set(false),
                     }
                 }
             }
@@ -447,7 +433,7 @@ fn PlaylistEditDialog(
         *ui.revision.write() += 1;
     });
     rsx! {
-        PlaylistDialog { title, busy, on_close,
+        EditDialog { title, busy, on_close,
             match edit {
                 PlaylistEdit::Details(id) => rsx! {
                     EditPlaylistForm { id, busy,
@@ -457,35 +443,6 @@ fn PlaylistEditDialog(
                 PlaylistEdit::Tracks(id) => rsx! {
                     editor::PlaylistEditor { id, busy, on_close, on_saved: saved }
                 },
-            }
-        }
-    }
-}
-
-#[component]
-fn PlaylistDialog(
-    title: &'static str,
-    busy: Signal<bool>,
-    on_close: EventHandler<()>,
-    children: Element,
-) -> Element {
-    rsx! {
-        DialogRoot {
-            class: "metadata-overlay", open: true,
-            on_open_change: move |visible: bool| {
-                if !visible && !busy() { on_close.call(()); }
-            },
-            DialogContent { class: "metadata-dialog playlist-edit-dialog", tabindex: "-1",
-                header {
-                    DialogTitle { "{title}" }
-                    Button {
-                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        disabled: busy(), aria_label: "Close dialog",
-                        onclick: move |_| on_close.call(()),
-                        X { size: "1rem" }
-                    }
-                }
-                div { class: "playlist-dialog-body", {children} }
             }
         }
     }
@@ -506,23 +463,18 @@ fn BackToPlaylists(#[props(default)] shared: bool) -> Element {
 /// Show the private playlist creation form for the signed-in account.
 #[component]
 pub(crate) fn CreatePlaylistPage() -> Element {
-    let app: AppState = use_context();
     let nav = use_navigator();
     let busy = use_signal(|| false);
     rsx! {
         section { class: "playlist-page",
             BackToPlaylists {}
             h1 { "New playlist" }
-            if signed_in(app) {
-                Card { class: "playlist-form-card",
-                    PlaylistForm { busy,
-                        on_saved: move |playlist: Playlist| {
-                            nav.push(Route::PlaylistDetail { id: playlist.id });
-                        },
-                    }
+            Card { class: "playlist-form-card",
+                PlaylistForm { busy,
+                    on_saved: move |playlist: Playlist| {
+                        nav.push(Route::PlaylistDetail { id: playlist.id });
+                    },
                 }
-            } else {
-                Link { to: Route::Account {}, "Sign in to create a playlist" }
             }
         }
     }
@@ -531,21 +483,16 @@ pub(crate) fn CreatePlaylistPage() -> Element {
 /// Load metadata for the dedicated playlist edit route.
 #[component]
 pub(crate) fn EditPlaylistPage(id: i64) -> Element {
-    let app: AppState = use_context();
     let nav = use_navigator();
     let busy = use_signal(|| false);
     rsx! {
         section { class: "playlist-page",
             BackToPlaylists {}
             h1 { "Edit playlist" }
-            if signed_in(app) {
-                Card { class: "playlist-form-card",
-                    EditPlaylistForm { id, busy,
-                        on_saved: move |_| { nav.push(Route::Playlists {}); },
-                    }
+            Card { class: "playlist-form-card",
+                EditPlaylistForm { id, busy,
+                    on_saved: move |_| { nav.push(Route::Playlists {}); },
                 }
-            } else {
-                Link { to: Route::Account {}, "Sign in to edit this playlist" }
             }
         }
     }
@@ -691,15 +638,9 @@ fn PlaylistForm(
 /// Display a playlist and its ordered track occurrences.
 #[component]
 pub(crate) fn PlaylistPage(id: i64) -> Element {
-    let app: AppState = use_context();
     rsx! {
         section { class: "playlist-page tracks-page",
-            if signed_in(app) {
-                PlaylistView { id }
-            } else {
-                DetailNavigation { BackToPlaylists {} }
-                Link { to: Route::Account {}, "Sign in to view this playlist" }
-            }
+            PlaylistView { id }
         }
     }
 }
@@ -836,6 +777,10 @@ fn PlaylistView(id: i64) -> Element {
                             }
                             if *owned {
                                 if has_tracks {
+                                    crate::shares::ShareButton {
+                                        kind: shprotify_core::ShareKind::Playlist,
+                                        target: id, title: playlist.name.clone(),
+                                    }
                                     PlaylistHeaderAction {
                                         label: "Edit tracks",
                                         on_press: move |_| editing.set(Some(PlaylistEdit::Tracks(id))),
@@ -893,11 +838,7 @@ fn PlaylistView(id: i64) -> Element {
 /// Open the playlist selection menu for a recording.
 #[component]
 pub(crate) fn AddToPlaylist(id: Option<i64>) -> Element {
-    let app: AppState = use_context();
     let mut ui: PlaylistUi = use_context();
-    if !signed_in(app) {
-        return rsx! {};
-    }
     rsx! {
         Button {
             variant: ButtonVariant::Ghost, "data-size": "icon-sm",

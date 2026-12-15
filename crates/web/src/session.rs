@@ -129,17 +129,12 @@ impl AppState {
 /// Authenticate against the configured origin and return to the current route.
 #[component]
 pub(crate) fn Login() -> Element {
-    let mut state: AppState = use_context();
+    let state: AppState = use_context();
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut name = use_signal(String::new);
     let mut password = use_signal(String::new);
     let expired = (state.expired)();
-    let public = state
-        .connection
-        .read()
-        .as_ref()
-        .is_some_and(|c| c.can_browse());
 
     rsx! {
         form {
@@ -191,13 +186,6 @@ pub(crate) fn Login() -> Element {
             Button { r#type: "submit", disabled: busy(),
                 if busy() { "Signing in…" } else { "Sign in" }
             }
-            if public && expired {
-                Button {
-                    r#type: "button", disabled: busy(),
-                    onclick: move |_| state.expired.set(false),
-                    "Continue without signing in"
-                }
-            }
             }
             }
         }
@@ -215,15 +203,7 @@ pub(crate) fn AccountPage() -> Element {
         return rsx! {};
     };
     let Some(account) = connection.account() else {
-        return rsx! {
-            section { class: "account-page",
-                h1 { "Account" }
-                div { class: "account-grid",
-                    Login {}
-                    ServerInfo {}
-                }
-            }
-        };
+        return rsx! {};
     };
     let is_admin = account.role == "admin";
     let role = if is_admin { "Administrator" } else { "Member" };
@@ -311,11 +291,6 @@ fn ServerInfo(#[props(default)] is_admin: bool) -> Element {
     };
     let address = connection.address().as_str();
     let policy = connection.capabilities();
-    let catalog = if policy.public_catalog {
-        "Public"
-    } else {
-        "Private"
-    };
     rsx! {
         Card { class: "account-panel",
             h2 { "Server" }
@@ -324,8 +299,6 @@ fn ServerInfo(#[props(default)] is_admin: bool) -> Element {
                 dd { "{address}" }
                 dt { "Version" }
                 dd { "{policy.server_version}" }
-                dt { "Catalog" }
-                dd { "{catalog}" }
             }
             if is_admin {
                 Link { class: "account-link", to: Route::Server {},

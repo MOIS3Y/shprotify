@@ -70,8 +70,9 @@ pub(crate) fn audio_details(
 ) -> Element {
     let source = recording.external_source.as_ref();
     let file = recording.files.first();
-    let path = source.map(|source| {
-        format!("{}/{}", source.library.trim_end_matches('/'), source.path)
+    let path = source.and_then(|source| {
+        let root = source.library.as_deref()?.trim_end_matches('/');
+        Some(format!("{root}/{}", source.path.as_deref()?))
     });
     let sha256 = source.and_then(|source| source.sha256.as_deref());
 
@@ -534,7 +535,10 @@ fn FilePath(recording_id: i64, file_id: i64) -> Element {
     let query = use_catalog(move |connection, _| async move {
         connection.audio_file_path(recording_id, file_id).await
     });
-    query_view(query, |path| rsx! { FileLocation { path: path.clone() } })
+    query_view(
+        query,
+        |path| rsx! { if let Some(path) = path {FileLocation { path: path.clone() }} },
+    )
 }
 
 #[component]

@@ -198,7 +198,7 @@ pub(crate) fn session_token() -> anyhow::Result<String> {
 }
 
 /// Combine a credential kind with 256 bits of operating system randomness.
-fn random_token(prefix: &str) -> anyhow::Result<String> {
+pub(crate) fn random_token(prefix: &str) -> anyhow::Result<String> {
     let mut bytes = [0_u8; 32];
     getrandom::fill(&mut bytes)
         .map_err(|_| anyhow::anyhow!("OS randomness is unavailable"))?;

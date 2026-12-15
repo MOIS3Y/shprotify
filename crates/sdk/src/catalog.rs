@@ -1,12 +1,9 @@
-//! Read models and requests for the public catalog.
+//! Read models and requests for the authenticated catalog.
 //!
 //! The API exposes different identifiers for a recording, a track's
 //! occurrence on a release, and an audio file. Browse results may contain
 //! the same recording at more than one track position.
 //!
-//! Catalog methods take an optional session. Omit it for anonymous reads
-//! when [`crate::Capabilities::public_catalog`] allows them. For a private
-//! catalog, a missing or unusable session normally produces HTTP 401.
 //! Lookup by ID may return HTTP 404.
 //!
 //! Paged methods take a nonnegative offset and a positive limit bounded by
@@ -281,9 +278,9 @@ pub struct ExternalSource {
     /// Stable source name, absent until a legacy root is configured.
     pub source_id: Option<String>,
     /// Configured library root.
-    pub library: String,
+    pub library: Option<String>,
     /// Path within the library.
-    pub path: String,
+    pub path: Option<String>,
     /// Last verified content hash.
     pub sha256: Option<String>,
     /// Whether the last complete scan found the file.
@@ -398,7 +395,7 @@ impl Client {
     /// response errors.
     pub async fn releases(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         limit: i64,
         offset: i64,
     ) -> Result<ReleasePage, Error> {
@@ -416,7 +413,7 @@ impl Client {
     /// or a failed request.
     pub async fn sorted_releases(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         limit: i64,
         offset: i64,
         source: Option<CatalogSource>,
@@ -443,10 +440,12 @@ impl Client {
     /// and response failures return [`Error`].
     pub async fn release(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         id: i64,
     ) -> Result<Release, Error> {
-        self.get(&format!("releases/{id}"), session).await?.json()
+        self.get(&format!("releases/{id}"), Some(session))
+            .await?
+            .json()
     }
 
     /// Load an artist by stable catalog ID.
@@ -457,10 +456,12 @@ impl Client {
     /// and response failures return [`Error`].
     pub async fn artist(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         id: i64,
     ) -> Result<ArtistSummary, Error> {
-        self.get(&format!("artists/{id}"), session).await?.json()
+        self.get(&format!("artists/{id}"), Some(session))
+            .await?
+            .json()
     }
 
     /// Load a page of artists in the server's default order.
@@ -471,7 +472,7 @@ impl Client {
     /// response errors.
     pub async fn artists(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         limit: i64,
         offset: i64,
     ) -> Result<Page<ArtistSummary>, Error> {
@@ -489,7 +490,7 @@ impl Client {
     /// or a failed request.
     pub async fn sorted_artists(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         limit: i64,
         offset: i64,
         source: Option<CatalogSource>,
@@ -516,7 +517,7 @@ impl Client {
     /// transport, and response failures return [`Error`].
     pub async fn artist_releases(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         id: i64,
         limit: i64,
         offset: i64,
@@ -539,7 +540,7 @@ impl Client {
     /// transport, and response failures return [`Error`].
     pub async fn recording_releases(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         id: i64,
         limit: i64,
         offset: i64,
@@ -562,7 +563,7 @@ impl Client {
     /// response errors.
     pub async fn recordings(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         limit: i64,
         offset: i64,
     ) -> Result<Page<Recording>, Error> {
@@ -586,7 +587,7 @@ impl Client {
     /// or a failed request.
     pub async fn sorted_recordings(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         limit: i64,
         offset: i64,
         source: Option<CatalogSource>,
@@ -612,7 +613,7 @@ impl Client {
     /// See [`Self::sorted_recordings`] for supported keys and request errors.
     pub async fn recordings_with_status(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         limit: i64,
         offset: i64,
         sort: CatalogSort,
@@ -640,7 +641,7 @@ impl Client {
     /// transport, and response failures return [`Error`].
     pub async fn artist_recordings(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         id: i64,
         limit: i64,
         offset: i64,
@@ -662,7 +663,7 @@ impl Client {
     /// Returns an error for an unknown artist or a failed request.
     pub async fn popular_artist_recordings(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         id: i64,
         limit: i64,
         offset: i64,
@@ -692,7 +693,7 @@ impl Client {
     /// transport, and response failures return [`Error`].
     pub async fn release_tracks(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         id: i64,
         limit: i64,
         offset: i64,
@@ -715,13 +716,15 @@ impl Client {
     /// transport, and response failures return [`Error`].
     pub async fn recording(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         id: i64,
     ) -> Result<Recording, Error> {
-        self.get(&format!("recordings/{id}"), session).await?.json()
+        self.get(&format!("recordings/{id}"), Some(session))
+            .await?
+            .json()
     }
 
-    /// Read the absolute server path of a file belonging to a recording.
+    /// Read the server path. Only administrators receive a path.
     ///
     /// # Errors
     ///
@@ -729,17 +732,18 @@ impl Client {
     /// transport, and response failures return [`Error`].
     pub async fn audio_file_path(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         recording_id: i64,
         file_id: i64,
-    ) -> Result<String, Error> {
+    ) -> Result<Option<String>, Error> {
         #[derive(Deserialize)]
         struct FileLocation {
-            path: String,
+            path: Option<String>,
         }
 
         let endpoint = format!("recordings/{recording_id}/files/{file_id}");
-        let file: FileLocation = self.get(&endpoint, session).await?.json()?;
+        let file: FileLocation =
+            self.get(&endpoint, Some(session)).await?.json()?;
         Ok(file.path)
     }
 
@@ -752,12 +756,12 @@ impl Client {
     /// Returns [`Error`] for other HTTP, transport, or response failures.
     pub async fn audio_file_tags(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         recording_id: i64,
         file_id: i64,
     ) -> Result<Option<AudioTags>, Error> {
         let path = format!("recordings/{recording_id}/files/{file_id}/tags");
-        match self.get(&path, session).await?.json() {
+        match self.get(&path, Some(session)).await?.json() {
             Ok(tags) => Ok(Some(tags)),
             Err(Error::Http(error))
                 if error.status() == StatusCode::NOT_FOUND =>
@@ -775,19 +779,14 @@ impl Client {
     /// Returns an error for invalid IDs, denied access, or request failures.
     pub async fn recording_batch(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         ids: &[i64],
     ) -> Result<RecordingBatch, Error> {
         let ids = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
         let mut url = self.address.endpoint("recordings/batch");
         url.query_pairs_mut().append_pair("ids", &ids);
         self.transport
-            .send(
-                Method::GET,
-                url,
-                session.map(|s| s.access_token.as_str()),
-                None,
-            )
+            .send(Method::GET, url, Some(session.access_token.as_str()), None)
             .await?
             .json()
     }
@@ -803,7 +802,7 @@ impl Client {
     /// authorization, transport, and response failures.
     pub async fn search(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         phrase: &str,
         limit: i64,
         offset: i64,
@@ -825,7 +824,7 @@ impl Client {
     /// Returns the same query and request errors as [Self::search].
     pub async fn search_kind(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         kind: EntityKind,
         phrase: &str,
         limit: i64,
@@ -853,7 +852,7 @@ impl Client {
     /// Returns an error for invalid pagination or a rejected request.
     pub async fn genres(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         phrase: &str,
         limit: i64,
         offset: i64,
@@ -869,7 +868,7 @@ impl Client {
     /// Returns an error if the catalog request fails.
     pub async fn genre_collections(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         limit: i64,
         offset: i64,
     ) -> Result<GenreCollectionsPage, Error> {
@@ -884,7 +883,7 @@ impl Client {
     /// Returns an error for an unknown genre or a failed request.
     pub async fn genre_collection(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         id: i64,
         limit: i64,
         offset: i64,
@@ -906,7 +905,7 @@ impl Client {
     /// Returns an error if the catalog request fails.
     pub async fn genre_queue_ids(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         id: i64,
         formats: &[&str],
         limit: usize,
@@ -918,12 +917,7 @@ impl Client {
             .append_pair("formats", &formats.join(","))
             .append_pair("limit", &limit.to_string());
         self.transport
-            .send(
-                Method::GET,
-                url,
-                session.map(|s| s.access_token.as_str()),
-                None,
-            )
+            .send(Method::GET, url, Some(session.access_token.as_str()), None)
             .await?
             .json()
     }
@@ -931,7 +925,7 @@ impl Client {
     async fn catalog_page<'a, T: DeserializeOwned>(
         &self,
         path: &str,
-        session: Option<&Credential>,
+        session: &Credential,
         limit: i64,
         offset: i64,
         query_pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
@@ -942,12 +936,7 @@ impl Client {
             .append_pair("offset", &offset.to_string())
             .extend_pairs(query_pairs);
         self.transport
-            .send(
-                Method::GET,
-                url,
-                session.map(|s| s.access_token.as_str()),
-                None,
-            )
+            .send(Method::GET, url, Some(session.access_token.as_str()), None)
             .await?
             .json()
     }
@@ -959,7 +948,7 @@ impl Client {
     /// See [`Self::entity_artwork`] for missing artwork and content types.
     pub async fn artwork(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         id: i64,
     ) -> Result<Artwork, Error> {
         self.entity_artwork(session, EntityKind::Release, id).await
@@ -977,12 +966,15 @@ impl Client {
     /// request failures return [`Error`].
     pub async fn entity_artwork(
         &self,
-        session: Option<&Credential>,
+        session: &Credential,
         kind: EntityKind,
         id: i64,
     ) -> Result<Artwork, Error> {
         let response = self
-            .get(&format!("artwork/{}/{id}", kind.path_segment()), session)
+            .get(
+                &format!("artwork/{}/{id}", kind.path_segment()),
+                Some(session),
+            )
             .await?;
         Artwork::from_response(response)
     }

@@ -18,6 +18,7 @@ use crate::{catalog::CatalogGroup, session::AppState};
 
 mod artwork_motion;
 mod expanded;
+pub(crate) mod guest;
 mod media_session;
 mod panel;
 mod radio;
@@ -160,7 +161,7 @@ impl Drop for ActionLock {
 
 impl Player {
     /// Initialize audio and queue state and load unsent history for the user.
-    pub(crate) fn new(account: Option<i64>) -> Self {
+    pub(crate) fn new(account: i64) -> Self {
         Self {
             owner: current_scope_id(),
             queue: Signal::new(None),

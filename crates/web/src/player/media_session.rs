@@ -1,5 +1,6 @@
 //! Pass the selected track's metadata to the browser's media session.
 
+use dioxus::prelude::*;
 use wasm_bindgen::prelude::*;
 
 // Keep browser feature detection local to this bridge while the generated
@@ -23,12 +24,21 @@ extern "C" {
     ) -> Result<(), JsValue>;
 }
 
-/// Publish track data while the queue has a selection, even when paused.
-pub(super) fn publish(title: &str, artist: &str, album: &str) {
-    let _ = update(Some(title), artist, album);
-}
-
-/// Clear the previous selection when its player component is removed.
-pub(super) fn clear() {
-    let _ = update(None, "", "");
+/// Keep the selected track visible to system controls while paused.
+#[component]
+pub(super) fn PublishMediaSession(
+    title: String,
+    artist: String,
+    album: String,
+) -> Element {
+    use_effect(use_reactive(
+        (&title, &artist, &album),
+        |(title, artist, album)| {
+            let _ = update(Some(&title), &artist, &album);
+        },
+    ));
+    use_drop(|| {
+        let _ = update(None, "", "");
+    });
+    rsx! {}
 }

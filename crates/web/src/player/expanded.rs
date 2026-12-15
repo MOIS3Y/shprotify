@@ -1,6 +1,6 @@
 //! An expanded view of the existing player and its playback position.
 
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 
 use dioxus::{
     html::events::{ScrollBehavior, ScrollLogicalPosition, ScrollToOptions},
@@ -18,7 +18,7 @@ use crate::{favorites::FavoriteButton, session::AppState};
 
 use super::{
     Action, Player,
-    artwork_motion::ArtworkMotion,
+    artwork_motion::use_artwork_motion,
     panel::{NowPlaying, PlaybackPosition, QueuePanel, Transport},
     volume::{Volume, VolumeControl},
 };
@@ -62,13 +62,7 @@ pub(super) fn ExpandedPlayer(
     let player: Player = use_context();
     let mut panel = use_signal(|| None::<Panel>);
     let mut closing = use_signal(|| false);
-    let motion = use_hook(|| Rc::new(RefCell::new(None::<ArtworkMotion>)));
-    use_drop({
-        let motion = motion.clone();
-        move || {
-            motion.borrow_mut().take();
-        }
-    });
+    let mut mount_motion = use_artwork_motion();
     let finish_close = move || {
         if let Some(dialog) = dialog_element().filter(|dialog| dialog.open()) {
             dialog.close();
@@ -143,8 +137,9 @@ pub(super) fn ExpandedPlayer(
                     on_close.call(());
                     return;
                 };
-                motion.replace(super::audio()
-                    .and_then(|audio| ArtworkMotion::mount(&audio, &dialog)));
+                if let Some(audio) = super::audio() {
+                    mount_motion(&audio, &dialog);
+                }
             },
             onkeydown: move |event| {
                 if event.key() == Key::Escape {
@@ -265,7 +260,7 @@ enum LyricsTarget {
 #[component]
 fn LyricsPanel(source: LyricsTarget) -> Element {
     let app: AppState = use_context();
-    let mut lyrics = use_resource(move || async move {
+    let lyrics = use_resource(move || async move {
         let Some((revision, connection)) = app.snapshot() else {
             return Lyrics::Unavailable;
         };
@@ -279,6 +274,20 @@ fn LyricsPanel(source: LyricsTarget) -> Element {
         };
         app.check(revision, response).unwrap_or(Lyrics::Unavailable)
     });
+    let player: Player = use_context();
+    rsx! {
+        LyricsView { lyrics, position: player.position,
+            seek: move |time| player.dispatch(app, Action::Seek(time)) }
+    }
+}
+
+/// Render either source with the caller's own playback clock and seek action.
+#[component]
+pub(super) fn LyricsView(
+    mut lyrics: Resource<Lyrics>,
+    position: Signal<i64>,
+    seek: EventHandler<i64>,
+) -> Element {
     let result = lyrics.read();
     let loading = (lyrics.state())() == UseResourceState::Pending;
     rsx! {
@@ -289,7 +298,7 @@ fn LyricsPanel(source: LyricsTarget) -> Element {
                 }
             },
             Some(Lyrics::Synced { source, lines }) => rsx! {
-                TimedLyrics { lines: lines.clone() }
+                TimedLyrics { lines: lines.clone(),position,seek }
                 LyricsCredit { source: *source }
             },
             Some(Lyrics::Plain { source, text }) => rsx! {
@@ -329,10 +338,13 @@ fn LyricsCredit(source: LyricsSource) -> Element {
 }
 
 #[component]
-fn TimedLyrics(lines: ReadSignal<Vec<LyricLine>>) -> Element {
-    let player: Player = use_context();
+fn TimedLyrics(
+    lines: ReadSignal<Vec<LyricLine>>,
+    position: Signal<i64>,
+    seek: EventHandler<i64>,
+) -> Element {
     let active = use_memo(move || {
-        let position = (player.position)();
+        let position = position();
         let lines = lines.read();
         let end = lines.partition_point(|line| line.start_ms <= position);
         let time = lines.get(end.checked_sub(1)?)?.start_ms;
@@ -346,13 +358,13 @@ fn TimedLyrics(lines: ReadSignal<Vec<LyricLine>>) -> Element {
     rsx! {
         ol { class: "timed-lyrics", aria_label: "Synchronized lyrics",
             if let Some(first) = first_cue.filter(|line| line.start_ms > 0) {
-                IntroProgress { end_ms: first.start_ms }
+                IntroProgress { end_ms: first.start_ms,position }
             }
             for (index, line) in lines.iter().enumerate() {
                 if !line.text.is_empty() {
                     TimedLine {
                         key: "{index}",
-                        line: line.clone(),
+                        line: line.clone(),seek,
                         active: selected.is_some_and(|(time, _)| time == line.start_ms),
                         scroll: selected.and_then(|(_, first)| first) == Some(index),
                     }
@@ -363,9 +375,8 @@ fn TimedLyrics(lines: ReadSignal<Vec<LyricLine>>) -> Element {
 }
 
 #[component]
-fn IntroProgress(end_ms: i64) -> Element {
-    let player: Player = use_context();
-    let position = (player.position)().max(0);
+fn IntroProgress(end_ms: i64, position: Signal<i64>) -> Element {
+    let position = position().max(0);
     rsx! {
         if position < end_ms {
             li { class: "lyrics-intro",
@@ -377,9 +388,12 @@ fn IntroProgress(end_ms: i64) -> Element {
 }
 
 #[component]
-fn TimedLine(line: LyricLine, active: bool, scroll: bool) -> Element {
-    let player: Player = use_context();
-    let app: AppState = use_context();
+fn TimedLine(
+    line: LyricLine,
+    active: bool,
+    scroll: bool,
+    seek: EventHandler<i64>,
+) -> Element {
     let mut node = use_signal(|| None::<Rc<MountedData>>);
     use_effect(use_reactive((&scroll,), move |(scroll,)| {
         if scroll && let Some(node) = node() {
@@ -403,7 +417,7 @@ fn TimedLine(line: LyricLine, active: bool, scroll: bool) -> Element {
             button { class: "timed-line",
                 aria_current: active.then_some("true"),
                 onmounted: move |event| node.set(Some(event.data())),
-                onclick: move |_| player.dispatch(app, Action::Seek(line.start_ms)),
+                onclick: move |_| seek.call(line.start_ms),
                 span { "{line.text}" }
             }
         }

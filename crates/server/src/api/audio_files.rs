@@ -165,16 +165,19 @@ async fn register_file(
     )
 )]
 async fn get_file(
+    Extension(role): Extension<crate::auth::Role>,
     State(pool): State<SqlitePool>,
     ids: Result<Path<(i64, i64)>, PathRejection>,
 ) -> Result<Json<AudioFile>, ApiError> {
     let Path((recording_id, file_id)) =
         ids.map_err(|_| ApiError::BadRequest("Invalid recording or file id"))?;
-    Ok(Json(
-        audio_files::find(&pool, recording_id, file_id)
-            .await?
-            .ok_or(ApiError::NotFound)?,
-    ))
+    let mut file = audio_files::find(&pool, recording_id, file_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if role != crate::auth::Role::Admin {
+        file.path.clear();
+    }
+    Ok(Json(file))
 }
 
 /// Read observed source tags without interpreting them as catalog identities.
@@ -221,6 +224,7 @@ async fn get_file_tags(
     )
 )]
 async fn list_files(
+    Extension(role): Extension<crate::auth::Role>,
     State(pool): State<SqlitePool>,
     recording_id: Result<Path<i64>, PathRejection>,
     query: Result<Query<Pagination>, QueryRejection>,
@@ -230,9 +234,14 @@ async fn list_files(
     let Query(query) = query
         .map_err(|_| ApiError::BadRequest("Invalid pagination parameters"))?;
     query.validate()?;
-    let items =
+    let mut items =
         audio_files::list(&pool, recording_id, query.limit, query.offset)
             .await?;
+    if role != crate::auth::Role::Admin {
+        for file in &mut items {
+            file.path.clear();
+        }
+    }
     Ok(Json(FilePage {
         items,
         limit: query.limit,

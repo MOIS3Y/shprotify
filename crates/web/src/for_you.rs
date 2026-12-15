@@ -128,47 +128,37 @@ impl Mix {
 
 #[component]
 pub(crate) fn ForYouPage(#[props(default)] beyond: bool) -> Element {
-    let app: AppState = use_context();
-    let signed_in = app
-        .connection
-        .read()
-        .as_ref()
-        .is_some_and(|connection| connection.account().is_some());
     rsx! {
         section { class: "for-you-page",
             h1 { "For You" }
-            if signed_in {
-                Tabs { default_value: if beyond { "beyond" } else { "library" },
-                    TabList { class: "for-you-tabs", aria_label: "Recommendations",
-                        TabTrigger { value: "library", index: 0usize, id: "for-you-library-tab",
-                            "From your library"
-                        }
-                        TabTrigger { value: "beyond", index: 1usize, id: "for-you-beyond-tab",
-                            "Beyond your library"
-                        }
+            Tabs { default_value: if beyond { "beyond" } else { "library" },
+                TabList { class: "for-you-tabs", aria_label: "Recommendations",
+                    TabTrigger { value: "library", index: 0usize, id: "for-you-library-tab",
+                        "From your library"
                     }
-                    TabContent { value: "beyond", index: 1usize, class: "for-you-panel", aria_labelledby: "for-you-beyond-tab",
-                        crate::external_discovery::BeyondLibrary {}
-                    }
-                    TabContent { value: "library", index: 0usize, class: "for-you-panel", aria_labelledby: "for-you-library-tab",
-                        WaveCard {}
-                        section { class: "mix-shelf",
-                            h2 { "Mixes" }
-                            div { class: "mix-grid library-mix-grid",
-                                MixPreview { mix: Mix::Rediscover }
-                                MixPreview { mix: Mix::Unheard }
-                                MixPreview { mix: Mix::Personal(PersonalMix::MostPlayed) }
-                                MixPreview { mix: Mix::Personal(PersonalMix::OnRepeat) }
-                                MixPreview { mix: Mix::Personal(PersonalMix::FavoriteArtists) }
-                                MixPreview { mix: Mix::Daily }
-                            }
-                        }
-                        MoodShelf {}
-                        genres::GenreShelf {}
+                    TabTrigger { value: "beyond", index: 1usize, id: "for-you-beyond-tab",
+                        "Beyond your library"
                     }
                 }
-            } else {
-                Link { to: Route::Account {}, "Sign in for personalized listening" }
+                TabContent { value: "beyond", index: 1usize, class: "for-you-panel", aria_labelledby: "for-you-beyond-tab",
+                    crate::external_discovery::BeyondLibrary {}
+                }
+                TabContent { value: "library", index: 0usize, class: "for-you-panel", aria_labelledby: "for-you-library-tab",
+                    WaveCard {}
+                    section { class: "mix-shelf",
+                        h2 { "Mixes" }
+                        div { class: "mix-grid library-mix-grid",
+                            MixPreview { mix: Mix::Rediscover }
+                            MixPreview { mix: Mix::Unheard }
+                            MixPreview { mix: Mix::Personal(PersonalMix::MostPlayed) }
+                            MixPreview { mix: Mix::Personal(PersonalMix::OnRepeat) }
+                            MixPreview { mix: Mix::Personal(PersonalMix::FavoriteArtists) }
+                            MixPreview { mix: Mix::Daily }
+                        }
+                    }
+                    MoodShelf {}
+                    genres::GenreShelf {}
+                }
             }
         }
     }
@@ -413,22 +403,9 @@ fn mix_card(
 
 #[component]
 pub(crate) fn MixPage(mix: Mix) -> Element {
-    let title = mix.title();
-    let app: AppState = use_context();
-    let signed_in = app
-        .connection
-        .read()
-        .as_ref()
-        .is_some_and(|connection| connection.account().is_some());
     rsx! {
         section { class: "for-you-page tracks-page",
-            if signed_in {
-                MixTracks { mix }
-            } else {
-                DetailNavigation { BackToForYou {} }
-                h1 { "{title}" }
-                Link { to: Route::Account {}, "Sign in to see this mix" }
-            }
+            MixTracks { mix }
         }
     }
 }

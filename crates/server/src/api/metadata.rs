@@ -1,4 +1,4 @@
-//! Administrative metadata workflow and public validated cover delivery.
+//! Administrative metadata workflow and authenticated validated cover delivery.
 
 use super::{
     error::{ApiError, ErrorResponse},
@@ -33,7 +33,7 @@ static ARTWORK_WORKERS: tokio::sync::Semaphore =
     tokio::sync::Semaphore::const_new(2);
 
 /// OpenAPI-only binary image payload, not a JSON string or byte array.
-struct ImageBytes;
+pub(super) struct ImageBytes;
 
 impl utoipa::PartialSchema for ImageBytes {
     /// Describe encoded JPEG/PNG bytes on the wire.
@@ -69,7 +69,6 @@ impl axum::extract::FromRef<MetadataState> for SqlitePool {
 pub(super) fn router(
     pool: SqlitePool,
     service: MetadataService,
-    public_catalog: bool,
 ) -> OpenApiRouter {
     let json = OpenApiRouter::new()
         .routes(routes!(
@@ -94,7 +93,7 @@ pub(super) fn router(
             pool: pool.clone(),
             service: service.clone(),
         });
-    let covers = super::clients::protect(covers, pool.clone(), public_catalog);
+    let covers = super::clients::protect(covers, pool.clone());
     json.merge(images)
         .with_state(MetadataState { pool, service })
         .merge(covers)
@@ -169,7 +168,7 @@ fn private(value: impl IntoResponse) -> Response {
 
 /// Return a binary cover with content-derived type, validators and no
 /// sniffing.
-fn image(
+pub(super) fn image(
     art: metadata::StoredArtwork,
     headers: &HeaderMap,
     cache: &'static str,
@@ -558,7 +557,7 @@ async fn delete_artwork(
     Ok(private(StatusCode::NO_CONTENT))
 }
 
-/// Read a stored cover; catalog artwork is public like catalog metadata.
+/// Read a stored cover; requires a catalog session.
 #[utoipa::path(get, path = "/artwork/{kind}/{id}", tag = "Artwork",
     operation_id = "get_artwork",
     params(("kind" = EntityKind, Path),("id" = i64, Path, minimum = 1)),
@@ -578,7 +577,7 @@ async fn get_artwork(
     let art = metadata::artwork(&state.pool, kind, id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok(image(art, &headers, "public, no-cache"))
+    Ok(image(art, &headers, "private, no-store"))
 }
 
 /// Preview a validated suggested cover before accepting it.
@@ -1244,16 +1243,26 @@ mod tests {
                 .0,
             409
         );
-        let catalog =
-            request(&f.app, "GET", "/api/v1/recordings/1", None, None)
-                .await
-                .2;
+        let catalog = request(
+            &f.app,
+            "GET",
+            "/api/v1/recordings/1",
+            Some(&f.alice),
+            None,
+        )
+        .await
+        .2;
         assert_eq!(catalog["title"], "Corrected");
         assert_eq!(catalog["mbid"], mbid);
-        let search =
-            request(&f.app, "GET", "/api/v1/search?q=Corrected", None, None)
-                .await
-                .2;
+        let search = request(
+            &f.app,
+            "GET",
+            "/api/v1/search?q=Corrected",
+            Some(&f.alice),
+            None,
+        )
+        .await
+        .2;
         assert_eq!(search["items"].as_array().unwrap().len(), 1);
         let revisions = request(
             &f.app,
@@ -1396,12 +1405,19 @@ mod tests {
             .unwrap();
         let response = f.app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let public = "/api/v1/artwork/recording/1";
+        let cover = "/api/v1/artwork/recording/1";
         let response = f
             .app
             .clone()
             .oneshot(
-                Request::builder().uri(public).body(Body::empty()).unwrap(),
+                Request::builder()
+                    .uri(cover)
+                    .header(
+                        header::AUTHORIZATION,
+                        format!("Bearer {}", f.alice),
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
             )
             .await
             .unwrap();
@@ -1423,7 +1439,11 @@ mod tests {
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri(public)
+                    .uri(cover)
+                    .header(
+                        header::AUTHORIZATION,
+                        format!("Bearer {}", f.alice),
+                    )
                     .header(header::IF_NONE_MATCH, tag)
                     .body(Body::empty())
                     .unwrap(),
@@ -1447,7 +1467,7 @@ mod tests {
         .await;
         assert_eq!(cleared.0, 204);
         assert_eq!(
-            super::tests::request(&f.app, "GET", public, None, None)
+            super::tests::request(&f.app, "GET", cover, Some(&f.alice), None)
                 .await
                 .0,
             404

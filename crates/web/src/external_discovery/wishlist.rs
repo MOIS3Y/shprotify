@@ -46,21 +46,10 @@ use super::{
 
 #[component]
 pub(crate) fn WishlistPage() -> Element {
-    let app: AppState = use_context();
-    let signed_in = app
-        .connection
-        .read()
-        .as_ref()
-        .is_some_and(|connection| connection.account().is_some());
     rsx! {
         section { class: "for-you-page tracks-page",
             h1 { "Wishlist" }
-            if signed_in {
-                WishlistItems {}
-            } else {
-                WishlistSummary { progress: None }
-                Link { to: Route::Account {}, "Sign in to see your wishlist" }
-            }
+            WishlistItems {}
         }
     }
 }

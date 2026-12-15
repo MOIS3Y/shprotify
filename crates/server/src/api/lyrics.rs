@@ -1,7 +1,5 @@
 //! Authenticated playback lyrics shared by web and native clients.
 
-use std::{path::PathBuf, sync::Arc};
-
 use axum::{
     Json,
     extract::{FromRef, Path, Query, State, rejection::PathRejection},
@@ -15,7 +13,6 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use super::error::{ApiError, ErrorResponse};
 use crate::{
     auth::CurrentCredential,
-    config::LyricsConfig,
     db,
     lyrics::{Lyrics, LyricsService},
 };
@@ -34,16 +31,12 @@ impl FromRef<LyricsState> for SqlitePool {
 
 pub(super) fn router(
     pool: SqlitePool,
-    roots: Arc<Vec<PathBuf>>,
-    config: LyricsConfig,
+    service: LyricsService,
 ) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(get_lyrics))
         .routes(routes!(get_preview_lyrics))
-        .with_state(LyricsState {
-            service: LyricsService::new(pool.clone(), roots, config),
-            pool,
-        })
+        .with_state(LyricsState { service, pool })
 }
 
 #[derive(Deserialize)]

@@ -35,6 +35,8 @@ mod search;
 #[cfg(target_arch = "wasm32")]
 mod session;
 #[cfg(target_arch = "wasm32")]
+mod shares;
+#[cfg(target_arch = "wasm32")]
 mod theme;
 #[cfg(target_arch = "wasm32")]
 mod users;
@@ -133,6 +135,8 @@ enum Route {
     YearInMusic {},
     #[route("/history")]
     History {},
+    #[route("/shares")]
+    SharedLinks {},
     #[route("/playlists")]
     Playlists {},
     #[route("/playlists/shared")]
@@ -168,14 +172,9 @@ enum Route {
 #[cfg(target_arch = "wasm32")]
 #[component]
 fn App() -> Element {
-    let state = use_context_provider(AppState::new);
-    use_context_provider(catalog::CatalogLayouts::new);
-    use_future(move || state.watch_expiry());
-    let mut startup = use_resource(move || async move {
-        let (connection, expired) = browser::connect().await?;
-        state.update(connection, expired);
-        Ok::<_, String>(())
-    });
+    let guest = web_sys::window()
+        .and_then(|window| window.location().pathname().ok())
+        .is_some_and(|path| path == "/share");
     rsx! {
         document::Link {
             rel: "icon",
@@ -186,6 +185,23 @@ fn App() -> Element {
         document::Stylesheet { href: asset!("/assets/palette.css") }
         document::Stylesheet { href: asset!("/assets/dx-components-theme.css") }
         document::Stylesheet { href: asset!("/assets/main.css") }
+        if guest { player::guest::GuestPage {} }
+        else { AccountApp {} }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn AccountApp() -> Element {
+    let state = use_context_provider(AppState::new);
+    use_context_provider(catalog::CatalogLayouts::new);
+    use_future(move || state.watch_expiry());
+    let mut startup = use_resource(move || async move {
+        let (connection, expired) = browser::connect().await?;
+        state.update(connection, expired);
+        Ok::<_, String>(())
+    });
+    rsx! {
         controls::toast::ToastProvider {
             if let Some(Err(error)) = startup.read().as_ref() {
                 main { class: "center", role: "alert",
@@ -212,7 +228,7 @@ fn Shell() -> Element {
             .connection
             .read()
             .as_ref()
-            .is_some_and(|c| c.can_browse())
+            .is_some_and(|c| c.account().is_some())
     {
         return rsx! { main { class: "center", Login {} } };
     }
@@ -226,14 +242,17 @@ fn Library() -> Element {
     use controls::sidebar::*;
     use dioxus_icons::lucide::{
         Bookmark, ChartColumn, CloudDownload, CloudUpload, Disc3, Heart,
-        History as HistoryIcon, Link2, ListMusic, LogIn, Music2, Radio, Users,
+        History as HistoryIcon, Link2, ListMusic, Music2, Radio, Users,
     };
     let state: AppState = use_context();
-    let account = state
+    let Some(account) = state
         .connection
         .read()
         .as_ref()
-        .and_then(|connection| connection.account().cloned());
+        .and_then(|connection| connection.account().cloned())
+    else {
+        return rsx! {};
+    };
     let route = dioxus::router::use_route::<Route>();
     let route_source = match route {
         Route::ExternalReleases { .. }
@@ -252,6 +271,11 @@ fn Library() -> Element {
         }
     }));
     let external = route_source.unwrap_or(*last_catalog_source.read());
+    let sharing = state
+        .connection
+        .read()
+        .as_ref()
+        .is_some_and(|c| c.capabilities().sharing.enabled);
     let youtube_imports_enabled =
         state.connection.read().as_ref().is_some_and(|connection| {
             connection.capabilities().youtube_imports_enabled
@@ -264,16 +288,12 @@ fn Library() -> Element {
         state.connection.read().as_ref().is_some_and(|connection| {
             connection.capabilities().upload_limit_bytes.is_some()
         });
-    let player = use_context_provider(|| {
-        player::Player::new(account.as_ref().map(|account| account.id))
-    });
+    let player = use_context_provider(|| player::Player::new(account.id));
     session::use_achievement_notifications(player);
     favorites::provide_favorites(player);
     playlists::provide_playlist_ui(player);
-    let is_admin = account
-        .as_ref()
-        .is_some_and(|account| account.role == "admin");
-    let name = account.map(|account| account.name);
+    let is_admin = account.role == "admin";
+    let name = account.name;
     let mut signing_out = use_signal(|| false);
     let mut sign_out_error = use_signal(|| None::<String>);
     let sign_out = use_callback(move |()| {
@@ -336,30 +356,34 @@ fn Library() -> Element {
                                 }
                             }
                         }
-                        if name.is_some() {
-                            SidebarGroup {
-                                SidebarGroupLabel { "Collections" }
-                                SidebarMenu {
-                                    SidebarLink { to: Route::ForYou {}, label: "For You",
-                                        Radio { size: "1rem" }
-                                        span { "For You" }
-                                    }
-                                    SidebarLink { to: Route::Wishlist {}, label: "Wishlist",
-                                        Bookmark { size: "1rem" }
-                                        span { "Wishlist" }
-                                    }
-                                    SidebarLink { to: Route::Favorites {}, label: "Favorites",
-                                        Heart { size: "1rem" }
-                                        span { "Favorites" }
-                                    }
-                                    SidebarLink { to: Route::Playlists {}, label: "Playlists",
-                                        ListMusic { size: "1rem" }
-                                        span { "Playlists" }
+                        SidebarGroup {
+                            SidebarGroupLabel { "Collections" }
+                            SidebarMenu {
+                                SidebarLink { to: Route::ForYou {}, label: "For You",
+                                    Radio { size: "1rem" }
+                                    span { "For You" }
+                                }
+                                SidebarLink { to: Route::Wishlist {}, label: "Wishlist",
+                                    Bookmark { size: "1rem" }
+                                    span { "Wishlist" }
+                                }
+                                SidebarLink { to: Route::Favorites {}, label: "Favorites",
+                                    Heart { size: "1rem" }
+                                    span { "Favorites" }
+                                }
+                                SidebarLink { to: Route::Playlists {}, label: "Playlists",
+                                    ListMusic { size: "1rem" }
+                                    span { "Playlists" }
+                                }
+                                if sharing {
+                                    SidebarLink { to: Route::SharedLinks {}, label: "Shared links",
+                                        dioxus_icons::lucide::Share2 { size: "1rem" }
+                                        span { "Shared links" }
                                     }
                                 }
                             }
                         }
-                        if name.is_some() && (youtube_imports_enabled || uploads_enabled || links_enabled) {
+                        if youtube_imports_enabled || uploads_enabled || links_enabled {
                             SidebarGroup {
                                 SidebarGroupLabel { "Import" }
                                 SidebarMenu {
@@ -384,18 +408,16 @@ fn Library() -> Element {
                                 }
                             }
                         }
-                        if name.is_some() {
-                            SidebarGroup {
-                                SidebarGroupLabel { "Statistics" }
-                                SidebarMenu {
-                                    SidebarLink { to: Route::Insights {}, label: "Insights",
-                                        ChartColumn { size: "1rem" }
-                                        span { "Insights" }
-                                    }
-                                    SidebarLink { to: Route::History {}, label: "History",
-                                        HistoryIcon { size: "1rem" }
-                                        span { "History" }
-                                    }
+                        SidebarGroup {
+                            SidebarGroupLabel { "Statistics" }
+                            SidebarMenu {
+                                SidebarLink { to: Route::Insights {}, label: "Insights",
+                                    ChartColumn { size: "1rem" }
+                                    span { "Insights" }
+                                }
+                                SidebarLink { to: Route::History {}, label: "History",
+                                    HistoryIcon { size: "1rem" }
+                                    span { "History" }
                                 }
                             }
                         }
@@ -404,18 +426,11 @@ fn Library() -> Element {
                 SidebarFooter {
                     nav { aria_label: "Account",
                         SidebarMenu {
-                            if let Some(name) = &name {
-                                SidebarAccount {
-                                    name: name.clone(),
-                                    is_admin,
-                                    disable_sign_out: signing_out() || player.busy(),
-                                    on_sign_out: sign_out,
-                                }
-                            } else {
-                                SidebarLink { to: Route::Account {}, label: "Sign in", large: true,
-                                    LogIn { size: "1rem" }
-                                    span { class: "sidebar-account", strong { "Sign in" } }
-                                }
+                            SidebarAccount {
+                                name: name.clone(),
+                                is_admin,
+                                disable_sign_out: signing_out() || player.busy(),
+                                on_sign_out: sign_out,
                             }
                         }
                     }
@@ -435,7 +450,7 @@ fn Library() -> Element {
                 }
             }
         }
-        if name.is_some() { player::PlayerBar {} }
+        player::PlayerBar {}
         playlists::PlaylistPicker {}
         }
     }
@@ -756,4 +771,10 @@ fn UploadFiles(candidate: Option<i64>) -> Element {
 #[component]
 fn DirectImports() -> Element {
     rsx! { imports::uploads::UploadPage { candidate: None, direct: true } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn SharedLinks() -> Element {
+    rsx! {shares::SharedLinksPage {}}
 }

@@ -141,6 +141,7 @@ mod tests {
             &pool,
             crate::jobs::ScanService::new(pool.clone(), vec![]),
         );
+        let app = crate::api::tests::with_admin(app, &pool).await;
         let (status, page) =
             get(&app, "/api/v1/search?q=massive+att&kind=artist&limit=1")
                 .await;

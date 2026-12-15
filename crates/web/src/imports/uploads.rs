@@ -29,14 +29,13 @@ pub(crate) fn UploadPage(
     #[props(default)] direct: bool,
 ) -> Element {
     let app: AppState = use_context();
-    let (signed_in, limit, youtube_enabled, links_enabled) = app
+    let (limit, youtube_enabled, links_enabled) = app
         .connection
         .read()
         .as_ref()
         .map(|connection| {
             let limits = connection.capabilities();
             (
-                connection.account().is_some(),
                 limits.upload_limit_bytes,
                 limits.youtube_imports_enabled,
                 limits.link_imports_enabled,
@@ -53,32 +52,28 @@ pub(crate) fn UploadPage(
                 }
             }
             h1 { if direct { "Direct link" } else { "Upload files" } }
-            if signed_in {
-                if direct && links_enabled {
-                    DirectForm { on_changed: move |_| refresh += 1 }
-                } else if !direct && let Some(limit) = limit {
-                    if let Some(id) = candidate {
-                        UploadForm {
-                            limit, target: Some(UploadTarget::Candidate(id)),
-                            on_queued: move |_| refresh += 1,
-                        }
-                    } else {
-                        batch::BatchUpload { limit, on_changed: move |_| refresh += 1 }
+            if direct && links_enabled {
+                DirectForm { on_changed: move |_| refresh += 1 }
+            } else if !direct && let Some(limit) = limit {
+                if let Some(id) = candidate {
+                    UploadForm {
+                        limit, target: Some(UploadTarget::Candidate(id)),
+                        on_queued: move |_| refresh += 1,
                     }
                 } else {
-                    UploadCard { direct, candidate: candidate.is_some(),
-                        p {
-                            if direct { "Ask your server administrator to enable direct links." }
-                            else { "Ask your server administrator to enable file uploads." }
-                        }
-                    }
-                }
-                DownloadHistory {
-                    history_only: false, refresh, youtube_enabled,
-                    source: Some(if direct { ImportSource::Direct } else { ImportSource::Upload }),
+                    batch::BatchUpload { limit, on_changed: move |_| refresh += 1 }
                 }
             } else {
-                Link { to: Route::Account {}, "Sign in to upload music" }
+                UploadCard { direct, candidate: candidate.is_some(),
+                    p {
+                        if direct { "Ask your server administrator to enable direct links." }
+                        else { "Ask your server administrator to enable file uploads." }
+                    }
+                }
+            }
+            DownloadHistory {
+                history_only: false, refresh, youtube_enabled,
+                source: Some(if direct { ImportSource::Direct } else { ImportSource::Upload }),
             }
         }
     }

@@ -13,8 +13,8 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// Playback operations require an authenticated session.
-    #[error("sign in to play music")]
+    /// This operation requires an authenticated session.
+    #[error("sign in required")]
     SignInRequired,
     /// The playlist changed while collecting its paginated order.
     #[error("The playlist changed. Reload it and try again.")]

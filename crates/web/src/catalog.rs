@@ -1012,7 +1012,12 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
                     actions: rsx! {
                         div { class: "recording-actions",
                             PlayCollection { group: CatalogGroup::Artist(id), available: artist.recording_count > 0 }
-                            if artist.recording_count > 0 { ArtistDownload { id } }
+                            if artist.recording_count > 0 { ArtistDownload { id }
+                                crate::shares::ShareButton {
+                                    kind: shprotify_core::ShareKind::Artist,
+                                    target: id, title: artist.name.clone(),
+                                }
+                            }
                             if !artist.external {
                                 EditMetadata { kind: EntityKind::Artist, id, on_changed: move |_| query.restart() }
                             }
@@ -1207,12 +1212,6 @@ fn TrackCard(
     show_status: bool,
     playlist: Option<PlaylistPosition>,
 ) -> Element {
-    let app: AppState = use_context();
-    let signed_in = app
-        .connection
-        .read()
-        .as_ref()
-        .is_some_and(|connection| connection.account().is_some());
     let id = track.id;
     let release_id = track
         .release
@@ -1231,11 +1230,9 @@ fn TrackCard(
                 }
             },
             actions: rsx! {
-                if signed_in {
-                    div { class: "catalog-card-actions",
-                        PlayActions { recording_id: Some(id), release_id, available: track.has_audio, current, card: true, playlist }
-                        AddToPlaylist { id: track.has_audio.then_some(id) }
-                    }
+                div { class: "catalog-card-actions",
+                    PlayActions { recording_id: Some(id), release_id, available: track.has_audio, current, card: true, playlist }
+                    AddToPlaylist { id: track.has_audio.then_some(id) }
                 }
             },
             CardDescription { {credits(&track.artists)} }
@@ -1591,7 +1588,12 @@ pub(crate) fn Detail(id: i64) -> Element {
                     actions: rsx! {
                         div { class: "recording-actions",
                             PlayCollection { group: CatalogGroup::Release(id), available: release.track_count > 0 }
-                            if release.track_count > 0 { ReleaseDownload { id } }
+                            if release.track_count > 0 { ReleaseDownload { id }
+                                crate::shares::ShareButton {
+                                    kind: shprotify_core::ShareKind::Release,
+                                    target: id, title: release.title.clone(),
+                                }
+                            }
                             if !release.external {
                                 EditMetadata { kind: EntityKind::Release, id,
                                     artists: release.artists.clone(),
@@ -1782,6 +1784,12 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                                 }
                                 if recording.has_audio {
                                     AddToPlaylist { id: Some(id) }
+                                }
+                                if recording.has_audio {
+                                    crate::shares::ShareButton {
+                                        kind: shprotify_core::ShareKind::Recording,
+                                        target: id, title: recording.title.clone(),
+                                    }
                                 }
                                 RecordingDownload {
                                     recording: id, files: recording.files.clone(),

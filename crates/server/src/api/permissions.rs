@@ -240,9 +240,14 @@ async fn enforces_the_complete_shared_operation_policy() {
         "/api/v1/releases",
         "/api/v1/recordings",
         "/api/v1/search?q=Existing",
-        "/api/v1/health",
     ] {
-        assert_eq!(request(&app, "GET", path, None, Value::Null).await.0, 200);
+        assert_eq!(request(&app, "GET", path, None, Value::Null).await.0, 401);
+        assert_eq!(
+            request(&app, "GET", path, Some(&token), Value::Null)
+                .await
+                .0,
+            200
+        );
     }
     assert_eq!(
         request(
@@ -351,7 +356,7 @@ async fn enforces_the_complete_shared_operation_policy() {
     pool.close().await;
 }
 
-/// Swagger describes all current role-protected operations and public reads.
+/// Swagger describes all current role-protected operations and authenticated reads.
 #[tokio::test]
 async fn schema_documents_every_administrative_operation() {
     let pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
@@ -395,7 +400,7 @@ async fn schema_documents_every_administrative_operation() {
         }
     }
     assert_eq!(count, 51);
-    assert!(schema["paths"]["/api/v1/artists"]["get"]["security"].is_null());
+    assert!(schema["paths"]["/api/v1/artists"]["get"]["security"][0]["personal_key"].is_array());
     assert_eq!(
         schema["components"]["schemas"]["Role"]["enum"],
         json!(["member", "admin"])

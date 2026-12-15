@@ -20,12 +20,12 @@ use crate::{
 /// Immutable subset of server policy useful before a client signs in.
 #[derive(Clone, Serialize, ToSchema)]
 struct Capabilities {
+    /// Public link policy. Ordinary catalog reads always require sign-in.
+    sharing: crate::config::SharingConfig,
     /// Public API namespace, independent of package version.
     api_version: &'static str,
     /// Server package version for diagnostics.
     server_version: &'static str,
-    /// Whether catalog reads work without authentication.
-    public_catalog: bool,
     /// At least one external library folder is configured.
     external_library_enabled: bool,
     /// Whether administrators may identify tracks by audio.
@@ -83,9 +83,9 @@ pub(super) fn router(
     OpenApiRouter::new()
         .routes(routes!(capabilities))
         .with_state(Capabilities {
+            sharing: settings.sharing.clone(),
             api_version: "v1",
             server_version: env!("CARGO_PKG_VERSION"),
-            public_catalog: settings.public_catalog,
             gravatar_enabled: settings.gravatar_enabled,
             pagination: PageLimits {
                 default: 50,
@@ -138,27 +138,26 @@ async fn stats(
 pub(super) fn protect(
     router: OpenApiRouter,
     pool: SqlitePool,
-    public: bool,
 ) -> OpenApiRouter {
-    router.layer(middleware::from_fn_with_state(
-        (pool, public),
-        catalog_access,
-    ))
+    router.layer(middleware::from_fn_with_state(pool, catalog_access))
 }
 
 /// Avoid public caches for all private catalog outcomes, including errors.
 async fn catalog_access(
-    State((pool, public)): State<(SqlitePool, bool)>,
+    State(pool): State<SqlitePool>,
     request: Request,
     next: Next,
 ) -> Response {
-    if public || !matches!(*request.method(), Method::GET | Method::HEAD) {
+    if !matches!(*request.method(), Method::GET | Method::HEAD) {
         return next.run(request).await;
     }
     let (mut parts, body) = request.into_parts();
     let mut response =
         match CurrentUser::from_request_parts(&mut parts, &pool).await {
-            Ok(_) => next.run(Request::from_parts(parts, body)).await,
+            Ok(CurrentUser(user)) => {
+                parts.extensions.insert(user.role);
+                next.run(Request::from_parts(parts, body)).await
+            }
             Err(error) => error.into_response(),
         };
     response.headers_mut().insert(

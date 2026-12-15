@@ -66,7 +66,9 @@ pub(crate) struct AudioFile {
     /// Shared recording represented by this file.
     #[schema(minimum = 1)]
     pub(crate) recording_id: i64,
-    /// Absolute UTF-8 path, normalized lexically without resolving symlinks.
+    /// Absolute path. Only returned to administrators.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[schema(required = false)]
     pub(crate) path: String,
     /// Stored lowercase format label, declared or detected by the scanner.
     pub(crate) format: String,

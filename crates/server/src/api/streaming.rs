@@ -32,13 +32,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 mod archives;
 mod export;
 
-/// Register file streaming with the same canonical roots used by the scanner.
-pub(super) fn router(
-    pool: SqlitePool,
-    roots: Arc<Vec<PathBuf>>,
-    ticket_ttl: u32,
-    storage: Option<crate::imports::storage::Storage>,
-) -> OpenApiRouter {
+pub(super) fn router(state: StreamState) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(stream_audio))
         .routes(routes!(download_audio))
@@ -47,20 +41,12 @@ pub(super) fn router(
         .routes(routes!(archives::download_artist))
         .routes(routes!(archives::issue_artist_ticket))
         .routes(routes!(issue_ticket))
-        .with_state(StreamState {
-            pool,
-            roots,
-            ticket_ttl,
-            storage,
-            archive_slots: Arc::new(tokio::sync::Semaphore::new(4)),
-            archive_tickets: Default::default(),
-            transcode_slots: Arc::new(tokio::sync::Semaphore::new(2)),
-        })
+        .with_state(state)
 }
 
 /// Shared storage and configured filesystem boundaries for media access.
 #[derive(Clone)]
-struct StreamState {
+pub(super) struct StreamState {
     storage: Option<crate::imports::storage::Storage>,
     /// Catalog lookup and credential authentication.
     pool: SqlitePool,
@@ -71,6 +57,25 @@ struct StreamState {
     archive_slots: Arc<tokio::sync::Semaphore>,
     archive_tickets: archives::Tickets,
     transcode_slots: Arc<tokio::sync::Semaphore>,
+}
+
+impl StreamState {
+    pub(super) fn new(
+        pool: SqlitePool,
+        roots: Arc<Vec<PathBuf>>,
+        ticket_ttl: u32,
+        storage: Option<crate::imports::storage::Storage>,
+    ) -> Self {
+        Self {
+            pool,
+            roots,
+            ticket_ttl,
+            storage,
+            archive_slots: Arc::new(tokio::sync::Semaphore::new(4)),
+            archive_tickets: Default::default(),
+            transcode_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+        }
+    }
 }
 
 impl FromRef<StreamState> for SqlitePool {
@@ -286,6 +291,52 @@ async fn deliver_audio(
     {
         return Err(ApiError::Unauthorized);
     }
+    serve_file(
+        state,
+        recording_id,
+        file_id,
+        method,
+        headers,
+        delivery,
+        None,
+    )
+    .await
+}
+
+/// Public links can only stream or download the pinned original.
+pub(super) async fn shared_file(
+    state: StreamState,
+    grant: db::shares::Grant,
+    method: Method,
+    headers: HeaderMap,
+    download: bool,
+) -> Result<Response, ApiError> {
+    let delivery = if download {
+        Delivery::Original
+    } else {
+        Delivery::Playback
+    };
+    serve_file(
+        state,
+        grant.recording_id,
+        grant.file_id,
+        method,
+        headers,
+        delivery,
+        Some(&grant.sha256),
+    )
+    .await
+}
+
+async fn serve_file(
+    state: StreamState,
+    recording_id: i64,
+    file_id: i64,
+    method: Method,
+    headers: HeaderMap,
+    delivery: Delivery,
+    pinned: Option<&str>,
+) -> Result<Response, ApiError> {
     let metadata = db::audio_files::find(&state.pool, recording_id, file_id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -311,6 +362,11 @@ async fn deliver_audio(
     let source_path = PathBuf::from(&metadata.path);
     let identity =
         db::audio_files::indexed_identity(&state.pool, file_id).await?;
+    if let Some(hash) = pinned
+        && identity.as_ref().map(|i| i.sha256.as_str()) != Some(hash)
+    {
+        return Err(ApiError::NotFound);
+    }
     let managed = identity
         .as_ref()
         .filter(|i| i.managed)

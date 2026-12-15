@@ -164,7 +164,10 @@ async fn collection_scan_browsing_artwork_and_streaming() -> Result<()> {
     let missing = server.get(&detail_path, &member).await?;
     assert_eq!(missing["has_audio"], false);
     assert_eq!(missing["external_source"]["source_id"], "music");
-    assert_eq!(missing["external_source"]["path"], "song.wav");
+    assert!(missing["external_source"]["path"].is_null());
+    assert!(missing["external_source"]["library"].is_null());
+    let admin = server.get(&detail_path, &server.admin).await?;
+    assert_eq!(admin["external_source"]["path"], "song.wav");
     assert_eq!(missing["external_source"]["available"], false);
     assert!(missing["external_source"]["sha256"].is_string());
     let visible = server.get("/api/v1/recordings", &member).await?;

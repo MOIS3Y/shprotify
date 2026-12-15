@@ -37,10 +37,19 @@ struct Fixture {
 }
 
 /// Seed relations with repeated recordings and deliberately unavailable audio.
-async fn setup(public: bool) -> Fixture {
+async fn setup() -> Fixture {
+    fixture(false).await
+}
+
+async fn fixture(sharing: bool) -> Fixture {
     use sha2::{Digest, Sha256};
     let dir = tempfile::tempdir().unwrap();
-    let pool = db::connect(&dir.path().join("library.db")).await.unwrap();
+    let pool = db::connect_catalog(
+        &dir.path().join("library.db"),
+        Some(&dir.path().join("managed")),
+    )
+    .await
+    .unwrap();
     let token = auth::token().unwrap();
     let member = auth::token().unwrap();
     db::users::create(&pool, "admin", &auth::digest(&token))
@@ -79,7 +88,11 @@ async fn setup(public: bool) -> Fixture {
         (id,recording_id,path,format,duration_ms,size_bytes) \
         VALUES(1,1,?,'wav',1234,5)",
     )
-    .bind(path.to_str().unwrap())
+    .bind(if sharing {
+        format!("objects/{hash}.wav")
+    } else {
+        path.to_str().unwrap().to_owned()
+    })
     .execute(&pool)
     .await
     .unwrap();
@@ -127,7 +140,11 @@ async fn setup(public: bool) -> Fixture {
             removals: removals.clone(),
             automation: crate::config::AutomationConfig::default(),
             clients: ClientSettings {
-                public_catalog: public,
+                sharing: crate::config::SharingConfig {
+                    enabled: sharing,
+                    allow_downloads: sharing,
+                    ..Default::default()
+                },
                 gravatar_enabled: false,
                 cors_origins: vec!["https://player.example".into()],
                 ticket_ttl_seconds: 300,
@@ -182,12 +199,12 @@ async fn request(
 /// Filters are applied before paging and rich cards retain ordered credits.
 #[tokio::test]
 async fn catalog_pages_have_counts_filters_audio_and_stable_sorting() {
-    let f = setup(true).await;
+    let f = setup().await;
     let (status, _, page) = request(
         &f,
         "GET",
         "/api/v1/recordings?artist_id=2&sort=title&limit=1",
-        None,
+        Some(&f.member),
         None,
     )
     .await;
@@ -199,7 +216,7 @@ async fn catalog_pages_have_counts_filters_audio_and_stable_sorting() {
         &f,
         "GET",
         "/api/v1/artists/2/recordings?has_audio=true",
-        None,
+        Some(&f.member),
         None,
     )
     .await;
@@ -213,7 +230,7 @@ async fn catalog_pages_have_counts_filters_audio_and_stable_sorting() {
         &f,
         "GET",
         "/api/v1/recordings?sort=duration&order=desc",
-        None,
+        Some(&f.member),
         None,
     )
     .await;
@@ -223,7 +240,7 @@ async fn catalog_pages_have_counts_filters_audio_and_stable_sorting() {
         &f,
         "GET",
         "/api/v1/recordings?release_id=1&offset=50",
-        None,
+        Some(&f.member),
         None,
     )
     .await;
@@ -234,7 +251,10 @@ async fn catalog_pages_have_counts_filters_audio_and_stable_sorting() {
         "/api/v1/artists/999/releases",
         "/api/v1/recordings/999/releases",
     ] {
-        assert_eq!(request(&f, "GET", path, None, None).await.0, 404);
+        assert_eq!(
+            request(&f, "GET", path, Some(&f.member), None).await.0,
+            404
+        );
     }
     for path in [
         "/api/v1/recordings?sort=name",
@@ -242,7 +262,10 @@ async fn catalog_pages_have_counts_filters_audio_and_stable_sorting() {
         "/api/v1/releases?artist_id=0",
         "/api/v1/artists/1/recordings?artist_id=2",
     ] {
-        assert_eq!(request(&f, "GET", path, None, None).await.0, 400);
+        assert_eq!(
+            request(&f, "GET", path, Some(&f.member), None).await.0,
+            400
+        );
     }
     f.pool.close().await;
 }
@@ -250,7 +273,7 @@ async fn catalog_pages_have_counts_filters_audio_and_stable_sorting() {
 /// Order both review states before applying the page limit and offset.
 #[tokio::test]
 async fn library_confirmation_sort_precedes_pagination() {
-    let f = setup(true).await;
+    let f = setup().await;
     sqlx::query("UPDATE recordings SET confirmed=1 WHERE id IN (1,3)")
         .execute(&f.pool)
         .await
@@ -262,7 +285,8 @@ async fn library_confirmation_sort_precedes_pagination() {
         ("order=desc&limit=2", vec![3, 1]),
     ] {
         let path = format!("/api/v1/recordings?sort=confirmed&{query}");
-        let (status, _, page) = request(&f, "GET", &path, None, None).await;
+        let (status, _, page) =
+            request(&f, "GET", &path, Some(&f.member), None).await;
         assert_eq!(status, 200, "{path}: {page}");
         assert_eq!(page["total"], 3);
         let ids: Vec<_> = page["items"]
@@ -279,7 +303,7 @@ async fn library_confirmation_sort_precedes_pagination() {
 /// Sort across page boundaries using the same metadata returned to clients.
 #[tokio::test]
 async fn library_sort_uses_displayed_release_year_and_credits() {
-    let f = setup(true).await;
+    let f = setup().await;
     sqlx::raw_sql(
         "UPDATE releases SET title='Язык', release_year=2002 WHERE id=1;
          UPDATE releases SET title='буква', release_year=2001 WHERE id=2;
@@ -296,7 +320,7 @@ async fn library_sort_uses_displayed_release_year_and_credits() {
         &f,
         "GET",
         "/api/v1/recordings?sort=release&limit=1&offset=1",
-        None,
+        Some(&f.member),
         None,
     )
     .await;
@@ -319,7 +343,8 @@ async fn library_sort_uses_displayed_release_year_and_credits() {
         ("artists?sort=release_count&order=desc", vec![2, 1]),
     ] {
         let path = format!("/api/v1/{path}");
-        let (status, _, page) = request(&f, "GET", &path, None, None).await;
+        let (status, _, page) =
+            request(&f, "GET", &path, Some(&f.member), None).await;
         assert_eq!(status, 200, "{path}: {page}");
         let ids: Vec<_> = page["items"]
             .as_array()
@@ -334,7 +359,7 @@ async fn library_sort_uses_displayed_release_year_and_credits() {
         &f,
         "GET",
         "/api/v1/recordings?sort=year&order=desc&limit=1",
-        None,
+        Some(&f.member),
         None,
     )
     .await;
@@ -345,15 +370,21 @@ async fn library_sort_uses_displayed_release_year_and_credits() {
 /// Release projections count occurrences; repeated recordings keep positions.
 #[tokio::test]
 async fn release_tracks_batch_recordings_and_distinguish_partial_audio() {
-    let f = setup(true).await;
+    let f = setup().await;
     let (_, _, release) =
-        request(&f, "GET", "/api/v1/releases/1", None, None).await;
+        request(&f, "GET", "/api/v1/releases/1", Some(&f.member), None).await;
     assert_eq!(release["track_count"], 3);
     assert_eq!(release["available_track_count"], 2);
     assert_eq!(release["is_complete"], false);
     assert_eq!(release["duration_ms"], Value::Null);
-    let (_, _, tracks) =
-        request(&f, "GET", "/api/v1/releases/1/tracks", None, None).await;
+    let (_, _, tracks) = request(
+        &f,
+        "GET",
+        "/api/v1/releases/1/tracks",
+        Some(&f.member),
+        None,
+    )
+    .await;
     assert_eq!(tracks["total"], 3);
     assert_eq!(tracks["items"][2]["recording_id"], 1);
     assert_eq!(tracks["items"][2]["disc_number"], 2);
@@ -362,22 +393,39 @@ async fn release_tracks_batch_recordings_and_distinguish_partial_audio() {
         &f,
         "GET",
         "/api/v1/recordings/1/releases?kind=album",
-        None,
+        Some(&f.member),
         None,
     )
     .await;
     assert_eq!(releases["total"], 1);
     let (_, _, stats) =
-        request(&f, "GET", "/api/v1/library/stats", None, None).await;
+        request(&f, "GET", "/api/v1/library/stats", Some(&f.member), None)
+            .await;
     assert_eq!(stats["recordings"], 3);
     assert_eq!(stats["recordings_with_audio"], 1);
+    f.pool.close().await;
+}
+
+/// Only administrators can read the server's filesystem layout.
+#[tokio::test]
+async fn audio_paths_are_admin_only() {
+    let f = setup().await;
+    for (token, admin) in [(&f.member, false), (&f.token, true)] {
+        let path = "/api/v1/recordings/1/files";
+        let (_, _, page) = request(&f, "GET", path, Some(token), None).await;
+        let (_, _, file) =
+            request(&f, "GET", &format!("{path}/1"), Some(token), None).await;
+        assert_eq!(page["items"][0], file);
+        assert_eq!(file["format"], "wav");
+        assert_eq!(file["path"].is_string(), admin);
+    }
     f.pool.close().await;
 }
 
 /// Every catalog family is guarded before parsing invalid query/path input.
 #[tokio::test]
 async fn private_catalog_requires_bearer_and_capabilities_stay_public() {
-    let f = setup(false).await;
+    let f = setup().await;
     for path in [
         "/api/v1/artists",
         "/api/v1/releases",
@@ -405,7 +453,6 @@ async fn private_catalog_requires_bearer_and_capabilities_stay_public() {
     assert_eq!(genres["items"], json!([]));
     let (_, _, cap) =
         request(&f, "GET", "/api/v1/capabilities", None, None).await;
-    assert_eq!(cap["public_catalog"], false);
     assert_eq!(cap["pagination"]["maximum"], 100);
     assert!(!cap.to_string().contains("managed"));
     assert_eq!(
@@ -418,7 +465,7 @@ async fn private_catalog_requires_bearer_and_capabilities_stay_public() {
 /// Preflight precedes authentication and allows only exact operator origins.
 #[tokio::test]
 async fn cors_allows_explicit_origins_without_cookie_credentials() {
-    let f = setup(false).await;
+    let f = setup().await;
     for (origin, allowed) in [
         ("https://player.example", true),
         ("https://attacker.example", false),
@@ -467,7 +514,7 @@ async fn cors_allows_explicit_origins_without_cookie_credentials() {
 /// Links support range/HEAD but never authorize catalog or other files.
 #[tokio::test]
 async fn media_ticket_is_scoped_reusable_and_revoked_with_parent() {
-    let f = setup(false).await;
+    let f = setup().await;
     let path = "/api/v1/recordings/1/files/1/playback-ticket";
     assert_eq!(request(&f, "POST", path, None, None).await.0, 401);
     let (status, headers, ticket) =
@@ -536,7 +583,7 @@ async fn media_ticket_is_scoped_reusable_and_revoked_with_parent() {
 /// Batch reaction reads remain personal and distinguish neutral/missing IDs.
 #[tokio::test]
 async fn batch_reactions_preserve_order_privacy_and_validation() {
-    let f = setup(true).await;
+    let f = setup().await;
     db::reactions::set(
         &f.pool,
         1,
@@ -577,7 +624,7 @@ async fn batch_reactions_preserve_order_privacy_and_validation() {
 /// Unregistering keeps recording identity, likes and physical bytes intact.
 #[tokio::test]
 async fn unregister_file_preserves_personal_data_and_requires_admin() {
-    let f = setup(true).await;
+    let f = setup().await;
     db::reactions::set(
         &f.pool,
         2,
@@ -623,7 +670,8 @@ async fn unregister_file_preserves_personal_data_and_requires_admin() {
             .is_some()
     );
     let (_, _, card) =
-        request(&f, "GET", "/api/v1/recordings/1", None, None).await;
+        request(&f, "GET", "/api/v1/recordings/1", Some(&f.member), None)
+            .await;
     assert_eq!(card["has_audio"], false);
     f.pool.close().await;
 }
@@ -631,7 +679,7 @@ async fn unregister_file_preserves_personal_data_and_requires_admin() {
 /// Recovery after unlink completes SQLite; altered bytes fail closed.
 #[tokio::test]
 async fn physical_removal_checks_hash_and_recovers_after_unlink() {
-    let f = setup(true).await;
+    let f = setup().await;
     let intent = db::removals::start(&f.pool, 1, 1, 1, true)
         .await
         .unwrap()
@@ -656,7 +704,7 @@ async fn physical_removal_checks_hash_and_recovers_after_unlink() {
     );
     assert!(!f.storage.object(&f.hash, "wav").exists());
     f.pool.close().await;
-    let f = setup(true).await;
+    let f = setup().await;
     std::fs::write(f.storage.object(&f.hash, "wav"), b"changed").unwrap();
     let (status, _, job) = request(
         &f,
@@ -692,7 +740,7 @@ async fn physical_removal_checks_hash_and_recovers_after_unlink() {
 /// Session expiry caps tickets; revocation is checked without waiting for TTL.
 #[tokio::test]
 async fn media_ticket_respects_parent_expiry_and_independent_keys() {
-    let f = setup(true).await;
+    let f = setup().await;
     let session = auth::session_token().unwrap();
     let expiry: i64 = sqlx::query_scalar("SELECT unixepoch()+60")
         .fetch_one(&f.pool)
@@ -740,7 +788,7 @@ async fn media_ticket_respects_parent_expiry_and_independent_keys() {
 /// Closed deployments advertise bearer security in the actual served schema.
 #[tokio::test]
 async fn private_catalog_openapi_matches_runtime_policy() {
-    let f = setup(false).await;
+    let f = setup().await;
     let (_, _, schema) = request(&f, "GET", "/openapi.json", None, None).await;
     for path in [
         "/artists",
@@ -767,7 +815,7 @@ async fn private_catalog_openapi_matches_runtime_policy() {
 /// Successful physical removal retains the catalog identity and safe audit.
 #[tokio::test]
 async fn physical_removal_finishes_and_history_is_admin_only() {
-    let f = setup(true).await;
+    let f = setup().await;
     // Uploaded files have no YouTube provenance.
     sqlx::query("DELETE FROM downloaded_sources")
         .execute(&f.pool)
@@ -800,7 +848,7 @@ async fn physical_removal_finishes_and_history_is_admin_only() {
 /// Even a registered/hash-verified external file cannot be physically removed.
 #[tokio::test]
 async fn removal_refuses_external_paths_and_symlinked_objects() {
-    let f = setup(true).await;
+    let f = setup().await;
     let external = f._dir.path().join("external.wav");
     std::fs::write(&external, b"music").unwrap();
     sqlx::query("UPDATE audio_files SET path=? WHERE id=1")
@@ -847,12 +895,12 @@ async fn removal_refuses_external_paths_and_symlinked_objects() {
 /// Personal lists can resolve display/audio information with one page request.
 #[tokio::test]
 async fn recording_batch_reports_missing_and_rejects_ambiguous_input() {
-    let f = setup(true).await;
+    let f = setup().await;
     let (status, _, batch) = request(
         &f,
         "GET",
         "/api/v1/recordings/batch?ids=3,999,1",
-        None,
+        Some(&f.member),
         None,
     )
     .await;
@@ -874,7 +922,7 @@ async fn recording_batch_reports_missing_and_rejects_ambiguous_input() {
                 &f,
                 "GET",
                 &format!("/api/v1/recordings/batch?{query}"),
-                None,
+                Some(&f.member),
                 None
             )
             .await
@@ -882,8 +930,14 @@ async fn recording_batch_reports_missing_and_rejects_ambiguous_input() {
             400
         );
     }
-    let (_, _, empty) =
-        request(&f, "GET", "/api/v1/recordings/batch?ids=", None, None).await;
+    let (_, _, empty) = request(
+        &f,
+        "GET",
+        "/api/v1/recordings/batch?ids=",
+        Some(&f.member),
+        None,
+    )
+    .await;
     assert_eq!(empty["items"], json!([]));
     f.pool.close().await;
 }
@@ -892,7 +946,7 @@ async fn recording_batch_reports_missing_and_rejects_ambiguous_input() {
 #[tokio::test]
 async fn pending_removal_blocks_relink_tickets_and_second_admission() {
     use crate::library::enrichment::{LinkCorrection, LinkKind};
-    let f = setup(true).await;
+    let f = setup().await;
     let path = "/api/v1/recordings/1/files/1/playback-ticket";
     let (_, _, ticket) =
         request(&f, "POST", path, Some(&f.member), None).await;
@@ -937,9 +991,160 @@ async fn pending_removal_blocks_relink_tickets_and_second_admission() {
         401
     );
     let (_, _, card) =
-        request(&f, "GET", "/api/v1/recordings/1", None, None).await;
+        request(&f, "GET", "/api/v1/recordings/1", Some(&f.member), None)
+            .await;
     assert_eq!(card["files"], json!([]));
     assert_eq!(card["has_audio"], false);
     db::removals::complete(&f.pool, intent.id).await.unwrap();
+    f.pool.close().await;
+}
+
+#[tokio::test]
+async fn shares_pin_occurrences_and_recheck_authority_on_every_request() {
+    let f = fixture(true).await;
+    let url = "/api/v1/shares";
+    let open = "/api/v1/public/shares/open";
+    // A release link retains its own title even for multi-release tracks.
+    sqlx::query("INSERT INTO release_tracks VALUES(NULL,2,1,1,2)")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let input = json!({"kind":"release","target_id":1,"settings":{}});
+    assert_eq!(
+        request(&f, "POST", url, None, Some(input.clone())).await.0,
+        401
+    );
+    let (status, headers, link) =
+        request(&f, "POST", url, Some(&f.member), Some(input)).await;
+    assert_eq!(status, 201, "{link}");
+    assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+    assert_eq!(link["track_count"], 2);
+    let path = format!("{url}/{}", link["id"]);
+    let key = json!({"secret":link["secret"]});
+    let (status, _, music) =
+        request(&f, "POST", open, None, Some(key.clone())).await;
+    assert_eq!(status, 200, "{music}");
+    assert_eq!(music["tracks"].as_array().unwrap().len(), 2);
+    assert_eq!(music["tracks"][0]["artist"], "Alpha, Zulu");
+    assert_eq!(music["tracks"][0]["album"], "Album");
+    assert!(music["tracks"][0].get("recording_id").is_none());
+    let ticket = music["ticket"].as_str().unwrap();
+    let base = format!("/api/v1/public/shares/{ticket}");
+    let guest = async |suffix: &str| {
+        request(&f, "GET", &format!("{base}/{suffix}"), None, None)
+            .await
+            .0
+    };
+    assert_eq!(guest("1/stream").await, 200);
+    assert_eq!(guest("2/stream").await, 200);
+    assert_eq!(guest("3/stream").await, 404);
+    assert_eq!(guest("1/download").await, 404);
+    assert_eq!(
+        request(&f, "GET", "/api/v1/recordings", Some(ticket), None)
+            .await
+            .0,
+        401
+    );
+    let (_, _, page) = request(&f, "GET", url, Some(&f.token), None).await;
+    assert!(page["items"][0]["secret"].is_null());
+    assert_eq!(page["items"][0]["visits"], 1);
+    let edit = json!({"downloads":true});
+    assert_eq!(
+        request(&f, "PUT", &path, Some(&f.token), Some(edit.clone()))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        request(&f, "PUT", &path, Some(&f.member), Some(edit))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(guest("1/download").await, 200);
+    sqlx::query("UPDATE audio_file_hashes SET sha256=?")
+        .bind("b".repeat(64))
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    assert_eq!(guest("1/stream").await, 404);
+    sqlx::query("UPDATE audio_file_hashes SET sha256=?")
+        .bind(&f.hash)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        request(&f, "DELETE", &path, Some(&f.token), None).await.0,
+        204
+    );
+    for endpoint in ["1/stream", "1/lyrics", "1/artwork", "1/download"] {
+        assert_eq!(guest(endpoint).await, 404);
+    }
+    assert_eq!(request(&f, "POST", open, None, Some(key)).await.0, 404);
+    f.pool.close().await;
+}
+
+#[tokio::test]
+async fn shares_require_opt_in_ownership_and_valid_expiration() {
+    let url = "/api/v1/shares";
+    let f = setup().await;
+    assert_eq!(request(&f, "GET", url, Some(&f.token), None).await.0, 404);
+    f.pool.close().await;
+    let f = fixture(true).await;
+    sqlx::raw_sql(
+        "INSERT INTO playlists(user_id,name) VALUES(1,'Private');
+        INSERT INTO playlist_tracks VALUES(1,1,1);",
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    for (kind, target, hours, status) in [
+        ("playlist", 1, 1, 404),
+        ("artist", 2, 0, 422),
+        ("recording", 3, 24, 409),
+        ("recording", 1, 24, 201),
+        ("artist", 2, 1, 201),
+    ] {
+        let body = json!({
+            "kind": kind, "target_id": target,
+            "settings": {"expires_in_hours": hours}
+        });
+        assert_eq!(
+            request(&f, "POST", url, Some(&f.member), Some(body))
+                .await
+                .0,
+            status
+        );
+    }
+    let body = json!({"kind":"playlist","target_id":1,"settings":{}});
+    let (status, _, link) =
+        request(&f, "POST", url, Some(&f.token), Some(body)).await;
+    assert_eq!(status, 201);
+    let path = format!("{url}/{}", link["id"]);
+    assert_eq!(
+        request(&f, "DELETE", &path, Some(&f.member), None).await.0,
+        404
+    );
+    let (_, _, page) = request(&f, "GET", url, Some(&f.member), None).await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 2);
+    // Two appearances on the same release still identify a single album.
+    let key = json!({"secret":link["secret"]});
+    let open = "/api/v1/public/shares/open";
+    let (_, _, music) =
+        request(&f, "POST", open, None, Some(key.clone())).await;
+    assert_eq!(music["tracks"][0]["album"], "Album");
+    sqlx::query("INSERT INTO release_tracks VALUES(NULL,2,1,1,2)")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let (status, _, music) =
+        request(&f, "POST", open, None, Some(key.clone())).await;
+    assert_eq!(status, 200);
+    assert!(music["tracks"][0]["album"].is_null());
+    sqlx::query("UPDATE shared_links SET expires_at=unixepoch()")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    assert_eq!(request(&f, "POST", open, None, Some(key)).await.0, 404);
     f.pool.close().await;
 }

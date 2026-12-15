@@ -18,7 +18,6 @@ use crate::{
         empty_state::EmptyState,
     },
     player::{PlayActions, Player},
-    session::AppState,
 };
 
 mod annual;
@@ -59,23 +58,13 @@ extern "C" {
 
 #[component]
 pub(crate) fn InsightsPage(#[props(default)] annual: bool) -> Element {
-    let app: AppState = use_context();
-    let signed_in = app
-        .connection
-        .read()
-        .as_ref()
-        .is_some_and(|c| c.account().is_some());
     rsx! {
         header { class:"catalog-toolbar", h1 { "Insights" } }
-        if signed_in {
-            nav { class:"for-you-tabs catalog-source-tabs", aria_label:"Insights",
-                Link { to:Route::Insights {},aria_current:(!annual).then_some("page"),"Overview" }
-                Link { to:Route::YearInMusic {},aria_current:annual.then_some("page"),"Year in music" }
-            }
-            if annual {annual::Archive {}} else {Overview {}}
-        } else {
-            Link { to:Route::Account {}, "Sign in to see your insights" }
+        nav { class:"for-you-tabs catalog-source-tabs", aria_label:"Insights",
+            Link { to:Route::Insights {},aria_current:(!annual).then_some("page"),"Overview" }
+            Link { to:Route::YearInMusic {},aria_current:annual.then_some("page"),"Year in music" }
         }
+        if annual {annual::Archive {}} else {Overview {}}
     }
 }
 

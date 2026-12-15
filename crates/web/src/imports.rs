@@ -59,13 +59,12 @@ pub(crate) struct WishlistTarget {
 #[component]
 pub(crate) fn YoutubePage(history_only: bool) -> Element {
     let app: AppState = use_context();
-    let (signed_in, enabled, uploads, links) = app
+    let (enabled, uploads, links) = app
         .connection
         .read()
         .as_ref()
         .map(|connection| {
             (
-                connection.account().is_some(),
                 connection.capabilities().youtube_imports_enabled,
                 connection.capabilities().upload_limit_bytes.is_some(),
                 connection.capabilities().link_imports_enabled,
@@ -94,25 +93,21 @@ pub(crate) fn YoutubePage(history_only: bool) -> Element {
                 }
             }
             h1 { if history_only { "Import history" } else { "YouTube" } }
-            if signed_in {
-                if !history_only {
-                    if enabled {
-                        DownloadForm {
-                            target: None,
-                            on_queued: move |_| refresh += 1,
-                        }
-                    } else {
-                        DownloadCard {
-                            p { "Ask your server administrator to enable YouTube downloads." }
-                        }
+            if !history_only {
+                if enabled {
+                    DownloadForm {
+                        target: None,
+                        on_queued: move |_| refresh += 1,
+                    }
+                } else {
+                    DownloadCard {
+                        p { "Ask your server administrator to enable YouTube downloads." }
                     }
                 }
-                DownloadHistory {
-                    history_only, refresh, youtube_enabled: enabled,
-                    source: (!history_only).then_some(ImportSource::Youtube),
-                }
-            } else {
-                Link { to: Route::Account {}, "Sign in to see your downloads" }
+            }
+            DownloadHistory {
+                history_only, refresh, youtube_enabled: enabled,
+                source: (!history_only).then_some(ImportSource::Youtube),
             }
         }
     }

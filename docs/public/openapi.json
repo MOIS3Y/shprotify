@@ -569,7 +569,7 @@
             "type": "integer"
           },
           "path": {
-            "description": "Absolute UTF-8 path, normalized lexically without resolving symlinks.",
+            "description": "Absolute path. Only returned to administrators.",
             "type": "string"
           },
           "properties": {
@@ -586,7 +586,6 @@
         "required": [
           "id",
           "recording_id",
-          "path",
           "format",
           "properties"
         ],
@@ -1021,13 +1020,13 @@
             "minimum": 0,
             "type": "integer"
           },
-          "public_catalog": {
-            "description": "Whether catalog reads work without authentication.",
-            "type": "boolean"
-          },
           "server_version": {
             "description": "Server package version for diagnostics.",
             "type": "string"
+          },
+          "sharing": {
+            "$ref": "#/components/schemas/SharingConfig",
+            "description": "Public link policy. Ordinary catalog reads always require sign-in."
           },
           "upload_limit_bytes": {
             "description": "Maximum bytes for local import, or null when disabled.",
@@ -1044,9 +1043,9 @@
           }
         },
         "required": [
+          "sharing",
           "api_version",
           "server_version",
-          "public_catalog",
           "external_library_enabled",
           "acoustid_enabled",
           "gravatar_enabled",
@@ -1368,6 +1367,28 @@
         "required": [
           "title",
           "kind"
+        ],
+        "type": "object"
+      },
+      "CreateShare": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ShareKind"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/ShareSettings"
+          },
+          "target_id": {
+            "description": "Catalog ID, or ID of a playlist owned by the caller.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "target_id",
+          "settings"
         ],
         "type": "object"
       },
@@ -2094,12 +2115,18 @@
             "type": "boolean"
           },
           "library": {
-            "description": "Configured external library root.",
-            "type": "string"
+            "description": "Configured external library root (administrators only).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "path": {
-            "description": "Last indexed path relative to the library.",
-            "type": "string"
+            "description": "Last indexed path relative to the library (administrators only).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "sha256": {
             "description": "Last successfully observed content digest.",
@@ -2117,8 +2144,6 @@
           }
         },
         "required": [
-          "library",
-          "path",
           "available"
         ],
         "type": "object"
@@ -4510,6 +4535,19 @@
           "ready"
         ],
         "type": "string"
+      },
+      "OpenShare": {
+        "additionalProperties": false,
+        "properties": {
+          "secret": {
+            "description": "Secret from the URL fragment. Never send this in a request URL.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "secret"
+        ],
+        "type": "object"
       },
       "PageLimits": {
         "description": "Advertised bounds match the shared catalog pagination contract.",
@@ -7041,6 +7079,254 @@
         ],
         "type": "object"
       },
+      "SharedLink": {
+        "description": "Link management data. Only the owner receives the reusable secret.",
+        "properties": {
+          "created_at": {
+            "description": "Unix timestamps in seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "downloads": {
+            "type": "boolean"
+          },
+          "expired": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ShareKind"
+          },
+          "last_visited_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "owner": {
+            "type": "string"
+          },
+          "secret": {
+            "description": "Open with /share#SECRET. Absent for expired and other users' links.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "track_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "visits": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "owner",
+          "kind",
+          "title",
+          "description",
+          "downloads",
+          "created_at",
+          "expired",
+          "visits",
+          "track_count"
+        ],
+        "type": "object"
+      },
+      "SharedMusic": {
+        "description": "A browser session for one link, independent of signed-in playback.",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "downloads": {
+            "type": "boolean"
+          },
+          "ticket": {
+            "description": "Opaque media credential, never valid on the authenticated API.",
+            "type": "string"
+          },
+          "ticket_expires_at": {
+            "description": "Unix seconds. Open the link again after this time.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tracks": {
+            "items": {
+              "$ref": "#/components/schemas/SharedTrack"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "title",
+          "description",
+          "downloads",
+          "ticket",
+          "ticket_expires_at",
+          "tracks"
+        ],
+        "type": "object"
+      },
+      "SharedTrack": {
+        "description": "The position is local to this snapshot. No catalog IDs or paths.",
+        "properties": {
+          "album": {
+            "description": "Shared release title, or the only release credited to this track.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "artist": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "artwork": {
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "position": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "position",
+          "title",
+          "artwork"
+        ],
+        "type": "object"
+      },
+      "ShareKind": {
+        "description": "Target resolved once, when an owner creates a link.",
+        "enum": [
+          "recording",
+          "release",
+          "artist",
+          "playlist"
+        ],
+        "type": "string"
+      },
+      "SharePage": {
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SharedLink"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "type": "object"
+      },
+      "ShareSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "Public text, at most 500 characters.",
+            "type": "string"
+          },
+          "downloads": {
+            "description": "Expose the original attachment when permitted by the server.",
+            "type": "boolean"
+          },
+          "expires_in_hours": {
+            "description": "1..8760 hours from now, or zero for permanent if allowed.\nOmit for the server default on create or unchanged expiry on edit.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "SharingConfig": {
+        "additionalProperties": false,
+        "description": "Optional access to explicitly selected music without an account.",
+        "properties": {
+          "allow_downloads": {
+            "default": false,
+            "description": "Permit owners to offer original files as attachments.",
+            "type": "boolean"
+          },
+          "allow_permanent": {
+            "default": false,
+            "description": "Permit links without an expiry date.",
+            "type": "boolean"
+          },
+          "default_expiration_days": {
+            "default": 7,
+            "description": "Lifetime used when a request omits the expiry setting.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "enabled": {
+            "default": false,
+            "description": "Enable creating and opening public links.",
+            "type": "boolean"
+          },
+          "max_links_per_user": {
+            "default": 100,
+            "description": "Maximum number of saved links per account, including expired links.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "public_url": {
+            "default": null,
+            "description": "External HTTP(S) origin. Clients otherwise use their server address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "SimilarStatus": {
         "description": "Availability of audio similarity for the requested seed.",
         "enum": [
@@ -7917,7 +8203,7 @@
     }
   },
   "info": {
-    "description": "Self-hosted music server HTTP API, version 1.\nAll API operations are served under `/api/v1`.\n\nSections follow the client workflow: sign in, browse the catalog, play music,\nmanage personal collections, discover music and acquire selected tracks.\nSections prefixed `Admin:` require the administrator role. Catalog reads,\nsearch and artwork follow `library.public_catalog`.\nPlayback and personal data require\nan active Bearer credential. Each operation documents its own permissions.\n\nLibrary scans and shared catalog maintenance are under `Admin: Library`\nand `Admin: Catalog`. Metadata corrections and external proposal review are\nseparate workflows. Personal feed schedules stay with `Discovery`; global\npolicy and metadata schedules are under `Admin: Automation`.\n\nErrors use a JSON envelope with `error.code` and `error.message`:\n- 400: `bad_request` — Malformed request or invalid parameters.\n- 401: `unauthorized` — Invalid/expired credential; Bearer challenge.\n- 403: `forbidden` — Administrator role required.\n- 413: `payload_too_large` — Request body exceeds the size limit.\n- 415: `unsupported_media_type` — JSON content type is required.\n- 416: `range_not_satisfiable` — Requested file bytes are unavailable.\n- 422: `validation_error` — Invalid JSON fields or domain input.\n- 429: `too_many_requests` — Password workers busy; includes `Retry-After`.\n- 404: `not_found` — Resource not found.\n- 405: `method_not_allowed` — Method not allowed; includes `Allow`.\n- 409: `conflict` — Catalog state conflicts with the requested change.\n- 500: `internal_error` — Internal server error.\n\nInternal failure details are logged on the server and never returned.\nHEAD responses have no body, including error responses.",
+    "description": "Self-hosted music server HTTP API, version 1.\nAll API operations are served under `/api/v1`.\n\nSections follow the client workflow: sign in, browse the catalog, play music,\nmanage personal collections, discover music and acquire selected tracks.\nSections prefixed `Admin:` require the administrator role. Catalog reads,\nsearch, artwork, playback and personal data require an active Bearer\ncredential. Each operation documents its own permissions.\n\nLibrary scans and shared catalog maintenance are under `Admin: Library`\nand `Admin: Catalog`. Metadata corrections and external proposal review are\nseparate workflows. Personal feed schedules stay with `Discovery`; global\npolicy and metadata schedules are under `Admin: Automation`.\n\nErrors use a JSON envelope with `error.code` and `error.message`:\n- 400: `bad_request` — Malformed request or invalid parameters.\n- 401: `unauthorized` — Invalid/expired credential; Bearer challenge.\n- 403: `forbidden` — Administrator role required.\n- 413: `payload_too_large` — Request body exceeds the size limit.\n- 415: `unsupported_media_type` — JSON content type is required.\n- 416: `range_not_satisfiable` — Requested file bytes are unavailable.\n- 422: `validation_error` — Invalid JSON fields or domain input.\n- 429: `too_many_requests` — Password workers busy; includes `Retry-After`.\n- 404: `not_found` — Resource not found.\n- 405: `method_not_allowed` — Method not allowed; includes `Allow`.\n- 409: `conflict` — Catalog state conflicts with the requested change.\n- 500: `internal_error` — Internal server error.\n\nInternal failure details are logged on the server and never returned.\nHEAD responses have no body, including error responses.",
     "license": {
       "identifier": "GPL-3.0-only",
       "name": "GPL-3.0-only"
@@ -8005,6 +8291,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "Browse artist cards with ID/name sorting and snapshot-consistent totals.",
         "tags": [
           "Artists"
@@ -8115,6 +8406,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "Retrieve one catalog artist by its positive identifier.",
         "tags": [
           "Artists"
@@ -8414,6 +8710,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "Browse this artist's recordings; a conflicting query scope is rejected.",
         "tags": [
           "Artists"
@@ -8549,6 +8850,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "Browse this artist's releases; a conflicting query scope is rejected.",
         "tags": [
           "Artists"
@@ -8610,7 +8916,12 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
-        "summary": "Read a stored cover; catalog artwork is public like catalog metadata.",
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Read a stored cover; requires a catalog session.",
         "tags": [
           "Artwork"
         ]
@@ -9119,6 +9430,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "tags": [
           "Genres"
         ]
@@ -9188,6 +9504,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "tags": [
           "Genres"
         ]
@@ -9254,6 +9575,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "tags": [
           "Genres"
         ]
@@ -9318,6 +9644,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "tags": [
           "Genres"
         ]
@@ -10183,6 +10514,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "Count catalog identities separately from recordings with registered audio.",
         "tags": [
           "Search"
@@ -16081,6 +16417,258 @@
         ]
       }
     },
+    "/api/v1/public/shares/{ticket}/{position}/artwork": {
+      "get": {
+        "operationId": "shared_artwork",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "position",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageBytes"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageBytes"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unmodified"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "summary": "Read artwork for one occurrence using an active guest ticket.",
+        "tags": [
+          "Sharing"
+        ]
+      }
+    },
+    "/api/v1/public/shares/{ticket}/{position}/download": {
+      "get": {
+        "operationId": "shared_download",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "position",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "audio/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioBytes"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial audio"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "416": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "summary": "Read download for one occurrence using an active guest ticket.",
+        "tags": [
+          "Sharing"
+        ]
+      }
+    },
+    "/api/v1/public/shares/{ticket}/{position}/lyrics": {
+      "get": {
+        "operationId": "shared_lyrics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "position",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lyrics"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "summary": "Read lyrics for one occurrence using an active guest ticket.",
+        "tags": [
+          "Sharing"
+        ]
+      }
+    },
+    "/api/v1/public/shares/{ticket}/{position}/stream": {
+      "get": {
+        "operationId": "shared_stream",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "position",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "audio/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioBytes"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial audio"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "416": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "summary": "Read stream for one occurrence using an active guest ticket.",
+        "tags": [
+          "Sharing"
+        ]
+      }
+    },
+    "/api/v1/public/shares/open": {
+      "post": {
+        "operationId": "open_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenShare"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedMusic"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "summary": "Exchange a link for up to 12 hours of guest playback. Each successful\nexchange counts as one visit. Only the newest 128 tickets remain valid.",
+        "tags": [
+          "Sharing"
+        ]
+      }
+    },
     "/api/v1/recordings": {
       "get": {
         "operationId": "list_recordings",
@@ -16206,6 +16794,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "Filter recordings with complete display credits and path-free audio data.",
         "tags": [
           "Recordings"
@@ -16316,6 +16909,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "Retrieve one recording with credits in their original order.",
         "tags": [
           "Recordings"
@@ -16387,6 +16985,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "List stored file metadata for a recording in ascending identifier order.",
         "tags": [
           "Audio files"
@@ -16608,6 +17211,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "Retrieve metadata for a file belonging to the specified recording.",
         "tags": [
           "Audio files"
@@ -17129,6 +17737,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "Read observed source tags without interpreting them as catalog identities.",
         "tags": [
           "Audio files"
@@ -17264,6 +17877,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "Browse this recording's releases; a conflicting query scope is rejected.",
         "tags": [
           "Recordings"
@@ -17310,6 +17928,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "tags": [
           "Recordings"
         ]
@@ -17350,6 +17973,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "Resolve one client page of recording IDs in a single request.\nEmpty `ids` is accepted. Duplicates or more than 100 IDs return 400.",
         "tags": [
           "Recordings"
@@ -17472,6 +18100,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "List whole releases, including all credits, in ascending ID order.",
         "tags": [
           "Releases"
@@ -17582,6 +18215,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "Retrieve one release with credits in their original order.",
         "tags": [
           "Releases"
@@ -17808,6 +18446,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "Read a release's tracklist in disc and position order.",
         "tags": [
           "Releases"
@@ -17948,6 +18591,11 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "Retrieve a track occurrence belonging to the specified release.",
         "tags": [
           "Releases"
@@ -18035,9 +18683,237 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
         "summary": "Search names/titles with Unicode case-insensitive tokens and prefixes.",
         "tags": [
           "Search"
+        ]
+      }
+    },
+    "/api/v1/shares": {
+      "get": {
+        "operationId": "list_links",
+        "parameters": [
+          {
+            "description": "Maximum items to return; between 1 and 100, default 50.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of resources to skip; nonnegative, default zero.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Newest links first. Administrators also see other owners' links and\ncan revoke them. Only an owner may copy or edit an active link.",
+        "tags": [
+          "Sharing"
+        ]
+      },
+      "post": {
+        "operationId": "create_link",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateShare"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedLink"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Snapshot up to 1000 currently playable, indexed tracks in source order.\nUnavailable files are skipped. Later additions and replacements are excluded.",
+        "tags": [
+          "Sharing"
+        ]
+      }
+    },
+    "/api/v1/shares/{id}": {
+      "delete": {
+        "operationId": "revoke_link",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Revoke a link and all outstanding media tickets (owner or admin).",
+        "tags": [
+          "Sharing"
+        ]
+      },
+      "put": {
+        "operationId": "update_link",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedLink"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Replace public settings for an active link owned by this account.",
+        "tags": [
+          "Sharing"
         ]
       }
     },
@@ -18679,6 +19555,10 @@
     {
       "description": "Current account identity and role.",
       "name": "Account"
+    },
+    {
+      "description": "Manage public snapshots, exchange link secrets for scoped media access.",
+      "name": "Sharing"
     },
     {
       "description": "Search the shared music catalog.",

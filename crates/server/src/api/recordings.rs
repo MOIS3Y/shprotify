@@ -134,16 +134,22 @@ async fn create_recording(
     )
 )]
 async fn get_recording(
+    axum::Extension(role): axum::Extension<crate::auth::Role>,
     State(pool): State<SqlitePool>,
     id: Result<Path<i64>, PathRejection>,
 ) -> Result<Json<RecordingDetail>, ApiError> {
     let Path(id) =
         id.map_err(|_| ApiError::BadRequest("Invalid recording id"))?;
-    Ok(Json(
-        db::browse::recording(&pool, id)
-            .await?
-            .ok_or(ApiError::NotFound)?,
-    ))
+    let mut detail = db::browse::recording(&pool, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if role != crate::auth::Role::Admin
+        && let Some(source) = &mut detail.external_source
+    {
+        source.path = None;
+        source.library = None;
+    }
+    Ok(Json(detail))
 }
 
 /// Filter recordings with complete display credits and path-free audio data.
