@@ -49,14 +49,23 @@ pub(crate) struct TrackSnapshot {
     pub(crate) items: Vec<PlaylistTrack>,
 }
 
-/// Create an empty private playlist; duplicate names are intentionally
-/// allowed.
+/// Create a private playlist and its initial order atomically.
 pub(crate) async fn create(
     pool: &SqlitePool,
     user: i64,
     details: PlaylistDetails,
-) -> Result<Playlist, sqlx::Error> {
-    create_on(&mut *pool.acquire().await?, user, details).await
+    recordings: &[i64],
+) -> Result<Playlist, PlaylistError> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let mut playlist = create_on(&mut tx, user, details).await?;
+    if !recordings.is_empty() {
+        write_tracks(&mut tx, playlist.id, recordings).await?;
+        playlist = read(&mut tx, user, playlist.id)
+            .await?
+            .ok_or(PlaylistError::NotFound)?;
+    }
+    tx.commit().await?;
+    Ok(playlist)
 }
 
 /// Insert an empty playlist on a connection or within a transaction.
@@ -363,28 +372,7 @@ pub(crate) async fn replace_tracks(
         tx.commit().await?;
         return Ok(playlist);
     }
-    let missing: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM json_each(?) j \
-        LEFT JOIN recordings r ON r.id = j.value WHERE r.id IS NULL)",
-    )
-    .bind(Json(recordings))
-    .fetch_one(&mut *tx)
-    .await?;
-    if missing {
-        return Err(PlaylistError::MissingRecording);
-    }
-    sqlx::query("DELETE FROM playlist_tracks WHERE playlist_id = ?")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "INSERT INTO playlist_tracks (playlist_id, position, recording_id) \
-        SELECT ?, CAST(key AS INTEGER) + 1, value FROM json_each(?)",
-    )
-    .bind(id)
-    .bind(Json(recordings))
-    .execute(&mut *tx)
-    .await?;
+    write_tracks(&mut tx, id, recordings).await?;
     let playlist = update(
         &mut tx,
         user,
@@ -396,6 +384,37 @@ pub(crate) async fn replace_tracks(
     .await?;
     tx.commit().await?;
     Ok(playlist)
+}
+
+/// Validate and replace the order within the caller's write transaction.
+async fn write_tracks(
+    db: &mut SqliteConnection,
+    id: i64,
+    recordings: &[i64],
+) -> Result<(), PlaylistError> {
+    let missing: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM json_each(?) j \
+        LEFT JOIN recordings r ON r.id = j.value WHERE r.id IS NULL)",
+    )
+    .bind(Json(recordings))
+    .fetch_one(&mut *db)
+    .await?;
+    if missing {
+        return Err(PlaylistError::MissingRecording);
+    }
+    sqlx::query("DELETE FROM playlist_tracks WHERE playlist_id = ?")
+        .bind(id)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query(
+        "INSERT INTO playlist_tracks (playlist_id, position, recording_id) \
+        SELECT ?, CAST(key AS INTEGER) + 1, value FROM json_each(?)",
+    )
+    .bind(id)
+    .bind(Json(recordings))
+    .execute(&mut *db)
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -431,11 +450,24 @@ mod tests {
         PlaylistDetails::new("Mix", "Description").unwrap()
     }
 
+    #[tokio::test]
+    async fn initial_tracks_and_playlist_commit_together() {
+        let (_directory, pool) = setup().await;
+        assert!(matches!(
+            create(&pool, 1, details(), &[1, 99]).await,
+            Err(PlaylistError::MissingRecording)
+        ));
+        assert!(list(&pool, 1, 10, 0).await.unwrap().is_empty());
+        let playlist = create(&pool, 1, details(), &[2, 1]).await.unwrap();
+        assert_eq!(playlist.track_count, 2);
+        assert!(!playlist.is_public);
+    }
+
     /// Publication is versioned, owner-only, and preserved by ordinary edits.
     #[tokio::test]
     async fn publication_keeps_mutations_owner_only() {
         let (_directory, pool) = setup().await;
-        let playlist = create(&pool, 1, details()).await.unwrap();
+        let playlist = create(&pool, 1, details(), &[]).await.unwrap();
         assert!(!playlist.is_public);
         replace_tracks(&pool, 1, playlist.id, 1, &[1, 2, 1])
             .await
@@ -480,7 +512,7 @@ mod tests {
         assert_eq!(page.version, 5);
         assert_eq!(page.items[0].recording_id, 2);
         assert_eq!(page.items[1].recording_id, 1);
-        let other = create(&pool, 2, details()).await.unwrap();
+        let other = create(&pool, 2, details(), &[]).await.unwrap();
         publish(&pool, 2, other.id, 1, true).await.unwrap();
         assert_eq!(published(&pool, 1, 0).await.unwrap()[0].id, playlist.id);
         assert_eq!(published(&pool, 1, 1).await.unwrap()[0].id, other.id);
@@ -507,7 +539,7 @@ mod tests {
     #[tokio::test]
     async fn publication_and_tracks_share_a_snapshot_during_unpublish() {
         let (_directory, pool) = setup().await;
-        let playlist = create(&pool, 1, details()).await.unwrap();
+        let playlist = create(&pool, 1, details(), &[]).await.unwrap();
         replace_tracks(&pool, 1, playlist.id, 1, &[1])
             .await
             .unwrap();
@@ -544,7 +576,7 @@ mod tests {
     #[tokio::test]
     async fn visibility_and_metadata_share_one_mutation_version() {
         let (_directory, pool) = setup().await;
-        let playlist = create(&pool, 1, details()).await.unwrap();
+        let playlist = create(&pool, 1, details(), &[]).await.unwrap();
         let (publication, metadata) = tokio::join!(
             publish(&pool, 1, playlist.id, 1, true),
             edit(
@@ -573,7 +605,7 @@ mod tests {
     #[tokio::test]
     async fn replaces_order_atomically_and_preserves_catalog_and_noops() {
         let (directory, pool) = setup().await;
-        let playlist = create(&pool, 1, details()).await.unwrap();
+        let playlist = create(&pool, 1, details(), &[]).await.unwrap();
         let unchanged = edit(&pool, 1, playlist.id, 1, details(), None)
             .await
             .unwrap();
@@ -680,7 +712,7 @@ mod tests {
     async fn concurrent_edits_have_one_winner_and_stale_clients_cannot_delete()
     {
         let (_directory, pool) = setup().await;
-        let playlist = create(&pool, 1, details()).await.unwrap();
+        let playlist = create(&pool, 1, details(), &[]).await.unwrap();
         let (a, b) = tokio::join!(
             replace_tracks(&pool, 1, playlist.id, 1, &[1, 2]),
             replace_tracks(&pool, 1, playlist.id, 1, &[2, 1]),
@@ -716,9 +748,9 @@ mod tests {
     #[tokio::test]
     async fn scopes_every_operation_and_keeps_duplicate_names_independent() {
         let (_directory, pool) = setup().await;
-        let first = create(&pool, 1, details()).await.unwrap();
-        let second = create(&pool, 1, details()).await.unwrap();
-        let bob = create(&pool, 2, details()).await.unwrap();
+        let first = create(&pool, 1, details(), &[]).await.unwrap();
+        let second = create(&pool, 1, details(), &[]).await.unwrap();
+        let bob = create(&pool, 2, details(), &[]).await.unwrap();
         assert_eq!(list(&pool, 1, 1, 1).await.unwrap()[0].id, second.id);
         assert_eq!(list(&pool, 2, 50, 0).await.unwrap().len(), 1);
         assert!(find(&pool, 2, first.id).await.unwrap().is_none());

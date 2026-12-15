@@ -6,7 +6,8 @@
 use super::imports::Work;
 use crate::{
     imports::{
-        ImportCredit, ImportError, ImportPlacement, Result, Target,
+        ImportCredit, ImportError, ImportOutcome, ImportPlacement, Result,
+        Target,
         policy::{DuplicatePolicy, ImportPolicy},
     },
     library::metadata::ScannedFile,
@@ -298,8 +299,15 @@ pub(crate) async fn reuse(
         .bind(file)
         .execute(&mut *tx)
         .await?;
-    provenance(&mut tx, work, recording, file, Some("Already in library"))
-        .await?;
+    provenance(
+        &mut tx,
+        work,
+        recording,
+        file,
+        ImportOutcome::Reused,
+        Some("Already in library"),
+    )
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -506,7 +514,16 @@ pub(crate) async fn commit(
             .execute(&mut *tx)
             .await?;
     }
-    provenance(&mut tx, work, recording, file, message).await?;
+    let outcome = if restoring {
+        ImportOutcome::Restored
+    } else if duplicate.is_some() {
+        ImportOutcome::Reused
+    } else if replaced.is_some() {
+        ImportOutcome::Replaced
+    } else {
+        ImportOutcome::Created
+    };
+    provenance(&mut tx, work, recording, file, outcome, message).await?;
     sqlx::query("DELETE FROM import_drafts WHERE job_id=?")
         .bind(work.job.id)
         .execute(&mut *tx)
@@ -515,7 +532,7 @@ pub(crate) async fn commit(
         .bind(work.job.id)
         .execute(&mut *tx)
         .await?;
-    if duplicate.is_none() && replaced.is_none() {
+    if outcome == ImportOutcome::Created {
         use super::achievements::{COLLECTING, advance, secrets};
         advance(&mut tx, work.user_id, &COLLECTING, 1).await?;
         if let Some(candidate) = work.target.candidate_id {
@@ -871,6 +888,7 @@ async fn provenance(
     work: &Work,
     recording: i64,
     file: i64,
+    outcome: ImportOutcome,
     message: Option<&str>,
 ) -> Result<()> {
     if let Some(video) = &work.job.video_id {
@@ -887,10 +905,11 @@ async fn provenance(
     }
     sqlx::query(
         "UPDATE download_jobs SET status='completed',recording_id=?, \
-        file_id=?,finished_at=unixepoch(),message=? WHERE id=?",
+        file_id=?,finished_at=unixepoch(),outcome=?,message=? WHERE id=?",
     )
     .bind(recording)
     .bind(file)
+    .bind(outcome)
     .bind(message)
     .bind(work.job.id)
     .execute(c)
@@ -1059,13 +1078,10 @@ mod tests {
             Some(f.storage.clone()),
         );
         service.recover().await.unwrap();
-        assert_eq!(
-            crate::db::imports::job(&f.pool, 1, job.id)
-                .await
-                .unwrap()
-                .status,
-            "completed"
-        );
+        let recovered =
+            crate::db::imports::job(&f.pool, 1, job.id).await.unwrap();
+        assert_eq!(recovered.status, "completed");
+        assert_eq!(recovered.outcome, Some(super::ImportOutcome::Created));
         service.close().await;
         f.pool.close().await;
     }

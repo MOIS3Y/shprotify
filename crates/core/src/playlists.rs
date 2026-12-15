@@ -94,6 +94,27 @@ impl Connection {
             .await
     }
 
+    /// Create a private playlist with its initial track order atomically.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and valid recording IDs.
+    pub async fn create_playlist_with_tracks(
+        &self,
+        name: &str,
+        description: &str,
+        ids: &[i64],
+    ) -> Result<Playlist, Error> {
+        self.client
+            .create_playlist_with_tracks(
+                self.require_credential()?,
+                name,
+                description,
+                ids,
+            )
+            .await
+    }
+
     /// Read one owned playlist.
     ///
     /// # Errors

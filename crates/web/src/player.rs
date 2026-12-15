@@ -1,14 +1,14 @@
 //! Browser audio lifecycle and the versioned playback queue.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 
 use dioxus::{
     core::{Runtime, ScopeId, current_scope_id},
     prelude::*,
 };
 use shprotify_core::{
-    Connection, Error, Listening, MediaTicket, PlaybackOrder, PlaybackReport,
-    PlaybackTarget, Queue, Recording, Repeat,
+    Connection, Error, Listening, MediaTicket, PlaybackOrder, PlaybackTarget,
+    Queue, Recording, Repeat,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
@@ -21,6 +21,7 @@ mod expanded;
 mod media_session;
 mod panel;
 mod radio;
+mod reports;
 mod volume;
 mod wave;
 pub(crate) use panel::{
@@ -41,14 +42,11 @@ pub(crate) struct Player {
     wave: Signal<Option<Wave>>,
     radio: Signal<Option<radio::Radio>>,
     source: Signal<Option<QueueSource>>,
-    /// Release chosen in this tab for each one-based queue occurrence.
-    release_sources: Signal<Vec<Option<i64>>>,
     order: Signal<PlaybackOrder>,
     loaded: Signal<Option<Loaded>>,
     listening: Signal<Option<Listening>>,
-    reports: Signal<VecDeque<PlaybackReport>>,
+    reports: Signal<reports::Reports>,
     history_revision: Signal<u64>,
-    account: Option<i64>,
     media_error: Signal<bool>,
     position: Signal<i64>,
     duration: Signal<Option<i64>>,
@@ -118,6 +116,7 @@ enum Action<'a> {
     ToggleWave,
     TogglePicks(i64),
     ToggleShared(&'a str),
+    PlaySoundtrack(&'a [i64]),
     ToggleMix(Mix, &'a [i64]),
     ToggleFavorites,
     Play {
@@ -168,13 +167,11 @@ impl Player {
             wave: Signal::new(None),
             radio: Signal::new(None),
             source: Signal::new(None),
-            release_sources: Signal::new(Vec::new()),
             order: Signal::new(PlaybackOrder::default()),
             loaded: Signal::new(None),
             listening: Signal::new(None),
-            reports: Signal::new(load_reports(account)),
+            reports: Signal::new(reports::Reports::new(account)),
             history_revision: Signal::new(0),
-            account,
             media_error: Signal::new(false),
             position: Signal::new(0),
             duration: Signal::new(None),
@@ -264,6 +261,13 @@ impl Player {
             .collect()
     }
 
+    /// Start a new queue in archived order, skipping unavailable entries.
+    pub(crate) async fn play_soundtrack(self, app: AppState, ids: &[i64]) {
+        if !ids.is_empty() {
+            self.run(app, Action::PlaySoundtrack(ids)).await;
+        }
+    }
+
     /// Whether this tab's current queue came from the requested mix.
     pub(crate) fn mix_active(self, mix: Mix) -> bool {
         *self.source.read() == Some(QueueSource::Mix(mix))
@@ -335,7 +339,6 @@ impl Player {
                     self.radio.set(None);
                     self.source.set(None);
                     self.stop();
-                    self.release_sources.write().clear();
                     self.adopt(queue);
                     self.order.write().reset();
                 }
@@ -437,6 +440,10 @@ impl Player {
             Action::Load
             | Action::TogglePicks(_)
             | Action::ToggleShared(_) => Ok(()),
+            Action::PlaySoundtrack(ids) => {
+                self.start_collection(connection, &queue, ids, None, 1)
+                    .await
+            }
             Action::ToggleMix(mix, _)
                 if *self.source.peek() == Some(QueueSource::Mix(mix)) =>
             {
@@ -568,34 +575,50 @@ impl Player {
                         .map(|item| item.position)
                 })
         {
-            self.select(connection, queue, position, 0).await?;
-            self.source.set(None);
-            if release.is_some() {
-                let mut sources = self.release_sources.write();
-                sources.resize(queue.items.len(), None);
-                if let Some(source) = sources.get_mut(position as usize - 1) {
-                    *source = release;
-                }
+            let item = &queue.items[position as usize - 1];
+            if release.is_some() && item.release_id != release {
+                let mut entries: Vec<_> = queue
+                    .items
+                    .iter()
+                    .map(|i| (i.recording_id, i.release_id))
+                    .collect();
+                entries[position as usize - 1].1 = release;
+                let updated = connection
+                    .replace_queue_entries(
+                        queue.version,
+                        &entries,
+                        Some(position),
+                        0,
+                    )
+                    .await?;
+                self.queue.set(Some(updated.clone()));
+                self.select(connection, &updated, position, 0).await?;
+            } else {
+                self.select(connection, queue, position, 0).await?;
             }
+            self.source.set(None);
             return Ok(());
         }
         if queue.items.len() >= connection.capabilities().collection_limit {
             self.notice.set(Some("The playback queue is full.".into()));
             return Ok(());
         }
-        let mut ids: Vec<_> =
-            queue.items.iter().map(|item| item.recording_id).collect();
-        ids.push(id);
+        let mut ids: Vec<_> = queue
+            .items
+            .iter()
+            .map(|i| (i.recording_id, i.release_id))
+            .collect();
+        ids.push((id, release));
         let offset = self.current_offset(queue);
         let updated = connection
-            .replace_queue(queue.version, &ids, queue.current_position, offset)
+            .replace_queue_entries(
+                queue.version,
+                &ids,
+                queue.current_position,
+                offset,
+            )
             .await?;
         self.source.set(None);
-        {
-            let mut sources = self.release_sources.write();
-            sources.resize(queue.items.len(), None);
-            sources.push(release);
-        }
         self.queue.set(Some(updated.clone()));
         if play {
             self.select(connection, &updated, ids.len() as i64, 0).await
@@ -617,7 +640,7 @@ impl Player {
             .filter(|item| {
                 remove.is_some_and(|position| item.position != position)
             })
-            .map(|item| item.recording_id)
+            .map(|item| (item.recording_id, item.release_id))
             .collect();
         let selected = queue.current_position.zip(remove).and_then(
             |(selected, removed)| {
@@ -634,24 +657,9 @@ impl Player {
             0
         };
         let updated = connection
-            .replace_queue(queue.version, &ids, selected, offset)
+            .replace_queue_entries(queue.version, &ids, selected, offset)
             .await?;
         self.source.set(None);
-        {
-            let mut sources = self.release_sources.write();
-            sources.resize(queue.items.len(), None);
-            if let Some(position) = remove {
-                if let Some(index) = queue
-                    .items
-                    .iter()
-                    .position(|item| item.position == position)
-                {
-                    sources.remove(index);
-                }
-            } else {
-                sources.clear();
-            }
-        }
         if selected.is_none() {
             self.wave.set(None);
             self.stop();
@@ -730,22 +738,17 @@ impl Player {
         let recordings: Vec<_> = queue
             .items
             .iter()
-            .map(|item| item.recording_id)
-            .chain(ids.iter().copied())
+            .map(|item| (item.recording_id, item.release_id))
+            .chain(ids.iter().map(|&id| (id, release)))
             .collect();
         let updated = connection
-            .replace_queue(
+            .replace_queue_entries(
                 queue.version,
                 &recordings,
                 queue.current_position,
                 self.current_offset(queue),
             )
             .await?;
-        {
-            let mut sources = self.release_sources.write();
-            sources.resize(existing, None);
-            sources.resize(recordings.len(), release);
-        }
         self.source.set(None);
         self.queue.set(Some(updated));
         self.notice
@@ -889,13 +892,13 @@ impl Player {
         release: Option<i64>,
         position: i64,
     ) -> Result<(), Error> {
+        let entries: Vec<_> = ids.iter().map(|&id| (id, release)).collect();
         let updated = connection
-            .replace_queue(queue.version, ids, Some(position), 0)
+            .replace_queue_entries(queue.version, &entries, Some(position), 0)
             .await?;
         self.stop();
         self.wave.set(None);
         self.source.set(None);
-        self.release_sources.set(vec![release; ids.len()]);
         self.adopt(updated.clone());
         self.order.write().reset();
         self.select(connection, &updated, position, 0).await
@@ -1262,18 +1265,10 @@ impl Player {
                 };
                 target
             } else if let MediaSource::Library { recording, .. } = source {
-                let release_id = self
-                    .queue
-                    .peek()
-                    .as_ref()
-                    .and_then(|queue| queue.current_position)
-                    .and_then(|position| usize::try_from(position - 1).ok())
-                    .and_then(|index| {
-                        self.release_sources
-                            .peek()
-                            .get(index)
-                            .copied()
-                            .flatten()
+                let release_id =
+                    self.queue.peek().as_ref().and_then(|queue| {
+                        let position = queue.current_position?;
+                        queue.items.get(position as usize - 1)?.release_id
                     });
                 PlaybackTarget::Library {
                     recording_id: recording,
@@ -1299,6 +1294,7 @@ impl Player {
     fn paused(mut self) {
         self.playing.set(false);
         self.interrupt();
+        self.save_listening();
     }
 
     fn sample(mut self) {
@@ -1335,8 +1331,7 @@ impl Player {
         if let Some(report) =
             listening.and_then(|event| event.finish(*self.duration.peek()))
         {
-            self.reports.write().push_back(report);
-            self.persist_reports();
+            self.reports.write().push(report);
         }
     }
 
@@ -1367,7 +1362,6 @@ impl Player {
             self.stop();
             self.wave.set(None);
             self.source.set(None);
-            self.release_sources.write().clear();
             self.order.write().reset();
             self.adopt(queue);
         }
@@ -1405,48 +1399,6 @@ impl Player {
         }
         Ok(())
     }
-
-    /// Keep the report queued until the server acknowledges its event ID.
-    async fn flush(mut self, connection: &Connection) -> Result<(), Error> {
-        let mut saved = false;
-        let result = loop {
-            let next = self.reports.peek().front().cloned();
-            let Some(report) = next else { break Ok(()) };
-            if let Err(error) = connection.report_playback(&report).await {
-                break Err(error);
-            }
-            self.reports.write().pop_front();
-            self.persist_reports();
-            saved = true;
-        };
-        if saved {
-            *self.history_revision.write() += 1;
-        }
-        result
-    }
-
-    fn persist_reports(self) {
-        if let Some((storage, key)) = report_storage(self.account) {
-            let reports = self.reports.peek();
-            if reports.is_empty() {
-                let _ = storage.remove_item(&key);
-            } else if let Ok(value) = serde_json::to_string(&*reports) {
-                let _ = storage.set_item(&key, &value);
-            }
-        }
-    }
-}
-
-fn report_storage(account: Option<i64>) -> Option<(web_sys::Storage, String)> {
-    let storage = web_sys::window()?.local_storage().ok()??;
-    Some((storage, format!("shprotify.playback-reports.{}", account?)))
-}
-
-fn load_reports(account: Option<i64>) -> VecDeque<PlaybackReport> {
-    report_storage(account)
-        .and_then(|(storage, key)| storage.get_item(&key).ok().flatten())
-        .and_then(|value| serde_json::from_str(&value).ok())
-        .unwrap_or_default()
 }
 
 fn audio() -> Option<HtmlAudioElement> {

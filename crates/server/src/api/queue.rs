@@ -22,7 +22,7 @@ pub(super) fn router(pool: SqlitePool) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(get_queue, replace_queue))
         .routes(routes!(set_playback))
-        .layer(DefaultBodyLimit::max(256 * 1024))
+        .layer(DefaultBodyLimit::max(512 * 1024))
         .with_state(pool)
 }
 
@@ -36,6 +36,10 @@ struct ReplaceQueue {
     /// Ordered occurrences; empty clears the queue.
     #[schema(max_items = 10000)]
     recording_ids: Vec<i64>,
+    /// Optional release per occurrence, in the same order. Use null for
+    /// individual tracks without release context.
+    #[schema(max_items = 10000)]
+    release_ids: Option<Vec<Option<i64>>>,
     /// One-based occurrence in the replacement order; omission/null deselects.
     #[schema(minimum = 1)]
     current_position: Option<i64>,
@@ -100,11 +104,21 @@ async fn replace_queue(
             "recording_ids must contain at most 10000 positive IDs",
         ));
     }
+    let ids = input.recording_ids;
+    let releases = input.release_ids.unwrap_or_else(|| vec![None; ids.len()]);
+    if releases.len() != ids.len()
+        || releases.iter().flatten().any(|id| *id <= 0)
+    {
+        return Err(ApiError::Validation(
+            "release_ids must match recording_ids and contain positive IDs or null",
+        ));
+    }
+    let entries: Vec<_> = ids.into_iter().zip(releases).collect();
     save(
         &pool,
         user.id,
         input.version,
-        Some(&input.recording_ids),
+        Some(&entries),
         input.current_position,
         input.position_ms,
     )
@@ -147,7 +161,7 @@ async fn save(
     pool: &SqlitePool,
     user: i64,
     version: i64,
-    recordings: Option<&[i64]>,
+    recordings: Option<&[(i64, Option<i64>)]>,
     current: Option<i64>,
     position_ms: i64,
 ) -> Result<Response, ApiError> {
@@ -439,6 +453,8 @@ mod tests {
         for body in [
             json!({"version":-1,"recording_ids":[],"position_ms":0}),
             json!({"version":0,"recording_ids":[0],"position_ms":0}),
+            json!({"version":0,"recording_ids":[1],"release_ids":[],"position_ms":0}),
+            json!({"version":0,"recording_ids":[1],"release_ids":[99],"position_ms":0}),
             json!({"version":0,"recording_ids":[999],"position_ms":0}),
             json!({"version":0,"recording_ids":[],"position_ms":1}),
             json!({"version":0,"recording_ids":[],"position_ms":-1}),
@@ -489,7 +505,7 @@ mod tests {
             .uri(url)
             .header(header::AUTHORIZATION, format!("Bearer {}", f.alice))
             .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(" ".repeat(256 * 1024 + 1)))
+            .body(Body::from(" ".repeat(512 * 1024 + 1)))
             .unwrap();
         assert_eq!(
             f.app

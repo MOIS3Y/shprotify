@@ -298,9 +298,25 @@ pub enum ImportPhase {
     Unknown,
 }
 
+/// Effect of a successful import on the managed library.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportOutcome {
+    /// Added a new file to the library.
+    Created,
+    /// Reused existing audio.
+    Reused,
+    /// Recovered a missing file.
+    Restored,
+    /// Replaced an existing audio file.
+    Replaced,
+}
+
 /// Persisted progress and result of an account's operation.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct ImportJob {
+    /// Absent for older jobs and operations without a publication.
+    pub outcome: Option<ImportOutcome>,
     /// Stable job identifier.
     pub id: i64,
     /// Current lifecycle state.

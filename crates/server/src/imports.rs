@@ -363,10 +363,29 @@ impl ImportCredit {
     }
 }
 
+/// Effect of a successful import on the managed library.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Serialize, sqlx::Type, ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(rename_all = "snake_case")]
+pub(crate) enum ImportOutcome {
+    /// Added a new file to the library.
+    Created,
+    /// Reused existing audio.
+    Reused,
+    /// Recovered a missing file.
+    Restored,
+    /// Replaced an existing audio file.
+    Replaced,
+}
+
 /// Persisted, owned search/download state; paths and subprocess logs stay
 /// private.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct ImportJob {
+    /// Absent for older jobs and operations without a publication.
+    pub(crate) outcome: Option<ImportOutcome>,
     /// Durable positive job ID.
     pub(crate) id: i64,
     /// `search` or `download`.

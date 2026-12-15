@@ -1,0 +1,334 @@
+//! Year in music. Only opening an edition can freeze it on the server.
+
+use dioxus::prelude::*;
+use dioxus_icons::lucide::{
+    ArrowLeft, ArrowRight, CalendarDays, Compass, Disc3, Flame, Headphones,
+    History, Library, ListPlus, MicVocal, Music, Play, Repeat, X,
+};
+use dioxus_primitives::dialog::{DialogContent, DialogRoot, DialogTitle};
+use shprotify_core::{
+    Connection, Error, ListeningPeriod, TopTrack, YearCardKind,
+};
+
+use super::{Zone, device_zone, elapsed, recordings};
+use crate::{
+    Route,
+    catalog::{query_view, use_catalog},
+    controls::button::{Button, ButtonVariant},
+    player::Player,
+    session::AppState,
+};
+
+#[component]
+pub(super) fn Archive() -> Element {
+    let mut selected = use_signal(|| None::<i32>);
+    let mut query = use_catalog(|connection, _| async move {
+        connection
+            .insights(ListeningPeriod::All, None, &device_zone())
+            .await
+    });
+    query_view(query, |data| {
+        let current = data.year;
+        // Another device may already have crossed New Year's midnight.
+        let preview = !data.archived_years.contains(&current)
+            && data.today.as_str() >= format!("{current}-12-15").as_str();
+        let mut years = data.archived_years.clone();
+        years
+            .extend(data.history_years.iter().filter(|&&year| year < current));
+        years.sort_unstable();
+        years.dedup();
+        years.reverse();
+        let latest = if preview {
+            Some(current)
+        } else {
+            years.first().copied()
+        };
+        let saved = latest.is_some_and(|y| data.archived_years.contains(&y));
+        let mut close = move |_| {
+            selected.set(None);
+            query.restart();
+        };
+        rsx! {
+            div {class:"insights",
+                section {class:"year-jacket",
+                    div {class:"year-vinyl",aria_hidden:"true"}
+                    div { class:"year-jacket-meta",
+                        if preview {
+                            small {"Preview through {data.today}"}
+                        } else {small {"Year in music"}}
+                        if !saved {
+                            Zone { name:data.timezone.clone() }
+                        }
+                    }
+                    if let Some(year)=latest {
+                        h2 {"Your {year}"}
+                        if preview {
+                            p {"Keep listening. Your final edition opens on January 1."}
+                        } else if saved {
+                            p {"Revisit the music that shaped your year."}
+                        } else {
+                            p {"Open this edition to save it in your personal archive."}
+                        }
+                        Button {onclick:move |_|selected.set(Some(year)),
+                            if preview {"Preview my year"}else{"Open my year"}
+                            ArrowRight {size:"1rem"}
+                        }
+                    }else{
+                        h2 {"Your {current}"}
+                        p {"Your first preview opens December 15. Listen to music to build your story."}
+                    }
+                }
+                if years.iter().any(|&year|Some(year)!=latest) {
+                    section {class:"year-archive",
+                        h2 {"Previous years"}
+                        for year in years.into_iter().filter(|&y|Some(y)!=latest){
+                            button { key:"{year}",onclick:move |_| selected.set(Some(year)),
+                                strong {"{year}"}
+                                if data.archived_years.contains(&year) {"Saved"} else {"Open and save"}
+                                ArrowRight { size:"1rem" }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(year)=selected(){
+                DialogRoot {class:"year-overlay",open:true,
+                    on_open_change:move |open:bool| if !open{close(())},
+                    DialogContent { class:"year-dialog",tabindex:"-1",
+                        header {
+                            DialogTitle { "Year in music · {year}" }
+                            Button {variant:ButtonVariant::Ghost,"data-size":"icon-sm",
+                                aria_label:"Close story",onclick:move |_|close(()),
+                                X {size:"1.2rem"}
+                            }
+                        }
+                        Edition {year,close}
+                    }
+                }
+            }
+        }
+    })
+}
+
+#[component]
+fn Edition(year: i32, close: EventHandler<()>) -> Element {
+    let query = use_catalog(move |c, _| async move {
+        c.year_in_music(year, &device_zone()).await
+    });
+    let mut page = use_signal(|| 0usize);
+    let saved = use_signal(|| None::<i64>);
+    query_view(query, |edition| {
+        let count = edition.cards.len();
+        if count == 0 {
+            return rsx! {
+                div {class:"year-copy",
+                    h3 {"Still taking shape"}
+                    p {"{elapsed(edition.listened_ms)} of listening · {edition.plays} plays"}
+                    p {"There aren’t enough listening patterns for a story yet. No edition was saved."}
+                }
+            };
+        }
+        let last = count - 1 + usize::from(!edition.tracks.is_empty());
+        let index = page();
+        rsx! {
+            div {class:"year-pages",tabindex:"-1",
+                onmounted:move |event:MountedEvent| async move {
+                    let _ = event.set_focus(true).await;
+                },
+                onkeydown:move |e| match e.key(){
+                    Key::ArrowRight if index<last=>page.set(index+1),
+                    Key::ArrowLeft if index>0=>page.set(index-1),
+                    _=>{}
+                },
+                div {class:"year-progress",aria_label:"Page {index+1} of {last+1}",
+                    for n in 0..=last {
+                        span { "data-seen": n <= index, "data-current": n == index }
+                    }
+                }
+                if let Some(card)=edition.cards.get(index) {
+                    article {class:"year-stage",aria_live:"polite",
+                        div {class:"year-vinyl",aria_hidden:"true",
+                            style:"--turn:{index*61}deg",
+                            {record_label(card.kind)}
+                        }
+                        // Remount only the copy so the record keeps turning.
+                        {rsx! {
+                            div { key:"{index}", class:"year-copy",
+                                small {"{card.heading}"}
+                                h3 {"{card.highlight}"}
+                                p {"{card.caption}"}
+                            }
+                        }}
+                    }
+                } else {
+                    Soundtrack {year,tracks:edition.tracks.clone(),saved}
+                }
+                footer {
+                    Button {variant:ButtonVariant::Outline,
+                        disabled:index==0,aria_label:"Previous card",
+                        onclick:move |_|page.set(index.saturating_sub(1)),
+                        ArrowLeft {size:"1rem"}
+                    }
+                    small {
+                        if edition.preview {"Preview · "}
+                        "{edition.through} · {edition.timezone}"
+                    }
+                    if index==last {
+                        Button {onclick:move |_|close.call(()),"Done"}
+                    }else{
+                        Button {onclick:move |_|page.set(index+1),aria_label:"Next card",
+                            ArrowRight {size:"1rem"}
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn record_label(kind: YearCardKind) -> Element {
+    match kind {
+        YearCardKind::ListeningTime => rsx! { Headphones {} },
+        YearCardKind::MostPlayedTrack => rsx! { Repeat {} },
+        YearCardKind::TopArtist => rsx! { MicVocal {} },
+        YearCardKind::Discoveries => rsx! { Compass { class: "sky" } },
+        YearCardKind::ActiveDays => rsx! { CalendarDays {} },
+        YearCardKind::PeakDay => rsx! { Flame { class: "gold" } },
+        YearCardKind::UniqueTracks => rsx! { Music {} },
+        YearCardKind::FirstTrack => rsx! { Play { class: "sky" } },
+        YearCardKind::TopRelease => rsx! { Disc3 {} },
+        YearCardKind::RediscoveredTrack => rsx! { History { class: "gold" } },
+        YearCardKind::LibraryAdditions => rsx! { Library {} },
+        YearCardKind::Unknown => rsx! {},
+    }
+}
+
+async fn playable(
+    c: &Connection,
+    tracks: &[TopTrack],
+) -> Result<Vec<i64>, Error> {
+    let valid = Player::mix_ids(&recordings(c, tracks).await?);
+    Ok(tracks
+        .iter()
+        .map(|t| t.recording_id)
+        .filter(|id| valid.contains(id))
+        .collect())
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Play,
+    Save,
+}
+
+/// Resolve availability separately from the immutable document. A missing
+/// track keeps its title and position even after catalog removal.
+#[component]
+fn Soundtrack(
+    year: i32,
+    tracks: Vec<TopTrack>,
+    mut saved: Signal<Option<i64>>,
+) -> Element {
+    let app: AppState = use_context();
+    let player: Player = use_context();
+    let mut busy = use_signal(|| false);
+
+    let mut failed = use_signal(|| false);
+    let initial = tracks.clone();
+    let mut query = use_catalog(move |c, _| {
+        let tracks = initial.clone();
+        async move { playable(&c, &tracks).await }
+    });
+    let original = tracks.clone();
+    let run = use_callback(move |action: Action| {
+        let tracks = original.clone();
+        async move {
+            let Some((revision, c)) = app.snapshot() else {
+                return;
+            };
+            busy.set(true);
+            failed.set(false);
+            let fresh = app.check(revision, playable(&c, &tracks).await);
+            match fresh {
+                Ok(ids) if ids.is_empty() => query.restart(),
+                Ok(ids) => {
+                    if query
+                        .read()
+                        .as_ref()
+                        .and_then(Option::as_ref)
+                        .and_then(|result| result.as_ref().ok())
+                        != Some(&ids)
+                    {
+                        query.restart();
+                    }
+                    match action {
+                        Action::Play => {
+                            player.play_soundtrack(app, &ids).await
+                        }
+                        Action::Save => {
+                            let name = format!("My {year}");
+                            let result = c
+                                .create_playlist_with_tracks(&name, "", &ids)
+                                .await;
+                            match app.check(revision, result) {
+                                Ok(playlist) => saved.set(Some(playlist.id)),
+                                Err(_) => failed.set(true),
+                            }
+                        }
+                    }
+                }
+                Err(_) => failed.set(true),
+            }
+            busy.set(false);
+        }
+    });
+    let total = tracks
+        .iter()
+        .try_fold(0i64, |sum, t| sum.checked_add(t.duration_ms?));
+    rsx! {
+        section {class:"year-songs",
+            h3 {"Your soundtrack"}
+            p {if tracks.len()==1 {"1 track"} else {"{tracks.len()} tracks"}
+                if let Some(ms)=total { " · {elapsed(ms)}" }
+            }
+            {query_view(query,|ids|{
+                let skipped=tracks.len()-ids.len();
+                rsx!{
+                    div {class:"year-actions",
+                        Button {disabled:ids.is_empty() || busy() || player.busy(),
+                            onclick:move |_|run.call(Action::Play),
+                            Play {size:"1rem"} "Play now"
+                        }
+                        if let Some(id)=saved() {
+                            Link {to:Route::PlaylistDetail{id},"Open My {year}"}
+                        }else{
+                            Button {variant:ButtonVariant::Outline,disabled:ids.is_empty() || busy(),
+                                onclick:move |_|run.call(Action::Save),
+                                ListPlus {size:"1rem"} "Save as playlist"
+                            }
+                        }
+                    }
+                    if failed() {p {role:"alert","Could not update your soundtrack. Try again."}}
+                    if skipped>0 {p {"{skip_text(skipped)}"}}
+                    ol {
+                        for t in &tracks {
+                            li {key:"{t.recording_id}",
+                                strong {"{t.title}"}
+                                if let Some(credit)=&t.artist { " · {credit}" }
+                                if !ids.contains(&t.recording_id) {" · Unavailable"}
+                            }
+                        }
+                    }
+                }
+            })}
+        }
+    }
+}
+
+fn skip_text(skipped: usize) -> String {
+    match skipped {
+        0 => String::new(),
+        1 => "Skipping 1 unavailable track.".into(),
+        n => format!("Skipping {n} unavailable tracks."),
+    }
+}

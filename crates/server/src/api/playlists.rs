@@ -48,6 +48,10 @@ struct CreatePlaylist {
     #[serde(default)]
     #[schema(max_length = 2000, default = "")]
     description: String,
+    /// Optional initial track order. Created atomically with the playlist.
+    #[serde(default)]
+    #[schema(max_items = 10000)]
+    recording_ids: Vec<i64>,
 }
 
 /// Complete replacement metadata, guarded by the last observed version.
@@ -149,7 +153,12 @@ async fn create_playlist(
     let Json(input) = input?;
     let details = PlaylistDetails::new(&input.name, &input.description)
         .map_err(ApiError::Validation)?;
-    let playlist = db::playlists::create(&pool, user.id, details).await?;
+    playlists::validate_tracks(&input.recording_ids)
+        .map_err(ApiError::Validation)?;
+    let playlist =
+        db::playlists::create(&pool, user.id, details, &input.recording_ids)
+            .await
+            .map_err(playlist_error)?;
     Ok(private((
         StatusCode::CREATED,
         [(header::LOCATION, format!("{}/{}", uri.path(), playlist.id))],

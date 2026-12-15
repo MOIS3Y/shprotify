@@ -21,6 +21,8 @@ mod history;
 #[cfg(target_arch = "wasm32")]
 mod imports;
 #[cfg(target_arch = "wasm32")]
+mod insights;
+#[cfg(target_arch = "wasm32")]
 mod metadata;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod pagination;
@@ -125,6 +127,10 @@ enum Route {
     GenreDetail { id: i64 },
     #[route("/for-you/moods/:mood")]
     MoodMix { mood: String },
+    #[route("/insights")]
+    Insights {},
+    #[route("/insights/year")]
+    YearInMusic {},
     #[route("/history")]
     History {},
     #[route("/playlists")]
@@ -219,7 +225,7 @@ fn Shell() -> Element {
 fn Library() -> Element {
     use controls::sidebar::*;
     use dioxus_icons::lucide::{
-        Bookmark, CloudDownload, CloudUpload, Disc3, Heart,
+        Bookmark, ChartColumn, CloudDownload, CloudUpload, Disc3, Heart,
         History as HistoryIcon, Link2, ListMusic, LogIn, Music2, Radio, Users,
     };
     let state: AppState = use_context();
@@ -380,8 +386,12 @@ fn Library() -> Element {
                         }
                         if name.is_some() {
                             SidebarGroup {
-                                SidebarGroupLabel { "Statistic" }
+                                SidebarGroupLabel { "Statistics" }
                                 SidebarMenu {
+                                    SidebarLink { to: Route::Insights {}, label: "Insights",
+                                        ChartColumn { size: "1rem" }
+                                        span { "Insights" }
+                                    }
                                     SidebarLink { to: Route::History {}, label: "History",
                                         HistoryIcon { size: "1rem" }
                                         span { "History" }
@@ -549,6 +559,18 @@ fn FavoriteArtists() -> Element {
 #[component]
 fn FavoriteReleases() -> Element {
     rsx! { favorites::FavoritesPage { kind: shprotify_core::EntityKind::Release } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn Insights() -> Element {
+    rsx! { insights::InsightsPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn YearInMusic() -> Element {
+    rsx! { insights::InsightsPage { annual:true } }
 }
 
 #[cfg(target_arch = "wasm32")]

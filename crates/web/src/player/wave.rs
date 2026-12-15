@@ -85,7 +85,6 @@ impl Player {
         self.source.set(None);
         self.stop();
         self.adopt(updated.clone());
-        self.release_sources.write().clear();
         *self.order.write() = Default::default();
         let mut wave = Wave::default();
         wave.remember(&ids, tracks);

@@ -125,6 +125,8 @@ pub(crate) async fn record(
     let event = read(&mut tx, user, &report.event_id)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
+    use crate::db::achievements::{DISCOVERY, LISTENING, advance};
+    advance(&mut tx, user, &LISTENING, report.listened_ms).await?;
     if report.kind == PlaybackKind::Full {
         let previously_counted: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM discovery_playback_events
@@ -137,7 +139,6 @@ pub(crate) async fn record(
         .fetch_one(&mut *tx)
         .await?;
         if !previously_counted {
-            use crate::db::achievements::{DISCOVERY, advance};
             advance(&mut tx, user, &DISCOVERY, 1).await?;
         }
     }

@@ -823,8 +823,8 @@ async fn remove_recording_references(
         "SELECT DISTINCT user_id FROM playback_queue_tracks WHERE recording_id=?",
     ).bind(id).fetch_all(&mut *c).await?;
     for user in users {
-        let remaining: Vec<(i64, i64)> = sqlx::query_as(
-            "SELECT position,recording_id FROM playback_queue_tracks
+        let remaining: Vec<(i64, i64, Option<i64>)> = sqlx::query_as(
+            "SELECT position,recording_id,release_id FROM playback_queue_tracks
              WHERE user_id=? AND recording_id<>? ORDER BY position",
         )
         .bind(user)
@@ -841,20 +841,20 @@ async fn remove_recording_references(
             .and_then(|selected| {
                 remaining
                     .iter()
-                    .position(|(position, _)| *position == selected)
+                    .position(|(position, ..)| *position == selected)
             })
             .map(|i| i as i64 + 1);
         let ids: Vec<_> = remaining
             .into_iter()
-            .map(|(_, recording)| recording)
+            .map(|(_, recording, release)| (recording, release))
             .collect();
         sqlx::query("DELETE FROM playback_queue_tracks WHERE user_id=?")
             .bind(user)
             .execute(&mut *c)
             .await?;
         sqlx::query(
-            "INSERT INTO playback_queue_tracks(user_id,position,recording_id)
-                    SELECT ?,CAST(key AS INTEGER)+1,value FROM json_each(?)",
+            "INSERT INTO playback_queue_tracks(user_id,position,recording_id,release_id)
+                    SELECT ?,CAST(key AS INTEGER)+1,value ->> 0,value ->> 1 FROM json_each(?)",
         )
         .bind(user)
         .bind(Json(ids))

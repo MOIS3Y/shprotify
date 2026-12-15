@@ -12,6 +12,10 @@
 #![deny(missing_docs)]
 
 mod player;
+pub use shprotify_sdk::{
+    Insights, ListeningDay, ListeningPeriod, TopArtist, TopTrack, YearCard,
+    YearCardKind, YearInMusic,
+};
 mod playlists;
 
 pub use player::{Listening, PlaybackOrder, Repeat};
@@ -61,9 +65,9 @@ pub use shprotify_sdk::{
 pub use shprotify_sdk::{
     ImportAudioProperties, ImportCredit, ImportFormat, ImportHistoryDirection,
     ImportHistoryFilter, ImportHistorySort, ImportHistoryStatus, ImportJob,
-    ImportPage, ImportPhase, ImportPlacement, ImportReview, ImportSource,
-    ImportStatus, ReplacementAudio, SaveImport, UploadAudio, UploadTarget,
-    YoutubeSearch, YoutubeSource,
+    ImportOutcome, ImportPage, ImportPhase, ImportPlacement, ImportReview,
+    ImportSource, ImportStatus, ReplacementAudio, SaveImport, UploadAudio,
+    UploadTarget, YoutubeSearch, YoutubeSource,
 };
 
 pub use shprotify_sdk::{
@@ -2179,6 +2183,29 @@ impl Connection {
             .await
     }
 
+    /// Replace the queue with (recording, optional release) occurrences.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a missing session or rejected queue update.
+    pub async fn replace_queue_entries(
+        &self,
+        version: i64,
+        entries: &[(i64, Option<i64>)],
+        selection: Option<i64>,
+        offset: i64,
+    ) -> Result<Queue, Error> {
+        self.client
+            .replace_queue_entries(
+                self.require_credential()?,
+                version,
+                entries,
+                selection,
+                offset,
+            )
+            .await
+    }
+
     /// Save a one-based queue occurrence and media offset in milliseconds.
     ///
     /// # Errors
@@ -2456,6 +2483,37 @@ impl Connection {
                 offset,
                 filter,
             )
+            .await
+    }
+
+    /// Open a year in the device's IANA zone or revisit a saved edition.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [Client::year_in_music].
+    pub async fn year_in_music(
+        &self,
+        year: i32,
+        timezone: &str,
+    ) -> Result<YearInMusic, Error> {
+        self.client
+            .year_in_music(self.require_credential()?, year, timezone)
+            .await
+    }
+
+    /// Read totals and activity in the device's IANA time zone.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in. See [Client::insights].
+    pub async fn insights(
+        &self,
+        period: ListeningPeriod,
+        year: Option<i32>,
+        timezone: &str,
+    ) -> Result<Insights, Error> {
+        self.client
+            .insights(self.require_credential()?, period, year, timezone)
             .await
     }
 

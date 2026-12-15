@@ -18,6 +18,7 @@ pub(crate) mod history;
 pub(crate) mod import_publication;
 pub(crate) mod imports;
 pub(crate) mod indexing;
+pub(crate) mod insights;
 pub(crate) mod lyrics;
 mod matching;
 pub(crate) mod media;
@@ -278,9 +279,16 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        queue::update(&pool, 1, 0, Some(&[1, 1]), Some(2), 123)
-            .await
-            .unwrap();
+        queue::update(
+            &pool,
+            1,
+            0,
+            Some(&[(1, None), (1, None)]),
+            Some(2),
+            123,
+        )
+        .await
+        .unwrap();
         pool.close().await;
         let pool = connect(&path).await.unwrap();
         let metadata = metadata::get(&pool, kind, 1).await.unwrap();
@@ -323,9 +331,16 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        queue::update(&pool, 1, 0, Some(&[1, 1]), Some(2), 1234)
-            .await
-            .unwrap();
+        queue::update(
+            &pool,
+            1,
+            0,
+            Some(&[(1, None), (1, None)]),
+            Some(2),
+            1234,
+        )
+        .await
+        .unwrap();
         pool.close().await;
         let pool = connect(&path).await.unwrap();
         let metadata = metadata::get(

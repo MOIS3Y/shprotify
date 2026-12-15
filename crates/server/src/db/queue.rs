@@ -36,6 +36,9 @@ async fn read(
         state.unwrap_or((0, None, 0));
     let items: Vec<QueueTrack> = sqlx::query_as(
         "SELECT q.position, q.recording_id, r.title,
+            CASE WHEN EXISTS(SELECT 1 FROM release_tracks t
+                WHERE t.release_id=q.release_id AND t.recording_id=r.id)
+            THEN q.release_id END AS release_id,
             EXISTS(SELECT 1 FROM playable_audio_files f
                    WHERE f.recording_id=q.recording_id) AS has_audio \
         FROM playback_queue_tracks q JOIN recordings r \
@@ -70,7 +73,7 @@ pub(crate) async fn update(
     pool: &SqlitePool,
     user: i64,
     version: i64,
-    recordings: Option<&[i64]>,
+    recordings: Option<&[(i64, Option<i64>)]>,
     current: Option<i64>,
     position_ms: i64,
 ) -> Result<Queue, QueueError> {
@@ -79,14 +82,14 @@ pub(crate) async fn update(
     if previous.version != version {
         return Err(QueueError::StaleVersion);
     }
-    let count = recordings.map_or(previous.items.len(), <[i64]>::len);
+    let count = recordings.map_or(previous.items.len(), |order| order.len());
     validate_position(current, position_ms, count)
         .map_err(QueueError::InvalidPosition)?;
     let order_changed = recordings.is_some_and(|ids| {
         !previous
             .items
             .iter()
-            .map(|item| item.recording_id)
+            .map(|item| (item.recording_id, item.release_id))
             .eq(ids.iter().copied())
     });
     if !order_changed
@@ -99,13 +102,28 @@ pub(crate) async fn update(
     if let Some(ids) = recordings.filter(|_| order_changed) {
         let missing: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM json_each(?) j \
-            LEFT JOIN recordings r ON r.id = j.value WHERE r.id IS NULL)",
+            LEFT JOIN recordings r ON r.id = j.value ->> 0 WHERE r.id IS NULL)",
         )
         .bind(Json(ids))
         .fetch_one(&mut *tx)
         .await?;
         if missing {
             return Err(QueueError::MissingRecording);
+        }
+        let invalid: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM json_each(?) j
+             WHERE (j.value ->> 1) IS NOT NULL AND NOT EXISTS(
+                SELECT 1 FROM release_tracks t
+                WHERE t.recording_id=(j.value ->> 0)
+                    AND t.release_id=(j.value ->> 1)))",
+        )
+        .bind(Json(ids))
+        .fetch_one(&mut *tx)
+        .await?;
+        if invalid {
+            return Err(QueueError::InvalidPosition(
+                "A release does not contain its queued recording",
+            ));
         }
     }
     sqlx::query(
@@ -127,8 +145,9 @@ pub(crate) async fn update(
             .await?;
         sqlx::query(
             "INSERT INTO playback_queue_tracks \
-            (user_id, position, recording_id) \
-            SELECT ?, CAST(key AS INTEGER) + 1, value FROM json_each(?)",
+            (user_id, position, recording_id, release_id)
+            SELECT ?, CAST(key AS INTEGER)+1, value ->> 0, value ->> 1
+            FROM json_each(?)",
         )
         .bind(user)
         .bind(Json(ids))
@@ -145,6 +164,61 @@ mod tests {
     //! Version conflicts, occurrence semantics, rollback and persistence.
 
     use super::*;
+
+    async fn update(
+        pool: &SqlitePool,
+        user: i64,
+        version: i64,
+        ids: Option<&[i64]>,
+        current: Option<i64>,
+        offset: i64,
+    ) -> Result<Queue, QueueError> {
+        let entries = ids
+            .map(|ids| ids.iter().map(|&id| (id, None)).collect::<Vec<_>>());
+        super::update(pool, user, version, entries.as_deref(), current, offset)
+            .await
+    }
+
+    #[tokio::test]
+    async fn remembers_editions_per_occurrence_and_validates_membership() {
+        let (_dir, pool) = setup().await;
+        sqlx::raw_sql("INSERT INTO releases(id,title,kind) VALUES
+          (1,'Album','album'),(2,'Single','single');
+          INSERT INTO release_tracks(release_id,recording_id,disc_number,position) VALUES (1,1,1,1),(2,1,1,1);")
+            .execute(&pool).await.unwrap();
+        let order = [(1, Some(1)), (1, Some(2))];
+        super::update(&pool, 1, 0, Some(&order), Some(1), 0)
+            .await
+            .unwrap();
+        let moved = super::update(&pool, 1, 1, None, Some(2), 500)
+            .await
+            .unwrap();
+        assert_eq!(moved.items[0].release_id, Some(1));
+        assert_eq!(moved.items[1].release_id, Some(2));
+        let changed = super::update(
+            &pool,
+            1,
+            2,
+            Some(&[order[1], order[0]]),
+            Some(2),
+            500,
+        )
+        .await
+        .unwrap();
+        assert_eq!(changed.version, 3);
+        assert!(
+            super::update(&pool, 1, 3, Some(&[(2, Some(1))]), Some(1), 0)
+                .await
+                .is_err()
+        );
+        sqlx::query("DELETE FROM release_tracks WHERE release_id=1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let actual = get(&pool, 1).await.unwrap();
+        assert_eq!(actual.items[0].release_id, Some(2));
+        assert_eq!(actual.items[1].release_id, None);
+    }
 
     /// Seed two owners and two recordings without requiring audio files.
     async fn setup() -> (tempfile::TempDir, SqlitePool) {

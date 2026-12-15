@@ -189,6 +189,7 @@ pub(crate) fn SidebarLink(
                 Route::ExternalReleases { .. }
             ) | (Route::ExternalArtists { .. }, Route::ExternalArtists { .. })
                 | (Route::ExternalTracks { .. }, Route::ExternalTracks { .. })
+                | (Route::Insights {}, Route::YearInMusic {})
                 | (
                     Route::Favorites {},
                     Route::FavoriteArtists {} | Route::FavoriteReleases {}

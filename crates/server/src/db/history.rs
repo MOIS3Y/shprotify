@@ -109,9 +109,9 @@ pub(crate) async fn record(
     let event = read(&mut tx, user, id)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
+    use super::achievements::{LISTENING, advance, secrets};
+    advance(&mut tx, user, &LISTENING, input.listened_ms).await?;
     if input.kind == PlaybackKind::Full {
-        use super::achievements::{LISTENING, advance, secrets};
-        advance(&mut tx, user, &LISTENING, input.listened_ms).await?;
         secrets::record(&mut tx, user, &event).await?;
     }
     tx.commit().await?;

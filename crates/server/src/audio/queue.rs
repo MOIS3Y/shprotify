@@ -26,6 +26,8 @@ pub(crate) struct QueueTrack {
     pub(crate) position: i64,
     /// Shared catalog identity, independent of files or playlists.
     pub(crate) recording_id: i64,
+    /// Selected release when this occurrence has an album context.
+    pub(crate) release_id: Option<i64>,
     /// Live title from the catalog.
     pub(crate) title: String,
     /// Whether this recording has an available file at snapshot time.

@@ -89,6 +89,8 @@ pub struct QueueItem {
     pub position: i64,
     /// Stable catalog identity; it can occur multiple times.
     pub recording_id: i64,
+    /// Selected edition for this occurrence, if known.
+    pub release_id: Option<i64>,
     /// Current display title.
     pub title: String,
     /// Whether this recording has an available file at snapshot time.
@@ -163,12 +165,40 @@ impl Client {
         selection: Option<i64>,
         position_ms: i64,
     ) -> Result<Queue, Error> {
+        let entries: Vec<_> =
+            recording_ids.iter().map(|&id| (id, None)).collect();
+        self.replace_queue_entries(
+            session,
+            version,
+            &entries,
+            selection,
+            position_ms,
+        )
+        .await
+    }
+
+    /// Replace the order with recording IDs and optional release contexts.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for conflicts, invalid releases or request failures.
+    pub async fn replace_queue_entries(
+        &self,
+        session: &Credential,
+        version: i64,
+        entries: &[(i64, Option<i64>)],
+        selection: Option<i64>,
+        position_ms: i64,
+    ) -> Result<Queue, Error> {
+        let (recording_ids, release_ids): (Vec<_>, Vec<_>) =
+            entries.iter().copied().unzip();
         self.playback_request(
             Method::PUT,
             "me/queue",
             session,
             Some(serde_json::json!({
                 "version": version, "recording_ids": recording_ids,
+                "release_ids": release_ids,
                 "current_position": selection, "position_ms": position_ms,
             })),
         )

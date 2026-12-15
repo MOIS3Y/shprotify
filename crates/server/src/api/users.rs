@@ -958,7 +958,7 @@ mod tests {
              VALUES (2,'event',1,1,'Track',1,1,'full');
              INSERT INTO recording_reactions VALUES (2,1,'like','now');
              INSERT INTO playback_queues VALUES (2,1,1,0);
-             INSERT INTO playback_queue_tracks VALUES (2,1,1);
+             INSERT INTO playback_queue_tracks(user_id,position,recording_id) VALUES (2,1,1);
              INSERT INTO metadata_link_revisions
                 (link_type,link_id,old_recording_id,new_recording_id,user_id)
              VALUES ('file',1,1,1,2);

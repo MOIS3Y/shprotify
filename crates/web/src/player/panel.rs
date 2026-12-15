@@ -310,6 +310,7 @@ pub(crate) fn PlayerBar() -> Element {
     let mut player: Player = use_context();
     let app: AppState = use_context();
     let favorites: Favorites = use_context();
+    super::reports::use_recovery(player);
     let volume = use_signal(Volume::load);
     let mounted_audio =
         use_hook(|| Rc::new(RefCell::new(None::<web_sys::HtmlAudioElement>)));
@@ -326,9 +327,11 @@ pub(crate) fn PlayerBar() -> Element {
     let scrub = use_signal(|| None::<i64>);
     let mut expanded = use_signal(|| false);
     use_future(move || async move {
+        player.recover_listening().await;
         player.run(app, Action::Load).await;
         loop {
             gloo_timers::future::TimeoutFuture::new(10_000).await;
+            player.save_listening();
             player.run(app, Action::Checkpoint).await;
         }
     });
@@ -341,10 +344,7 @@ pub(crate) fn PlayerBar() -> Element {
             .iter()
             .find(|item| Some(item.position) == queue.current_position)
     });
-    let sources = player.release_sources.read();
-    let release_id = current.and_then(|item| {
-        sources.get(item.position as usize - 1).copied().flatten()
-    });
+    let release_id = current.and_then(|item| item.release_id);
     let playing = (player.playing)();
     let busy = player.busy();
     let wave = player.wave_active();

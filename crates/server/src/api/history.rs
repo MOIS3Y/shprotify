@@ -367,7 +367,7 @@ async fn get_history_item(
 }
 
 /// Prevent history representations from entering browser or shared caches.
-fn private_response(value: impl IntoResponse) -> Response {
+pub(super) fn private_response(value: impl IntoResponse) -> Response {
     let mut response = value.into_response();
     response.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -430,6 +430,68 @@ mod tests {
     fn report(key: &str) -> Value {
         json!({"event_id":key,"recording_id":1,"started_at":1000,
             "listened_ms":90_000,"duration_ms":180_000})
+    }
+
+    #[tokio::test]
+    async fn insights_bucket_both_sources_and_keep_accounts_separate() {
+        let f = Fixture::new().await;
+        sqlx::raw_sql(
+            "INSERT INTO artists (id,name) VALUES (1,'A'),(2,'A');
+             INSERT INTO recording_artists VALUES (1,1,0),(1,2,1);
+             INSERT INTO playback_events(user_id,event_id,recording_id,
+                 reported_recording_id,title,started_at,listened_ms,kind)
+             VALUES (1,'a',1,1,'Song',unixepoch('2024-02-28 15:00'),50000,'full'),
+                (1,'b',1,1,'Song',unixepoch('2024-02-29 15:00'),2000,'short'),
+                (1,'c',1,1,'Song',unixepoch('2024-12-31 15:00'),60000,'full');
+             INSERT INTO discovery_playback_events(user_id,event_id,
+                candidate_id,collection_id,collection_title,document,
+                started_at,listened_ms,kind)
+             VALUES (1,'r',1,'x','Radio','{}',
+                unixepoch('2024-02-29 12:00'),40000,'full');",
+        ).execute(&f.pool).await.unwrap();
+        let path = "/api/v1/me/insights?period=year&year=2024";
+        assert_eq!(request(&f.app, "GET", path, None, None).await.0, 401);
+        let local = format!("{path}&timezone=Asia%2FChita");
+        let (status, headers, data) =
+            request(&f.app, "GET", &local, Some(&f.alice), None).await;
+        assert_eq!(data["timezone"], "Asia/Chita");
+        assert_eq!(status, 200, "{data}");
+        assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+        assert_eq!(data["days"].as_array().unwrap().len(), 366);
+        assert_eq!(data["days"][59]["plays"], 2);
+        assert_eq!(data["days"][60]["listened_ms"], 2000);
+        assert_eq!(data["active_days"], 1);
+        assert_eq!(data["listened_ms"], 92000);
+        assert_eq!(data["discoveries"], 1);
+        assert_eq!(data["artists"].as_array().unwrap().len(), 2);
+        assert_eq!(data["artists"][1]["listened_ms"], 50000);
+        assert_eq!(data["tracks"][0]["plays"], 1);
+        // The same instant belongs to next year in Chita but not in UTC.
+        let utc = request(&f.app, "GET", path, Some(&f.alice), None).await.2;
+        assert_eq!(utc["timezone"], "UTC");
+        assert_eq!(utc["listened_ms"], 152000);
+        assert_eq!(utc["days"][365]["plays"], 1);
+        let other = request(&f.app, "GET", path, Some(&f.bob), None).await.2;
+        assert_eq!(other["listened_ms"], 0);
+    }
+
+    #[tokio::test]
+    async fn insights_validate_device_zones_on_both_routes() {
+        let f = Fixture::new().await;
+        for (method, path) in [
+            ("GET", "/api/v1/me/insights"),
+            ("POST", "/api/v1/me/insights/years/2024"),
+        ] {
+            for (zone, status) in [("Wrong/Zone", 422), ("Asia/Chita", 200)] {
+                let url = format!("{path}?timezone={zone}");
+                let (code, _, data) =
+                    request(&f.app, method, &url, Some(&f.alice), None).await;
+                assert_eq!(code, status, "{data}");
+                if status == 200 {
+                    assert_eq!(data["timezone"], zone);
+                }
+            }
+        }
     }
 
     #[tokio::test]
@@ -651,7 +713,7 @@ mod tests {
             None,
         )
         .await;
-        assert_eq!(cards[0]["progress"], 0);
+        assert_eq!(cards[0]["progress"], 181_000);
         assert_eq!(cards[3]["id"], "discovery");
         assert_eq!(cards[3]["progress"], 1);
         assert_eq!(cards[3]["available"], false);
@@ -928,7 +990,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn achievements_count_only_new_qualifying_library_events() {
+    async fn listening_counts_all_library_time_once_including_short_plays() {
         let f = Fixture::new().await;
         let achievements = "/api/v1/me/achievements";
         let history = "/api/v1/me/history";
@@ -965,7 +1027,7 @@ mod tests {
         let (_, headers, alice) =
             request(&f.app, "GET", achievements, Some(&f.alice), None).await;
         assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
-        assert_eq!(alice[0]["progress"], 3_600_000);
+        assert_eq!(alice[0]["progress"], 3_605_000);
         assert_eq!(alice[0]["levels"][2]["threshold"], 1_800_000_000);
         assert!(alice[0]["levels"][0]["unlocked_at"].is_i64());
         assert!(alice[0]["levels"][1]["unlocked_at"].is_null());

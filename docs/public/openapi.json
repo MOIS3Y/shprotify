@@ -1302,6 +1302,15 @@
             "maxLength": 255,
             "minLength": 1,
             "type": "string"
+          },
+          "recording_ids": {
+            "description": "Optional initial track order. Created atomically with the playlist.",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "maxItems": 10000,
+            "type": "array"
           }
         },
         "required": [
@@ -3276,6 +3285,17 @@
             "description": "`search` or `download`.",
             "type": "string"
           },
+          "outcome": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImportOutcome",
+                "description": "Absent for older jobs and operations without a publication."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "phase": {
             "description": "Current preparation phase, if the worker has one to report.",
             "type": [
@@ -3355,6 +3375,16 @@
           "created_at"
         ],
         "type": "object"
+      },
+      "ImportOutcome": {
+        "description": "Effect of a successful import on the managed library.",
+        "enum": [
+          "created",
+          "reused",
+          "restored",
+          "replaced"
+        ],
+        "type": "string"
       },
       "ImportPlacement": {
         "additionalProperties": false,
@@ -3473,6 +3503,108 @@
         },
         "required": [
           "directory"
+        ],
+        "type": "object"
+      },
+      "Insights": {
+        "description": "Account totals and a bounded activity calendar.",
+        "properties": {
+          "active_days": {
+            "description": "Days with at least one counted play.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "archived_years": {
+            "description": "Completed editions already saved.",
+            "items": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "artists": {
+            "description": "Most heard artists by counted library listening time.",
+            "items": {
+              "$ref": "#/components/schemas/TopArtist"
+            },
+            "type": "array"
+          },
+          "days": {
+            "description": "Local days in chronological order.",
+            "items": {
+              "$ref": "#/components/schemas/ListeningDay"
+            },
+            "type": "array"
+          },
+          "discoveries": {
+            "description": "Different Discovery candidates with a counted play.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "discovery_ms": {
+            "description": "Time spent listening to Discovery Radio.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "first_year": {
+            "description": "Earliest year with history or a frozen edition.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "history_years": {
+            "description": "Years with activity within this period, oldest first.",
+            "items": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "listened_ms": {
+            "description": "Time heard across both sources.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "plays": {
+            "description": "Counted plays across both sources.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "timezone": {
+            "description": "IANA time zone used for this calendar.",
+            "type": "string"
+          },
+          "today": {
+            "description": "Current local date.",
+            "type": "string"
+          },
+          "tracks": {
+            "description": "Most played library recordings.",
+            "items": {
+              "$ref": "#/components/schemas/TopTrack"
+            },
+            "type": "array"
+          },
+          "year": {
+            "description": "Calendar year shown, independent of all-time totals.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "timezone",
+          "today",
+          "year",
+          "first_year",
+          "history_years",
+          "archived_years",
+          "listened_ms",
+          "plays",
+          "active_days",
+          "discovery_ms",
+          "discoveries",
+          "days",
+          "tracks",
+          "artists"
         ],
         "type": "object"
       },
@@ -3683,6 +3815,43 @@
         "required": [
           "expected_recording_id",
           "recording_id"
+        ],
+        "type": "object"
+      },
+      "ListeningDay": {
+        "description": "A local calendar date, including days with short plays only.",
+        "properties": {
+          "date": {
+            "description": "Local date (YYYY-MM-DD).",
+            "type": "string"
+          },
+          "future": {
+            "description": "After today in the selected time zone.",
+            "type": "boolean"
+          },
+          "listened_ms": {
+            "description": "Total heard, including short plays.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "plays": {
+            "description": "Counted plays from both sources.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "weekday": {
+            "description": "Monday is zero.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "weekday",
+          "listened_ms",
+          "plays",
+          "future"
         ],
         "type": "object"
       },
@@ -4978,6 +5147,14 @@
             "format": "int64",
             "type": "integer"
           },
+          "release_id": {
+            "description": "Selected release when this occurrence has an album context.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "title": {
             "description": "Live title from the catalog.",
             "type": "string"
@@ -5935,6 +6112,21 @@
             },
             "maxItems": 10000,
             "type": "array"
+          },
+          "release_ids": {
+            "description": "Optional release per occurrence, in the same order. Use null for\nindividual tracks without release context.",
+            "items": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxItems": 10000,
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "version": {
             "description": "Last observed version; initial empty queue uses zero.",
@@ -7009,6 +7201,71 @@
         ],
         "type": "object"
       },
+      "TopArtist": {
+        "description": "All credited artists receive the full time of a counted play.",
+        "properties": {
+          "artist_id": {
+            "description": "Catalog artist identifier.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "listened_ms": {
+            "description": "Time from counted library plays.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Current artist name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artist_id",
+          "name",
+          "listened_ms"
+        ],
+        "type": "object"
+      },
+      "TopTrack": {
+        "description": "A recording ranked by counted plays, including removed recordings.",
+        "properties": {
+          "artist": {
+            "description": "Artist credits at the latest counted play.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "description": "Known running time, if reported.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "plays": {
+            "description": "Counted plays in this period.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "recording_id": {
+            "description": "Original identity, never matched by title.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "description": "Title at the latest counted play.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recording_id",
+          "title",
+          "plays"
+        ],
+        "type": "object"
+      },
       "TrackPage": {
         "description": "Bounded tracklist slice ordered by disc number and position.",
         "properties": {
@@ -7419,6 +7676,132 @@
           "id",
           "already_saved",
           "position"
+        ],
+        "type": "object"
+      },
+      "YearCard": {
+        "description": "A single self-contained story with its original display copy.",
+        "properties": {
+          "caption": {
+            "description": "Explanation at the time of generation.",
+            "type": "string"
+          },
+          "heading": {
+            "description": "Short heading.",
+            "type": "string"
+          },
+          "highlight": {
+            "description": "Main fact, track title or artist name.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/YearCardKind",
+            "description": "Absent in editions saved before card kinds were introduced."
+          }
+        },
+        "required": [
+          "heading",
+          "highlight",
+          "caption"
+        ],
+        "type": "object"
+      },
+      "YearCardKind": {
+        "description": "Stable identity for presentation, independent of the archived wording.",
+        "enum": [
+          "listening_time",
+          "most_played_track",
+          "top_artist",
+          "discoveries",
+          "active_days",
+          "peak_day",
+          "unique_tracks",
+          "first_track",
+          "top_release",
+          "rediscovered_track",
+          "library_additions"
+        ],
+        "type": "string"
+      },
+      "YearInMusic": {
+        "description": "The first completed edition wins. Fewer than three facts yield an\nempty card list and no archive entry.",
+        "properties": {
+          "cards": {
+            "description": "Ordered story pages.",
+            "items": {
+              "$ref": "#/components/schemas/YearCard"
+            },
+            "type": "array"
+          },
+          "from": {
+            "description": "Inclusive UTC start in Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "generated_at": {
+            "description": "Snapshot time in Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "listened_ms": {
+            "description": "Total heard from both sources.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "plays": {
+            "description": "Counted plays across both sources.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "preview": {
+            "description": "True for a live December preview.",
+            "type": "boolean"
+          },
+          "through": {
+            "description": "Local last date included.",
+            "type": "string"
+          },
+          "timezone": {
+            "description": "Original IANA time zone.",
+            "type": "string"
+          },
+          "tracks": {
+            "description": "Original soundtrack order. Resolve current availability by ID.",
+            "items": {
+              "$ref": "#/components/schemas/TopTrack"
+            },
+            "type": "array"
+          },
+          "until": {
+            "description": "Exclusive UTC cutoff in Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "version": {
+            "description": "Document format, independent of the current selection rules.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "year": {
+            "description": "Calendar year.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "year",
+          "preview",
+          "timezone",
+          "generated_at",
+          "from",
+          "until",
+          "through",
+          "listened_ms",
+          "plays",
+          "cards",
+          "tracks"
         ],
         "type": "object"
       },
@@ -13387,6 +13770,131 @@
         "summary": "Queue a bounded YouTube search for a recording, Discovery candidate or\nexplicit query.",
         "tags": [
           "Imports"
+        ]
+      }
+    },
+    "/api/v1/me/insights": {
+      "get": {
+        "operationId": "listening_insights",
+        "parameters": [
+          {
+            "description": "Seven days, thirty days, a calendar year (default), or all history.",
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Period"
+            }
+          },
+          {
+            "description": "Year for annual totals or the all-time calendar. Defaults to this year.",
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Device IANA time zone, such as Asia/Chita. Defaults to UTC.",
+            "in": "query",
+            "name": "timezone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Insights"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Read listening time, counted plays and activity in the requested zone.",
+        "tags": [
+          "History"
+        ]
+      }
+    },
+    "/api/v1/me/insights/years/{year}": {
+      "post": {
+        "operationId": "open_year_in_music",
+        "parameters": [
+          {
+            "description": "Calendar year",
+            "in": "path",
+            "name": "year",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "IANA zone for new editions. Defaults to UTC. Saved editions keep theirs.",
+            "in": "query",
+            "name": "timezone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YearInMusic"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Open or freeze a personal edition. From December 15 the current year is\npreview-only. An empty card list means insufficient listening history.",
+        "tags": [
+          "History"
         ]
       }
     },

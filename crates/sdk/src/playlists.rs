@@ -150,15 +150,32 @@ impl Client {
         name: &str,
         description: &str,
     ) -> Result<Playlist, Error> {
+        self.create_playlist_with_tracks(session, name, description, &[])
+            .await
+    }
+
+    /// Create a private playlist with its initial track order atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns validation, authentication or request errors.
+    pub async fn create_playlist_with_tracks(
+        &self,
+        session: &Credential,
+        name: &str,
+        description: &str,
+        ids: &[i64],
+    ) -> Result<Playlist, Error> {
+        let mut body = json!({"name":name,"description":description});
+        if !ids.is_empty() {
+            body["recording_ids"] = json!(ids);
+        }
         self.transport
             .send(
                 Method::POST,
                 self.address.endpoint(PLAYLISTS),
                 Some(&session.access_token),
-                Some(
-                    json!({"name": name, "description": description})
-                        .to_string(),
-                ),
+                Some(body.to_string()),
             )
             .await?
             .json_status(StatusCode::CREATED)

@@ -15,6 +15,7 @@ pub(crate) mod error;
 mod genres;
 mod history;
 mod imports;
+mod insights;
 mod job_history;
 mod lyrics;
 mod metadata;
@@ -225,6 +226,7 @@ pub(crate) fn router_with_services(
             client_settings.gravatar_enabled,
         ))
         .merge(history::router(pool.clone()))
+        .merge(insights::router(pool.clone()))
         .merge(engagement::router(pool.clone()))
         .merge(queue::router(pool.clone()))
         .merge(wave::router(

@@ -149,6 +149,7 @@ impl PlaybackOrder {
 }
 
 /// Accumulate observed media progress without counting seeks or pauses.
+#[derive(Clone)]
 pub struct Listening {
     report: PlaybackReport,
     sample: Option<(i64, i64)>,
@@ -222,6 +223,14 @@ impl Listening {
         }
     }
 
+    /// Save a local recovery point without interrupting playback.
+    ///
+    /// Submit only the final report or, if interrupted, the last recovery
+    /// point. Different snapshots of one event must never be submitted.
+    pub fn checkpoint(&self, duration: Option<i64>) -> Option<PlaybackReport> {
+        self.clone().finish(duration)
+    }
+
     /// Finalize a report with positive listening time.
     ///
     /// If `duration` is a positive media length in milliseconds, include it
@@ -239,6 +248,21 @@ impl Listening {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkpoints_preserve_playback_identity_and_measurement() {
+        let mut play = Listening::new("one".into(), 5, 123);
+        assert!(play.checkpoint(None).is_none());
+        play.observe(0, 0);
+        play.observe(900, 900);
+        let point = play.checkpoint(Some(2000)).unwrap();
+        play.observe(1500, 1500);
+        let report = play.finish(Some(2000)).unwrap();
+        assert_eq!(point.event_id, report.event_id);
+        assert_eq!(point.started_at, 123);
+        assert_eq!(point.listened_ms, 900);
+        assert_eq!(report.listened_ms, 1500);
+    }
 
     #[test]
     fn unavailable_items_do_not_block_or_loop_advancement() {

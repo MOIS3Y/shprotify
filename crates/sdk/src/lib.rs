@@ -51,6 +51,8 @@ pub use engagement::Engagement;
 mod error;
 mod favorites;
 mod history;
+mod insights;
+pub use insights::*;
 mod imports;
 mod lyrics;
 mod metadata;
@@ -93,9 +95,9 @@ pub use history::{
 pub use imports::{
     ImportAudioProperties, ImportCredit, ImportFormat, ImportHistoryDirection,
     ImportHistoryFilter, ImportHistorySort, ImportHistoryStatus, ImportJob,
-    ImportPage, ImportPhase, ImportPlacement, ImportReview, ImportSource,
-    ImportStatus, ReplacementAudio, SaveImport, UploadAudio, UploadTarget,
-    YoutubeSearch, YoutubeSource,
+    ImportOutcome, ImportPage, ImportPhase, ImportPlacement, ImportReview,
+    ImportSource, ImportStatus, ReplacementAudio, SaveImport, UploadAudio,
+    UploadTarget, YoutubeSearch, YoutubeSource,
 };
 pub use lyrics::{LyricLine, Lyrics, LyricsSource};
 pub use metadata::{
