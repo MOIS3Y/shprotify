@@ -7,6 +7,7 @@ mod audio_files;
 mod automation;
 mod avatar;
 mod clients;
+mod configuration;
 mod discovery;
 mod docs;
 mod duplicates;
@@ -81,6 +82,7 @@ pub(crate) fn router(
         config,
         pool,
         Services {
+            configuration: Default::default(),
             storage: None,
             lyrics: Default::default(),
             scans,
@@ -101,6 +103,7 @@ pub(crate) fn router(
 
 /// Application-owned services and immutable scheduling policy for HTTP routes.
 pub(crate) struct Services {
+    pub(crate) configuration: crate::config::Configuration,
     pub(crate) storage: Option<crate::jobs::storage::StorageService>,
     /// Playback lyrics source policy.
     pub(crate) lyrics: crate::config::LyricsConfig,
@@ -131,6 +134,7 @@ pub(crate) fn router_with_services(
     services: Services,
 ) -> Router {
     let Services {
+        configuration,
         storage,
         lyrics: lyrics_config,
         scans,
@@ -179,6 +183,7 @@ pub(crate) fn router_with_services(
         disk.clone(),
     );
     let v1 = OpenApiRouter::new()
+        .merge(configuration::router(pool.clone(), configuration))
         .merge(clients::router(
             &client_settings,
             imports_service.youtube_enabled(),

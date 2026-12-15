@@ -88,6 +88,8 @@ HEAD responses have no body, including error responses."
             "Preferences, feeds, decisions, wishlist and feed schedules."),
         (name = "Imports", description =
             "Local audio uploads, source acquisition and owned job history."),
+        (name = "Admin: Server", description =
+            "Administrator only: effective startup settings."),
         (name = "Admin: Users", description =
             "Administrator only: accounts and credentials."),
         (name = "Admin: Catalog", description =

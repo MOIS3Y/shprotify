@@ -2,7 +2,7 @@
 
 use dioxus::{core::use_drop, prelude::*};
 use dioxus_icons::lucide::{
-    ChevronUp, LogOut, PanelLeft, Server, UserRound, Users, X,
+    ChevronUp, Info, LogOut, PanelLeft, Server, UserRound, Users, X,
 };
 use dioxus_primitives::{
     dialog::{DialogContent, DialogRoot, DialogTitle},
@@ -189,7 +189,10 @@ pub(crate) fn SidebarLink(
                 Route::ExternalReleases { .. }
             ) | (Route::ExternalArtists { .. }, Route::ExternalArtists { .. })
                 | (Route::ExternalTracks { .. }, Route::ExternalTracks { .. })
-                | (Route::Insights {}, Route::YearInMusic {})
+                | (
+                    Route::Insights {},
+                    Route::YearInMusic {} | Route::Achievements {}
+                )
                 | (
                     Route::Favorites {},
                     Route::FavoriteArtists {} | Route::FavoriteReleases {}
@@ -246,6 +249,7 @@ pub(crate) fn SidebarAccount(
     is_admin: bool,
     disable_sign_out: bool,
     on_sign_out: EventHandler<()>,
+    on_about: EventHandler<()>,
 ) -> Element {
     let state: SidebarState = use_context();
     let navigator = use_navigator();
@@ -345,6 +349,18 @@ pub(crate) fn SidebarAccount(
                     DropdownMenuItem::<()> {
                         class: "sidebar-account-item",
                         index: if is_admin { 3usize } else { 1usize },
+                        value: (),
+                        on_select: move |()| {
+                            state.close_drawer();
+                            on_about.call(());
+                        },
+                        Info { size: "1rem" }
+                        "About"
+                    }
+                    div { class: "sidebar-account-divider", aria_hidden: "true" }
+                    DropdownMenuItem::<()> {
+                        class: "sidebar-account-item",
+                        index: if is_admin { 4usize } else { 2usize },
                         value: (), disabled: disable_sign_out,
                         on_select: move |()| {
                             state.close_drawer();

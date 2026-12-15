@@ -20,7 +20,9 @@ use crate::{
     player::{PlayActions, Player},
 };
 
+mod achievements;
 mod annual;
+pub(crate) use achievements::use_achievement_notifications;
 
 #[wasm_bindgen(inline_js = r#"
 export function deviceZone() {
@@ -57,14 +59,27 @@ extern "C" {
 }
 
 #[component]
-pub(crate) fn InsightsPage(#[props(default)] annual: bool) -> Element {
+pub(crate) fn InsightsPage() -> Element {
+    let route = use_route::<Route>();
     rsx! {
         header { class:"catalog-toolbar", h1 { "Insights" } }
-        nav { class:"for-you-tabs catalog-source-tabs", aria_label:"Insights",
-            Link { to:Route::Insights {},aria_current:(!annual).then_some("page"),"Overview" }
-            Link { to:Route::YearInMusic {},aria_current:annual.then_some("page"),"Year in music" }
+        nav { class:"for-you-tabs catalog-source-tabs insights-tabs", aria_label:"Insights",
+            for (to, label) in [
+                (Route::Insights {}, "Overview"),
+                (Route::Achievements {}, "Achievements"),
+                (Route::YearInMusic {}, "Year in music"),
+            ] {
+                Link { key:"{label}", aria_current:(route == to).then_some("page"),
+                    to:to.clone(), "{label}" }
+            }
         }
-        if annual {annual::Archive {}} else {Overview {}}
+        match route {
+            Route::Achievements {} => rsx! {
+                div { class: "insights", achievements::Achievements {} }
+            },
+            Route::YearInMusic {} => rsx! {annual::Archive {}},
+            _ => rsx! {Overview {}},
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 //! Server administration and its administrator-only page shell.
 
 mod audio_analysis;
+mod configuration;
 mod job_history;
 mod scans;
 mod schedule;
@@ -26,6 +27,7 @@ pub(crate) fn ServerPage(#[props(default)] audio_analysis: bool) -> Element {
                         "Audio analysis"
                     }
                     TabTrigger { value: "storage", index: 2usize, "Storage" }
+                    TabTrigger { value: "configuration", index: 3usize, "Configuration" }
                 }
                 TabContent { value: "library-scans", index: 0usize,
                     class: "server-operation-panel",
@@ -38,6 +40,10 @@ pub(crate) fn ServerPage(#[props(default)] audio_analysis: bool) -> Element {
                 TabContent { value: "storage", index: 2usize,
                     class: "server-operation-panel",
                     storage::ManagedStorage {}
+                }
+                TabContent { value: "configuration", index: 3usize,
+                    class: "server-operation-panel",
+                    configuration::Configuration {}
                 }
             }
         }

@@ -42,6 +42,8 @@ pub use automation::{AutomationSchedule, AutomationStatus};
 mod audio_analysis;
 mod automation;
 mod catalog;
+mod configuration;
+pub use configuration::{Configuration, Setting, SettingSource};
 mod discovery;
 mod engagement;
 pub use achievements::{

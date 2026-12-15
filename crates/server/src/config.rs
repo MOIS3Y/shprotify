@@ -7,6 +7,8 @@
 pub(crate) mod automation;
 pub(crate) mod clients;
 mod palette;
+mod snapshot;
+pub(crate) use snapshot::Configuration;
 pub(crate) mod recommendations;
 pub(crate) use automation::AutomationConfig;
 pub(crate) use clients::{
@@ -725,23 +727,27 @@ impl Config {
     /// Load an optional explicit file and apply environment overrides.
     ///
     /// Read the explicit file, or search XDG locations when not specified.
-    pub(crate) fn load(path: Option<&Path>) -> Result<Self> {
+    pub(crate) fn load(path: Option<&Path>) -> Result<(Self, Configuration)> {
         let path = config_file(path)?;
-        let figment = Self::sources_with_defaults(
-            path.as_deref(),
-            Self::package_defaults()?,
-        )?
-        .merge(
+        let file = Self::file_source(path.as_deref())?;
+        let env = Figment::from(
             Env::prefixed("SHPROTIFY_")
                 .ignore(&["bundled_web_directory", "config"])
                 .split("__"),
         );
-        Self::extract(figment).with_context(|| match path {
+        let defaults = Self::package_defaults()?;
+        let bundled = defaults.clients.web.enabled;
+        let figment = Figment::from(Serialized::defaults(defaults))
+            .merge(&file)
+            .merge(&env);
+        let config = Self::extract(figment).with_context(|| match path {
             Some(path) => {
                 format!("Failed to load configuration {}", path.display())
             }
             None => "Failed to load configuration".into(),
-        })
+        })?;
+        let snapshot = Configuration::capture(&config, &file, &env, bundled);
+        Ok((config, snapshot))
     }
 
     /// The package wrapper supplies a default below TOML and env overrides.
@@ -785,14 +791,12 @@ impl Config {
     /// by Figment and reported during extraction.
     #[cfg(test)]
     fn sources(path: Option<&Path>) -> Result<Figment> {
-        Self::sources_with_defaults(path, Self::default())
+        Ok(Figment::from(Serialized::defaults(Self::default()))
+            .merge(Self::file_source(path)?))
     }
 
-    fn sources_with_defaults(
-        path: Option<&Path>,
-        defaults: Self,
-    ) -> Result<Figment> {
-        let mut figment = Figment::from(Serialized::defaults(defaults));
+    fn file_source(path: Option<&Path>) -> Result<Figment> {
+        let mut figment = Figment::new();
         if let Some(path) = path {
             let contents = fs::read_to_string(path).with_context(|| {
                 format!("Failed to read configuration {}", path.display())
@@ -1391,7 +1395,40 @@ mod tests {
             .join("../../examples/shprotify.toml");
 
         if std::env::var_os(CHILD).is_some() {
-            let config = Config::load(Some(&path)).unwrap();
+            let (config, snapshot) = Config::load(Some(&path)).unwrap();
+            let snapshot = serde_json::to_value(snapshot).unwrap();
+            let setting = |key: &str| {
+                snapshot["settings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["key"] == key)
+                    .unwrap()
+            };
+            assert_eq!(setting("http.bind")["source"], "environment");
+            assert_eq!(setting("http.bind")["value"], "127.0.0.1:9000");
+            assert_eq!(setting("http.cors_origins")["source"], "config_file");
+            assert_eq!(setting("clients.web.directory")["source"], "derived");
+            assert_eq!(
+                setting("library.managed.directory")["value"],
+                "music files/music"
+            );
+            assert_eq!(
+                setting("library.external.sources")["source"],
+                "environment"
+            );
+            assert_eq!(
+                setting("library.imports.format")["source"],
+                "config_file"
+            );
+            assert_eq!(
+                setting("clients.web.enabled")["source"],
+                "environment"
+            );
+            assert_eq!(
+                setting("recommendations.moods.size")["source"],
+                "default"
+            );
             assert_eq!(config.http.bind.port(), 9000);
             assert_eq!(config.database.path, "music files/test.db");
             assert!(matches!(config.logging.level, LogLevel::Debug));

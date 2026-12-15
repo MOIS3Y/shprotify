@@ -35,7 +35,7 @@ use crate::{
 /// Accepted background scans finish before the database pool closes.
 pub(crate) async fn run() -> Result<()> {
     let cli = Cli::parse();
-    let config = Config::load(cli.config.as_deref())?;
+    let (config, configuration) = Config::load(cli.config.as_deref())?;
     logging::init(&config.logging)?;
     if let Some(Command::User { command }) = &cli.command {
         return crate::cli::run_user(
@@ -206,6 +206,7 @@ pub(crate) async fn run() -> Result<()> {
         &config,
         &database,
         api::Services {
+            configuration,
             storage: Some(storage.clone()),
             lyrics: config.lyrics.clone(),
             scans: scans.clone(),

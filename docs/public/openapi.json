@@ -1149,6 +1149,21 @@
         ],
         "type": "object"
       },
+      "Configuration": {
+        "description": "Only explicitly selected settings are included. Never expose the raw\nconfiguration or the environment through the HTTP API.",
+        "properties": {
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/Setting"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "settings"
+        ],
+        "type": "object"
+      },
       "Correction": {
         "additionalProperties": false,
         "description": "Validated full correction; explicit null mbid removes the identity link.",
@@ -7058,6 +7073,46 @@
         ],
         "type": "object"
       },
+      "Setting": {
+        "properties": {
+          "environment": {
+            "description": "Corresponding override variable.",
+            "type": "string"
+          },
+          "key": {
+            "description": "Fully qualified TOML key.",
+            "type": "string"
+          },
+          "redacted": {
+            "description": "The original value must never be returned to clients.",
+            "type": "boolean"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SettingSource",
+            "description": "Winning provider, even if its value equals the default."
+          },
+          "value": {
+            "description": "Effective JSON value, or a presence boolean for redacted fields."
+          }
+        },
+        "required": [
+          "key",
+          "environment",
+          "source",
+          "value",
+          "redacted"
+        ],
+        "type": "object"
+      },
+      "SettingSource": {
+        "enum": [
+          "default",
+          "config_file",
+          "environment",
+          "derived"
+        ],
+        "type": "string"
+      },
       "SetVisibility": {
         "additionalProperties": false,
         "description": "Explicit publication policy; metadata edits never implicitly change it.",
@@ -9127,6 +9182,40 @@
         "summary": "Discover safe server policy without exposing paths or provider secrets.",
         "tags": [
           "System"
+        ]
+      }
+    },
+    "/api/v1/configuration": {
+      "get": {
+        "operationId": "configuration",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Configuration"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Read effective settings captured at startup. File changes take effect\nafter restart. Sensitive settings expose only whether they are set.",
+        "tags": [
+          "Admin: Server"
         ]
       }
     },
@@ -19628,6 +19717,10 @@
     {
       "description": "Local audio uploads, source acquisition and owned job history.",
       "name": "Imports"
+    },
+    {
+      "description": "Administrator only: effective startup settings.",
+      "name": "Admin: Server"
     },
     {
       "description": "Administrator only: accounts and credentials.",

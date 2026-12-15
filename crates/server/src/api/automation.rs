@@ -406,6 +406,7 @@ mod tests {
             &crate::config::DocsConfig { enabled: true },
             pool,
             crate::api::Services {
+                configuration: Default::default(),
                 storage: None,
                 lyrics: Default::default(),
                 scans,

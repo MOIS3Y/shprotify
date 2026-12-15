@@ -1,13 +1,13 @@
 //! Session actions and presentation for the current browser tab.
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{ArrowRight, LogOut};
+use dioxus_icons::lucide::{LogOut, Monitor, UserRound};
 use shprotify_core::{Connection, Error};
 
 use crate::{
-    Route, browser,
+    browser,
     controls::{
-        button::Button,
+        button::{Button, ButtonVariant},
         card::{Card, CardHeader, CardTitle},
         input::Input,
     },
@@ -15,10 +15,7 @@ use crate::{
     player::Player,
 };
 
-mod achievements;
 mod avatar;
-use achievements::Achievements;
-pub(crate) use achievements::use_achievement_notifications;
 pub(crate) use avatar::AccountAvatar;
 use avatar::AvatarPreference;
 
@@ -192,7 +189,7 @@ pub(crate) fn Login() -> Element {
     }
 }
 
-/// Show the signed-in profile, browser session, and server details.
+/// Show the signed-in profile and the current browser session.
 #[component]
 pub(crate) fn AccountPage() -> Element {
     let state: AppState = use_context();
@@ -205,8 +202,11 @@ pub(crate) fn AccountPage() -> Element {
     let Some(account) = connection.account() else {
         return rsx! {};
     };
-    let is_admin = account.role == "admin";
-    let role = if is_admin { "Administrator" } else { "Member" };
+    let role = if account.role == "admin" {
+        "Administrator"
+    } else {
+        "Member"
+    };
     let full_name =
         [account.first_name.as_deref(), account.last_name.as_deref()]
             .into_iter()
@@ -218,60 +218,63 @@ pub(crate) fn AccountPage() -> Element {
     rsx! {
         section { class: "account-page",
             h1 { "Account" }
-            Card { class: "for-you-wave account-hero",
-                div { class: "for-you-wave-copy",
-                    h2 { "{account.name}" }
-                    p { "{role}" }
-                }
-                div { class: "for-you-wave-art", aria_hidden: "true",
-                    AccountAvatar { class: "account-profile-avatar" }
-                }
-            }
-            div { class: "account-grid",
-                Card { class: "account-panel",
-                    h2 { "Profile" }
-                    dl {
-                        if !full_name.is_empty() {
-                            dt { "Name" }
-                            dd { "{full_name}" }
+            div { class: "account-layout",
+                Card { class: "account-identity",
+                    div { class: "account-record",
+                        AccountAvatar {
+                            name: Some(account.name.clone()),
+                            class: "account-profile-avatar"
                         }
-                        dt { "Email" }
-                        dd { "{email}" }
+                    }
+                    div {
+                        h2 {
+                            if full_name.is_empty() { "{account.name}" }
+                            else { "{full_name}" }
+                        }
+                        strong { "{role}" }
                         if let Some(created) = account.created_at {
-                            dt { "Member since" }
-                            dd { AccountTime { timestamp: created } }
-                        }
-                    }
-                    if connection.capabilities().gravatar_enabled {
-                        AvatarPreference {}
-                    }
-                    if is_admin {
-                        Link { class: "account-link", to: Route::Users {},
-                            "Manage users" ArrowRight { size: "1rem" }
+                            p { "Member since " AccountTime { timestamp: created } }
                         }
                     }
                 }
-                Card { class: "account-panel",
-                    h2 { "Browser session" }
-                    dl {
-                        if let Some(last_login) = account.last_login_at {
-                            dt { "Last sign-in" }
-                            dd { AccountTime { timestamp: last_login } }
+                div { class: "account-settings",
+                    Card { class: "account-panel",
+                        h2 { UserRound { size: "1.25rem" } "Profile" }
+                        dl {
+                            dt { "Username" }
+                            dd { "{account.name}" }
+                            dt { "Email" }
+                            dd { "{email}" }
                         }
-                        if let Some(expires_at) = connection.expires_at() {
-                            dt { "Expires" }
-                            dd { AccountTime { timestamp: expires_at } }
+                        if connection.capabilities().gravatar_enabled {
+                            AvatarPreference {}
                         }
                     }
-                    Button { r#type: "button", disabled: signing_out || player.busy(),
-                        onclick: move |_| actions.sign_out.call(()),
-                        LogOut { size: "1rem" }
-                        if signing_out { "Signing out…" } else { "Sign out" }
+                    Card { class: "account-panel",
+                        header {
+                            h2 { Monitor { size: "1.25rem" } "Browser session" }
+                            Button {
+                                r#type: "button", variant: ButtonVariant::Outline,
+                                disabled: signing_out || player.busy(),
+                                onclick: move |_| actions.sign_out.call(()),
+                                LogOut { size: "1rem" }
+                                if signing_out { "Signing out…" }
+                                else { "Sign out" }
+                            }
+                        }
+                        dl {
+                            if let Some(last_login) = account.last_login_at {
+                                dt { "Last sign-in" }
+                                dd { AccountTime { timestamp: last_login } }
+                            }
+                            if let Some(expires_at) = connection.expires_at() {
+                                dt { "Expires" }
+                                dd { AccountTime { timestamp: expires_at } }
+                            }
+                        }
                     }
                 }
-                ServerInfo { is_admin }
             }
-            Achievements {}
         }
     }
 }
@@ -280,31 +283,4 @@ pub(crate) fn AccountPage() -> Element {
 fn AccountTime(timestamp: i64) -> Element {
     let (local, utc) = displayed_date(timestamp);
     rsx! { time { datetime: "{utc}", title: "{utc}", "{local}" } }
-}
-
-#[component]
-fn ServerInfo(#[props(default)] is_admin: bool) -> Element {
-    let state: AppState = use_context();
-    let connection = state.connection.read();
-    let Some(connection) = connection.as_ref() else {
-        return rsx! {};
-    };
-    let address = connection.address().as_str();
-    let policy = connection.capabilities();
-    rsx! {
-        Card { class: "account-panel",
-            h2 { "Server" }
-            dl {
-                dt { "Address" }
-                dd { "{address}" }
-                dt { "Version" }
-                dd { "{policy.server_version}" }
-            }
-            if is_admin {
-                Link { class: "account-link", to: Route::Server {},
-                    "Manage server" ArrowRight { size: "1rem" }
-                }
-            }
-        }
-    }
 }

@@ -29,6 +29,7 @@ pub use shprotify_sdk::{
     AutomationSchedule, AutomationStatus, ClearedHistory, MissingObject,
     MissingPage, StorageCheck, StorageStatus,
 };
+pub use shprotify_sdk::{Configuration, Setting, SettingSource};
 pub use shprotify_sdk::{
     LyricLine, Lyrics, LyricsSource, Mood, MoodMix, MoodShelfItem, MoodStatus,
     PersonalMix,
@@ -276,6 +277,14 @@ impl Connection {
         self.client
             .accounts(self.require_credential()?, limit, offset)
             .await
+    }
+
+    /// Read the effective server configuration as an administrator.
+    ///
+    /// # Errors
+    /// See [`Client::configuration`].
+    pub async fn configuration(&self) -> Result<Configuration, Error> {
+        self.client.configuration(self.require_credential()?).await
     }
 
     /// Read managed storage availability.

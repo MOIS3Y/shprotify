@@ -1,4 +1,4 @@
-//! Server-defined milestone cards displayed in the signed-in profile.
+//! Server-defined milestone cards displayed in personal insights.
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
@@ -13,9 +13,8 @@ use crate::{
     controls::card::Card,
     favorites::Favorites,
     player::Player,
+    session::AppState,
 };
-
-use super::AppState;
 
 /// Show the account's activity milestones and next goals.
 #[component]
@@ -36,20 +35,20 @@ pub(super) fn Achievements() -> Element {
         async move { connection.secret_achievements().await }
     });
     rsx! {
-        section { class: "account-achievements", aria_labelledby: "achievement-heading",
-            h2 { id: "achievement-heading", "Achievements" }
+        section { class: "achievements", aria_labelledby: "achievement-heading",
+            h2 { id: "achievement-heading", "Milestones" }
             {query_view(query, |cards| rsx! {
-                div { class: "account-achievement-grid",
+                div { class: "achievement-grid",
                     for series in cards {
                         AchievementCard { key: "{series.id}", series: series.clone() }
                     }
                 }
             })}
         }
-        section { class: "account-achievements", aria_labelledby: "secret-achievement-heading",
+        section { class: "achievements", aria_labelledby: "secret-achievement-heading",
             h2 { id: "secret-achievement-heading", "Secret achievements" }
             {query_view(secrets, |cards| rsx! {
-                div { class: "account-secret-grid",
+                div { class: "secret-achievement-grid",
                     for card in cards {
                         SecretCard { key: "{card.slot}", card: card.clone() }
                     }
@@ -94,7 +93,7 @@ pub(crate) fn use_achievement_notifications(player: Player) {
 fn SecretCard(card: SecretAchievement) -> Element {
     let earned = card.unlocked.as_ref();
     rsx! {
-        Card { class: "account-panel account-secret-card",
+        Card { class: "achievement-panel secret-achievement-card",
             "data-unlocked": earned.is_some().to_string(),
             header { class: "achievement-card-header",
                 span { class: "achievement-icon", aria_hidden: "true",
@@ -150,7 +149,7 @@ fn AchievementCard(series: AchievementSeries) -> Element {
     };
     let mut previous = 0;
     rsx! {
-        Card { class: "account-panel achievement-card",
+        Card { class: "achievement-panel achievement-card",
             header { class: "achievement-card-header",
                 span { class: "achievement-icon", aria_hidden: "true",
                     match series.id.as_str() {

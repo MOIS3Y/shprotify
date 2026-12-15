@@ -1,6 +1,8 @@
 //! Launch the embedded browser client.
 
 #[cfg(target_arch = "wasm32")]
+mod about;
+#[cfg(target_arch = "wasm32")]
 mod admin;
 #[cfg(target_arch = "wasm32")]
 mod audio_details;
@@ -131,6 +133,8 @@ enum Route {
     MoodMix { mood: String },
     #[route("/insights")]
     Insights {},
+    #[route("/insights/achievements")]
+    Achievements {},
     #[route("/insights/year")]
     YearInMusic {},
     #[route("/history")]
@@ -289,11 +293,12 @@ fn Library() -> Element {
             connection.capabilities().upload_limit_bytes.is_some()
         });
     let player = use_context_provider(|| player::Player::new(account.id));
-    session::use_achievement_notifications(player);
+    insights::use_achievement_notifications(player);
     favorites::provide_favorites(player);
     playlists::provide_playlist_ui(player);
     let is_admin = account.role == "admin";
     let name = account.name;
+    let mut about_open = use_signal(|| false);
     let mut signing_out = use_signal(|| false);
     let mut sign_out_error = use_signal(|| None::<String>);
     let sign_out = use_callback(move |()| {
@@ -431,6 +436,7 @@ fn Library() -> Element {
                                 is_admin,
                                 disable_sign_out: signing_out() || player.busy(),
                                 on_sign_out: sign_out,
+                                on_about: move |_| about_open.set(true),
                             }
                         }
                     }
@@ -452,6 +458,9 @@ fn Library() -> Element {
         }
         player::PlayerBar {}
         playlists::PlaylistPicker {}
+        if about_open() {
+            about::About { on_close: move |_| about_open.set(false) }
+        }
         }
     }
 }
@@ -584,8 +593,14 @@ fn Insights() -> Element {
 
 #[cfg(target_arch = "wasm32")]
 #[component]
+fn Achievements() -> Element {
+    rsx! { insights::InsightsPage {} }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
 fn YearInMusic() -> Element {
-    rsx! { insights::InsightsPage { annual:true } }
+    rsx! { insights::InsightsPage {} }
 }
 
 #[cfg(target_arch = "wasm32")]

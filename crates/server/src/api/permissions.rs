@@ -176,6 +176,7 @@ async fn enforces_the_complete_shared_operation_policy() {
         service.clone(),
     );
     let operations = [
+        ("GET", "/api/v1/configuration"),
         ("POST", "/api/v1/artists"),
         ("POST", "/api/v1/releases"),
         ("POST", "/api/v1/recordings"),
@@ -390,6 +391,7 @@ async fn schema_documents_every_administrative_operation() {
                 || path == "/api/v1/library/duplicates"
                 || path.starts_with("/api/v1/users")
                 || path.starts_with("/api/v1/metadata/")
+                || path == "/api/v1/configuration"
                 || path.starts_with("/api/v1/automation")
             {
                 count += 1;
@@ -399,7 +401,7 @@ async fn schema_documents_every_administrative_operation() {
             }
         }
     }
-    assert_eq!(count, 51);
+    assert_eq!(count, 52);
     assert!(schema["paths"]["/api/v1/artists"]["get"]["security"][0]["personal_key"].is_array());
     assert_eq!(
         schema["components"]["schemas"]["Role"]["enum"],
