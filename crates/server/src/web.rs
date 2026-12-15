@@ -70,6 +70,8 @@ pub(crate) async fn router(
         "/search",
         // Personal collections and listening history.
         "/favorites",
+        "/favorites/artists",
+        "/favorites/releases",
         "/history",
         "/playlists",
         "/playlists/new",
@@ -213,6 +215,8 @@ mod tests {
             ("/search?q=Kino", StatusCode::OK, "text/html"),
             // Personal collections and listening history.
             ("/favorites", StatusCode::OK, "text/html"),
+            ("/favorites/artists", StatusCode::OK, "text/html"),
+            ("/favorites/releases", StatusCode::OK, "text/html"),
             ("/history", StatusCode::OK, "text/html"),
             ("/playlists", StatusCode::OK, "text/html"),
             ("/playlists/new", StatusCode::OK, "text/html"),

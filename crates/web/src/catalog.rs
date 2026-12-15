@@ -602,14 +602,8 @@ fn Releases(artist_id: Option<i64>, browse: Option<BrowseQuery>) -> Element {
                         } }
                     }
                 }
-                } else if layout() == CatalogLayout::Table {
-                    ReleaseTable { releases: page.items.clone(), browse }
                 } else {
-                    div { class: "release-grid",
-                        for release in &page.items {
-                            ReleaseCard { key: "{release.id}", release: release.clone() }
-                        }
-                    }
+                    {release_collection(&page.items, layout() == CatalogLayout::Grid, browse)}
                 }
                 if let Some(browse) = browse {
                     BrowsePagination { browse, limit: page.limit, total: page.total }
@@ -617,6 +611,24 @@ fn Releases(artist_id: Option<i64>, browse: Option<BrowseQuery>) -> Element {
                     Pagination { offset, limit: page.limit, total: page.total }
                 }
             })}
+        }
+    }
+}
+
+/// Show catalog cards or rows, with optional catalog navigation controls.
+pub(crate) fn release_collection(
+    releases: &[Release],
+    grid: bool,
+    browse: Option<BrowseQuery>,
+) -> Element {
+    if !grid {
+        return rsx! { ReleaseTable { releases: releases.to_vec(), browse } };
+    }
+    rsx! {
+        div { class: "release-grid",
+            for release in releases {
+                ReleaseCard { key: "{release.id}", release: release.clone() }
+            }
         }
     }
 }
@@ -789,17 +801,29 @@ pub(crate) fn ArtistList(browse: BrowseQuery) -> Element {
                         } }
                     }
                 }
-                } else if layout() == CatalogLayout::Table {
-                    ArtistTable { artists: page.items.clone(), browse }
                 } else {
-                    div { class: "artist-grid",
-                        for artist in &page.items {
-                            ArtistCard { key: "{artist.id}", artist: artist.clone() }
-                        }
-                    }
+                    {artist_collection(&page.items, layout() == CatalogLayout::Grid, Some(browse))}
                 }
                 BrowsePagination { browse, limit: page.limit, total: page.total }
             })}
+        }
+    }
+}
+
+/// Show catalog cards or rows, with optional catalog navigation controls.
+pub(crate) fn artist_collection(
+    artists: &[ArtistSummary],
+    grid: bool,
+    browse: Option<BrowseQuery>,
+) -> Element {
+    if !grid {
+        return rsx! { ArtistTable { artists: artists.to_vec(), browse } };
+    }
+    rsx! {
+        div { class: "artist-grid",
+            for artist in artists {
+                ArtistCard { key: "{artist.id}", artist: artist.clone() }
+            }
         }
     }
 }
@@ -829,22 +853,27 @@ fn ArtistCard(artist: ArtistSummary) -> Element {
 }
 
 #[component]
-fn ArtistTable(artists: Vec<ArtistSummary>, browse: BrowseQuery) -> Element {
+fn ArtistTable(
+    artists: Vec<ArtistSummary>,
+    browse: Option<BrowseQuery>,
+) -> Element {
     rsx! {
         div { class: "table-frame", tabindex: "0", role: "region", aria_label: "Artists table",
-            CompactSort { browse, options: vec![
-                (CatalogSort::Name, "Name"),
-                (CatalogSort::ReleaseCount, "Releases"),
-                (CatalogSort::RecordingCount, "Recordings"),
-            ] }
+            if let Some(browse) = browse {
+                CompactSort { browse, options: vec![
+                    (CatalogSort::Name, "Name"),
+                    (CatalogSort::ReleaseCount, "Releases"),
+                    (CatalogSort::RecordingCount, "Recordings"),
+                ] }
+            }
             table { class: "catalog-table artist-table collection-table", aria_label: "Artists",
                 thead {
                     tr {
-                        SortHeader { label: "Name", field: CatalogSort::Name, browse: Some(browse) }
+                        SortHeader { label: "Name", field: CatalogSort::Name, browse }
                         SortHeader { label: "Releases", field: CatalogSort::ReleaseCount,
-                            browse: Some(browse), class: "table-number collection-detail-cell" }
+                            browse, class: "table-number collection-detail-cell" }
                         SortHeader { label: "Recordings", field: CatalogSort::RecordingCount,
-                            browse: Some(browse), class: "table-number collection-detail-cell" }
+                            browse, class: "table-number collection-detail-cell" }
                         th { scope: "col", class: "track-controls-cell", "Playback" }
                     }
                 }

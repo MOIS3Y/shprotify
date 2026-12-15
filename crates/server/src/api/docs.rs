@@ -76,7 +76,7 @@ HEAD responses have no body, including error responses."
         (name = "Queue", description =
             "Personal persistent queue and playback position."),
         (name = "Favorites", description =
-            "Personal recording reactions and dynamic favorites."),
+            "Personal reactions and favorite tracks, artists and releases."),
         (name = "History", description =
             "Completed playback facts and personal history."),
         (name = "Playlists", description =

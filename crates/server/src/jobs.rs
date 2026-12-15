@@ -456,7 +456,7 @@ mod tests {
         assert_eq!(run_once(&pool, &music, false).await.imported, 4);
         sqlx::raw_sql(
             "INSERT INTO users(name) VALUES ('alice');
-             INSERT INTO release_reactions VALUES (1,1,'like');",
+             INSERT INTO release_reactions(user_id,release_id,reaction) VALUES (1,1,'like');",
         )
         .execute(&pool)
         .await

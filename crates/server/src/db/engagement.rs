@@ -101,10 +101,12 @@ pub(crate) async fn set(
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     if let Some(reaction) = reaction {
         sqlx::query(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO {reactions} (user_id, {key}, reaction)
-             SELECT ?, id, ? FROM {catalog} WHERE id = ?
+            "INSERT INTO {reactions} (user_id, {key}, reaction, changed_at)
+             SELECT ?, id, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             FROM {catalog} WHERE id = ?
              ON CONFLICT(user_id, {key}) DO UPDATE
-             SET reaction = excluded.reaction"
+             SET reaction = excluded.reaction, changed_at = excluded.changed_at
+             WHERE {reactions}.reaction != excluded.reaction"
         )))
         .bind(user)
         .bind(reaction)

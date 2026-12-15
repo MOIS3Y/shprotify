@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
-    ArrowDown, ArrowUp, Check, ChevronDown, Heart, HeartOff, Pause, Play,
-    Search,
+    ArrowDown, ArrowUp, Check, ChevronDown, Disc3, Heart, HeartOff, Pause,
+    Play, Search, UserRound,
 };
 use dioxus_primitives::{
     select::{
@@ -15,18 +15,19 @@ use dioxus_primitives::{
 };
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    Error,
+    ArtistSummary, Connection, EntityKind, Error,
     FavoriteDirection::{self, Asc, Desc},
-    FavoriteFilter,
+    FavoriteFilter, FavoritePage,
     FavoriteSort::{self, AddedAt, Artist, Release, Title},
-    Page, Reaction,
+    Page, Reaction, Recording, Release as CatalogRelease,
 };
 
 use crate::{
     Route,
     catalog::{
-        LayoutPicker, LayoutSection, Pagination, favorite_recording_table,
-        query_view, recording_grid, use_catalog,
+        LayoutPicker, LayoutSection, Pagination, artist_collection,
+        favorite_recording_table, query_view, recording_grid,
+        release_collection, use_catalog,
     },
     controls::{
         button::{Button, ButtonVariant},
@@ -303,7 +304,7 @@ fn signed_in(app: AppState) -> bool {
 
 /// Show favorites in the order they were added by the current account.
 #[component]
-pub(crate) fn FavoritesPage() -> Element {
+pub(crate) fn FavoritesPage(kind: EntityKind) -> Element {
     let signed_in = signed_in(use_context());
     rsx! {
         section { class: "tracks-page",
@@ -314,7 +315,18 @@ pub(crate) fn FavoritesPage() -> Element {
                 }
             }
             if signed_in {
-                FavoriteTracks {}
+                nav { class: "for-you-tabs catalog-source-tabs", aria_label: "Favorites",
+                    Link { to: Route::Favorites {},
+                        aria_current: (kind == EntityKind::Recording).then_some("page"), "Tracks"
+                    }
+                    Link { to: Route::FavoriteArtists {},
+                        aria_current: (kind == EntityKind::Artist).then_some("page"), "Artists"
+                    }
+                    Link { to: Route::FavoriteReleases {},
+                        aria_current: (kind == EntityKind::Release).then_some("page"), "Releases"
+                    }
+                }
+                FavoriteList { kind }
             } else {
                 Link { to: Route::Account {}, "Sign in to view favorites" }
             }
@@ -325,15 +337,17 @@ pub(crate) fn FavoritesPage() -> Element {
 #[css_module("/src/controls/select/style.css")]
 struct SelectStyles;
 
-const FAVORITE_ORDERS: [((FavoriteSort, FavoriteDirection), &str); 8] = [
+type OrderOption = ((FavoriteSort, FavoriteDirection), &'static str);
+
+const FAVORITE_ORDERS: &[OrderOption] = &[
     ((AddedAt, Desc), "Recently added"),
     ((AddedAt, Asc), "Oldest added"),
-    ((Title, Asc), "Title A–Z"),
-    ((Title, Desc), "Title Z–A"),
     ((Artist, Asc), "Artist A–Z"),
     ((Artist, Desc), "Artist Z–A"),
     ((Release, Asc), "Release A–Z"),
     ((Release, Desc), "Release Z–A"),
+    ((Title, Asc), "Title A–Z"),
+    ((Title, Desc), "Title Z–A"),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -391,7 +405,11 @@ pub(crate) fn FavoriteSortHeader(
 }
 
 #[component]
-fn FavoriteControls(mut browse: FavoriteBrowse, grid: bool) -> Element {
+fn FavoriteControls(
+    mut browse: FavoriteBrowse,
+    grid: bool,
+    kind: EntityKind,
+) -> Element {
     let mut text = use_signal(String::new);
     use_effect(move || {
         let term = text();
@@ -415,14 +433,14 @@ fn FavoriteControls(mut browse: FavoriteBrowse, grid: bool) -> Element {
                     oninput: move |event: FormEvent| text.set(event.value()),
                 }
             }
-            if grid {
-                FavoriteOrderSelect { browse }
+            if grid || kind != EntityKind::Recording {
+                FavoriteOrderSelect { browse, kind }
             } else {
                 div { class: "favorites-date-sort",
-                    FavoriteOrderSelect { browse, date_only: true }
+                    FavoriteOrderSelect { browse, kind, date_only: true }
                 }
                 div { class: "favorites-compact-sort",
-                    FavoriteOrderSelect { browse }
+                    FavoriteOrderSelect { browse, kind }
                 }
             }
         }
@@ -432,12 +450,14 @@ fn FavoriteControls(mut browse: FavoriteBrowse, grid: bool) -> Element {
 #[component]
 fn FavoriteOrderSelect(
     browse: FavoriteBrowse,
+    kind: EntityKind,
     #[props(default)] date_only: bool,
 ) -> Element {
-    let options = if date_only {
-        &FAVORITE_ORDERS[..2]
-    } else {
-        &FAVORITE_ORDERS
+    let options = match kind {
+        _ if date_only => &FAVORITE_ORDERS[..2],
+        EntityKind::Artist => &FAVORITE_ORDERS[..4],
+        EntityKind::Release => &FAVORITE_ORDERS[..6],
+        EntityKind::Recording => FAVORITE_ORDERS,
     };
     let selected = use_memo(move || {
         let current = browse.filter.read();
@@ -480,8 +500,81 @@ fn FavoriteOrderSelect(
     }
 }
 
+enum FavoriteItems {
+    Tracks(Vec<Recording>),
+    Artists(Vec<ArtistSummary>),
+    Releases(Vec<CatalogRelease>),
+}
+
+struct Results {
+    items: FavoriteItems,
+    limit: i64,
+    offset: i64,
+    total: Option<i64>,
+    count: i64,
+}
+
+impl Results {
+    fn from_page<T>(
+        page: FavoritePage<T>,
+        map: impl FnOnce(Vec<T>) -> FavoriteItems,
+    ) -> Self {
+        Self {
+            limit: page.limit,
+            offset: page.offset,
+            total: page.total,
+            count: page.items.len() as i64,
+            items: map(page.items),
+        }
+    }
+
+    async fn load(
+        connection: &Connection,
+        kind: EntityKind,
+        limit: i64,
+        start: i64,
+        filter: &FavoriteFilter,
+    ) -> Result<Self, Error> {
+        match kind {
+            EntityKind::Artist => {
+                let page =
+                    connection.favorite_artists(limit, start, filter).await?;
+                Ok(Self::from_page(page, |items| {
+                    FavoriteItems::Artists(
+                        items.into_iter().map(|item| item.artist).collect(),
+                    )
+                }))
+            }
+            EntityKind::Release => {
+                let page =
+                    connection.favorite_releases(limit, start, filter).await?;
+                Ok(Self::from_page(page, |items| {
+                    FavoriteItems::Releases(
+                        items.into_iter().map(|item| item.release).collect(),
+                    )
+                }))
+            }
+            EntityKind::Recording => {
+                let batch =
+                    connection.capabilities().batch_limit.clamp(1, 100);
+                let page = connection
+                    .favorites_filtered(limit.min(batch as i64), start, filter)
+                    .await?;
+                let ids: Vec<_> =
+                    page.items.iter().map(|item| item.recording_id).collect();
+                let tracks = if ids.is_empty() {
+                    Vec::new()
+                } else {
+                    connection.recording_batch(&ids).await?.items
+                };
+                Ok(Self::from_page(page, |_| FavoriteItems::Tracks(tracks)))
+            }
+        }
+    }
+}
+
 #[component]
-fn FavoriteTracks() -> Element {
+fn FavoriteList(kind: EntityKind) -> Element {
     let grid = LayoutSection::Favorites.is_grid();
     let mut favorites: Favorites = use_context();
     let mut offset = use_signal(|| 0);
@@ -489,41 +582,41 @@ fn FavoriteTracks() -> Element {
     let browse = FavoriteBrowse { filter, offset };
     let query = use_catalog(move |connection, limit| {
         let start = offset();
-        let revision = (favorites.revision)();
-        let batch_limit = connection.capabilities().batch_limit.clamp(1, 100);
-        let limit = limit.min(batch_limit as i64);
+        let revision = favorites.revision();
         let filter = filter();
         async move {
-            let page =
-                connection.favorites_filtered(limit, start, &filter).await?;
-            let has_matches =
-                page.total.map_or(!page.items.is_empty(), |n| n > 0);
-            let has_favorites = if has_matches || filter.query.is_empty() {
-                has_matches
+            let page = Results::load(&connection, kind, limit, start, &filter)
+                .await?;
+            let matches = page.total.map_or(page.count > 0, |n| n > 0);
+            let has_favorites = if let FavoriteItems::Tracks(tracks) =
+                &page.items
+            {
+                if !tracks.is_empty() && *favorites.revision.peek() == revision
+                {
+                    favorites.reactions.write().extend(
+                        tracks
+                            .iter()
+                            .map(|track| (track.id, Some(Reaction::Like))),
+                    );
+                }
+                // Play favorites always plays the entire liked track list.
+                if !matches && !filter.query.is_empty() {
+                    !connection.favorites(1, 0).await?.items.is_empty()
+                } else {
+                    matches
+                }
             } else {
-                !connection.favorites(1, 0).await?.items.is_empty()
+                matches || !filter.query.is_empty()
             };
-            let ids: Vec<_> =
-                page.items.iter().map(|item| item.recording_id).collect();
-            let recordings = if ids.is_empty() {
-                Vec::new()
-            } else {
-                connection.recording_batch(&ids).await?.items
-            };
-            if !ids.is_empty() && *favorites.revision.peek() == revision {
-                favorites.reactions.write().extend(
-                    ids.into_iter().map(|id| (id, Some(Reaction::Like))),
-                );
-            }
-            Ok((page, recordings, has_favorites))
+            Ok((page, has_favorites))
         }
     });
 
     use_effect(move || {
         let response = query.read();
-        if let Some(Some(Ok((page, _, _)))) = response.as_ref() {
+        if let Some(Some(Ok((page, _)))) = response.as_ref() {
             let start = *offset.peek();
-            if page.offset == start && start > 0 && page.items.is_empty() {
+            if page.offset == start && start > 0 && page.count == 0 {
                 let limit = page.limit.max(1);
                 let last = page.total.map_or(start - limit, |total| {
                     total.saturating_sub(1).max(0) / limit * limit
@@ -537,50 +630,91 @@ fn FavoriteTracks() -> Element {
         .read()
         .as_ref()
         .and_then(Option::as_ref)
-        .and_then(|result| {
-            let (_, _, has_favorites) = result.as_ref().ok()?;
-            Some(*has_favorites)
-        });
+        .and_then(|result| result.as_ref().ok())
+        .map(|(_, has_favorites)| *has_favorites);
 
     rsx! {
-        FavoritesCard { has_favorites }
+        FavoritesCard { kind, has_favorites }
         if has_favorites != Some(false) {
-            FavoriteControls { browse, grid }
+            FavoriteControls { browse, grid, kind }
         }
-        {query_view(query, |(page, recordings, _)| rsx! {
+        {query_view(query, |(page, _)| rsx! {
             if has_favorites == Some(false) {
-                EmptyState {
-                    title: "No favorites yet",
-                    icon: rsx! { Heart { size: "1.25rem" } },
-                    p { "Tap the heart next to a track to add it here." }
-                    Link { to: Route::Tracks { browse: Default::default() }, class: "for-you-link",
-                        "Browse tracks"
-                    }
-                }
-            } else if !recordings.is_empty() {
-                if grid {
-                    {recording_grid(recordings, false)}
-                } else {
-                    {favorite_recording_table(recordings, browse)}
-                }
-            } else if !filter.read().query.is_empty() {
+                EmptyFavorites { kind }
+            } else if page.count == 0 && !filter.read().query.is_empty() {
                 EmptyState {
                     title: "No matching favorites",
                     icon: rsx! { Search { size: "1.25rem" } },
                 }
+            } else if page.count > 0 {
+                {match &page.items {
+                    FavoriteItems::Artists(items) => artist_collection(items, grid, None),
+                    FavoriteItems::Releases(items) => release_collection(items, grid, None),
+                    FavoriteItems::Tracks(tracks) if grid => recording_grid(tracks, false),
+                    FavoriteItems::Tracks(tracks) => favorite_recording_table(tracks, browse),
+                }}
             }
             Pagination {
                 offset,
                 limit: page.limit,
                 total: page.total,
-                has_more: page.items.len() as i64 == page.limit,
+                has_more: page.count == page.limit,
             }
         })}
     }
 }
 
 #[component]
-fn FavoritesCard(has_favorites: Option<bool>) -> Element {
+fn EmptyFavorites(kind: EntityKind) -> Element {
+    let browse = Default::default();
+    let (title, hint, link, route) = match kind {
+        EntityKind::Artist => (
+            "No favorite artists yet",
+            "Tap the heart on an artist’s page to add them here.",
+            "Browse artists",
+            Route::Artists { browse },
+        ),
+        EntityKind::Release => (
+            "No favorite releases yet",
+            "Tap the heart on a release page to add it here.",
+            "Browse releases",
+            Route::Releases { browse },
+        ),
+        EntityKind::Recording => (
+            "No favorite tracks yet",
+            "Tap the heart next to a track to add it here.",
+            "Browse tracks",
+            Route::Tracks { browse },
+        ),
+    };
+    rsx! {
+        EmptyState {
+            title, icon: rsx! { Heart { size: "1.25rem" } },
+            p { "{hint}" }
+            Link { to: route, class: "for-you-link", "{link}" }
+        }
+    }
+}
+
+#[component]
+fn FavoritesCard(kind: EntityKind, has_favorites: Option<bool>) -> Element {
+    let (title, subtitle, icon) = match kind {
+        EntityKind::Artist => (
+            "Your favorite artists",
+            "Explore music by the artists you’ve liked.",
+            rsx! { UserRound { size: "3.25rem" } },
+        ),
+        EntityKind::Release => (
+            "Your favorite releases",
+            "Revisit albums, EPs and singles you’ve liked.",
+            rsx! { Disc3 { size: "3.25rem" } },
+        ),
+        EntityKind::Recording => (
+            "Your favorite tracks",
+            "Listen to all the tracks you’ve liked in one queue.",
+            rsx! { Heart { size: "3.25rem" } },
+        ),
+    };
     let player: Player = use_context();
     let favorites: Favorites = use_context();
     let active = player.favorites_active();
@@ -596,20 +730,22 @@ fn FavoritesCard(has_favorites: Option<bool>) -> Element {
     rsx! {
         Card { class: "for-you-wave favorites-card",
             div { class: "for-you-wave-copy",
-                h2 { "Your favorite tracks" }
-                p { "Listen to all the tracks you’ve liked in one queue." }
-                Button {
-                    variant: ButtonVariant::Primary,
-                    disabled: player.busy()
-                        || (!active && has_favorites != Some(true)),
-                    onclick: move |_| favorites.toggle_playback.call(()),
-                    if playing { Pause { size: "1rem" } }
-                    else { Play { size: "1rem" } }
-                    "{label}"
+                h2 { "{title}" }
+                p { "{subtitle}" }
+                if kind == EntityKind::Recording {
+                    Button {
+                        variant: ButtonVariant::Primary,
+                        disabled: player.busy()
+                            || (!active && has_favorites != Some(true)),
+                        onclick: move |_| favorites.toggle_playback.call(()),
+                        if playing { Pause { size: "1rem" } }
+                        else { Play { size: "1rem" } }
+                        "{label}"
+                    }
                 }
             }
             div { class: "for-you-wave-art", aria_hidden: "true",
-                Heart { size: "3.25rem" }
+                {icon}
             }
         }
     }

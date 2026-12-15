@@ -7,7 +7,9 @@ use super::{
 use crate::{
     auth::CurrentUser,
     db::{self, users::ManagedUser},
-    library::reactions::{Favorite, Reaction, ReactionState},
+    library::reactions::{
+        Favorite, FavoriteArtist, FavoriteRelease, Reaction, ReactionState,
+    },
 };
 use axum::{
     Json,
@@ -29,6 +31,8 @@ pub(super) fn router(pool: SqlitePool) -> OpenApiRouter {
         .routes(routes!(me))
         .routes(routes!(get_reaction, set_reaction, clear_reaction))
         .routes(routes!(favorites))
+        .routes(routes!(favorite_artists))
+        .routes(routes!(favorite_releases))
         .merge(
             OpenApiRouter::new()
                 .routes(routes!(batch_reactions))
@@ -48,9 +52,9 @@ struct SetReaction {
 
 /// Dynamic favorites, available even when empty without a copied playlist.
 #[derive(Serialize, ToSchema)]
-struct FavoritePage {
-    /// Current likes ordered newest first, then recording ID descending.
-    items: Vec<Favorite>,
+struct FavoritePage<T = Favorite> {
+    /// Current likes in the requested order, newest first by default.
+    items: Vec<T>,
     /// Maximum entries in the page.
     limit: i64,
     /// Number of entries skipped.
@@ -175,19 +179,9 @@ struct FavoriteFilter {
     direction: Option<db::reactions::FavoriteDirection>,
 }
 
-/// Read this user's current likes, with catalog titles and bounded pagination.
-#[utoipa::path(get, path = "/me/favorites", tag = "Favorites",
-    security(("personal_key" = [])), params(FavoriteFilter), responses(
-        (status = 200, body = FavoritePage, description = "Favorites"),
-        (status = 400, response = ErrorResponse),
-        (status = 401, response = ErrorResponse),
-        (status = 500, response = ErrorResponse)
-    ))]
-async fn favorites(
-    CurrentUser(user): CurrentUser,
-    State(pool): State<SqlitePool>,
+fn parse_filter(
     query: Result<Query<FavoriteFilter>, QueryRejection>,
-) -> Result<Json<FavoritePage>, ApiError> {
+) -> Result<(Pagination, db::reactions::FavoriteBrowse), ApiError> {
     let Query(filter) =
         query.map_err(|_| ApiError::BadRequest("Invalid query"))?;
     let defaults = Pagination::default();
@@ -211,6 +205,23 @@ async fn favorites(
         sort: filter.sort.unwrap_or_default(),
         direction: filter.direction,
     };
+    Ok((page, browse))
+}
+
+/// Read this user's current likes, with catalog titles and bounded pagination.
+#[utoipa::path(get, path = "/me/favorites", tag = "Favorites",
+    security(("personal_key" = [])), params(FavoriteFilter), responses(
+        (status = 200, body = FavoritePage<Favorite>, description = "Favorites"),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn favorites(
+    CurrentUser(user): CurrentUser,
+    State(pool): State<SqlitePool>,
+    query: Result<Query<FavoriteFilter>, QueryRejection>,
+) -> Result<Json<FavoritePage>, ApiError> {
+    let (page, browse) = parse_filter(query)?;
     let (items, total) = db::reactions::favorites_page(
         &pool,
         user.id,
@@ -224,6 +235,78 @@ async fn favorites(
         limit: page.limit,
         offset: page.offset,
         total,
+    }))
+}
+
+/// Search liked artists by name. Sort by added_at (default) or artist.
+/// Undated likes follow dated ones in either time order.
+#[utoipa::path(get, path = "/me/favorites/artists", tag = "Favorites",
+    security(("personal_key" = [])), params(FavoriteFilter), responses(
+        (status = 200, body = FavoritePage<FavoriteArtist>, description = "Liked artists"),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn favorite_artists(
+    CurrentUser(user): CurrentUser,
+    State(pool): State<SqlitePool>,
+    query: Result<Query<FavoriteFilter>, QueryRejection>,
+) -> Result<Json<FavoritePage<FavoriteArtist>>, ApiError> {
+    use db::reactions::FavoriteSort::{AddedAt, Artist};
+    let (page, browse) = parse_filter(query)?;
+    if !matches!(browse.sort, AddedAt | Artist) {
+        return Err(ApiError::BadRequest("Use added_at or artist sort"));
+    }
+    let (items, total) = db::reactions::catalog::artists(
+        &pool,
+        user.id,
+        page.limit,
+        page.offset,
+        &browse,
+    )
+    .await?;
+    Ok(Json(FavoritePage {
+        items,
+        total,
+        limit: page.limit,
+        offset: page.offset,
+    }))
+}
+
+/// Search liked releases by title or artist. Sort by added_at (default),
+/// release or artist. Undated likes follow dated ones in either time order.
+#[utoipa::path(get, path = "/me/favorites/releases", tag = "Favorites",
+    security(("personal_key" = [])), params(FavoriteFilter), responses(
+        (status = 200, body = FavoritePage<FavoriteRelease>, description = "Liked releases"),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn favorite_releases(
+    CurrentUser(user): CurrentUser,
+    State(pool): State<SqlitePool>,
+    query: Result<Query<FavoriteFilter>, QueryRejection>,
+) -> Result<Json<FavoritePage<FavoriteRelease>>, ApiError> {
+    use db::reactions::FavoriteSort::{AddedAt, Artist, Release};
+    let (page, browse) = parse_filter(query)?;
+    if !matches!(browse.sort, AddedAt | Artist | Release) {
+        return Err(ApiError::BadRequest(
+            "Use added_at, release or artist sort",
+        ));
+    }
+    let (items, total) = db::reactions::catalog::releases(
+        &pool,
+        user.id,
+        page.limit,
+        page.offset,
+        &browse,
+    )
+    .await?;
+    Ok(Json(FavoritePage {
+        items,
+        total,
+        limit: page.limit,
+        offset: page.offset,
     }))
 }
 
@@ -391,6 +474,99 @@ mod tests {
         )
         .await;
         assert_eq!(reversed["items"][0]["recording_id"], 1);
+    }
+
+    #[tokio::test]
+    async fn catalog_favorites_are_personal_and_independent_of_track_likes() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool =
+            db::connect(&dir.path().join("favorites.db")).await.unwrap();
+        let alice = crate::auth::token().unwrap();
+        let bob = crate::auth::token().unwrap();
+        for (name, token) in [("alice", &alice), ("bob", &bob)] {
+            db::users::create(&pool, name, &crate::auth::digest(token))
+                .await
+                .unwrap();
+        }
+        sqlx::raw_sql(
+            "INSERT INTO artists (id,name) VALUES (1,'Сова'),(2,'Guest');
+             INSERT INTO releases (id,title,kind)
+                 VALUES (1,'Home','album'),(2,'Away','single');
+             INSERT INTO release_artists VALUES (1,1,0),(1,2,1),(2,1,0);
+             INSERT INTO recordings (id,title) VALUES (1,'Song');
+             INSERT INTO recording_artists VALUES (1,1,0);
+             INSERT INTO release_tracks (release_id,recording_id,disc_number,position)
+                 VALUES (1,1,1,1);
+             INSERT INTO artist_reactions(user_id,artist_id,reaction)
+                 VALUES (1,2,'like');
+             INSERT INTO release_reactions(user_id,release_id,reaction)
+                 VALUES (1,2,'like');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let app = crate::api::router(
+            &crate::config::AuthConfig::default(),
+            &crate::config::DocsConfig::default(),
+            &pool,
+            crate::jobs::ScanService::new(pool.clone(), vec![]),
+        );
+        let get = async |url: &str| {
+            let (status, page) =
+                request(&app, "GET", url, Some(&alice), None).await;
+            assert_eq!(status, 200, "{url} {page}");
+            page
+        };
+        for kind in ["artist", "release"] {
+            let url = format!("/api/v1/me/favorites/{kind}s");
+            let path = format!("/api/v1/me/engagement/{kind}/1");
+            let react = async |value: Value| {
+                let body = json!({"reaction": value});
+                assert_eq!(
+                    request(&app, "PUT", &path, Some(&alice), Some(body))
+                        .await
+                        .0,
+                    200
+                );
+            };
+            assert_eq!(request(&app, "GET", &url, None, None).await.0, 401);
+            for query in ["user_id=2", "limit=0", "sort=title"] {
+                let invalid = format!("{url}?{query}");
+                assert_eq!(
+                    request(&app, "GET", &invalid, Some(&alice), None).await.0,
+                    400
+                );
+            }
+            react(json!("like")).await;
+            let page = get(&url).await;
+            assert_eq!(page["total"], 2);
+            assert_eq!(page["items"][0][kind]["id"], 1);
+            let added = &page["items"][0]["added_at"];
+            assert!(added.as_str().unwrap().ends_with('Z'));
+            assert_eq!(page["items"][1]["added_at"], Value::Null);
+            react(json!("like")).await;
+            assert_eq!(&get(&url).await["items"][0]["added_at"], added);
+            let other = request(&app, "GET", &url, Some(&bob), None).await;
+            assert_eq!(other.1["total"], 0);
+            let filtered = get(&format!("{url}?q=gUeSt&limit=1")).await;
+            assert_eq!(filtered["total"], 1);
+            assert_eq!(
+                filtered["items"][0][kind]["id"],
+                if kind == "artist" { 2 } else { 1 }
+            );
+            assert_eq!(get(&format!("{url}?q=.%2A")).await["total"], 0);
+            let first = get(&format!("{url}?sort={kind}&limit=1")).await;
+            assert_eq!(first["total"], 2);
+            assert_eq!(first["items"][0][kind]["id"], 2);
+            let last = get(&format!("{url}?sort={kind}&offset=1")).await;
+            assert_eq!(last["items"][0][kind]["id"], 1);
+            assert_eq!(get("/api/v1/me/favorites").await["total"], 0);
+            react(json!("dislike")).await;
+            assert_eq!(get(&url).await["total"], 1);
+            react(json!("like")).await;
+            react(Value::Null).await;
+            assert_eq!(get(&url).await["total"], 1);
+        }
     }
 
     /// Accounts have isolated preferences and cannot duplicate favorites.

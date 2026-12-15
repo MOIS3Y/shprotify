@@ -1,5 +1,6 @@
-//! Personal recording assessments; likes define the favorites playlist.
+//! Personal assessments and favorites derived from current likes.
 
+use super::browse::{ArtistSummary, ReleaseSummary};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -44,4 +45,26 @@ pub(crate) struct Favorite {
     pub(crate) title: String,
     /// UTC time of the most recent transition to like.
     pub(crate) added_at: String,
+}
+
+/// A liked artist, including the same card as the catalog.
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
+pub(crate) struct FavoriteArtist {
+    /// Current catalog details.
+    #[sqlx(flatten)]
+    pub(crate) artist: ArtistSummary,
+    /// UTC time of the like, null for undated legacy reactions.
+    #[schema(required = true)]
+    pub(crate) added_at: Option<String>,
+}
+
+/// A liked release, independent of likes for its tracks and artists.
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
+pub(crate) struct FavoriteRelease {
+    /// Current catalog details.
+    #[sqlx(flatten)]
+    pub(crate) release: ReleaseSummary,
+    /// UTC time of the like, null for undated legacy reactions.
+    #[schema(required = true)]
+    pub(crate) added_at: Option<String>,
 }

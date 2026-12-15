@@ -30,11 +30,12 @@ pub use shprotify_sdk::{
     Account, AccountPage, AccountProfile, AccountRole, Artist, ArtistSummary,
     Artwork, AudioFile, AudioTags, AvatarSettings, BrowseRelease,
     Capabilities, CatalogSort, CatalogSource, Credential,
-    DiscoveryPlaybackEvent, Engagement, EntityKind, Error, FavoriteDirection,
-    FavoriteFilter, FavoritePage, FavoriteSort, Genre, MediaTicket, Page,
-    PlaybackReport, PlaybackTarget, Queue, Reaction, ReactionBatch,
-    ReactionState, Recording, RecordingBatch, Release, ReleasePage, ScanIssue,
-    ScanJob, ScanPage, ScanStatus, SearchPage, ServerAddress, Track,
+    DiscoveryPlaybackEvent, Engagement, EntityKind, Error, FavoriteArtist,
+    FavoriteDirection, FavoriteFilter, FavoritePage, FavoriteRelease,
+    FavoriteSort, Genre, MediaTicket, Page, PlaybackReport, PlaybackTarget,
+    Queue, Reaction, ReactionBatch, ReactionState, Recording, RecordingBatch,
+    Release, ReleasePage, ScanIssue, ScanJob, ScanPage, ScanStatus,
+    SearchPage, ServerAddress, Track,
 };
 pub use shprotify_sdk::{
     AchievementLevel, AchievementSeries, SecretAchievement, SecretUnlock,
@@ -858,6 +859,48 @@ impl Connection {
         ids: &[i64],
     ) -> Result<RecordingBatch, Error> {
         self.client.recording_batch(self.credential(), ids).await
+    }
+
+    /// Browse the current account's favorite artists.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and a supported filter and page size.
+    pub async fn favorite_artists(
+        &self,
+        limit: i64,
+        offset: i64,
+        filter: &FavoriteFilter,
+    ) -> Result<FavoritePage<FavoriteArtist>, Error> {
+        self.client
+            .favorite_artists(
+                self.require_credential()?,
+                limit,
+                offset,
+                filter,
+            )
+            .await
+    }
+
+    /// Browse the current account's favorite releases.
+    ///
+    /// # Errors
+    ///
+    /// Requires sign-in and a supported filter and page size.
+    pub async fn favorite_releases(
+        &self,
+        limit: i64,
+        offset: i64,
+        filter: &FavoriteFilter,
+    ) -> Result<FavoritePage<FavoriteRelease>, Error> {
+        self.client
+            .favorite_releases(
+                self.require_credential()?,
+                limit,
+                offset,
+                filter,
+            )
+            .await
     }
 
     /// Read one page of favorites for the current account.

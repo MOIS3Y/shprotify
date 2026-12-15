@@ -1,6 +1,8 @@
 //! Atomic personal preferences and favorites without duplicate playlist state.
 
 use crate::library::reactions::{Favorite, Reaction, ReactionState};
+
+pub(crate) mod catalog;
 use sqlx::{SqliteConnection, SqlitePool};
 
 /// Return a neutral/current reaction, or None for a missing recording.
@@ -113,6 +115,21 @@ pub(crate) struct FavoriteBrowse {
     pub(crate) direction: Option<FavoriteDirection>,
 }
 
+impl FavoriteBrowse {
+    fn pattern(&self) -> Option<String> {
+        self.search
+            .as_ref()
+            .map(|text| format!("(?i){}", regex::escape(text)))
+    }
+
+    fn direction(&self) -> FavoriteDirection {
+        self.direction.unwrap_or(match self.sort {
+            FavoriteSort::AddedAt => FavoriteDirection::Desc,
+            _ => FavoriteDirection::Asc,
+        })
+    }
+}
+
 fn favorites_filter(
     query: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
     user: i64,
@@ -159,10 +176,7 @@ pub(crate) async fn favorites_page(
     use FavoriteSort::{AddedAt, Artist, Release, Title};
 
     let mut tx = pool.begin().await?;
-    let pattern = browse
-        .search
-        .as_ref()
-        .map(|text| format!("(?i){}", regex::escape(text)));
+    let pattern = browse.pattern();
     let mut count = sqlx::QueryBuilder::new("SELECT count(*)");
     favorites_filter(&mut count, user, pattern.as_deref());
     let total = count.build_query_scalar().fetch_one(&mut *tx).await?;
@@ -202,10 +216,7 @@ pub(crate) async fn favorites_page(
         }
     };
     favorites_filter(&mut page, user, pattern.as_deref());
-    let direction = browse.direction.unwrap_or(match browse.sort {
-        AddedAt => Desc,
-        _ => Asc,
-    });
+    let direction = browse.direction();
     page.push(" ORDER BY ")
         .push(order)
         .push(match direction {

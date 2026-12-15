@@ -83,8 +83,8 @@ pub use discovery::{
 };
 pub use error::{ApiError, Error, RetryAfter};
 pub use favorites::{
-    Favorite, FavoriteDirection, FavoriteFilter, FavoritePage, FavoriteSort,
-    Reaction, ReactionBatch, ReactionState,
+    Favorite, FavoriteArtist, FavoriteDirection, FavoriteFilter, FavoritePage,
+    FavoriteRelease, FavoriteSort, Reaction, ReactionBatch, ReactionState,
 };
 pub use history::{
     DiscoveryPlaybackEvent, HistoryFilter, HistoryOrder, HistoryPage,

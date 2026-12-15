@@ -2138,13 +2138,55 @@
         ],
         "type": "object"
       },
-      "FavoritePage": {
+      "FavoriteArtist": {
+        "description": "A liked artist, including the same card as the catalog.",
+        "properties": {
+          "added_at": {
+            "description": "UTC time of the like, null for undated legacy reactions.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "artist": {
+            "$ref": "#/components/schemas/ArtistSummary",
+            "description": "Current catalog details."
+          }
+        },
+        "required": [
+          "artist",
+          "added_at"
+        ],
+        "type": "object"
+      },
+      "FavoritePage_Favorite": {
         "description": "Dynamic favorites, available even when empty without a copied playlist.",
         "properties": {
           "items": {
-            "description": "Current likes ordered newest first, then recording ID descending.",
+            "description": "Current likes in the requested order, newest first by default.",
             "items": {
-              "$ref": "#/components/schemas/Favorite"
+              "description": "One favorite, derived from a current like without a copied playlist row.",
+              "properties": {
+                "added_at": {
+                  "description": "UTC time of the most recent transition to like.",
+                  "type": "string"
+                },
+                "recording_id": {
+                  "description": "Shared recording; complete details use the existing recording endpoint.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "title": {
+                  "description": "Current catalog title, including manual corrections.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "recording_id",
+                "title",
+                "added_at"
+              ],
+              "type": "object"
             },
             "type": "array"
           },
@@ -2169,6 +2211,131 @@
           "limit",
           "offset",
           "total"
+        ],
+        "type": "object"
+      },
+      "FavoritePage_FavoriteArtist": {
+        "description": "Dynamic favorites, available even when empty without a copied playlist.",
+        "properties": {
+          "items": {
+            "description": "Current likes in the requested order, newest first by default.",
+            "items": {
+              "description": "A liked artist, including the same card as the catalog.",
+              "properties": {
+                "added_at": {
+                  "description": "UTC time of the like, null for undated legacy reactions.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "artist": {
+                  "$ref": "#/components/schemas/ArtistSummary",
+                  "description": "Current catalog details."
+                }
+              },
+              "required": [
+                "artist",
+                "added_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "description": "Maximum entries in the page.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of entries skipped.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Total current likes for the authenticated account.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "type": "object"
+      },
+      "FavoritePage_FavoriteRelease": {
+        "description": "Dynamic favorites, available even when empty without a copied playlist.",
+        "properties": {
+          "items": {
+            "description": "Current likes in the requested order, newest first by default.",
+            "items": {
+              "description": "A liked release, independent of likes for its tracks and artists.",
+              "properties": {
+                "added_at": {
+                  "description": "UTC time of the like, null for undated legacy reactions.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "release": {
+                  "$ref": "#/components/schemas/ReleaseSummary",
+                  "description": "Current catalog details."
+                }
+              },
+              "required": [
+                "release",
+                "added_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "description": "Maximum entries in the page.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of entries skipped.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Total current likes for the authenticated account.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "limit",
+          "offset",
+          "total"
+        ],
+        "type": "object"
+      },
+      "FavoriteRelease": {
+        "description": "A liked release, independent of likes for its tracks and artists.",
+        "properties": {
+          "added_at": {
+            "description": "UTC time of the like, null for undated legacy reactions.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "release": {
+            "$ref": "#/components/schemas/ReleaseSummary",
+            "description": "Current catalog details."
+          }
+        },
+        "required": [
+          "release",
+          "added_at"
         ],
         "type": "object"
       },
@@ -11737,7 +11904,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FavoritePage"
+                  "$ref": "#/components/schemas/FavoritePage_Favorite"
                 }
               }
             },
@@ -11759,6 +11926,178 @@
           }
         ],
         "summary": "Read this user's current likes, with catalog titles and bounded pagination.",
+        "tags": [
+          "Favorites"
+        ]
+      }
+    },
+    "/api/v1/me/favorites/artists": {
+      "get": {
+        "operationId": "favorite_artists",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Case-insensitive literal search over titles, artists, and releases.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FavoriteSort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FavoriteDirection"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoritePage_FavoriteArtist"
+                }
+              }
+            },
+            "description": "Liked artists"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Search liked artists by name. Sort by added_at (default) or artist.\nUndated likes follow dated ones in either time order.",
+        "tags": [
+          "Favorites"
+        ]
+      }
+    },
+    "/api/v1/me/favorites/releases": {
+      "get": {
+        "operationId": "favorite_releases",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Case-insensitive literal search over titles, artists, and releases.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FavoriteSort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FavoriteDirection"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoritePage_FavoriteRelease"
+                }
+              }
+            },
+            "description": "Liked releases"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Search liked releases by title or artist. Sort by added_at (default),\nrelease or artist. Undated likes follow dated ones in either time order.",
         "tags": [
           "Favorites"
         ]
@@ -17874,7 +18213,7 @@
       "name": "Queue"
     },
     {
-      "description": "Personal recording reactions and dynamic favorites.",
+      "description": "Personal reactions and favorite tracks, artists and releases.",
       "name": "Favorites"
     },
     {

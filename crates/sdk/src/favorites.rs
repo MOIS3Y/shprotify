@@ -4,7 +4,7 @@ use http::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{Client, Credential, Error};
+use crate::{ArtistSummary, Client, Credential, Error, Release};
 
 /// An explicit assessment of a recording.
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -47,11 +47,29 @@ pub struct Favorite {
     pub added_at: String,
 }
 
-/// A page of favorites ordered by most recently added.
+/// An artist the current account has liked.
 #[derive(Deserialize)]
-pub struct FavoritePage {
-    /// Liked recordings.
-    pub items: Vec<Favorite>,
+pub struct FavoriteArtist {
+    /// Current catalog card.
+    pub artist: ArtistSummary,
+    /// UTC time of the like, if known.
+    pub added_at: Option<String>,
+}
+
+/// A release the current account has liked.
+#[derive(Deserialize)]
+pub struct FavoriteRelease {
+    /// Current catalog card.
+    pub release: Release,
+    /// UTC time of the like, if known.
+    pub added_at: Option<String>,
+}
+
+/// A page of favorites, newest first unless explicitly sorted.
+#[derive(Deserialize)]
+pub struct FavoritePage<T = Favorite> {
+    /// Matching likes.
+    pub items: Vec<T>,
     /// Effective page size.
     pub limit: i64,
     /// Number of favorites skipped.
@@ -127,7 +145,63 @@ impl Client {
         offset: i64,
         filter: &FavoriteFilter,
     ) -> Result<FavoritePage, Error> {
-        let mut url = self.address.endpoint("me/favorites");
+        self.favorite_page("me/favorites", session, limit, offset, filter)
+            .await
+    }
+
+    /// List liked artists. Sort by added time or artist name.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, invalid query or request errors.
+    pub async fn favorite_artists(
+        &self,
+        session: &Credential,
+        limit: i64,
+        offset: i64,
+        filter: &FavoriteFilter,
+    ) -> Result<FavoritePage<FavoriteArtist>, Error> {
+        self.favorite_page(
+            "me/favorites/artists",
+            session,
+            limit,
+            offset,
+            filter,
+        )
+        .await
+    }
+
+    /// List liked releases. Sort by added time, release or artist.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, invalid query or request errors.
+    pub async fn favorite_releases(
+        &self,
+        session: &Credential,
+        limit: i64,
+        offset: i64,
+        filter: &FavoriteFilter,
+    ) -> Result<FavoritePage<FavoriteRelease>, Error> {
+        self.favorite_page(
+            "me/favorites/releases",
+            session,
+            limit,
+            offset,
+            filter,
+        )
+        .await
+    }
+
+    async fn favorite_page<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        session: &Credential,
+        limit: i64,
+        offset: i64,
+        filter: &FavoriteFilter,
+    ) -> Result<FavoritePage<T>, Error> {
+        let mut url = self.address.endpoint(path);
         url.query_pairs_mut()
             .append_pair("limit", &limit.to_string())
             .append_pair("offset", &offset.to_string());

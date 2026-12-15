@@ -77,6 +77,10 @@ enum Route {
     ExternalTracks { browse: catalog::BrowseQuery },
     #[route("/favorites")]
     Favorites {},
+    #[route("/favorites/artists")]
+    FavoriteArtists {},
+    #[route("/favorites/releases")]
+    FavoriteReleases {},
     #[redirect("/wave", || Route::ForYou {})]
     #[route("/for-you")]
     ForYou {},
@@ -532,7 +536,19 @@ fn ExternalTracks(browse: catalog::BrowseQuery) -> Element {
 #[cfg(target_arch = "wasm32")]
 #[component]
 fn Favorites() -> Element {
-    rsx! { favorites::FavoritesPage {} }
+    rsx! { favorites::FavoritesPage { kind: shprotify_core::EntityKind::Recording } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn FavoriteArtists() -> Element {
+    rsx! { favorites::FavoritesPage { kind: shprotify_core::EntityKind::Artist } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn FavoriteReleases() -> Element {
+    rsx! { favorites::FavoritesPage { kind: shprotify_core::EntityKind::Release } }
 }
 
 #[cfg(target_arch = "wasm32")]
