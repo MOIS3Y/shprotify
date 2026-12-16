@@ -1326,9 +1326,9 @@ mod tests {
                  (1,'/music/one.flac','flac'), (2,'/music/two.flac','flac'),
                  (4,'/music/four.flac','flac');
              INSERT INTO recording_reactions VALUES
-                 (1,1,'like',CURRENT_TIMESTAMP),(1,2,'like',CURRENT_TIMESTAMP),
-                 (1,3,'like',CURRENT_TIMESTAMP),
-                 (1,4,'dislike',CURRENT_TIMESTAMP);
+                 (1,1,'like',CAST(round(unixepoch('subsec') * 1000) AS INTEGER)),(1,2,'like',CAST(round(unixepoch('subsec') * 1000) AS INTEGER)),
+                 (1,3,'like',CAST(round(unixepoch('subsec') * 1000) AS INTEGER)),
+                 (1,4,'dislike',CAST(round(unixepoch('subsec') * 1000) AS INTEGER));
              INSERT INTO playback_events
                  (user_id,event_id,recording_id,reported_recording_id,title,started_at,listened_ms,kind)
                  VALUES (1,'short',1,1,'Track',unixepoch(),1000,'short'),
@@ -1378,8 +1378,8 @@ mod tests {
                  SELECT recording_id,id,path,0 FROM audio_files
                  WHERE recording_id=9;
              INSERT INTO recording_reactions VALUES
-                 (1,1,'like',CURRENT_TIMESTAMP),
-                 (1,4,'dislike',CURRENT_TIMESTAMP);
+                 (1,1,'like',CAST(round(unixepoch('subsec') * 1000) AS INTEGER)),
+                 (1,4,'dislike',CAST(round(unixepoch('subsec') * 1000) AS INTEGER));
              INSERT INTO playback_events
                  (user_id,event_id,recording_id,reported_recording_id,title,started_at,listened_ms,kind)
                  VALUES (1,'short',3,3,'Track',unixepoch(),1000,'short'),

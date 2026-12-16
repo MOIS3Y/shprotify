@@ -1785,9 +1785,13 @@ impl ImportService {
         hash: Option<&str>,
     ) -> Result<ExistingAudio> {
         let video = work.job.video_id.as_deref();
-        let Some((recording, file)) =
-            db::import_publication::existing(&self.0.pool, video, hash)
-                .await?
+        let Some((recording, file)) = db::import_publication::existing(
+            &mut *self.0.pool.acquire().await?,
+            video,
+            work.job.format,
+            hash,
+        )
+        .await?
         else {
             return Ok(ExistingAudio::New);
         };

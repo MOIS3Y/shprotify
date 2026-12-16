@@ -9,8 +9,8 @@ use utoipa::ToSchema;
 pub(crate) struct PersonalKey {
     id: i64,
     name: String,
-    /// Unix seconds, unknown for keys issued before timestamps were recorded.
-    created_at: Option<i64>,
+    /// Creation time in Unix seconds.
+    created_at: i64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -102,26 +102,19 @@ mod tests {
     use super::*;
     use crate::{auth, db};
 
-    /// Keep existing keys on upgrade, including their parent digests.
+    /// Reopening preserves keys and the shared limit across issuers.
     #[tokio::test]
-    async fn upgrades_keys_and_enforces_limit_across_issuers() {
+    async fn reopens_keys_and_enforces_limit_across_issuers() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.db");
-        let old = sqlx::migrate::Migrator::with_migrations(
-            db::MIGRATOR
-                .iter()
-                .filter(|m| m.version < 11)
-                .cloned()
-                .collect(),
-        );
-        let pool = db::connect_with_migrations(&path, &old).await.unwrap();
+        let pool = db::connect(&path).await.unwrap();
         let digest = auth::digest("old");
         let user = db::users::create(&pool, "alice", &digest).await.unwrap();
         pool.close().await;
         let pool = db::connect(&path).await.unwrap();
-        let legacy = list(&pool, user.id).await.unwrap();
-        assert_eq!(legacy.len(), 1);
-        assert_eq!(legacy[0].created_at, None);
+        let keys = list(&pool, user.id).await.unwrap();
+        assert_eq!(keys.len(), 1);
+        assert!(keys[0].created_at > 0);
         assert!(
             db::users::authenticate(&pool, &digest)
                 .await
@@ -138,7 +131,7 @@ mod tests {
             db::users::issue_by_id(&pool, user.id, "Client", &next).await,
             Err(IssueError::Limit)
         ));
-        assert!(revoke(&pool, user.id, legacy[0].id).await.unwrap());
+        assert!(revoke(&pool, user.id, keys[0].id).await.unwrap());
         db::users::issue_by_id(&pool, user.id, "Client", &next)
             .await
             .unwrap();

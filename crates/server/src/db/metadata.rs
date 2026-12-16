@@ -466,23 +466,6 @@ async fn write(
     .bind(id)
     .execute(&mut *c)
     .await?;
-    // A confirmed/corrected identity replaces scanner matching for new paths.
-    if kind == EntityKind::Recording {
-        sqlx::query("DELETE FROM scan_recording_matches WHERE recording_id=?")
-            .bind(id)
-            .execute(&mut *c)
-            .await?;
-        if let Some(mbid) = &input.mbid {
-            sqlx::query(
-                "INSERT INTO scan_recording_matches \
-                (mbid,recording_id) VALUES (?,?)",
-            )
-            .bind(mbid)
-            .bind(id)
-            .execute(&mut *c)
-            .await?;
-        }
-    }
     let saved = read(c, kind, id).await?;
     audit(c, &saved, Some(user), source).await?;
     Ok(saved)
@@ -813,7 +796,7 @@ async fn remove_recording_references(
         .await?;
         sqlx::query(
             "UPDATE playlists SET version=version+1,
-            updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+            updated_at_ms=CAST(round(unixepoch('subsec') * 1000) AS INTEGER) WHERE id=?",
         )
         .bind(playlist)
         .execute(&mut *c)
@@ -909,7 +892,8 @@ pub(crate) async fn job(
 ) -> Result<Option<MetadataJob>, sqlx::Error> {
     sqlx::query_as(
         "SELECT id,entity_type,entity_id,action,status,message, \
-        created_at,finished_at FROM metadata_jobs WHERE id=?",
+        datetime(created_at,'unixepoch') AS created_at,
+        datetime(finished_at,'unixepoch') AS finished_at FROM metadata_jobs WHERE id=?",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -950,7 +934,7 @@ pub(crate) async fn finish(
     }
     sqlx::query(
         "UPDATE metadata_jobs SET status='completed', \
-        finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='running'",
+        finished_at=unixepoch() WHERE id=? AND status='running'",
     )
     .bind(id)
     .execute(&mut *tx)
@@ -963,7 +947,7 @@ pub(crate) async fn recover(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE metadata_jobs SET status='interrupted', \
         message='Server stopped before completion', \
-        finished_at=CURRENT_TIMESTAMP WHERE status='running'",
+        finished_at=unixepoch() WHERE status='running'",
     )
     .execute(pool)
     .await?;
@@ -1003,10 +987,13 @@ pub(crate) async fn reject(
 ) -> Result<(), MetadataError> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     candidate(&mut tx, id).await?;
-    sqlx::query("UPDATE metadata_candidates SET state='rejected' WHERE id=?")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE metadata_candidates SET state='rejected',artwork=NULL
+         WHERE id=?",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -1116,10 +1103,13 @@ pub(crate) async fn apply(
         input.validate(kind).map_err(MetadataError::Invalid)?;
         write(&mut tx, &old, &input, user, &proposal.source).await?
     };
-    sqlx::query("UPDATE metadata_candidates SET state='applied' WHERE id=?")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE metadata_candidates SET state='applied',artwork=NULL
+         WHERE id=?",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(saved)
 }
@@ -1149,7 +1139,7 @@ pub(crate) async fn revisions(
     offset: i64,
 ) -> Result<Vec<serde_json::Value>, sqlx::Error> {
     let rows: Vec<RevisionRow> = sqlx::query_as(
-        "SELECT version,user_id,source,created_at,snapshot \
+        "SELECT version,user_id,source,datetime(created_at,'unixepoch'),snapshot \
             FROM metadata_revisions WHERE entity_type=? AND entity_id=? \
             ORDER BY id DESC LIMIT ? OFFSET ?",
     )
@@ -1258,7 +1248,8 @@ pub(crate) async fn jobs(
 ) -> Result<Vec<MetadataJob>, sqlx::Error> {
     sqlx::query_as(
         "SELECT id,entity_type,entity_id,action,status,message, \
-        created_at,finished_at FROM metadata_jobs ORDER BY id DESC \
+        datetime(created_at,'unixepoch') AS created_at,
+        datetime(finished_at,'unixepoch') AS finished_at FROM metadata_jobs ORDER BY id DESC \
         LIMIT ? OFFSET ?",
     )
     .bind(limit)
@@ -1492,14 +1483,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(artists, 2);
-        let scanner: i64 = sqlx::query_scalar(
-            "SELECT recording_id FROM scan_recording_matches WHERE mbid=?",
-        )
-        .bind(ID)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(scanner, 1);
+        assert_eq!(saved.mbid.as_deref(), Some(ID));
         let audit = revisions(&pool, EntityKind::Recording, 1, 50, 0)
             .await
             .unwrap();
@@ -1640,6 +1624,23 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(accepted.artwork_source.as_deref(), Some("embedded"));
+        assert!(preview(&pool, candidate).await.unwrap().is_none());
+        let rejected = propose(
+            &pool,
+            1,
+            Some(crate::library::artwork::validate(bytes.clone()).unwrap()),
+        )
+        .await;
+        reject(&pool, rejected).await.unwrap();
+        assert!(preview(&pool, rejected).await.unwrap().is_none());
+        assert_eq!(
+            artwork(&pool, EntityKind::Recording, 1)
+                .await
+                .unwrap()
+                .unwrap()
+                .data,
+            bytes
+        );
         set_artwork(&pool, EntityKind::Recording, 1, 3, None, 1)
             .await
             .unwrap();
@@ -1675,6 +1676,13 @@ mod tests {
             job(&pool, 1).await.unwrap().unwrap().status,
             "interrupted"
         );
+        sqlx::query(
+            "INSERT INTO downloaded_sources (video_id,format,file_id)
+             VALUES ('source','original',1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         relink(
             &pool,
             LinkKind::File,
@@ -1701,6 +1709,15 @@ mod tests {
             .await,
             Err(MetadataError::Conflict)
         ));
+        let source = crate::db::import_publication::existing(
+            &mut pool.acquire().await.unwrap(),
+            Some("source"),
+            crate::imports::ImportFormat::Original,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(source, Some((2, 1)));
         let path: String = sqlx::query_scalar(
             "SELECT path FROM audio_files \
             WHERE id=1 AND recording_id=2",

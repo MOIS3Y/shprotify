@@ -6,8 +6,8 @@
 use super::imports::Work;
 use crate::{
     imports::{
-        ImportCredit, ImportError, ImportOutcome, ImportPlacement, Result,
-        Target,
+        ImportCredit, ImportError, ImportFormat, ImportOutcome,
+        ImportPlacement, Result, Target,
     },
     library::metadata::ScannedFile,
 };
@@ -157,23 +157,38 @@ pub(crate) async fn journal(
     Ok(())
 }
 
-/// Look for durable exact source/content identity before creating any rows.
+/// Prefer the requested encoding, then a stable alternative, then content.
+/// The file's current owner may differ from the original import result.
 pub(crate) async fn existing(
-    pool: &SqlitePool,
+    c: &mut SqliteConnection,
     video: Option<&str>,
+    format: ImportFormat,
     hash: Option<&str>,
 ) -> Result<Option<(i64, i64)>> {
+    if let Some(video) = video {
+        let known = sqlx::query_as(
+            "SELECT f.recording_id,f.id FROM downloaded_sources s
+             JOIN audio_files f ON f.id=s.file_id
+             WHERE s.video_id=?
+             ORDER BY (s.format=?) DESC,s.format LIMIT 1",
+        )
+        .bind(video)
+        .bind(format)
+        .fetch_optional(&mut *c)
+        .await?;
+        if known.is_some() {
+            return Ok(known);
+        }
+    }
+    let Some(hash) = hash else { return Ok(None) };
     Ok(sqlx::query_as(
-        "SELECT recording_id,file_id FROM downloaded_sources \
-        WHERE video_id=? UNION ALL \
-        SELECT f.recording_id,f.id FROM audio_files f \
-        JOIN audio_file_hashes h ON h.file_id=f.id WHERE h.sha256=?
-        AND NOT EXISTS(SELECT 1 FROM external_audio_sources e
-            WHERE e.file_id=f.id) LIMIT 1",
+        "SELECT f.recording_id,f.id FROM audio_files f
+         JOIN audio_file_hashes h ON h.file_id=f.id WHERE h.sha256=?
+         AND NOT EXISTS(SELECT 1 FROM external_audio_sources e
+             WHERE e.file_id=f.id) LIMIT 1",
     )
-    .bind(video)
     .bind(hash)
-    .fetch_optional(pool)
+    .fetch_optional(c)
     .await?)
 }
 
@@ -323,18 +338,14 @@ pub(crate) async fn commit(
             "Published audio failed verification",
         ));
     }
-    let duplicate: Option<(i64, i64)> = sqlx::query_as(
-        "SELECT recording_id,file_id FROM downloaded_sources WHERE video_id=? \
-        UNION ALL SELECT f.recording_id,f.id FROM audio_files f \
-        JOIN audio_file_hashes h ON h.file_id=f.id WHERE h.sha256=?
-        AND NOT EXISTS(SELECT 1 FROM external_audio_sources e
-            WHERE e.file_id=f.id) LIMIT 1",
+    let duplicate = existing(
+        &mut tx,
+        video.filter(|_| {
+            work.target.replace_file.is_none() && !work.target.stage_audio
+        }),
+        work.job.format,
+        Some(hash),
     )
-    .bind(video.filter(|_| {
-        work.target.replace_file.is_none() && !work.target.stage_audio
-    }))
-    .bind(hash)
-    .fetch_optional(&mut *tx)
     .await?;
     let replaced = work.target.replace_file;
     if let Some(old) = replaced {
@@ -830,14 +841,14 @@ async fn reconcile(
     .await?;
     let changes: Vec<(i64, String)> = sqlx::query_as(
         "INSERT INTO recording_reactions \
-        (user_id,recording_id,reaction,changed_at) \
-        SELECT f.user_id,?,f.reaction,f.changed_at FROM discovery_feedback f \
+        (user_id,recording_id,reaction,changed_at_ms) \
+        SELECT f.user_id,?,f.reaction,f.changed_at_ms FROM discovery_feedback f \
         LEFT JOIN recording_reaction_decisions d \
             ON d.user_id=f.user_id AND d.recording_id=? \
         WHERE f.candidate_id=? AND f.reaction IS NOT NULL \
-            AND (d.changed_at IS NULL OR d.changed_at<f.changed_at) \
+            AND (d.changed_at_ms IS NULL OR d.changed_at_ms<f.changed_at_ms) \
         ON CONFLICT(user_id,recording_id) DO UPDATE SET \
-            reaction=excluded.reaction,changed_at=excluded.changed_at
+            reaction=excluded.reaction,changed_at_ms=excluded.changed_at_ms
         RETURNING user_id,reaction",
     )
     .bind(recording)
@@ -866,12 +877,11 @@ async fn provenance(
 ) -> Result<()> {
     if let Some(video) = &work.job.video_id {
         sqlx::query(
-            "INSERT INTO downloaded_sources (video_id,format,recording_id,file_id) \
-            VALUES (?,?,?,?) ON CONFLICT(video_id,format) DO NOTHING",
+            "INSERT INTO downloaded_sources (video_id,format,file_id) \
+            VALUES (?,?,?) ON CONFLICT(video_id,format) DO NOTHING",
         )
         .bind(video)
         .bind(work.job.format)
-        .bind(recording)
         .bind(file)
         .execute(&mut *c)
         .await?;
@@ -925,8 +935,8 @@ mod tests {
             sqlx::query(
                 "INSERT INTO discovery_feedback \
                 (user_id,candidate_id,version,reaction,hidden, \
-                    wanted,changed_at) \
-                VALUES (?,?,1,'like',0,1,'2000-01-01T00:00:00.000Z')",
+                    wanted,changed_at_ms) \
+                VALUES (?,?,1,'like',0,1,unixepoch('2000-01-01T00:00:00.000Z')*1000)",
             )
             .bind(user)
             .bind(candidate)

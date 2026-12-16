@@ -72,41 +72,11 @@ impl StorageService {
         }))
     }
 
-    /// An existing unmarked store must prove ownership with a full digest.
-    /// Never adopt a nonempty directory merely because it has the right name.
-    async fn legacy(&self) -> Result<bool> {
-        let mut after = 0;
-        loop {
-            let objects = storage::batch(&self.0.pool, after).await?;
-            let Some(last) = objects.last() else {
-                let has_files: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM audio_files
-                     WHERE path GLOB 'objects/*')",
-                )
-                .fetch_one(&self.0.pool)
-                .await?;
-                anyhow::ensure!(!has_files, "No matching managed objects");
-                return Ok(false);
-            };
-            after = last.id;
-            let disk = self.0.disk.clone();
-            if tokio::task::spawn_blocking(move || {
-                objects.into_iter().any(|mut object| {
-                    object.missing = true;
-                    verify(&disk, &object).is_ok()
-                })
-            })
-            .await?
-            {
-                return Ok(true);
-            }
-        }
-    }
-
-    async fn bind(&self, legacy: bool) -> Result<()> {
+    /// Never adopt existing files when a new database has no marker.
+    async fn bind(&self) -> Result<()> {
         let disk = self.0.disk.clone();
-        let id = tokio::task::spawn_blocking(move || disk.initialize(legacy))
-            .await??;
+        let id =
+            tokio::task::spawn_blocking(move || disk.initialize()).await??;
         storage::bind(&self.0.pool, &id).await?;
         self.0.disk.bind(id);
         Ok(())
@@ -114,7 +84,7 @@ impl StorageService {
 
     async fn mount(&self) -> Result<()> {
         if storage::identity(&self.0.pool).await?.is_none() {
-            self.bind(self.legacy().await?).await?;
+            self.bind().await?;
         }
         let disk = self.0.disk.clone();
         tokio::task::spawn_blocking(move || disk.prepare_directories())
@@ -180,7 +150,7 @@ impl StorageService {
                     "Check the configured storage directory",
                 ));
             }
-            self.bind(false).await.map_err(|_| {
+            self.bind().await.map_err(|_| {
                 ApiError::Conflict(
                     "Choose an empty private directory for the new storage",
                 )
@@ -317,29 +287,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn legacy_binding_requires_matching_bytes_and_follows_the_volume() {
+    async fn never_adopts_an_unmarked_store_and_follows_the_volume() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("store");
         let pool = db::connect_catalog(&dir.path().join("db"), Some(&root))
             .await
             .unwrap();
-        let file = register(&pool, &root).await;
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        fs::write(root.join("unrelated"), b"keep me").unwrap();
         let old = service(&pool, &root).await;
         assert!(!old.status().await.unwrap().online);
-        assert!(!root.exists());
-        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(root.join("objects"))
-            .unwrap();
-        fs::write(&file, b"replaced").unwrap();
-        old.start(None).await.unwrap();
-        old.close().await;
         assert!(!root.join(".shprotify").exists());
+        assert_eq!(fs::read(root.join("unrelated")).unwrap(), b"keep me");
+        fs::remove_file(root.join("unrelated")).unwrap();
+        let initialized = service(&pool, &root).await;
+        assert!(initialized.status().await.unwrap().online);
+        let file = register(&pool, &root).await;
         fs::write(&file, b"original").unwrap();
-        old.start(None).await.unwrap();
-        old.close().await;
-        assert!(old.status().await.unwrap().online);
         let id = storage::identity(&pool).await.unwrap().unwrap();
         let moved = dir.path().join("moved");
         fs::rename(&root, &moved).unwrap();

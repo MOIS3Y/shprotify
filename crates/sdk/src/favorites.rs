@@ -52,8 +52,8 @@ pub struct Favorite {
 pub struct FavoriteArtist {
     /// Current catalog card.
     pub artist: ArtistSummary,
-    /// UTC time of the like, if known.
-    pub added_at: Option<String>,
+    /// UTC time of the like.
+    pub added_at: String,
 }
 
 /// A release the current account has liked.
@@ -61,8 +61,8 @@ pub struct FavoriteArtist {
 pub struct FavoriteRelease {
     /// Current catalog card.
     pub release: Release,
-    /// UTC time of the like, if known.
-    pub added_at: Option<String>,
+    /// UTC time of the like.
+    pub added_at: String,
 }
 
 /// A page of favorites, newest first unless explicitly sorted.

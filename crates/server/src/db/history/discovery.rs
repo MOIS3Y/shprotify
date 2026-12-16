@@ -41,7 +41,7 @@ pub(crate) struct DiscoveryPlaybackEvent {
 const SELECT: &str = "
     SELECT h.id, h.event_id, h.candidate_id, h.collection_id,
            h.collection_title, h.started_at, h.listened_ms, h.duration_ms,
-           h.kind, h.received_at, h.document AS candidate, f.reaction,
+           h.kind, strftime('%Y-%m-%dT%H:%M:%fZ', h.received_at_ms / 1000.0, 'unixepoch') AS received_at, h.document AS candidate, f.reaction,
            coalesce(f.wanted, 0) AS wanted, coalesce(f.hidden, 0) AS hidden,
            coalesce(f.version, 0) AS feedback_version
     FROM discovery_playback_events h

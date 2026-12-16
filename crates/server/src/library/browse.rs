@@ -396,8 +396,8 @@ pub(crate) struct RecordingDetail {
 /// Provenance and availability retained independently of playback.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub(crate) struct ExternalSource {
-    /// Stable source name, absent until a legacy root is configured.
-    source_id: Option<String>,
+    /// Stable configured source name.
+    source_id: String,
     /// Configured external library root (administrators only).
     pub(crate) library: Option<String>,
     /// Last indexed path relative to the library (administrators only).

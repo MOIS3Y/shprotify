@@ -223,7 +223,7 @@ pub(crate) async fn list(
 const EVENT_COLUMNS: &str = "
     h.id, h.event_id, h.recording_id, h.reported_recording_id,
     COALESCE(r.title, h.title) AS title, h.artist, h.started_at,
-    h.listened_ms, h.duration_ms, h.kind, h.received_at, h.release_id,
+    h.listened_ms, h.duration_ms, h.kind, strftime('%Y-%m-%dT%H:%M:%fZ', h.received_at_ms / 1000.0, 'unixepoch') AS received_at, h.release_id,
     h.reported_release_id
 ";
 

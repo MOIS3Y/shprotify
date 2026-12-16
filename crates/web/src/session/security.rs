@@ -266,11 +266,7 @@ pub(crate) fn KeyManager(managed: Option<ManagedKeys>) -> Element {
                         strong { "{item.name}" }
                         small {
                             "#{item.id} · "
-                            if let Some(timestamp) = item.created_at {
-                                "Created " AccountTime { timestamp }
-                            } else {
-                                "Creation date unknown"
-                            }
+                            "Created " AccountTime { timestamp: item.created_at }
                         }
                     }
                     Button {

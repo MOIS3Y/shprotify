@@ -844,13 +844,14 @@ async fn enqueue_job(
     }
     let mut target = target.clone();
     if let Some(video) = video {
-        let known_recording = sqlx::query_scalar(
-            "SELECT recording_id FROM downloaded_sources \
-            WHERE video_id=? ORDER BY format LIMIT 1",
+        let known_recording = super::import_publication::existing(
+            &mut tx,
+            Some(video),
+            format,
+            None,
         )
-        .bind(video)
-        .fetch_optional(&mut *tx)
-        .await?;
+        .await?
+        .map(|pair| pair.0);
         if let Some(known) = known_recording.filter(|_| !target.stage_audio) {
             if target.recording_id.is_some_and(|id| id != known) {
                 return Err(ImportError::Conflict(
@@ -1313,8 +1314,8 @@ mod tests {
         .unwrap();
         sqlx::query(
             "INSERT INTO discovery_feedback \
-            (user_id,candidate_id,version,hidden,wanted,changed_at) \
-            VALUES (1,?,1,0,1,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+            (user_id,candidate_id,version,hidden,wanted) \
+            VALUES (1,?,1,0,1)",
         )
         .bind(id)
         .execute(&f.pool)

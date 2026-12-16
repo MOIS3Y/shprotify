@@ -101,11 +101,13 @@ async fn fixture(sharing: bool) -> Fixture {
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO downloaded_sources (video_id,format,recording_id,file_id) \
-         VALUES('abcdefghijk','original',1,1)")
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO downloaded_sources (video_id,format,file_id) \
+         VALUES('abcdefghijk','original',1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let scans = ScanService::new(pool.clone(), vec![]);
     let metadata = crate::jobs::metadata::MetadataService::new(
         pool.clone(),

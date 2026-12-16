@@ -1078,15 +1078,15 @@ mod tests {
             "INSERT INTO recordings (id,title) VALUES (1,'Imported audio');
              INSERT INTO audio_files (id,recording_id,path,format)
              VALUES (1,1,'/managed.flac','flac');
-             INSERT INTO downloaded_sources (video_id,format,recording_id,file_id)
-             VALUES ('abcdefghijk','flac',1,1);
+             INSERT INTO downloaded_sources (video_id,format,file_id)
+             VALUES ('abcdefghijk','flac',1);
              INSERT INTO playlists (id,user_id,name,is_public)
              VALUES (1,2,'Published',1),(2,1,'Other account',0);
              INSERT INTO playlist_tracks VALUES (1,1,1),(2,1,1);
              INSERT INTO playback_events
                 (user_id,event_id,recording_id,reported_recording_id,title,started_at,listened_ms,kind)
              VALUES (2,'event',1,1,'Track',1,1,'full');
-             INSERT INTO recording_reactions VALUES (2,1,'like','now');
+             INSERT INTO recording_reactions VALUES (2,1,'like',unixepoch()*1000);
              INSERT INTO playback_queues VALUES (2,1,1,0);
              INSERT INTO playback_queue_tracks(user_id,position,recording_id) VALUES (2,1,1);
              INSERT INTO metadata_link_revisions

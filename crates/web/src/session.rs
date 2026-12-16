@@ -243,9 +243,7 @@ pub(crate) fn AccountPage() -> Element {
                             else { "{full_name}" }
                         }
                         strong { "{role}" }
-                        if let Some(created) = account.created_at {
-                            p { "Member since " AccountTime { timestamp: created } }
-                        }
+                        p { "Member since " AccountTime { timestamp: account.created_at } }
                     }
                 }
                 div { class: "account-settings",

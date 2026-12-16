@@ -208,9 +208,9 @@ pub struct Account {
     /// Contact email, when supplied with the profile.
     pub email: Option<String>,
     /// Recorded account creation time in Unix seconds.
-    pub created_at: Option<i64>,
+    pub created_at: i64,
     /// Recorded profile, role or password change in Unix seconds.
-    pub updated_at: Option<i64>,
+    pub updated_at: i64,
     /// Recorded successful password login in Unix seconds.
     pub last_login_at: Option<i64>,
 }

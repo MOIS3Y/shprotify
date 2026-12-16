@@ -9,6 +9,20 @@ use crate::{
     library::browse::Order,
 };
 
+// Preserve the HTTP date format while storing sortable Unix seconds.
+macro_rules! job_query {
+    ($prefix:literal, $suffix:literal) => {
+        concat!(
+            $prefix,
+            "id,status,roots,force,imported,refreshed,unchanged,moved,
+             duplicates,missing,skipped,errors,message,
+             datetime(created_at,'unixepoch') AS created_at,
+             datetime(finished_at,'unixepoch') AS finished_at",
+            $suffix
+        )
+    };
+}
+
 /// Delete only terminal reports outside the retention window. Diagnostics
 /// follow through their foreign key; catalog and worker data are independent.
 pub(crate) async fn clear_history(
@@ -17,7 +31,7 @@ pub(crate) async fn clear_history(
 ) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query(
         "DELETE FROM library_scans
-         WHERE status!='running' AND unixepoch(finished_at)<unixepoch()-?
+         WHERE status!='running' AND finished_at<unixepoch()-?
            AND NOT EXISTS (
                SELECT 1 FROM automation_schedules
                WHERE kind='library' AND last_job_id=library_scans.id
@@ -37,11 +51,12 @@ pub(crate) async fn create(
 ) -> Result<ScanJob, StartError> {
     let roots: Vec<_> =
         roots.iter().map(|path| path.to_string_lossy()).collect();
-    let result = sqlx::query_as(
+    let result = sqlx::query_as(job_query!(
         "INSERT INTO library_scans (status, roots, force) \
          VALUES ('running', ?, ?) \
-         RETURNING *",
-    )
+         RETURNING ",
+        ""
+    ))
     .bind(sqlx::types::Json(roots))
     .bind(force)
     .fetch_one(pool)
@@ -58,9 +73,8 @@ pub(crate) async fn create(
     }
 }
 
-/// Bind each configured ID to a stable key. Only legacy rows without an
-/// ID can be claimed by path. Clear path caches before a changed mount
-/// can serve audio, including when two sources exchange locations.
+/// Bind each configured ID to a stable key. Clear path caches before a
+/// changed mount can serve audio, even when two sources swap locations.
 pub(crate) async fn configure<'a>(
     pool: &SqlitePool,
     sources: impl IntoIterator<Item = (&'a str, &'a std::path::Path)>,
@@ -71,16 +85,6 @@ pub(crate) async fn configure<'a>(
         .await?;
     for (name, root) in sources {
         let root = root.to_string_lossy();
-        sqlx::query(
-            "UPDATE external_libraries SET source_id=?1
-             WHERE root=?2 AND source_id IS NULL
-               AND NOT EXISTS (SELECT 1 FROM external_libraries
-                               WHERE source_id=?1)",
-        )
-        .bind(name)
-        .bind(root.as_ref())
-        .execute(&mut *tx)
-        .await?;
         sqlx::query(
             "INSERT INTO external_libraries(source_id,root,active)
              VALUES (?,?,1) ON CONFLICT(source_id) DO UPDATE SET
@@ -125,7 +129,7 @@ pub(crate) async fn configure<'a>(
 pub(crate) async fn recover(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE library_scans SET status = 'interrupted', \
-         finished_at = CURRENT_TIMESTAMP, \
+         finished_at = unixepoch(), \
          message = 'Server restarted before indexing finished' \
          WHERE status = 'running'",
     )
@@ -139,7 +143,7 @@ pub(crate) async fn find(
     pool: &SqlitePool,
     id: i64,
 ) -> Result<Option<ScanJob>, sqlx::Error> {
-    sqlx::query_as("SELECT * FROM library_scans WHERE id = ?")
+    sqlx::query_as(job_query!("SELECT ", " FROM library_scans WHERE id = ?"))
         .bind(id)
         .fetch_optional(pool)
         .await
@@ -158,10 +162,16 @@ pub(crate) async fn list(
         .await?;
     let query = match order {
         Order::Asc => {
-            "SELECT * FROM library_scans ORDER BY id LIMIT ? OFFSET ?"
+            job_query!(
+                "SELECT ",
+                " FROM library_scans ORDER BY id LIMIT ? OFFSET ?"
+            )
         }
         Order::Desc => {
-            "SELECT * FROM library_scans ORDER BY id DESC LIMIT ? OFFSET ?"
+            job_query!(
+                "SELECT ",
+                " FROM library_scans ORDER BY id DESC LIMIT ? OFFSET ?"
+            )
         }
     };
     let items = sqlx::query_as(query)
@@ -351,7 +361,7 @@ pub(crate) async fn finish(
     sqlx::query(
         "UPDATE library_scans SET status = ?, skipped = ?, unchanged = ?, \
          message = ?, \
-         finished_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'running'",
+         finished_at = unixepoch() WHERE id = ? AND status = 'running'",
     )
     .bind(status)
     .bind(skipped)

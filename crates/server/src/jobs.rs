@@ -642,7 +642,7 @@ mod tests {
         run_once(&pool, &music, false).await;
         sqlx::raw_sql(
             "INSERT INTO users(name) VALUES ('alice');
-             INSERT INTO recording_reactions VALUES (1,1,'like','now');
+             INSERT INTO recording_reactions VALUES (1,1,'like',unixepoch()*1000);
              INSERT INTO playlists(user_id,name) VALUES (1,'mix');
              INSERT INTO playlist_tracks VALUES (1,1,1);
              INSERT INTO achievement_unlocks(user_id,achievement_id)

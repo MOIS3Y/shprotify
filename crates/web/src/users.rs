@@ -183,8 +183,8 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                                             }
                                             td { role: "cell", class: "user-role", "{role}" }
                                             for (label, timestamp) in [
-                                                ("Created", account.created_at),
-                                                ("Updated", account.updated_at),
+                                                ("Created", Some(account.created_at)),
+                                                ("Updated", Some(account.updated_at)),
                                                 ("Last sign-in", account.last_login_at),
                                             ] {
                                                 td { role: "cell", class: "user-date-col",
@@ -630,8 +630,8 @@ fn EditAccount(
                     PasswordField { password, required: false, disabled }
                 }
                 dl { class: "user-dates",
-                    div { dt { "Created" } dd { AccountDate { timestamp: account.created_at } } }
-                    div { dt { "Updated" } dd { AccountDate { timestamp: account.updated_at } } }
+                    div { dt { "Created" } dd { AccountDate { timestamp: Some(account.created_at) } } }
+                    div { dt { "Updated" } dd { AccountDate { timestamp: Some(account.updated_at) } } }
                     div { dt { "Last sign-in" } dd { AccountDate { timestamp: account.last_login_at } } }
                 }
                 div { class: "user-edit-actions",

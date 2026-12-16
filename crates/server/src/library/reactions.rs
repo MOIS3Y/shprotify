@@ -53,9 +53,8 @@ pub(crate) struct FavoriteArtist {
     /// Current catalog details.
     #[sqlx(flatten)]
     pub(crate) artist: ArtistSummary,
-    /// UTC time of the like, null for undated legacy reactions.
-    #[schema(required = true)]
-    pub(crate) added_at: Option<String>,
+    /// UTC time of the like.
+    pub(crate) added_at: String,
 }
 
 /// A liked release, independent of likes for its tracks and artists.
@@ -64,7 +63,6 @@ pub(crate) struct FavoriteRelease {
     /// Current catalog details.
     #[sqlx(flatten)]
     pub(crate) release: ReleaseSummary,
-    /// UTC time of the like, null for undated legacy reactions.
-    #[schema(required = true)]
-    pub(crate) added_at: Option<String>,
+    /// UTC time of the like.
+    pub(crate) added_at: String,
 }

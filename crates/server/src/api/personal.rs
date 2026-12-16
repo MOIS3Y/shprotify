@@ -435,10 +435,10 @@ mod tests {
                  (release_id,recording_id,disc_number,position)
                  VALUES (1,2,1,1);
              INSERT INTO recording_reactions
-                (user_id,recording_id,reaction,changed_at) VALUES
-                (1,1,'like','2026-01-01T00:00:00Z'),
-                (1,2,'like','2026-01-02T00:00:00Z'),
-                (2,3,'like','2026-01-03T00:00:00Z');",
+                (user_id,recording_id,reaction,changed_at_ms) VALUES
+                (1,1,'like',unixepoch('2026-01-01T00:00:00Z')*1000),
+                (1,2,'like',unixepoch('2026-01-02T00:00:00Z')*1000),
+                (2,3,'like',unixepoch('2026-01-03T00:00:00Z')*1000);",
         )
         .execute(&pool)
         .await
@@ -497,10 +497,10 @@ mod tests {
              INSERT INTO recording_artists VALUES (1,1,0);
              INSERT INTO release_tracks (release_id,recording_id,disc_number,position)
                  VALUES (1,1,1,1);
-             INSERT INTO artist_reactions(user_id,artist_id,reaction)
-                 VALUES (1,2,'like');
-             INSERT INTO release_reactions(user_id,release_id,reaction)
-                 VALUES (1,2,'like');",
+             INSERT INTO artist_reactions(user_id,artist_id,reaction,changed_at_ms)
+                 VALUES (1,2,'like',1000);
+             INSERT INTO release_reactions(user_id,release_id,reaction,changed_at_ms)
+                 VALUES (1,2,'like',1000);",
         )
         .execute(&pool)
         .await
@@ -543,7 +543,10 @@ mod tests {
             assert_eq!(page["items"][0][kind]["id"], 1);
             let added = &page["items"][0]["added_at"];
             assert!(added.as_str().unwrap().ends_with('Z'));
-            assert_eq!(page["items"][1]["added_at"], Value::Null);
+            assert_eq!(
+                page["items"][1]["added_at"],
+                "1970-01-01T00:00:01.000Z"
+            );
             react(json!("like")).await;
             assert_eq!(&get(&url).await["items"][0]["added_at"], added);
             let other = request(&app, "GET", &url, Some(&bob), None).await;

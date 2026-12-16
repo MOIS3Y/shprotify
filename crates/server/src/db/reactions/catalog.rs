@@ -16,7 +16,7 @@ pub(crate) async fn artists(
 ) -> Result<(Vec<FavoriteArtist>, i64), sqlx::Error> {
     let order = match browse.sort {
         FavoriteSort::Artist => "a.name COLLATE catalog_name",
-        _ => "p.changed_at",
+        _ => "p.changed_at_ms",
     };
     let query = Collection {
         columns: "a.*, c.description, m.mbid",
@@ -47,7 +47,7 @@ pub(crate) async fn releases(
         FavoriteSort::Artist => {
             "json_extract(r.artists,'$[0].name') COLLATE catalog_name"
         }
-        _ => "p.changed_at",
+        _ => "p.changed_at_ms",
     };
     let query = Collection {
         columns: "r.*, c.release_year, c.description, m.mbid",
@@ -109,7 +109,7 @@ impl Collection {
         .fetch_one(&mut *tx)
         .await?;
         let items = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT {columns}, p.changed_at AS added_at {from}
+            "SELECT {columns}, strftime('%Y-%m-%dT%H:%M:%fZ', p.changed_at_ms / 1000.0, 'unixepoch') AS added_at {from}
              ORDER BY {order} {direction} NULLS LAST, {key} DESC
              LIMIT ?3 OFFSET ?4"
         )))

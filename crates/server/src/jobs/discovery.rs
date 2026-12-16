@@ -649,8 +649,8 @@ mod tests {
 
         let (_dir, pool) = db::discovery::tests::setup().await;
         sqlx::query(
-            r#"INSERT INTO discovery_preferences(user_id,version,artist_ids,tags)
-             VALUES (1,1,'[]','["rock"]'),(2,1,'[]','["soul"]')"#,
+            r#"INSERT INTO discovery_preferences(user_id,version,tags)
+             VALUES (1,1,'["rock"]'),(2,1,'["soul"]')"#,
         )
         .execute(&pool)
         .await

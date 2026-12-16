@@ -264,8 +264,8 @@ mod tests {
         .unwrap();
         sqlx::query(
             "INSERT INTO recording_reactions \
-            (user_id,recording_id,reaction,changed_at) \
-            VALUES (1,1,'like',CURRENT_TIMESTAMP)",
+            (user_id,recording_id,reaction) \
+            VALUES (1,1,'like')",
         )
         .execute(&pool)
         .await
@@ -301,9 +301,9 @@ mod tests {
         pool.close().await;
     }
 
-    /// Scanner identities and personal queue snapshots survive reopening.
+    /// Catalog identities and personal queue snapshots survive reopening.
     #[tokio::test]
-    async fn scanner_identity_and_queue_survive_reopening() {
+    async fn catalog_identity_and_queue_survive_reopening() {
         let directory = TempDir::new().unwrap();
         let path = directory.path().join("catalog.db");
         let pool = connect(&path).await.unwrap();
@@ -315,8 +315,8 @@ mod tests {
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO scan_recording_matches (mbid,recording_id) \
-            VALUES (?,1)",
+            "UPDATE catalog_metadata SET mbid=?
+             WHERE entity_type='recording' AND entity_id=1",
         )
         .bind("12345678-1234-1234-1234-123456789abc")
         .execute(&pool)
@@ -377,8 +377,8 @@ mod tests {
             .unwrap();
         sqlx::query(
             "INSERT INTO recording_reactions \
-            (user_id, recording_id, reaction, changed_at) \
-            VALUES (1, 1, 'like', '2000-01-01T00:00:00.000Z')",
+            (user_id, recording_id, reaction, changed_at_ms) \
+            VALUES (1, 1, 'like', unixepoch('2000-01-01T00:00:00.000Z')*1000)",
         )
         .execute(&pool)
         .await
@@ -527,6 +527,44 @@ mod tests {
         assert_eq!(ids, [42]);
         assert_eq!(applied, 1);
         pool.close().await;
+    }
+
+    /// A later release may extend a populated catalog without replaying
+    /// the baseline or losing the owner's data.
+    #[tokio::test]
+    async fn applies_a_followup_migration_to_a_populated_catalog() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("library.db");
+        let pool = connect(&path).await.unwrap();
+        users::create(&pool, "listener", &crate::auth::digest("key"))
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let mut migrations: Vec<_> = MIGRATOR.iter().cloned().collect();
+        let next = migrations.last().unwrap().version + 1;
+        fs::write(
+            dir.path().join(format!("{next}_followup.sql")),
+            "ALTER TABLE users ADD COLUMN test_revision INTEGER
+                 NOT NULL DEFAULT 1;
+             UPDATE users SET test_revision=test_revision+1;",
+        )
+        .unwrap();
+        let extra = Migrator::new(dir.path()).await.unwrap();
+        migrations.extend(extra.iter().cloned());
+        let migrations = Migrator::with_migrations(migrations);
+        for _ in 0..2 {
+            let pool =
+                connect_with_migrations(&path, &migrations).await.unwrap();
+            let version: i64 = sqlx::query_scalar(
+                "SELECT test_revision FROM users WHERE name='listener'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(version, 2);
+            pool.close().await;
+        }
     }
 
     /// A failed migration rolls back its SQL and does not poison the pool.

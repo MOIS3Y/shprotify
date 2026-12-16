@@ -12,6 +12,19 @@ use crate::{
     },
 };
 
+// Preserve the HTTP date format while storing sortable Unix seconds.
+macro_rules! job_query {
+    ($prefix:literal, $suffix:literal) => {
+        concat!(
+            $prefix,
+            "id,status,max_audio_seconds,total,analyzed,failed,
+             datetime(created_at,'unixepoch') AS created_at,
+             datetime(finished_at,'unixepoch') AS finished_at",
+            $suffix
+        )
+    };
+}
+
 /// Verified file observation and the hash it had when scanned.
 #[derive(sqlx::FromRow)]
 pub(crate) struct Source {
@@ -77,7 +90,7 @@ pub(crate) async fn clear_history(
 ) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query(
         "DELETE FROM audio_analysis_jobs
-         WHERE status!='running' AND unixepoch(finished_at)<unixepoch()-?
+         WHERE status!='running' AND finished_at<unixepoch()-?
            AND NOT EXISTS (
                SELECT 1 FROM automation_schedules
                WHERE kind='audio_analysis' AND last_job_id=audio_analysis_jobs.id
@@ -93,9 +106,10 @@ pub(crate) async fn clear_history(
 pub(crate) async fn latest(
     pool: &SqlitePool,
 ) -> Result<Option<AnalysisJob>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT * FROM audio_analysis_jobs ORDER BY id DESC LIMIT 1",
-    )
+    sqlx::query_as(job_query!(
+        "SELECT ",
+        " FROM audio_analysis_jobs ORDER BY id DESC LIMIT 1"
+    ))
     .fetch_optional(pool)
     .await
 }
@@ -112,10 +126,11 @@ pub(crate) async fn history(
     )
     .fetch_one(&mut *tx)
     .await?;
-    let items = sqlx::query_as(
-        "SELECT * FROM audio_analysis_jobs WHERE status<>'running' \
-         ORDER BY id DESC LIMIT ? OFFSET ?",
-    )
+    let items = sqlx::query_as(job_query!(
+        "SELECT ",
+        " FROM audio_analysis_jobs WHERE status<>'running' \
+         ORDER BY id DESC LIMIT ? OFFSET ?"
+    ))
     .bind(limit)
     .bind(offset)
     .fetch_all(&mut *tx)
@@ -161,10 +176,11 @@ pub(crate) async fn create(
     limit: u32,
     total: i64,
 ) -> Result<AnalysisJob, sqlx::Error> {
-    sqlx::query_as(
+    sqlx::query_as(job_query!(
         "INSERT INTO audio_analysis_jobs (status,max_audio_seconds,total) \
-         VALUES ('running',?,?) RETURNING *",
-    )
+         VALUES ('running',?,?) RETURNING ",
+        ""
+    ))
     .bind(limit)
     .bind(total)
     .fetch_one(pool)
@@ -245,7 +261,7 @@ pub(crate) async fn finish(
     status: ScanStatus,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE audio_analysis_jobs SET status=?,finished_at=CURRENT_TIMESTAMP \
+        "UPDATE audio_analysis_jobs SET status=?,finished_at=unixepoch() \
          WHERE id=? AND status='running'",
     )
     .bind(status)
@@ -259,7 +275,7 @@ pub(crate) async fn finish(
 pub(crate) async fn recover(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE audio_analysis_jobs \
-         SET status='interrupted',finished_at=CURRENT_TIMESTAMP \
+         SET status='interrupted',finished_at=unixepoch() \
          WHERE status='running'",
     )
     .execute(pool)

@@ -580,7 +580,8 @@ async fn get_artwork(
     Ok(image(art, &headers, "private, no-store"))
 }
 
-/// Preview a validated suggested cover before accepting it.
+/// Preview a pending cover. Accepting or rejecting the proposal releases
+/// the preview bytes. The accepted cover is available through the catalog.
 #[utoipa::path(get, path = "/metadata/candidates/{id}/artwork",
     tag = "Admin: Enrichment",
     operation_id = "preview_artwork",

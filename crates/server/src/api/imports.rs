@@ -1151,9 +1151,13 @@ mod tests {
         .await;
         let old_stream = ticket["stream_url"].as_str().unwrap();
         sqlx::query(
-            "INSERT INTO downloaded_sources (video_id,format,recording_id,file_id)
-             VALUES ('abcdefghijk','original',?,?)",
-        ).bind(recording).bind(old).execute(&f.pool).await.unwrap();
+            "INSERT INTO downloaded_sources (video_id,format,file_id)
+             VALUES ('abcdefghijk','original',?)",
+        )
+        .bind(old)
+        .execute(&f.pool)
+        .await
+        .unwrap();
         db::lyrics::store(
             &f.pool,
             old,
@@ -1253,8 +1257,9 @@ mod tests {
         assert!(std::path::Path::new(&old_path).is_file());
         assert_eq!(call(&app, "GET", old_stream, "", None).await.0, 401);
         let source = db::import_publication::existing(
-            &f.pool,
+            &mut f.pool.acquire().await.unwrap(),
             Some("abcdefghijk"),
+            crate::imports::ImportFormat::Original,
             None,
         )
         .await

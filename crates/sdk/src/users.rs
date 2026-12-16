@@ -68,8 +68,8 @@ pub struct PersonalKey {
     pub id: i64,
     /// User-facing label.
     pub name: String,
-    /// Unix seconds, absent for legacy keys.
-    pub created_at: Option<i64>,
+    /// Creation time in Unix seconds.
+    pub created_at: i64,
 }
 
 /// One-time secret delivery. Deliberately omits Debug and Serialize.

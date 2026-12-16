@@ -21,7 +21,7 @@ async fn read(
     recording: i64,
 ) -> Result<Option<ReactionState>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT r.id AS recording_id, p.reaction, p.changed_at \
+        "SELECT r.id AS recording_id, p.reaction, strftime('%Y-%m-%dT%H:%M:%fZ', p.changed_at_ms / 1000.0, 'unixepoch') AS changed_at \
         FROM recordings r LEFT JOIN recording_reactions p \
         ON p.recording_id = r.id AND p.user_id = ? WHERE r.id = ?",
     )
@@ -45,11 +45,11 @@ pub(crate) async fn set(
     if let Some(reaction) = reaction {
         let changed = sqlx::query(
             "INSERT INTO recording_reactions \
-            (user_id, recording_id, reaction, changed_at) \
-            VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) \
+            (user_id, recording_id, reaction) \
+            VALUES (?, ?, ?) \
             ON CONFLICT(user_id, recording_id) DO UPDATE \
             SET reaction = excluded.reaction, \
-            changed_at = excluded.changed_at \
+            changed_at_ms = excluded.changed_at_ms \
             WHERE recording_reactions.reaction != excluded.reaction",
         )
         .bind(user)
@@ -74,10 +74,10 @@ pub(crate) async fn set(
     // stays unchanged: a delayed external import must not restore an old like.
     sqlx::query(
         "INSERT INTO recording_reaction_decisions \
-        (user_id,recording_id,changed_at) \
-        VALUES (?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) \
+        (user_id,recording_id) \
+        VALUES (?,?) \
         ON CONFLICT(user_id,recording_id) DO UPDATE \
-        SET changed_at=excluded.changed_at",
+        SET changed_at_ms=excluded.changed_at_ms",
     )
     .bind(user)
     .bind(recording)
@@ -191,10 +191,10 @@ pub(crate) async fn favorites_page(
     }
 
     let mut page = sqlx::QueryBuilder::new(
-        "SELECT r.id AS recording_id,r.title,p.changed_at AS added_at",
+        "SELECT r.id AS recording_id,r.title,strftime('%Y-%m-%dT%H:%M:%fZ', p.changed_at_ms / 1000.0, 'unixepoch') AS added_at",
     );
     let order = match browse.sort {
-        AddedAt => "p.changed_at",
+        AddedAt => "p.changed_at_ms",
         Title => "r.title COLLATE catalog_name",
         Artist => {
             page.push(
@@ -241,10 +241,10 @@ pub(crate) async fn favorites<'e>(
 ) -> Result<Vec<Favorite>, sqlx::Error> {
     sqlx::query_as(
         "SELECT r.id AS recording_id, r.title, \
-        p.changed_at AS added_at FROM recording_reactions p \
+        strftime('%Y-%m-%dT%H:%M:%fZ', p.changed_at_ms / 1000.0, 'unixepoch') AS added_at FROM recording_reactions p \
         JOIN visible_recordings r ON r.id = p.recording_id \
         WHERE p.user_id = ? AND p.reaction = 'like' \
-        ORDER BY p.changed_at DESC, p.recording_id DESC LIMIT ? OFFSET ?",
+        ORDER BY p.changed_at_ms DESC, p.recording_id DESC LIMIT ? OFFSET ?",
     )
     .bind(user)
     .bind(limit)
@@ -275,7 +275,7 @@ pub(crate) async fn batch(
 ) -> Result<(Vec<ReactionState>, Vec<i64>), sqlx::Error> {
     let rows: Vec<BatchRow> = sqlx::query_as(
         "SELECT w.value requested_id,r.id existing_id, \
-            p.reaction,p.changed_at FROM json_each(?) w \
+            p.reaction,strftime('%Y-%m-%dT%H:%M:%fZ', p.changed_at_ms / 1000.0, 'unixepoch') AS changed_at FROM json_each(?) w \
         LEFT JOIN recordings r ON r.id=w.value \
         LEFT JOIN recording_reactions p \
             ON p.recording_id=r.id AND p.user_id=? \
@@ -333,8 +333,8 @@ mod tests {
         set(&pool, 1, 1, Some(Reaction::Like)).await.unwrap();
         set(&pool, 1, 2, Some(Reaction::Like)).await.unwrap();
         sqlx::query(
-            "UPDATE recording_reactions SET changed_at = \
-            '2000-01-01T00:00:00.000Z' WHERE recording_id = 2",
+            "UPDATE recording_reactions SET changed_at_ms = \
+            unixepoch('2000-01-01T00:00:00.000Z')*1000 WHERE recording_id = 2",
         )
         .execute(&pool)
         .await

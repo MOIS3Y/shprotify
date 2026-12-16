@@ -30,10 +30,10 @@ pub(crate) struct ManagedUser {
     pub(crate) last_name: Option<String>,
     /// Contact email, independent of password login.
     pub(crate) email: Option<String>,
-    /// Creation time in Unix seconds, if recorded.
-    pub(crate) created_at: Option<i64>,
-    /// Latest profile, role or password change in Unix seconds, if recorded.
-    pub(crate) updated_at: Option<i64>,
+    /// Creation time in Unix seconds.
+    pub(crate) created_at: i64,
+    /// Latest profile, role or password change in Unix seconds.
+    pub(crate) updated_at: i64,
     /// Latest successful password login in Unix seconds, if recorded.
     pub(crate) last_login_at: Option<i64>,
 }
@@ -53,8 +53,7 @@ pub(crate) async fn create(
 ) -> Result<User, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let user: User = sqlx::query_as(
-        "INSERT INTO users (name, created_at, updated_at) \
-         VALUES (?, unixepoch(), unixepoch()) RETURNING id, name, role",
+        "INSERT INTO users (name) VALUES (?) RETURNING id, name, role",
     )
     .bind(name)
     .fetch_one(&mut *tx)
@@ -219,8 +218,8 @@ pub(crate) async fn create_password(
     let mut tx = pool.begin().await?;
     let user: ManagedUser = sqlx::query_as(concat!(
         "INSERT INTO users \
-        (name, role, first_name, last_name, email, created_at, updated_at) \
-        VALUES (?, ?, ?, ?, ?, unixepoch(), unixepoch()) RETURNING ",
+        (name, role, first_name, last_name, email) \
+        VALUES (?, ?, ?, ?, ?) RETURNING ",
         managed_columns!()
     ))
     .bind(&profile.name)

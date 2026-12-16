@@ -907,8 +907,8 @@ mod tests {
         sqlx::raw_sql(
             "INSERT INTO recordings (id, title) VALUES (2,'Another track');
              INSERT INTO recording_reactions VALUES
-                 (1,1,'like','1970-01-02T00:00:00Z'),
-                 (1,2,'like','1970-01-02T00:00:00Z');",
+                 (1,1,'like',unixepoch('1970-01-02T00:00:00Z')*1000),
+                 (1,2,'like',unixepoch('1970-01-02T00:00:00Z')*1000);",
         )
         .execute(&f.pool)
         .await

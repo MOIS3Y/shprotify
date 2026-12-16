@@ -84,7 +84,7 @@ impl Storage {
     #[cfg(test)]
     pub(crate) fn prepare(path: &Path, external: &[PathBuf]) -> Result<Self> {
         let storage = Self::locate(path, external, None)?;
-        let id = storage.initialize(false)?;
+        let id = storage.initialize()?;
         storage.bind(id);
         storage.prepare_directories()?;
         Ok(storage)
@@ -96,23 +96,20 @@ impl Storage {
     }
 
     /// Use a fresh UUID v4 and never overwrite a marker on another disk.
-    /// Only a verified pre-marker installation may contain existing objects.
-    pub(crate) fn initialize(&self, legacy: bool) -> Result<String> {
+    pub(crate) fn initialize(&self) -> Result<String> {
         use std::io::Write;
         let dir = create_directory(&self.root)?;
         self.private_root(&dir)?;
-        if !legacy {
-            for entry in fs::read_dir(&self.root)? {
-                let entry = entry?;
-                // Older empty stores already have both private directories.
-                ensure!(
-                    (entry.file_name() == "objects"
-                        || entry.file_name() == ".staging")
-                        && entry.file_type()?.is_dir()
-                        && fs::read_dir(entry.path())?.next().is_none(),
-                    "Storage directory must be empty"
-                );
-            }
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            // Allow empty directories prepared by the operator.
+            ensure!(
+                (entry.file_name() == "objects"
+                    || entry.file_name() == ".staging")
+                    && entry.file_type()?.is_dir()
+                    && fs::read_dir(entry.path())?.next().is_none(),
+                "Storage directory must be empty"
+            );
         }
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("{e}"))?;

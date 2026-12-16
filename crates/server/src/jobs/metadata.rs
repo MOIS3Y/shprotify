@@ -293,7 +293,7 @@ impl MetadataService {
                 if let Err(error) = sqlx::query(
                     "UPDATE metadata_jobs SET status='failed', \
                     message=?, \
-                    finished_at=CURRENT_TIMESTAMP WHERE id=?",
+                    finished_at=unixepoch() WHERE id=?",
                 )
                 .bind(message)
                 .bind(id)

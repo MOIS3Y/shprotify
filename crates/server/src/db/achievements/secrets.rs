@@ -119,7 +119,7 @@ async fn patient_listener(
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM recording_reactions
              WHERE user_id = ?1 AND recording_id = ?2 AND reaction = 'like'
-               AND unixepoch(changed_at) <= ?3)
+               AND changed_at_ms / 1000 <= ?3)
          AND NOT EXISTS(SELECT 1 FROM playback_events
              WHERE user_id = ?1 AND recording_id = ?2 AND kind = 'full'
                AND (started_at, id) < (?4, ?5))",

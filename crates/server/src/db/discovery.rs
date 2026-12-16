@@ -257,10 +257,10 @@ pub(crate) async fn save_manual_wish(
     .await?;
     let changed = sqlx::query(
         "INSERT INTO discovery_feedback \
-           (user_id,candidate_id,version,hidden,wanted,changed_at) \
-         VALUES (?,?,1,0,1,strftime('%Y-%m-%dT%H:%M:%fZ','now')) \
+           (user_id,candidate_id,version,hidden,wanted) \
+         VALUES (?,?,1,0,1) \
          ON CONFLICT(user_id,candidate_id) DO UPDATE SET wanted=1, \
-           version=version+1,changed_at=excluded.changed_at WHERE wanted=0",
+           version=version+1,changed_at_ms=excluded.changed_at_ms WHERE wanted=0",
     )
     .bind(user)
     .bind(id)
@@ -272,7 +272,7 @@ pub(crate) async fn save_manual_wish(
         "SELECT count(*) FROM discovery_feedback f \
          JOIN discovery_feedback saved ON saved.user_id=f.user_id \
          WHERE saved.user_id=? AND saved.candidate_id=? AND f.wanted=1 \
-         AND (f.changed_at,f.candidate_id)>(saved.changed_at,saved.candidate_id)",
+         AND (f.changed_at_ms,f.candidate_id)>(saved.changed_at_ms,saved.candidate_id)",
     )
     .bind(user)
     .bind(id)
@@ -312,11 +312,11 @@ pub(crate) async fn set_wanted(
     let version = if wanted != saved {
         sqlx::query_scalar(
             "INSERT INTO discovery_feedback
-               (user_id,candidate_id,version,hidden,wanted,changed_at)
-             VALUES (?,?,1,0,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+               (user_id,candidate_id,version,hidden,wanted)
+             VALUES (?,?,1,0,?)
              ON CONFLICT(user_id,candidate_id) DO UPDATE SET
                wanted=excluded.wanted, version=version+1,
-               changed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+               changed_at_ms=excluded.changed_at_ms
              RETURNING version",
         )
         .bind(user)
@@ -1193,12 +1193,12 @@ pub(crate) async fn feedback(
     }
     sqlx::query(
         "INSERT INTO discovery_feedback \
-        (user_id,candidate_id,version,reaction,hidden,wanted,changed_at) \
-        VALUES (?,?,1,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) \
+        (user_id,candidate_id,version,reaction,hidden,wanted) \
+        VALUES (?,?,1,?,?,?) \
         ON CONFLICT(user_id,candidate_id) DO UPDATE SET version=version+1, \
         reaction=excluded.reaction,hidden=excluded.hidden, \
         wanted=excluded.wanted, \
-        changed_at=excluded.changed_at",
+        changed_at_ms=excluded.changed_at_ms",
     )
     .bind(user)
     .bind(id)
@@ -1211,10 +1211,10 @@ pub(crate) async fn feedback(
         if let Some(reaction) = input.reaction {
             sqlx::query(
                 "INSERT INTO recording_reactions \
-                (user_id,recording_id,reaction,changed_at) \
-                VALUES (?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) \
+                (user_id,recording_id,reaction) \
+                VALUES (?,?,?) \
                 ON CONFLICT(user_id,recording_id) DO UPDATE SET \
-                reaction=excluded.reaction,changed_at=excluded.changed_at \
+                reaction=excluded.reaction,changed_at_ms=excluded.changed_at_ms \
                 WHERE reaction<>excluded.reaction",
             )
             .bind(user)
@@ -1338,7 +1338,7 @@ async fn decision_rows(
         JOIN discovery_candidates c ON c.id=f.candidate_id \
         WHERE f.user_id=? AND (? IS NULL OR f.reaction=?) \
         AND (? IS NULL OR f.hidden=?) AND (? IS NULL OR f.wanted=?) \
-        ORDER BY f.changed_at DESC,c.id DESC LIMIT ? OFFSET ?",
+        ORDER BY f.changed_at_ms DESC,c.id DESC LIMIT ? OFFSET ?",
     )
     .bind(user)
     .bind(filter.reaction)
@@ -1473,7 +1473,7 @@ pub(crate) async fn external_likes(
         f.hidden,f.wanted,0.0 weight,'[]' reasons FROM discovery_feedback f \
         JOIN discovery_candidates c ON c.id=f.candidate_id \
         WHERE f.user_id=? AND f.reaction='like' AND f.hidden=0 \
-        ORDER BY f.changed_at DESC,c.id DESC LIMIT 100",
+        ORDER BY f.changed_at_ms DESC,c.id DESC LIMIT 100",
     )
     .bind(user)
     .fetch_all(&mut *tx)
@@ -1579,6 +1579,26 @@ pub(crate) mod tests {
             items,
             warnings: vec![],
         }
+    }
+
+    #[tokio::test]
+    async fn jobs_must_belong_to_the_feed_owner() {
+        let (_dir, pool) = setup().await;
+        let request = FeedRequest::Personal {};
+        let job = admit(&pool, 1, &request, 0).await.unwrap().job;
+        let error =
+            sqlx::query("UPDATE discovery_jobs SET user_id=2 WHERE id=?")
+                .bind(job.id)
+                .execute(&pool)
+                .await
+                .unwrap_err();
+        assert!(
+            error
+                .as_database_error()
+                .unwrap()
+                .is_foreign_key_violation()
+        );
+        pool.close().await;
     }
 
     /// Provider feeds keep their source links while sharing Wishlist identity.

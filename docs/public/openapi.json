@@ -2159,14 +2159,12 @@
             ]
           },
           "source_id": {
-            "description": "Stable source name, absent until a legacy root is configured.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Stable configured source name.",
+            "type": "string"
           }
         },
         "required": [
+          "source_id",
           "available"
         ],
         "type": "object"
@@ -2199,11 +2197,8 @@
         "description": "A liked artist, including the same card as the catalog.",
         "properties": {
           "added_at": {
-            "description": "UTC time of the like, null for undated legacy reactions.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "UTC time of the like.",
+            "type": "string"
           },
           "artist": {
             "$ref": "#/components/schemas/ArtistSummary",
@@ -2280,11 +2275,8 @@
               "description": "A liked artist, including the same card as the catalog.",
               "properties": {
                 "added_at": {
-                  "description": "UTC time of the like, null for undated legacy reactions.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
+                  "description": "UTC time of the like.",
+                  "type": "string"
                 },
                 "artist": {
                   "$ref": "#/components/schemas/ArtistSummary",
@@ -2332,11 +2324,8 @@
               "description": "A liked release, independent of likes for its tracks and artists.",
               "properties": {
                 "added_at": {
-                  "description": "UTC time of the like, null for undated legacy reactions.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
+                  "description": "UTC time of the like.",
+                  "type": "string"
                 },
                 "release": {
                   "$ref": "#/components/schemas/ReleaseSummary",
@@ -2379,11 +2368,8 @@
         "description": "A liked release, independent of likes for its tracks and artists.",
         "properties": {
           "added_at": {
-            "description": "UTC time of the like, null for undated legacy reactions.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "UTC time of the like.",
+            "type": "string"
           },
           "release": {
             "$ref": "#/components/schemas/ReleaseSummary",
@@ -4021,12 +4007,9 @@
           {
             "properties": {
               "created_at": {
-                "description": "Creation time in Unix seconds, if recorded.",
+                "description": "Creation time in Unix seconds.",
                 "format": "int64",
-                "type": [
-                  "integer",
-                  "null"
-                ]
+                "type": "integer"
               },
               "email": {
                 "description": "Contact email, independent of password login.",
@@ -4058,14 +4041,15 @@
                 ]
               },
               "updated_at": {
-                "description": "Latest profile, role or password change in Unix seconds, if recorded.",
+                "description": "Latest profile, role or password change in Unix seconds.",
                 "format": "int64",
-                "type": [
-                  "integer",
-                  "null"
-                ]
+                "type": "integer"
               }
             },
+            "required": [
+              "created_at",
+              "updated_at"
+            ],
             "type": "object"
           }
         ],
@@ -4483,12 +4467,9 @@
         "description": "Safe to list even after initial delivery.",
         "properties": {
           "created_at": {
-            "description": "Unix seconds, unknown for keys issued before timestamps were recorded.",
+            "description": "Creation time in Unix seconds.",
             "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "id": {
             "format": "int64",
@@ -4500,7 +4481,8 @@
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "created_at"
         ],
         "type": "object"
       },
@@ -15917,7 +15899,7 @@
             "personal_key": []
           }
         ],
-        "summary": "Preview a validated suggested cover before accepting it.",
+        "summary": "Preview a pending cover. Accepting or rejecting the proposal releases\nthe preview bytes. The accepted cover is available through the catalog.",
         "tags": [
           "Admin: Enrichment"
         ]

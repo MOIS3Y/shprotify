@@ -11,7 +11,12 @@ use crate::{
 use sqlx::{SqlitePool, types::Json};
 use std::collections::HashMap;
 
-/// Persisted preference version and typed JSON arrays.
+/// Reconstruct the ordered selection in one snapshot, including empty lists.
+const PREFERENCES: &str =
+    "SELECT version, (SELECT json_group_array(artist_id ORDER BY position)
+        FROM discovery_preference_artists WHERE user_id=?1), tags
+     FROM discovery_preferences WHERE user_id=?1";
+
 type PreferenceRow = (i64, Json<Vec<i64>>, Json<Vec<String>>);
 
 /// Read explicit settings without writing an initial row.
@@ -19,13 +24,10 @@ pub(crate) async fn preferences(
     pool: &SqlitePool,
     user: i64,
 ) -> Result<Preferences, sqlx::Error> {
-    let row: Option<PreferenceRow> = sqlx::query_as(
-        "SELECT version,artist_ids,tags \
-            FROM discovery_preferences WHERE user_id=?",
-    )
-    .bind(user)
-    .fetch_optional(pool)
-    .await?;
+    let row: Option<PreferenceRow> = sqlx::query_as(PREFERENCES)
+        .bind(user)
+        .fetch_optional(pool)
+        .await?;
     Ok(row.map_or(
         Preferences {
             version: 0,
@@ -69,13 +71,10 @@ pub(crate) async fn set_preferences(
         }
     }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let old: Option<(i64, String, String)> = sqlx::query_as(
-        "SELECT version,artist_ids,tags FROM discovery_preferences \
-        WHERE user_id=?",
-    )
-    .bind(user)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let old: Option<PreferenceRow> = sqlx::query_as(PREFERENCES)
+        .bind(user)
+        .fetch_optional(&mut *tx)
+        .await?;
     let version = old.as_ref().map_or(0, |v| v.0);
     if version != input.version {
         return Err(DiscoveryError::Conflict);
@@ -91,21 +90,31 @@ pub(crate) async fn set_preferences(
     if missing {
         return Err(DiscoveryError::Invalid("Unknown artist ID"));
     }
-    let artist_json = serde_json::to_string(&input.artist_ids)?;
-    let tag_json = serde_json::to_string(&input.tags)?;
-    let changed = old
-        .as_ref()
-        .is_none_or(|v| v.1 != artist_json || v.2 != tag_json);
-    if changed {
+    if old.is_none_or(|(_, ids, tags)| {
+        ids.0 != input.artist_ids || tags.0 != input.tags
+    }) {
         sqlx::query(
-            "INSERT INTO discovery_preferences \
-            (user_id,version,artist_ids,tags) VALUES (?,1,?,?) \
-            ON CONFLICT(user_id) DO UPDATE SET version=version+1, \
-            artist_ids=excluded.artist_ids,tags=excluded.tags",
+            "INSERT INTO discovery_preferences (user_id,version,tags)
+             VALUES (?,1,?) ON CONFLICT(user_id) DO UPDATE
+             SET version=version+1,tags=excluded.tags",
         )
         .bind(user)
-        .bind(artist_json)
-        .bind(tag_json)
+        .bind(Json(&input.tags))
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "DELETE FROM discovery_preference_artists WHERE user_id=?",
+        )
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO discovery_preference_artists
+                 (user_id,artist_id,position)
+             SELECT ?,value,key FROM json_each(?)",
+        )
+        .bind(user)
+        .bind(Json(&input.artist_ids))
         .execute(&mut *tx)
         .await?;
         input.version += 1;
@@ -275,7 +284,7 @@ pub(crate) async fn rediscover(
         WHERE v.user_id=? AND ",
         rediscover_filter!(),
         " AND r.has_audio
-        ORDER BY v.changed_at DESC, v.recording_id DESC LIMIT 40"
+        ORDER BY v.changed_at_ms DESC, v.recording_id DESC LIMIT 40"
     );
     sqlx::query_as(query).bind(user).fetch_all(pool).await
 }
@@ -568,6 +577,49 @@ mod tests {
     use super::*;
     use crate::db::discovery::tests::{generated, setup, suggestion};
 
+    #[tokio::test]
+    async fn preference_order_survives_artist_deletion_and_stale_edits() {
+        let (_dir, pool) = setup().await;
+        sqlx::query("INSERT INTO artists (id,name) VALUES (3,'Third')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let initial = Preferences {
+            version: 0,
+            artist_ids: vec![2, 3, 1],
+            tags: vec!["rock".into()],
+        };
+        let saved = set_preferences(&pool, 1, initial).await.unwrap();
+        assert_eq!(preferences(&pool, 1).await.unwrap().artist_ids, [2, 3, 1]);
+        sqlx::query("DELETE FROM artists WHERE id=3")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let current = preferences(&pool, 1).await.unwrap();
+        assert_eq!(current.version, saved.version + 1);
+        assert_eq!(current.artist_ids, [2, 1]);
+        assert_eq!(current.tags, ["rock"]);
+        assert!(matches!(
+            set_preferences(&pool, 1, saved).await,
+            Err(DiscoveryError::Conflict)
+        ));
+        let unchanged = set_preferences(&pool, 1, current).await.unwrap();
+        assert_eq!(unchanged.version, 2);
+        let cleared = set_preferences(
+            &pool,
+            1,
+            Preferences {
+                artist_ids: vec![],
+                ..unchanged
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(cleared.version, 3);
+        assert!(preferences(&pool, 1).await.unwrap().artist_ids.is_empty());
+        pool.close().await;
+    }
+
     /// History belongs to its account and short plays never create negatives.
     #[tokio::test]
     async fn builds_profile_from_likes_follows_full_plays_and_external_likes()
@@ -575,8 +627,8 @@ mod tests {
         let (_dir, pool) = setup().await;
         sqlx::query(
             "INSERT INTO recording_reactions \
-            (user_id,recording_id,reaction,changed_at) \
-            VALUES (1,1,'like',CURRENT_TIMESTAMP)",
+            (user_id,recording_id,reaction) \
+            VALUES (1,1,'like')",
         )
         .execute(&pool)
         .await
@@ -687,8 +739,8 @@ mod tests {
         let (_dir, pool) = setup().await;
         sqlx::query(
             "INSERT INTO recording_reactions \
-            (user_id,recording_id,reaction,changed_at) VALUES \
-            (1,1,'like',CURRENT_TIMESTAMP),(1,2,'like',CURRENT_TIMESTAMP)",
+            (user_id,recording_id,reaction,changed_at_ms) VALUES \
+            (1,1,'like',unixepoch()*1000),(1,2,'like',unixepoch()*1000)",
         )
         .execute(&pool)
         .await

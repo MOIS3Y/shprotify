@@ -506,9 +506,9 @@ mod tests {
              INSERT INTO recording_artists VALUES
                  (1,1,0),(2,2,0),(3,3,0),(4,1,0),(5,2,0),(6,3,0);
              INSERT INTO recording_reactions
-                 (user_id,recording_id,reaction,changed_at) VALUES
-                 (1,1,'like',CURRENT_TIMESTAMP),(1,2,'like',CURRENT_TIMESTAMP),
-                 (1,6,'dislike',CURRENT_TIMESTAMP);",
+                 (user_id,recording_id,reaction,changed_at_ms) VALUES
+                 (1,1,'like',CAST(round(unixepoch('subsec') * 1000) AS INTEGER)),(1,2,'like',CAST(round(unixepoch('subsec') * 1000) AS INTEGER)),
+                 (1,6,'dislike',CAST(round(unixepoch('subsec') * 1000) AS INTEGER));",
         )
         .execute(pool)
         .await

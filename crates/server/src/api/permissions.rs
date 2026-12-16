@@ -60,12 +60,12 @@ async fn clears_only_old_terminal_job_reports_and_their_diagnostics() {
         .unwrap();
     sqlx::raw_sql(
         "INSERT INTO library_scans(id,status,roots,finished_at) VALUES
-           (1,'completed','[]',datetime('now','-120 days')),
-           (2,'completed','[]',datetime('now','-2 days')),
+           (1,'completed','[]',unixepoch('now','-120 days')),
+           (2,'completed','[]',unixepoch('now','-2 days')),
            (3,'running','[]',NULL),
-           (4,'completed','[]',datetime('now','-120 days')),
-           (5,'failed','[]',datetime('now','-20 days')),
-           (6,'interrupted','[]',datetime('now','-45 days'));
+           (4,'completed','[]',unixepoch('now','-120 days')),
+           (5,'failed','[]',unixepoch('now','-20 days')),
+           (6,'interrupted','[]',unixepoch('now','-45 days'));
          INSERT INTO audio_analysis_jobs
            (id,status,max_audio_seconds,total,finished_at)
            SELECT id,status,0,0,finished_at FROM library_scans;

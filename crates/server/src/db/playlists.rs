@@ -8,7 +8,8 @@ macro_rules! playlist_columns {
     ($prefix:literal $(, $suffix:literal)?) => {
         concat!(
             $prefix,
-            "id, name, description, version, created_at, updated_at, \
+            "id, name, description, version, strftime('%Y-%m-%dT%H:%M:%fZ', created_at_ms / 1000.0, 'unixepoch') AS created_at, \
+            strftime('%Y-%m-%dT%H:%M:%fZ', updated_at_ms / 1000.0, 'unixepoch') AS updated_at, \
             is_public, \
             (SELECT name FROM users WHERE id=playlists.user_id) AS owner_name, \
             (SELECT count(*) FROM playlist_tracks t \
@@ -76,7 +77,8 @@ pub(super) async fn create_on(
 ) -> Result<Playlist, sqlx::Error> {
     sqlx::query_as(
         "INSERT INTO playlists (user_id, name, description) VALUES (?, ?, ?) \
-        RETURNING id, name, description, version, created_at, updated_at, \
+        RETURNING id, name, description, version, strftime('%Y-%m-%dT%H:%M:%fZ', created_at_ms / 1000.0, 'unixepoch') AS created_at, \
+            strftime('%Y-%m-%dT%H:%M:%fZ', updated_at_ms / 1000.0, 'unixepoch') AS updated_at, \
         is_public, (SELECT name FROM users WHERE id=playlists.user_id)
             AS owner_name, 0 AS track_count, NULL AS duration_ms",
     )
@@ -160,7 +162,7 @@ async fn update(
     sqlx::query_as(playlist_columns!(
         "UPDATE playlists SET name = ?, description = ?, is_public = ?, \
         version = version + 1, \
-        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+        updated_at_ms = CAST(round(unixepoch('subsec') * 1000) AS INTEGER) \
         WHERE user_id = ? AND id = ? \
         RETURNING "
     ))
@@ -276,7 +278,7 @@ pub(crate) async fn publish(
     if playlist.is_public != is_public {
         playlist = sqlx::query_as(playlist_columns!(
             "UPDATE playlists SET is_public = ?, version = version + 1, \
-            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+            updated_at_ms = CAST(round(unixepoch('subsec') * 1000) AS INTEGER) \
             WHERE user_id = ? AND id = ? \
             RETURNING "
         ))

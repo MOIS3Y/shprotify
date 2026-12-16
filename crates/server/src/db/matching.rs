@@ -464,7 +464,7 @@ mod tests {
             Some("ebf79ba5-085e-48d2-9eb8-2d992fbf0f6d".into());
         assert!(db::indexing::store(&pool, job, file).await.is_err());
         let count: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM scan_recording_matches")
+            sqlx::query_scalar("SELECT COUNT(*) FROM catalog_metadata")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
