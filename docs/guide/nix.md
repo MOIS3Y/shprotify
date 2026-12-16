@@ -22,12 +22,12 @@ Sign out to clear it. Opening a fresh tab normally starts a new session.
 
 | Nix output | Contents |
 | --- | --- |
-| `nix build .#server` | API server built without the Dioxus CLI or WASM |
+| `nix build .#server`, `nix run .#server` | API server built without the Dioxus CLI or WASM |
 | `nix build .#web` | Static browser client bundle |
 | `nix build .#shprotify` | Server with Web enabled by default |
 
 The default output, `nix run`, and the Docker image use the full package.
-Set `SHPROTIFY_CLIENTS__WEB__ENABLED=false` or `enabled = false` under `[clients.web]` in
+Set `SHPROTIFY_WEB__ENABLED=false` or `enabled = false` under `[web]` in
 TOML to run in headless mode. To enable Web in the `server` package or
 replace the bundled client, set `enabled = true` and point `directory`
 at a bundle containing a readable `index.html`.

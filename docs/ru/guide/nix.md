@@ -23,13 +23,13 @@ Web и версионный API используют один HTTP-порт. П�
 
 | Выход Nix | Содержимое |
 | --- | --- |
-| `nix build .#server` | Сервер с API, сборка без Dioxus CLI и WASM |
+| `nix build .#server`, `nix run .#server` | Сервер с API, сборка без Dioxus CLI и WASM |
 | `nix build .#web` | Статические файлы браузерного клиента |
 | `nix build .#shprotify` | Сервер и Web, включённый по умолчанию |
 
 Выход по умолчанию, `nix run` и Docker-образ используют полную поставку.
-Для headless-режима задайте `SHPROTIFY_CLIENTS__WEB__ENABLED=false` или
-`enabled = false` в секции `[clients.web]` файла TOML. Чтобы включить Web в
+Для headless-режима задайте `SHPROTIFY_WEB__ENABLED=false` или
+`enabled = false` в секции `[web]` файла TOML. Чтобы включить Web в
 пакете `server` или заменить комплектный bundle, задайте `enabled = true`
 и `directory` с путём к bundle. В каталоге нужен читаемый `index.html`.
 

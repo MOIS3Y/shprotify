@@ -14,7 +14,7 @@ once that release's image has been published. A `manifest unknown` or
 The full image serves Web at `/` and the API at `/api/v1`.
 With [Traefik](./proxy.md), the proxy handles HTTPS and port `3000` stays
 inside the Docker network. For headless operation, add
-`SHPROTIFY_CLIENTS__WEB__ENABLED: "false"` to the service environment.
+`SHPROTIFY_WEB__ENABLED: "false"` to the service environment.
 
 ## Pin a version in Compose
 

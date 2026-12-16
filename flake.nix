@@ -68,6 +68,9 @@
           packageArgs
           // {
             nativeBuildInputs = [ pkgs.makeWrapper ];
+            # Transcoding and analysis tests run before the wrapper exists.
+            nativeCheckInputs = [ pkgs.ffmpeg-headless ];
+            cargoTestExtraArgs = "--all-targets";
             postInstall = ''
               install -Dm644 LICENSE \
                 "$out/share/licenses/shprotify/LICENSE"
@@ -102,14 +105,16 @@
 
         documentation = pkgs.callPackage ./nix/docs.nix { inherit pkgs; };
 
-        app =
+        mkApp =
+          drv:
           flake-utils.lib.mkApp {
-            drv = shprotify;
+            inherit drv;
             name = cargoPackage.name;
           }
           // {
             meta.description = cargoPackage.description;
           };
+        app = mkApp shprotify;
 
         checks = {
           inherit server;
@@ -137,11 +142,12 @@
           );
 
           rustfmt = craneLib.cargoFmt { inherit (commonArgs) src pname version; };
-          tests = craneLib.cargoTest (packageArgs // { cargoTestExtraArgs = "--all-targets"; });
+          # buildPackage already runs every server test before installation.
+          tests = server;
 
           # Exercise installed files and startup without the source checkout.
           runtime = pkgs.runCommand "shprotify-runtime" { } ''
-            ${pkgs.python3}/bin/python ${./nix/check-runtime.py} \
+            ${pkgs.python3}/bin/python ${./scripts/check-runtime.py} \
               ${server}/bin/shprotify
             touch "$out"
           '';
@@ -187,6 +193,7 @@
         apps = {
           default = app;
           "${cargoPackage.name}" = app;
+          server = mkApp server;
         };
 
         checks = checks // {

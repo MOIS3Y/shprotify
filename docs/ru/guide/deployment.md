@@ -14,7 +14,7 @@
 Полный образ одновременно отдаёт Web на `/` и API на `/api/v1`.
 С [Traefik](./proxy.md) HTTPS обслуживает прокси, а порт `3000` остаётся
 внутри сети Docker. Для headless добавьте
-`SHPROTIFY_CLIENTS__WEB__ENABLED: "false"` в окружение сервиса.
+`SHPROTIFY_WEB__ENABLED: "false"` в окружение сервиса.
 
 ## Закрепите версию в Compose
 

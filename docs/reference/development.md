@@ -140,13 +140,14 @@ server's actual response, and compare the database reference with the
 migrations. Every successful push to `main` can deploy the site, including
 pushes that change only server code or build inputs.
 
-To test a client against the current development build, use
-`ghcr.io/mois3y/shprotify:main`. Set `SHPROTIFY_IMAGE` to that value in
-the `.env` next to your Compose file. To pick up changes, run
-`docker compose pull shprotify` and `docker compose up -d`. If you need
-the same server version throughout testing, use the image tagged
-`sha-<full-commit-sha>`. Use a separate data directory for development
-images.
+On `main`, CI builds one Docker image and tests it twice, first with
+the built-in Web client and then with `SHPROTIFY_WEB__ENABLED=false`.
+Only releases publish images to GHCR.
+
+For reproducible client tests, set `SHPROTIFY_IMAGE` to an exact release
+such as `ghcr.io/mois3y/shprotify:0.1.0`. Use `latest` to check the newest
+stable release. For unreleased changes, run `just server` or
+[build the image locally](../guide/nix.md).
 
 Dependabot checks Nix flake inputs and GitHub Actions versions once
 a month and proposes updates in pull requests.

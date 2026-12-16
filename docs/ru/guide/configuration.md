@@ -114,12 +114,12 @@ Shprotify читает TOML только по пути из `--config`. Если
 
 ## Встроенный Web-клиент
 
-Задайте `enabled` в секции `[clients.web]` или используйте
-`SHPROTIFY_CLIENTS__WEB__ENABLED`. Полный Nix-пакет и Docker включают Web
+Задайте `enabled` в секции `[web]` или используйте
+`SHPROTIFY_WEB__ENABLED`. Полный Nix-пакет и Docker включают Web
 по умолчанию. Пакет `server` и `cargo run` запускаются в headless-режиме.
 
 Для отдельно собранного Web-клиента укажите `directory` в той же секции
-или задайте `SHPROTIFY_CLIENTS__WEB__DIRECTORY`. В каталоге должен быть
+или задайте `SHPROTIFY_WEB__DIRECTORY`. В каталоге должен быть
 читаемый `index.html`. Относительные пути отсчитываются от рабочей
 директории сервера. Полный пакет подставляет путь к своему bundle.
 

@@ -25,9 +25,11 @@ env:
 jobs:
   verify:
     name: Check server and documentation
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    if: github.event_name != 'push' || github.ref_type != 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      pages-artifact: ${{ steps.site.outputs.artifact }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -43,23 +45,45 @@ jobs:
       - name: Run flake checks
         run: nix flake check --no-update-lock-file --print-build-logs
 
+      - name: Test the Docker image locally
+        if: github.ref == 'refs/heads/main'
+        run: |
+          version=$(nix eval --raw .#server.version --no-update-lock-file)
+          archive=$(nix build .#dockerImage --no-update-lock-file --no-link --print-out-paths)
+          docker load --input "$archive"
+          bash scripts/check-image.sh "$IMAGE:$version"
+
+      - name: Locate the checked Pages build
+        if: github.ref == 'refs/heads/main'
+        id: site
+        run: |
+          site=$(nix build .#docs --no-update-lock-file --no-link --print-out-paths)
+          echo "path=$site" >> "$GITHUB_OUTPUT"
+          echo "artifact=github-pages-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the Pages site
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5.0.0
+        with:
+          name: ${{ steps.site.outputs.artifact }}
+          path: ${{ steps.site.outputs.path }}
+          include-hidden-files: true
+          retention-days: 7
+
   publish:
     name: Check and publish image to GHCR
-    if: |
-      github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/main' || (github.event_name == 'push' && github.ref_type == 'tag'))
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
       packages: write
     concurrency:
-      group: ghcr-${{ github.ref_type }}
+      group: ghcr-release
       queue: max
     outputs:
       version: ${{ steps.version.outputs.value }}
       latest: ${{ steps.publish.outputs.latest }}
-      pages-artifact: ${{ steps.pages.outcome == 'success' && steps.site.outputs.artifact || '' }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -69,12 +93,10 @@ jobs:
         id: version
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/server/Cargo.toml", "rb"))["package"]["version"])')
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ||
-                  "$GITHUB_REF_NAME" != "v$version" ]]; then
-              echo "::error::Expected a stable release tag matching crates/server/Cargo.toml (v$version)."
-              exit 1
-            fi
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ||
+                "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected a stable release tag matching crates/server/Cargo.toml (v$version)."
+            exit 1
           fi
           echo "value=$version" >> "$GITHUB_OUTPUT"
 
@@ -88,43 +110,13 @@ jobs:
       - name: Run flake checks
         run: nix flake check --no-update-lock-file --print-build-logs
 
-      - name: Locate the checked Pages build
-        if: github.ref == 'refs/heads/main'
-        id: site
-        run: |
-          site=$(nix build .#docs --no-update-lock-file --no-link --print-out-paths)
-          echo "path=$site" >> "$GITHUB_OUTPUT"
-          echo "artifact=github-pages-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-
-      - name: Upload the Pages site
-        if: steps.site.outcome == 'success'
-        id: pages
-        uses: actions/upload-pages-artifact@v5.0.0
-        with:
-          name: ${{ steps.site.outputs.artifact }}
-          path: ${{ steps.site.outputs.path }}
-          include-hidden-files: true
-          retention-days: 7
-
       - name: Build and test the Docker image
         env:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
           archive=$(nix build .#dockerImage --no-update-lock-file --no-link --print-out-paths)
           docker load --input "$archive"
-          container=$(docker run --detach --publish 127.0.0.1::3000 "$IMAGE:$VERSION")
-          cleanup() {
-            if [[ "$?" != 0 ]]; then
-              docker logs "$container" >&2 || true
-            fi
-            docker rm --force --volumes "$container" >/dev/null
-          }
-          trap cleanup EXIT
-          address=$(docker port "$container" 3000/tcp)
-          curl --fail --silent --show-error --max-time 2 \
-            --retry 15 --retry-connrefused --retry-delay 1 \
-            "http://$address/api/v1/health" | jq --exit-status '.status == "ok"'
-          docker exec "$container" shprotify --version
+          bash scripts/check-image.sh "$IMAGE:$VERSION"
 
       - uses: docker/login-action@v4.8.0
         with:
@@ -138,30 +130,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.value }}
         run: |
-          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            docker tag "$IMAGE:$VERSION" "$IMAGE:sha-$GITHUB_SHA"
-            docker push "$IMAGE:sha-$GITHUB_SHA"
-            head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
-            if [[ "$head" == "$GITHUB_SHA" ]]; then
-              docker tag "$IMAGE:$VERSION" "$IMAGE:main"
-              docker push "$IMAGE:main"
-            fi
-          else
-            docker push "$IMAGE:$VERSION"
-            newest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name' |
-              awk '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/' |
-              sort -V | tail -n 1)
-            if [[ "$GITHUB_REF_NAME" == "$newest" ]]; then
-              docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
-              docker push "$IMAGE:latest"
-              echo 'latest=true' >> "$GITHUB_OUTPUT"
-            fi
+          docker push "$IMAGE:$VERSION"
+          newest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name' |
+            awk '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/' |
+            sort -V | tail -n 1)
+          if [[ "$GITHUB_REF_NAME" == "$newest" ]]; then
+            docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+            docker push "$IMAGE:latest"
+            echo 'latest=true' >> "$GITHUB_OUTPUT"
           fi
 
   pages:
     name: Deploy documentation
-    if: "!cancelled() && needs.publish.outputs.pages-artifact != ''"
-    needs: publish
+    if: github.ref == 'refs/heads/main' && needs.verify.outputs.pages-artifact != ''
+    needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -187,7 +169,7 @@ jobs:
         id: deploy
         uses: actions/deploy-pages@v5.0.1
         with:
-          artifact_name: ${{ needs.publish.outputs.pages-artifact }}
+          artifact_name: ${{ needs.verify.outputs.pages-artifact }}
 
   release:
     name: Create GitHub release
