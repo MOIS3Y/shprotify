@@ -29,7 +29,9 @@ pub use shprotify_sdk::{
     AutomationSchedule, AutomationStatus, ClearedHistory, MissingObject,
     MissingPage, StorageCheck, StorageStatus,
 };
-pub use shprotify_sdk::{Configuration, Setting, SettingSource};
+pub use shprotify_sdk::{
+    Configuration, CreatedKey, PersonalKey, Setting, SettingSource,
+};
 pub use shprotify_sdk::{
     LyricLine, Lyrics, LyricsSource, Mood, MoodMix, MoodShelfItem, MoodStatus,
     PersonalMix,
@@ -262,6 +264,132 @@ impl Connection {
         }
         self.clear_session();
         Ok(())
+    }
+
+    /// Save contact details and refresh the cached profile in place.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::update_contact`] for validation and authorization errors.
+    pub async fn update_contact(
+        &mut self,
+        first_name: Option<&str>,
+        last_name: Option<&str>,
+        email: Option<&str>,
+    ) -> Result<(), Error> {
+        let (credential, account) =
+            self.session.as_mut().ok_or(Error::SignInRequired)?;
+        *account = self
+            .client
+            .update_contact(credential, first_name, last_name, email)
+            .await?;
+        Ok(())
+    }
+
+    /// List an account's keys as an administrator.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::account_keys`] for request errors.
+    pub async fn account_keys(
+        &self,
+        user: i64,
+    ) -> Result<Vec<PersonalKey>, Error> {
+        self.client
+            .account_keys(self.require_credential()?, user)
+            .await
+    }
+
+    /// Issue a permanent key for another user, returning the secret once.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::issue_account_key`] for request errors.
+    pub async fn issue_account_key(
+        &self,
+        user: i64,
+        name: &str,
+    ) -> Result<String, Error> {
+        self.client
+            .issue_account_key(self.require_credential()?, user, name)
+            .await
+    }
+
+    /// Revoke one key for the specified user.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::revoke_account_key`] for request errors.
+    pub async fn revoke_account_key(
+        &self,
+        user: i64,
+        key: i64,
+    ) -> Result<(), Error> {
+        self.client
+            .revoke_account_key(self.require_credential()?, user, key)
+            .await
+    }
+
+    /// Revoke every key for the specified user.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::revoke_account_keys`] for request errors.
+    pub async fn revoke_account_keys(&self, user: i64) -> Result<(), Error> {
+        self.client
+            .revoke_account_keys(self.require_credential()?, user)
+            .await
+    }
+
+    /// Change the password and forget the revoked credential on success.
+    /// The caller must also remove any persisted copy.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::change_password`] for authentication and input errors.
+    pub async fn change_password(
+        &mut self,
+        current: &str,
+        new: &str,
+    ) -> Result<(), Error> {
+        self.client
+            .change_password(self.require_credential()?, current, new)
+            .await?;
+        self.clear_session();
+        Ok(())
+    }
+
+    /// List this account's personal keys without their secrets.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::personal_keys`] for request errors.
+    pub async fn personal_keys(&self) -> Result<Vec<PersonalKey>, Error> {
+        self.client.personal_keys(self.require_credential()?).await
+    }
+
+    /// Issue a key and return its secret once.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::create_key`] for validation and authorization errors.
+    pub async fn create_key(
+        &self,
+        name: &str,
+        password: &str,
+    ) -> Result<CreatedKey, Error> {
+        self.client
+            .create_key(self.require_credential()?, name, password)
+            .await
+    }
+
+    /// Revoke a personal key by its stable ID.
+    ///
+    /// # Errors
+    ///
+    /// See [`Client::revoke_key`] for lookup and request errors.
+    pub async fn revoke_key(&self, id: i64) -> Result<(), Error> {
+        self.client.revoke_key(self.require_credential()?, id).await
     }
 
     /// List accounts with the current administrator session.

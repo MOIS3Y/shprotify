@@ -104,8 +104,8 @@ pub(crate) fn media_token() -> anyhow::Result<String> {
     random_token("shm_")
 }
 
-/// Authenticated session digest; personal keys cannot be logged out.
-pub(crate) struct CurrentSession(pub(crate) String);
+/// A verified password session with its account and credential digest.
+pub(crate) struct CurrentSession(pub(crate) CurrentCredential);
 
 impl<S> FromRequestParts<S> for CurrentSession
 where
@@ -119,11 +119,35 @@ where
         parts: &mut Parts,
         state: &S,
     ) -> Result<Self, Self::Rejection> {
+        let credential =
+            CurrentCredential::from_request_parts(parts, state).await?;
         if !bearer(parts)?.starts_with("shs_") {
-            return Err(ApiError::Unauthorized);
+            return Err(ApiError::SessionRequired);
         }
-        CurrentUser::from_request_parts(parts, state).await?;
-        Ok(Self(digest(bearer(parts)?)))
+        Ok(Self(credential))
+    }
+}
+
+/// Only a signed-in administrator can mutate accounts or credentials.
+pub(crate) struct AdminSession(pub(crate) CurrentCredential);
+
+impl<S> FromRequestParts<S> for AdminSession
+where
+    S: Send + Sync,
+    SqlitePool: FromRef<S>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let CurrentSession(caller) =
+            CurrentSession::from_request_parts(parts, state).await?;
+        if caller.user.role != Role::Admin {
+            return Err(ApiError::Forbidden);
+        }
+        Ok(Self(caller))
     }
 }
 

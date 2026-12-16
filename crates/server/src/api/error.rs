@@ -9,7 +9,7 @@
 //!
 //! - 400: `bad_request`, malformed JSON or invalid query/path parameters.
 //! - 401: `unauthorized`, absent/invalid key; includes `WWW-Authenticate`.
-//! - 403: `forbidden`, authenticated account lacks administrator privileges.
+//! - 403: `forbidden`, insufficient role or password session required.
 //! - 413: `payload_too_large`, request body exceeds the extractor limit.
 //! - 415: `unsupported_media_type`, JSON content type is required.
 //! - 416: `range_not_satisfiable`, invalid/unavailable requested bytes.
@@ -41,6 +41,9 @@ pub(crate) enum ApiError {
     /// Authenticated account lacks permission for a shared operation.
     #[error("Administrator role required")]
     Forbidden,
+    /// Permanent credentials cannot manage account security.
+    #[error("Sign in with a password to manage account security")]
+    SessionRequired,
     /// Missing, malformed, expired, or revoked bearer credential.
     #[error("Authentication required")]
     Unauthorized,
@@ -133,7 +136,9 @@ impl IntoResponse for ApiError {
                 (StatusCode::TOO_MANY_REQUESTS, "too_many_requests")
             }
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
-            Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+            Self::Forbidden | Self::SessionRequired => {
+                (StatusCode::FORBIDDEN, "forbidden")
+            }
             Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
             Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
             Self::Validation(_) => {

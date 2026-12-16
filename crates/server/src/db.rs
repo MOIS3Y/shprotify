@@ -19,6 +19,7 @@ pub(crate) mod import_publication;
 pub(crate) mod imports;
 pub(crate) mod indexing;
 pub(crate) mod insights;
+pub(crate) mod keys;
 pub(crate) mod lyrics;
 mod matching;
 pub(crate) mod media;

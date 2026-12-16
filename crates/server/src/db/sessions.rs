@@ -60,6 +60,29 @@ pub(crate) async fn set_password_by_id(
     Ok(user)
 }
 
+/// Recheck after Argon2. Every password reset revokes all sessions in the
+/// same transaction, so an old password can never overwrite a newer reset.
+pub(crate) async fn change_password(
+    pool: &SqlitePool,
+    session: &str,
+    hash: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let id = sqlx::query_scalar(
+        "UPDATE users SET updated_at = unixepoch() WHERE id IN (
+            SELECT user_id FROM user_sessions
+            WHERE digest = ? AND expires_at > unixepoch()
+        ) RETURNING id",
+    )
+    .bind(session)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(id) = id else { return Ok(false) };
+    replace_password(&mut tx, id, hash).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 /// Replace the hash and revoke sessions inside the caller's transaction.
 pub(super) async fn replace_password(
     connection: &mut SqliteConnection,

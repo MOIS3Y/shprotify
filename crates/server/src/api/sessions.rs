@@ -80,7 +80,7 @@ async fn login(
 ) -> Result<Response, ApiError> {
     let Json(input) = input?;
     let password = Zeroizing::new(input.password);
-    if auth::password::validate(&password).is_err() {
+    if !auth::password::valid_existing(&password) {
         return Err(ApiError::Unauthorized);
     }
     let permit = auth::password::admit()?;
@@ -115,7 +115,7 @@ async fn login(
         .into_response())
 }
 
-/// Revoke the presented active session; personal keys require CLI revocation.
+/// Revoke the presented password session. Keys are revoked separately.
 #[utoipa::path(post, path = "/auth/logout", tag = "Authentication",
     security(("personal_key" = [])), responses(
         (status = 204, description = "Current session revoked"),
@@ -123,10 +123,16 @@ async fn login(
         (status = 500, response = ErrorResponse)
     ))]
 async fn logout(
-    auth::CurrentSession(digest): auth::CurrentSession,
+    session: Result<auth::CurrentSession, ApiError>,
     State(state): State<SessionState>,
 ) -> Result<StatusCode, ApiError> {
-    db::sessions::revoke(&state.pool, &digest).await?;
+    // Keep logout's existing 401 contract for non-session credentials.
+    let auth::CurrentSession(caller) =
+        session.map_err(|error| match error {
+            ApiError::SessionRequired => ApiError::Unauthorized,
+            other => other,
+        })?;
+    db::sessions::revoke(&state.pool, &caller.digest).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

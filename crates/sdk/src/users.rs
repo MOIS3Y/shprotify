@@ -1,4 +1,4 @@
-//! Administrative account operations on the public API.
+//! Personal and administrative account operations on the public API.
 
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -61,7 +61,205 @@ pub struct AvatarSettings {
     pub enabled: bool,
 }
 
+/// Public metadata for one permanent personal key.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct PersonalKey {
+    /// Stable identifier used for revocation.
+    pub id: i64,
+    /// User-facing label.
+    pub name: String,
+    /// Unix seconds, absent for legacy keys.
+    pub created_at: Option<i64>,
+}
+
+/// One-time secret delivery. Deliberately omits Debug and Serialize.
+#[derive(Deserialize)]
+pub struct CreatedKey {
+    /// Metadata also available in the key list.
+    #[serde(flatten)]
+    pub key: PersonalKey,
+    /// Store securely. This value cannot be retrieved again.
+    pub token: String,
+}
+
 impl Client {
+    /// Replace the caller's contact fields. None clears the field.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, validation or request errors.
+    pub async fn update_contact(
+        &self,
+        session: &Credential,
+        first_name: Option<&str>,
+        last_name: Option<&str>,
+        email: Option<&str>,
+    ) -> Result<Account, Error> {
+        self.account_request(Method::PUT, "me/profile", session,
+            Some(json!({"first_name":first_name,"last_name":last_name,"email":email})),
+        ).await?.json()
+    }
+
+    /// List key metadata for an account as an administrator.
+    ///
+    /// # Errors
+    ///
+    /// Returns authorization, lookup or transport errors.
+    pub async fn account_keys(
+        &self,
+        session: &Credential,
+        user: i64,
+    ) -> Result<Vec<PersonalKey>, Error> {
+        self.get(&format!("users/{user}/keys"), Some(session))
+            .await?
+            .json()
+    }
+
+    /// Issue a named key for another account and return its secret once.
+    ///
+    /// # Errors
+    ///
+    /// Returns authorization, validation, limit or transport errors.
+    pub async fn issue_account_key(
+        &self,
+        session: &Credential,
+        user: i64,
+        name: &str,
+    ) -> Result<String, Error> {
+        #[derive(Deserialize)]
+        struct IssuedKey {
+            token: String,
+        }
+        let issued: IssuedKey = self
+            .account_request(
+                Method::POST,
+                &format!("users/{user}/keys"),
+                session,
+                Some(json!({"name":name})),
+            )
+            .await?
+            .json()?;
+        Ok(issued.token)
+    }
+
+    /// Revoke one key belonging to the selected account.
+    ///
+    /// # Errors
+    ///
+    /// Returns authorization, lookup or transport errors.
+    pub async fn revoke_account_key(
+        &self,
+        session: &Credential,
+        user: i64,
+        key: i64,
+    ) -> Result<(), Error> {
+        self.account_request(
+            Method::DELETE,
+            &format!("users/{user}/keys/{key}"),
+            session,
+            None,
+        )
+        .await?
+        .no_content()
+    }
+
+    /// Revoke all keys for an account while retaining password sessions.
+    ///
+    /// # Errors
+    ///
+    /// Returns authorization, lookup or transport errors.
+    pub async fn revoke_account_keys(
+        &self,
+        session: &Credential,
+        user: i64,
+    ) -> Result<(), Error> {
+        self.account_request(
+            Method::DELETE,
+            &format!("users/{user}/keys"),
+            session,
+            None,
+        )
+        .await?
+        .no_content()
+    }
+
+    /// Change the current password and invalidate all password sessions.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication, password validation or request errors.
+    pub async fn change_password(
+        &self,
+        session: &Credential,
+        current_password: &str,
+        new_password: &str,
+    ) -> Result<(), Error> {
+        self.account_request(
+            Method::PUT,
+            "me/password",
+            session,
+            Some(json!({
+                "current_password": current_password,
+                "new_password": new_password
+            })),
+        )
+        .await?
+        .no_content()
+    }
+
+    /// List personal key metadata, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication or request errors.
+    pub async fn personal_keys(
+        &self,
+        session: &Credential,
+    ) -> Result<Vec<PersonalKey>, Error> {
+        self.get("me/keys", Some(session)).await?.json()
+    }
+
+    /// Issue a named permanent bearer credential.
+    ///
+    /// # Errors
+    ///
+    /// Returns password, key limit, name validation or request errors.
+    pub async fn create_key(
+        &self,
+        session: &Credential,
+        name: &str,
+        current_password: &str,
+    ) -> Result<CreatedKey, Error> {
+        self.account_request(
+            Method::POST,
+            "me/keys",
+            session,
+            Some(json!({"name": name, "current_password": current_password})),
+        )
+        .await?
+        .json_status(StatusCode::CREATED)
+    }
+
+    /// Revoke one key belonging to the current account.
+    ///
+    /// # Errors
+    ///
+    /// Returns lookup, authentication or request errors.
+    pub async fn revoke_key(
+        &self,
+        session: &Credential,
+        id: i64,
+    ) -> Result<(), Error> {
+        self.account_request(
+            Method::DELETE,
+            &format!("me/keys/{id}"),
+            session,
+            None,
+        )
+        .await?
+        .no_content()
+    }
+
     /// Read private avatar settings for the signed-in account.
     ///
     /// # Errors
@@ -181,7 +379,7 @@ impl Client {
         password: &str,
         role: AccountRole,
     ) -> Result<Account, Error> {
-        self.admin_request(
+        self.account_request(
             Method::POST,
             "users",
             session,
@@ -209,7 +407,7 @@ impl Client {
         role: Option<AccountRole>,
         password: Option<&str>,
     ) -> Result<Account, Error> {
-        self.admin_request(
+        self.account_request(
             Method::PUT,
             &format!("users/{id}"),
             session,
@@ -230,7 +428,7 @@ impl Client {
         id: i64,
         role: AccountRole,
     ) -> Result<Account, Error> {
-        self.admin_request(
+        self.account_request(
             Method::PUT,
             &format!("users/{id}/role"),
             session,
@@ -251,7 +449,7 @@ impl Client {
         id: i64,
         password: &str,
     ) -> Result<Account, Error> {
-        self.admin_request(
+        self.account_request(
             Method::PUT,
             &format!("users/{id}/password"),
             session,
@@ -273,7 +471,7 @@ impl Client {
         id: i64,
         name: &str,
     ) -> Result<(), Error> {
-        self.admin_request(
+        self.account_request(
             Method::POST,
             &format!("users/{id}/deletion"),
             session,
@@ -293,7 +491,7 @@ impl Client {
         session: &Credential,
         id: i64,
     ) -> Result<(), Error> {
-        self.admin_request(
+        self.account_request(
             Method::DELETE,
             &format!("users/{id}/sessions"),
             session,
@@ -303,7 +501,7 @@ impl Client {
         .no_content()
     }
 
-    async fn admin_request(
+    async fn account_request(
         &self,
         method: Method,
         path: &str,

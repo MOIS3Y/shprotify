@@ -1,7 +1,7 @@
 //! Session actions and presentation for the current browser tab.
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{LogOut, Monitor, UserRound};
+use dioxus_icons::lucide::{LogOut, Monitor, ShieldCheck, UserRound};
 use shprotify_core::{Connection, Error};
 
 use crate::{
@@ -16,8 +16,15 @@ use crate::{
 };
 
 mod avatar;
+mod profile;
+mod security;
 pub(crate) use avatar::AccountAvatar;
 use avatar::AvatarPreference;
+pub(crate) use profile::ProfileFields;
+pub(crate) use security::{KeyManager, ManagedKeys};
+
+/// Shown only when setting a new password.
+pub(crate) const PASSWORD_HINT: &str = "Use at least 12 characters.";
 
 /// Share logout and its pending state with the page and sidebar.
 #[derive(Clone, Copy)]
@@ -196,6 +203,7 @@ pub(crate) fn AccountPage() -> Element {
     let state: AppState = use_context();
     let actions: SessionActions = use_context();
     let player: Player = use_context();
+    let mut editing = use_signal(|| false);
     let connection = state.connection.read();
     let Some(connection) = connection.as_ref() else {
         return rsx! {};
@@ -214,6 +222,8 @@ pub(crate) fn AccountPage() -> Element {
             .flatten()
             .collect::<Vec<_>>()
             .join(" ");
+    let first = account.first_name.as_deref().unwrap_or("Not set");
+    let last = account.last_name.as_deref().unwrap_or("Not set");
     let email = account.email.as_deref().unwrap_or("Not set");
     let signing_out = (actions.signing_out)();
     rsx! {
@@ -240,10 +250,22 @@ pub(crate) fn AccountPage() -> Element {
                 }
                 div { class: "account-settings",
                     Card { class: "account-panel",
-                        h2 { UserRound { size: "1.25rem" } "Profile" }
+                        header {
+                            h2 { UserRound { size: "1.25rem" } "Profile" }
+                            Button {
+                                variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                                aria_label: "Edit profile", title: "Edit profile",
+                                onclick: move |_| editing.set(true),
+                                dioxus_icons::lucide::Pencil { size: "1rem" }
+                            }
+                        }
                         dl {
                             dt { "Username" }
                             dd { "{account.name}" }
+                            dt { "First name" }
+                            dd { "{first}" }
+                            dt { "Last name" }
+                            dd { "{last}" }
                             dt { "Email" }
                             dd { "{email}" }
                         }
@@ -253,7 +275,11 @@ pub(crate) fn AccountPage() -> Element {
                     }
                     Card { class: "account-panel",
                         header {
-                            h2 { Monitor { size: "1.25rem" } "Browser session" }
+                            h2 { ShieldCheck { size: "1.25rem" } "Security" }
+                            security::ChangePassword {}
+                        }
+                        header { class: "browser-session",
+                            strong { Monitor { size: "1rem" } "Browser session" }
                             Button {
                                 r#type: "button", variant: ButtonVariant::Outline,
                                 disabled: signing_out || player.busy(),
@@ -273,6 +299,14 @@ pub(crate) fn AccountPage() -> Element {
                                 dd { AccountTime { timestamp: expires_at } }
                             }
                         }
+                    }
+                    KeyManager {}
+                }
+                if editing() {
+                    profile::EditProfile {
+                        account: account.clone(),
+                        gravatar: connection.capabilities().gravatar_enabled,
+                        on_close: move |_| editing.set(false),
                     }
                 }
             }

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::{Pencil, Plus, Trash2, Users, X};
+use dioxus_icons::lucide::{KeyRound, Pencil, Plus, Trash2, Users, X};
 use dioxus_primitives::{
     dialog::{DialogContent, DialogRoot, DialogTitle},
     toast::{ToastOptions, use_toast},
@@ -21,7 +21,9 @@ use crate::{
         switch::Switch,
     },
     history::displayed_date,
-    session::AppState,
+    session::{
+        AppState, KeyManager, ManagedKeys, PASSWORD_HINT, ProfileFields,
+    },
 };
 
 enum Change {
@@ -42,10 +44,11 @@ enum Confirmation {
     RevokeSessions,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum AccountDialog {
     Create,
     Edit(i64),
+    Keys(i64, String),
     Delete(i64),
 }
 
@@ -94,7 +97,7 @@ fn UserManagement(initial_dialog: Option<AccountDialog>) -> Element {
 #[component]
 fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
     let mut offset = use_signal(|| 0);
-    let mut dialog = use_signal(|| initial_dialog);
+    let mut dialog = use_signal(|| initial_dialog.clone());
     let nav = use_navigator();
     let close_dialog = use_callback(move |()| {
         dialog.set(None);
@@ -134,7 +137,7 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
         Card { class: "for-you-wave users-hero",
             div { class: "for-you-wave-copy",
                 h2 { "User accounts" }
-                p { "Control who can access your server and manage their roles, passwords, and sessions." }
+                p { "Control who can access your server and manage roles, passwords, sessions, and API keys." }
                 Button { onclick: move |_| dialog.set(Some(AccountDialog::Create)),
                     Plus { size: "1rem" }
                     "Add user"
@@ -159,6 +162,7 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                             for account in &page.items {
                                 {
                                     let id = account.id;
+                                    let username = account.name.clone();
                                     let role = match account.role.as_str() {
                                         "admin" => "Administrator",
                                         "member" => "Member",
@@ -196,6 +200,19 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                                                         onclick: move |_| dialog.set(Some(AccountDialog::Edit(id))),
                                                         Pencil { size: "1rem" }
                                                     }
+                                                    Button {
+                                                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                                                        aria_label: "API keys for {account.name}",
+                                                        title: "API keys for {account.name}",
+                                                        onclick: move |_| {
+                                                            if id == admin_id {
+                                                                nav.push(Route::Account {});
+                                                            } else {
+                                                                dialog.set(Some(AccountDialog::Keys(id, username.clone())));
+                                                            }
+                                                        },
+                                                        KeyRound { size: "1rem" }
+                                                    }
                                                     if account.role == "member" {
                                                         Button {
                                                             variant: ButtonVariant::Ghost, "data-size": "icon-sm",
@@ -223,6 +240,12 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                 UserEditor {
                     key: "{id}", id, admin_id,
                     on_close: close_dialog, on_saved: saved,
+                }
+            },
+            Some(AccountDialog::Keys(id, name)) => rsx! {
+                KeyManager {
+                    key: "{id}",
+                    managed: ManagedKeys { id, name, on_close: close_dialog },
                 }
             },
             Some(AccountDialog::Delete(id)) => rsx! {
@@ -424,7 +447,7 @@ fn use_account_change(
                         } else {
                             "Account updated."
                         },
-                        id == admin_id && password.is_some(),
+                        false,
                         id == admin_id
                             && (role.is_some()
                                 || connection.account().is_some_and(
@@ -576,11 +599,7 @@ fn EditAccount(
         ),
         Confirmation::SavePassword => (
             "Save password change?",
-            if demoting {
-                "Your password sessions will end and your account will become a member.".into()
-            } else {
-                format!("All password sessions for {name} will end.")
-            },
+            format!("All password sessions for {name} will end."),
             "Save changes",
         ),
         Confirmation::RevokeSessions => (
@@ -607,7 +626,9 @@ fn EditAccount(
                 },
                 ProfileFields { profile, disabled }
                 RoleField { label_id: role_label, role: selected_role, disabled }
-                PasswordField { password, required: false, disabled }
+                if !own_account {
+                    PasswordField { password, required: false, disabled }
+                }
                 dl { class: "user-dates",
                     div { dt { "Created" } dd { AccountDate { timestamp: account.created_at } } }
                     div { dt { "Updated" } dd { AccountDate { timestamp: account.updated_at } } }
@@ -650,6 +671,7 @@ fn PasswordField(
                 value: password(),
                 oninput: move |event: FormEvent| password.set(event.value()),
             }
+            small { class: "muted", "{PASSWORD_HINT}" }
         }
     }
 }
@@ -662,55 +684,6 @@ fn AccountDate(timestamp: Option<i64>) -> Element {
     } else {
         rsx! { span { title: "Not recorded", aria_label: "Not recorded", "—" } }
     }
-}
-
-#[component]
-fn ProfileFields(
-    mut profile: Signal<AccountProfile>,
-    disabled: bool,
-) -> Element {
-    let values = profile.read();
-    rsx! {
-        label { "Username"
-            Input { name: "name", required: true, disabled, maxlength: 64,
-                value: values.name.clone(), autocomplete: "off",
-                oninput: move |event: FormEvent| profile.write().name = event.value(),
-            }
-        }
-        div { class: "user-names",
-            label { "First name"
-                Input { name: "first_name", disabled,
-                    value: values.first_name.as_deref().unwrap_or_default(),
-                    autocomplete: "off",
-                    oninput: move |event: FormEvent| {
-                        profile.write().first_name = optional_text(event.value());
-                    },
-                }
-            }
-            label { "Last name"
-                Input { name: "last_name", disabled,
-                    value: values.last_name.as_deref().unwrap_or_default(),
-                    autocomplete: "off",
-                    oninput: move |event: FormEvent| {
-                        profile.write().last_name = optional_text(event.value());
-                    },
-                }
-            }
-        }
-        label { "Email"
-            Input { name: "email", r#type: "email", disabled, maxlength: 254,
-                value: values.email.as_deref().unwrap_or_default(),
-                autocomplete: "off",
-                oninput: move |event: FormEvent| {
-                    profile.write().email = optional_text(event.value());
-                },
-            }
-        }
-    }
-}
-
-fn optional_text(value: String) -> Option<String> {
-    (!value.is_empty()).then_some(value)
 }
 
 #[component]

@@ -12,13 +12,27 @@ static WORKERS: Semaphore = Semaphore::const_new(2);
 /// Maximum UTF-8 password size; input is never silently truncated.
 pub(crate) const MAX_BYTES: usize = 1024;
 
-/// Require 12–1024 UTF-8 bytes without control characters; preserve spaces.
-pub(crate) fn validate(password: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        (12..=MAX_BYTES).contains(&password.len())
-            && !password.chars().any(char::is_control),
-        "Password must be 12–1024 UTF-8 bytes without control characters"
-    );
+/// Older passwords could contain fewer than 12 characters in 12 bytes.
+pub(crate) fn valid_existing(password: &str) -> bool {
+    password.len() >= 12 && validate_input(password).is_ok()
+}
+
+/// Check new passwords without trimming or normalizing their contents.
+pub(crate) fn validate_new(password: &str) -> Result<(), &'static str> {
+    validate_input(password)?;
+    if password.chars().count() < 12 {
+        return Err("Use at least 12 characters for your password.");
+    }
+    Ok(())
+}
+
+fn validate_input(password: &str) -> Result<(), &'static str> {
+    if password.len() > MAX_BYTES {
+        return Err("This password is too long. Try a shorter one.");
+    }
+    if password.chars().any(char::is_control) {
+        return Err("Remove tabs, line breaks and other control characters.");
+    }
     Ok(())
 }
 
@@ -39,7 +53,7 @@ fn encode(password: &str) -> anyhow::Result<String> {
 pub(crate) async fn hash(
     password: Zeroizing<String>,
 ) -> anyhow::Result<String> {
-    validate(&password)?;
+    validate_new(&password).map_err(anyhow::Error::msg)?;
     let permit = WORKERS.acquire().await?;
     hash_admitted(password, permit).await
 }
@@ -96,12 +110,23 @@ mod tests {
     #[test]
     fn validates_password_boundaries() {
         for input in ["", "short", "long enough\n", &"a".repeat(1025)] {
-            assert!(validate(input).is_err());
+            assert!(validate_new(input).is_err());
         }
         for input in ["  some spaces  ", "длинный пароль", &"x".repeat(1024)]
         {
-            assert!(validate(input).is_ok());
+            assert!(validate_new(input).is_ok());
         }
+    }
+
+    #[test]
+    fn counts_unicode_scalars_but_bounds_utf8_bytes() {
+        for ch in ["я", "🎵"] {
+            assert!(validate_new(&ch.repeat(11)).is_err());
+            assert!(validate_new(&ch.repeat(12)).is_ok());
+        }
+        assert!(validate_new(&"🎵".repeat(256)).is_ok());
+        assert!(validate_new(&"🎵".repeat(257)).is_err());
+        assert!(validate_new("long password\t").is_err());
     }
 
     /// Every encoding has a fresh salt and the selected Argon2id parameters.

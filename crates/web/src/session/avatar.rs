@@ -58,7 +58,8 @@ pub(super) fn AvatarPreference() -> Element {
     let mut app: AppState = use_context();
     let mut busy = use_signal(|| false);
     let mut save_failed = use_signal(|| false);
-    let mut settings = use_resource(move || {
+    let settings = use_resource(move || {
+        let _ = (app.avatar_revision)();
         let revision = (app.revision)();
         let snapshot = app.snapshot();
         async move {
@@ -119,7 +120,6 @@ pub(super) fn AvatarPreference() -> Element {
                                 match result {
                                     Ok(_) => {
                                         *app.avatar_revision.write() += 1;
-                                        settings.restart();
                                     }
                                     Err(_) => save_failed.set(true),
                                 }

@@ -32,6 +32,7 @@ mod releases;
 mod removals;
 mod scans;
 mod search;
+mod security;
 mod sessions;
 mod shares;
 mod storage;
@@ -228,6 +229,7 @@ pub(crate) fn router_with_services(
             stream,
             lyrics,
         ))
+        .merge(security::router(pool.clone()))
         .merge(sessions::router(pool.clone(), *auth))
         .merge(personal::router(pool.clone()))
         .merge(avatar::router(

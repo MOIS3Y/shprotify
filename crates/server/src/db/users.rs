@@ -73,18 +73,14 @@ pub(crate) async fn issue(
     pool: &SqlitePool,
     name: &str,
     digest: &str,
-) -> Result<User, sqlx::Error> {
-    let mut tx = pool.begin().await?;
+) -> Result<User, super::keys::IssueError> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let user: User =
         sqlx::query_as("SELECT id, name, role FROM users WHERE name = ?")
             .bind(name)
             .fetch_one(&mut *tx)
             .await?;
-    sqlx::query("INSERT INTO user_keys (digest, user_id) VALUES (?, ?)")
-        .bind(digest)
-        .bind(user.id)
-        .execute(&mut *tx)
-        .await?;
+    super::keys::insert(&mut tx, user.id, "CLI key", digest).await?;
     tx.commit().await?;
     Ok(user)
 }
@@ -304,6 +300,30 @@ pub(crate) async fn set_gravatar(
     .await
 }
 
+/// A user may update only contact fields. Never write the username or role
+/// from a potentially stale session. Email changes reset Gravatar via trigger.
+pub(crate) async fn update_contact(
+    pool: &SqlitePool,
+    id: i64,
+    first: Option<&str>,
+    last: Option<&str>,
+    email: Option<&str>,
+) -> Result<ManagedUser, sqlx::Error> {
+    sqlx::query_as(concat!(
+        "UPDATE users SET first_name = ?1, last_name = ?2, email = ?3,
+         updated_at = CASE WHEN first_name IS NOT ?1 OR last_name IS NOT ?2
+            OR email IS NOT ?3 THEN unixepoch() ELSE updated_at END
+         WHERE id = ?4 RETURNING ",
+        managed_columns!()
+    ))
+    .bind(first)
+    .bind(last)
+    .bind(email)
+    .bind(id)
+    .fetch_one(pool)
+    .await
+}
+
 /// Save one edit atomically, including optional permissions and password.
 pub(crate) async fn update_profile(
     pool: &SqlitePool,
@@ -371,19 +391,16 @@ pub(crate) async fn set_role_by_id(
 pub(crate) async fn issue_by_id(
     pool: &SqlitePool,
     id: i64,
+    name: &str,
     digest: &str,
-) -> Result<User, sqlx::Error> {
+) -> Result<User, super::keys::IssueError> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let user: User =
         sqlx::query_as("SELECT id, name, role FROM users WHERE id = ?")
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
-    sqlx::query("INSERT INTO user_keys (digest, user_id) VALUES (?, ?)")
-        .bind(digest)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    super::keys::insert(&mut tx, user.id, name, digest).await?;
     tx.commit().await?;
     Ok(user)
 }

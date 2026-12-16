@@ -3210,6 +3210,54 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .account-panel time { font-variant-numeric: tabular-nums; }
 
+.account-panel .browser-session {
+  border-top: 1px solid var(--color-border);
+  padding-top: 1rem;
+}
+.browser-session strong {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+}
+.managed-keys {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+.managed-keys header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem;
+  overflow-wrap: anywhere;
+}
+.account-key {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  border-top: 1px solid var(--color-border);
+  padding-top: 1rem;
+}
+.account-key > div { min-width: 0; overflow-wrap: anywhere; }
+.account-key small {
+  display: block;
+  margin-top: .2rem;
+  color: var(--color-muted-text);
+}
+.key-hint, .security-form p { margin: 0; font-size: .9rem; }
+.security-form { grid-template-columns: minmax(0, 1fr); }
+.key-secret {
+  padding: .85rem;
+  background: var(--color-recessed-surface);
+  border: 1px solid var(--color-border);
+  border-radius: .5rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 /* About */
 
 .about-dialog {
@@ -3440,7 +3488,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   font-variant-numeric: tabular-nums;
 }
 .user-table .user-actions-col {
-  width: 6rem;
+  width: 8rem;
   text-align: end;
 }
 .user-row-actions {
@@ -6398,9 +6446,9 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
     min-inline-size: 44px;
     min-block-size: 44px;
   }
-  .user-table tbody .user-name-cell { grid-column: 1 / span 4; }
+  .user-table tbody .user-name-cell { grid-column: 1 / span 3; }
   .user-table tbody .user-actions-col {
-    grid-area: 1 / 5 / auto / span 2;
+    grid-area: 1 / 4 / auto / span 3;
     width: auto;
   }
   .user-table tbody .user-role { color: var(--color-muted-text); }

@@ -119,7 +119,10 @@ pub use playlists::{
 pub use scans::{ClearedHistory, ScanIssue, ScanJob, ScanPage, ScanStatus};
 #[cfg(not(target_arch = "wasm32"))]
 pub use transport::AudioDownload;
-pub use users::{AccountPage, AccountProfile, AccountRole, AvatarSettings};
+pub use users::{
+    AccountPage, AccountProfile, AccountRole, AvatarSettings, CreatedKey,
+    PersonalKey,
+};
 pub use wave::{WaveRequest, WaveTrack};
 
 use http::Method;

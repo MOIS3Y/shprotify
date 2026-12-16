@@ -402,7 +402,7 @@ async fn schema_documents_every_administrative_operation() {
             }
         }
     }
-    assert_eq!(count, 49);
+    assert_eq!(count, 51);
     assert!(schema["paths"]["/api/v1/artists"]["get"]["security"][0]["personal_key"].is_array());
     assert_eq!(
         schema["components"]["schemas"]["Role"]["enum"],

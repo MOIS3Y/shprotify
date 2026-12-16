@@ -1,11 +1,12 @@
-//! Administrator-only account provisioning and credential management.
+//! Account provisioning, contact profiles and administrator key management.
 
 use super::{
     error::{ApiError, ErrorResponse},
     pagination::Pagination,
+    security::{key_name, password_hash},
 };
 use crate::{
-    auth::{self, Admin, CurrentCredential, Role, User},
+    auth::{self, Admin, AdminSession, CurrentSession, Role, User},
     db::{
         self,
         users::{DeleteError, ManagedUser, Profile},
@@ -26,7 +27,7 @@ use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use zeroize::Zeroizing;
 
-/// Register administrative operations; every handler authenticates first.
+/// Register account operations. Every handler authenticates first.
 pub(super) fn router(pool: SqlitePool) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(create_user, list_users))
@@ -34,10 +35,64 @@ pub(super) fn router(pool: SqlitePool) -> OpenApiRouter {
         .routes(routes!(delete_user))
         .routes(routes!(set_role))
         .routes(routes!(set_password))
-        .routes(routes!(issue_key, revoke_keys))
+        .routes(routes!(list_user_keys, issue_key, revoke_keys))
+        .routes(routes!(revoke_user_key))
+        .routes(routes!(update_my_profile))
         .routes(routes!(revoke_sessions))
         .layer(DefaultBodyLimit::max(4096))
         .with_state(pool)
+}
+
+/// Optional label for an administrator-issued key.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct KeyLabel {
+    /// 1–64 characters after trimming.
+    name: String,
+}
+
+/// Replace contact details. Omitted or null fields are cleared.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct ContactInput {
+    first_name: Option<String>,
+    last_name: Option<String>,
+    email: Option<String>,
+}
+
+/// Update your own contact details using a password session.
+/// Changing email disables Gravatar until you opt in again.
+#[utoipa::path(put, path = "/me/profile", tag = "Account",
+    request_body = ContactInput, security(("personal_key" = [])),
+    responses(
+        (status = 200, body = ManagedUser),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 403, response = ErrorResponse),
+        (status = 413, response = ErrorResponse),
+        (status = 415, response = ErrorResponse),
+        (status = 422, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn update_my_profile(
+    CurrentSession(caller): CurrentSession,
+    State(pool): State<SqlitePool>,
+    input: Result<Json<ContactInput>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(input) = input?;
+    let first = profile_name(input.first_name)?;
+    let last = profile_name(input.last_name)?;
+    let email = contact_email(input.email)?;
+    let profile = db::users::update_contact(
+        &pool,
+        caller.user.id,
+        first.as_deref(),
+        last.as_deref(),
+        email.as_deref(),
+    )
+    .await
+    .map_err(account_error)?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(profile)).into_response())
 }
 
 /// Provision a password account; normalize names using the CLI rules.
@@ -52,7 +107,8 @@ struct CreateUser {
     last_name: Option<String>,
     /// Optional contact email.
     email: Option<String>,
-    /// Exact 12–1024 UTF-8 bytes, without control characters.
+    /// At least 12 Unicode scalar values, at most 1024 UTF-8 bytes.
+    /// No control characters. Spaces are preserved.
     #[schema(format = Password)]
     password: String,
     /// Permissions; defaults to member, never inferred from account name.
@@ -70,6 +126,8 @@ struct UpdateUser {
     /// Omit to keep the current role.
     role: Option<Role>,
     /// Omit to keep the current password and sessions.
+    /// At least 12 Unicode scalar values, at most 1024 UTF-8 bytes.
+    /// No control characters. Spaces are preserved.
     #[schema(format = Password)]
     password: Option<String>,
 }
@@ -101,7 +159,8 @@ struct SetRole {
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct SetPassword {
-    /// Exact 12–1024 UTF-8 bytes, without control characters.
+    /// At least 12 Unicode scalar values, at most 1024 UTF-8 bytes.
+    /// No control characters. Spaces are preserved.
     #[schema(format = Password)]
     password: String,
 }
@@ -152,7 +211,7 @@ struct IssuedKey {
         (status = 500, response = ErrorResponse)
     ))]
 async fn create_user(
-    _admin: Admin,
+    _admin: AdminSession,
     State(pool): State<SqlitePool>,
     OriginalUri(uri): OriginalUri,
     input: Result<Json<CreateUser>, JsonRejection>,
@@ -228,6 +287,7 @@ async fn get_user(
 }
 
 /// Save an account edit as one transaction, keeping its stable identifier.
+/// Use PUT /me/password to change your own password.
 #[utoipa::path(put, path = "/users/{id}", tag = "Admin: Users",
     operation_id = "update_user", request_body = UpdateUser,
     params(("id" = i64, Path, minimum = 1, description = "Account ID")),
@@ -245,7 +305,7 @@ async fn get_user(
         (status = 500, response = ErrorResponse)
     ))]
 async fn update_user(
-    _admin: Admin,
+    AdminSession(caller): AdminSession,
     State(pool): State<SqlitePool>,
     id: Result<Path<i64>, PathRejection>,
     input: Result<Json<UpdateUser>, JsonRejection>,
@@ -256,6 +316,7 @@ async fn update_user(
     let profile = validate_profile(input.profile)?;
     let hash = match password {
         Some(password) => {
+            require_other_account(caller.user.id, id)?;
             db::users::find(&pool, id)
                 .await?
                 .ok_or(ApiError::NotFound)?;
@@ -293,14 +354,11 @@ async fn update_user(
         (status = 500, response = ErrorResponse)
     ))]
 async fn delete_user(
-    caller: CurrentCredential,
+    AdminSession(caller): AdminSession,
     State(pool): State<SqlitePool>,
     id: Result<Path<i64>, PathRejection>,
     input: Result<Json<DeleteUser>, JsonRejection>,
 ) -> Result<StatusCode, ApiError> {
-    if caller.user.role != Role::Admin {
-        return Err(ApiError::Forbidden);
-    }
     let id = account_id(id)?;
     let Json(input) = input?;
     db::users::delete_member(&pool, &caller.digest, id, &input.name)
@@ -340,7 +398,7 @@ async fn delete_user(
         (status = 500, response = ErrorResponse)
     ))]
 async fn set_role(
-    _admin: Admin,
+    _admin: AdminSession,
     State(pool): State<SqlitePool>,
     id: Result<Path<i64>, PathRejection>,
     input: Result<Json<SetRole>, JsonRejection>,
@@ -355,7 +413,7 @@ async fn set_role(
 }
 
 /// Reset a password and revoke all of its sessions, retaining personal keys.
-/// Requires admin; returns no password, hash, or new session.
+/// Requires an admin session. Use PUT /me/password for your own account.
 #[utoipa::path(put, path = "/users/{id}/password", tag = "Admin: Users",
     operation_id = "set_user_password", request_body = SetPassword,
     params(("id" = i64, Path, minimum = 1, description = "Account ID")),
@@ -365,6 +423,7 @@ async fn set_role(
         (status = 401, response = ErrorResponse),
         (status = 403, response = ErrorResponse),
         (status = 404, response = ErrorResponse),
+        (status = 409, response = ErrorResponse),
         (status = 413, response = ErrorResponse),
         (status = 415, response = ErrorResponse),
         (status = 422, response = ErrorResponse),
@@ -372,12 +431,13 @@ async fn set_role(
         (status = 500, response = ErrorResponse)
     ))]
 async fn set_password(
-    _admin: Admin,
+    AdminSession(caller): AdminSession,
     State(pool): State<SqlitePool>,
     id: Result<Path<i64>, PathRejection>,
     input: Result<Json<SetPassword>, JsonRejection>,
 ) -> Result<Json<User>, ApiError> {
     let id = account_id(id)?;
+    require_other_account(caller.user.id, id)?;
     let Json(input) = input?;
     let password = Zeroizing::new(input.password);
     db::users::find(&pool, id)
@@ -391,9 +451,60 @@ async fn set_password(
     ))
 }
 
-/// Issue an additional permanent key; requires admin and returns it once.
+/// List key metadata without secrets. Requires an administrator session.
+#[utoipa::path(get, path = "/users/{id}/keys", tag = "Admin: Users",
+    params(("id" = i64, Path, minimum = 1, description = "Account ID")),
+    security(("personal_key" = [])), responses(
+        (status = 200, body = [db::keys::PersonalKey]),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 403, response = ErrorResponse),
+        (status = 404, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn list_user_keys(
+    _admin: AdminSession,
+    State(pool): State<SqlitePool>,
+    id: Result<Path<i64>, PathRejection>,
+) -> Result<Json<Vec<db::keys::PersonalKey>>, ApiError> {
+    let id = account_id(id)?;
+    db::users::find(&pool, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    Ok(Json(db::keys::list(&pool, id).await?))
+}
+
+/// Revoke a single key belonging to the selected account.
+#[utoipa::path(delete, path = "/users/{id}/keys/{key_id}", tag = "Admin: Users",
+    params(("id" = i64, Path, minimum = 1, description = "Account ID"),
+           ("key_id" = i64, Path, minimum = 1, description = "Key ID")),
+    security(("personal_key" = [])), responses(
+        (status = 204, description = "Key revoked"),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 403, response = ErrorResponse),
+        (status = 404, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn revoke_user_key(
+    _admin: AdminSession,
+    State(pool): State<SqlitePool>,
+    ids: Result<Path<(i64, i64)>, PathRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Path((user, key)) =
+        ids.ok()
+            .filter(|Path((u, k))| *u > 0 && *k > 0)
+            .ok_or(ApiError::BadRequest("Invalid account or key ID"))?;
+    if !db::keys::revoke(&pool, user, key).await? {
+        return Err(ApiError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Issue a permanent key for another account, returned only once.
+/// Requires an admin session. Use POST /me/keys for your own account.
 #[utoipa::path(post, path = "/users/{id}/keys", tag = "Admin: Users",
-    operation_id = "issue_user_key",
+    operation_id = "issue_user_key", request_body = Option<KeyLabel>,
     params(("id" = i64, Path, minimum = 1, description = "Account ID")),
     security(("personal_key" = [])), responses(
         (status = 200, body = IssuedKey, description = "New personal key"),
@@ -401,18 +512,28 @@ async fn set_password(
         (status = 401, response = ErrorResponse),
         (status = 403, response = ErrorResponse),
         (status = 404, response = ErrorResponse),
+        (status = 409, response = ErrorResponse),
+        (status = 413, response = ErrorResponse),
+        (status = 415, response = ErrorResponse),
+        (status = 422, response = ErrorResponse),
         (status = 500, response = ErrorResponse)
     ))]
 async fn issue_key(
-    _admin: Admin,
+    AdminSession(caller): AdminSession,
     State(pool): State<SqlitePool>,
     id: Result<Path<i64>, PathRejection>,
+    input: Result<Option<Json<KeyLabel>>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let id = account_id(id)?;
+    require_other_account(caller.user.id, id)?;
+    let input = input?;
+    let name = match &input {
+        Some(Json(label)) => key_name(&label.name)?,
+        None => "Administrator key",
+    };
     let token = auth::token()?;
-    let user = db::users::issue_by_id(&pool, id, &auth::digest(&token))
-        .await
-        .map_err(account_error)?;
+    let user =
+        db::users::issue_by_id(&pool, id, name, &auth::digest(&token)).await?;
     Ok((
         [
             (header::CACHE_CONTROL, "no-store"),
@@ -436,7 +557,7 @@ async fn issue_key(
         (status = 500, response = ErrorResponse)
     ))]
 async fn revoke_keys(
-    _admin: Admin,
+    _admin: AdminSession,
     State(pool): State<SqlitePool>,
     id: Result<Path<i64>, PathRejection>,
 ) -> Result<StatusCode, ApiError> {
@@ -459,7 +580,7 @@ async fn revoke_keys(
         (status = 500, response = ErrorResponse)
     ))]
 async fn revoke_sessions(
-    _admin: Admin,
+    _admin: AdminSession,
     State(pool): State<SqlitePool>,
     id: Result<Path<i64>, PathRejection>,
 ) -> Result<StatusCode, ApiError> {
@@ -476,6 +597,16 @@ where
 {
     let value = String::deserialize(deserializer)?;
     Role::deserialize(serde::de::value::StringDeserializer::new(value))
+}
+
+/// Route personal credential changes through password verification.
+fn require_other_account(caller: i64, target: i64) -> Result<(), ApiError> {
+    if caller == target {
+        return Err(ApiError::Conflict(
+            "Use /me/password or /me/keys for your own credentials",
+        ));
+    }
+    Ok(())
 }
 
 /// Reject malformed and nonpositive identifiers before any account query.
@@ -515,7 +646,17 @@ fn validate_profile(input: ProfileInput) -> Result<Profile, ApiError> {
     })?;
     let first_name = profile_name(input.first_name)?;
     let last_name = profile_name(input.last_name)?;
-    let email = optional_text(input.email);
+    let email = contact_email(input.email)?;
+    Ok(Profile {
+        name,
+        first_name,
+        last_name,
+        email,
+    })
+}
+
+fn contact_email(value: Option<String>) -> Result<Option<String>, ApiError> {
+    let email = optional_text(value);
     if let Some(email) = &email
         && (email.len() > 254
             || email.chars().any(|c| c.is_whitespace() || c.is_control())
@@ -527,12 +668,7 @@ fn validate_profile(input: ProfileInput) -> Result<Profile, ApiError> {
     {
         return Err(ApiError::Validation("Enter a valid contact email"));
     }
-    Ok(Profile {
-        name,
-        first_name,
-        last_name,
-        email,
-    })
+    Ok(email)
 }
 
 fn profile_name(value: Option<String>) -> Result<Option<String>, ApiError> {
@@ -552,19 +688,6 @@ fn optional_text(value: Option<String>) -> Option<String> {
         let trimmed = value.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     })
-}
-
-/// Validate and hash with the same bounded worker pool used by login.
-async fn password_hash(
-    password: Zeroizing<String>,
-) -> Result<String, ApiError> {
-    auth::password::validate(&password).map_err(|_| {
-        ApiError::Validation(
-            "Password must be 12–1024 UTF-8 bytes without control characters",
-        )
-    })?;
-    let permit = auth::password::admit()?;
-    Ok(auth::password::hash_admitted(password, permit).await?)
 }
 
 #[cfg(test)]
@@ -625,7 +748,7 @@ mod tests {
         pool: SqlitePool,
         /// Production API, with Swagger enabled for schema checks.
         app: Router,
-        /// Local operator's personal key.
+        /// Local operator's active session.
         admin: String,
         /// Ordinary member's personal key.
         member: String,
@@ -638,9 +761,9 @@ mod tests {
             let pool = db::connect(&directory.path().join("catalog.db"))
                 .await
                 .unwrap();
-            let admin = auth::token().unwrap();
+            let admin = auth::session_token().unwrap();
             let member = auth::token().unwrap();
-            db::users::create(&pool, "operator", &auth::digest(&admin))
+            db::users::create(&pool, "operator", &auth::digest("bootstrap"))
                 .await
                 .unwrap();
             db::users::set_role(&pool, "operator", Role::Admin)
@@ -649,6 +772,13 @@ mod tests {
             db::users::create(&pool, "member", &auth::digest(&member))
                 .await
                 .unwrap();
+            sqlx::query(
+                "INSERT INTO user_sessions VALUES (?, 1, unixepoch()+3600)",
+            )
+            .bind(auth::digest(&admin))
+            .execute(&pool)
+            .await
+            .unwrap();
             let app = crate::api::router(
                 &crate::config::AuthConfig::default(),
                 &crate::config::DocsConfig { enabled: true },
@@ -721,7 +851,7 @@ mod tests {
         .fetch_one(&fixture.pool)
         .await
         .unwrap();
-        assert_eq!(counts, (2, 2, 0, 0));
+        assert_eq!(counts, (2, 2, 0, 1));
         fixture.pool.close().await;
     }
 
@@ -1001,7 +1131,7 @@ mod tests {
         }
         for (query, expected) in [
             ("SELECT count(*) FROM user_passwords", 0),
-            ("SELECT count(*) FROM user_sessions", 0),
+            ("SELECT count(*) FROM user_sessions", 1),
             ("SELECT count(*) FROM playback_events", 0),
             ("SELECT count(*) FROM recording_reactions", 0),
             ("SELECT count(*) FROM playback_queues", 0),
@@ -1396,8 +1526,310 @@ mod tests {
         );
         assert_eq!(
             fixture.admin("GET", "/api/v1/users", None).await.0,
-            StatusCode::UNAUTHORIZED
+            StatusCode::OK
         );
         fixture.pool.close().await;
+    }
+
+    /// Contact edits do not affect sign-in, privileges or existing sessions.
+    #[tokio::test]
+    async fn member_edits_only_contact_fields() {
+        let f = Fixture::new().await;
+        let token = auth::session_token().unwrap();
+        sqlx::query("INSERT INTO user_sessions VALUES (?,2,unixepoch()+600)")
+            .bind(auth::digest(&token))
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        let save = |body| {
+            request(
+                &f.app,
+                "PUT",
+                "/api/v1/me/profile",
+                Some(&token),
+                Some(body),
+            )
+        };
+        for body in [
+            json!({"role":"admin"}),
+            json!({"name":"rename"}),
+            json!({"password":"another password"}),
+            json!({"id":1}),
+            json!({"email":"no-at"}),
+            json!({"last_name":"a".repeat(101)}),
+        ] {
+            assert_eq!(save(body).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        let (status,_,profile) = save(json!({
+            "first_name":"  Иван ", "last_name":"Иванов", "email":"a@example.org"
+        })).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(profile["name"], "member");
+        assert_eq!(profile["role"], "member");
+        assert_eq!(profile["first_name"], "Иван");
+        assert_eq!(profile["last_name"], "Иванов");
+        db::users::set_gravatar(&f.pool, 2, true).await.unwrap();
+        assert_eq!(
+            save(json!({"email":"b@example.org"})).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            db::users::avatar(&f.pool, 2).await.unwrap(),
+            Some((Some("b@example.org".into()), false))
+        );
+        let (_, _, cleared) = save(json!({"email":null})).await;
+        assert_eq!(cleared["name"], "member");
+        for field in ["email", "first_name", "last_name"] {
+            assert!(cleared[field].is_null());
+        }
+        for method in ["GET", "POST", "DELETE"] {
+            let result = request(
+                &f.app,
+                method,
+                "/api/v1/users/1/keys",
+                Some(&token),
+                None,
+            )
+            .await;
+            assert_eq!(result.0, StatusCode::FORBIDDEN);
+        }
+    }
+
+    /// Administrators may name and revoke keys without retrieving secrets.
+    #[tokio::test]
+    async fn admin_manages_keys_by_owner_and_id() {
+        let f = Fixture::new().await;
+        let path = "/api/v1/users/2/keys";
+        assert_eq!(
+            f.admin("POST", path, Some(json!({"name":" "}))).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        let (status, _, issued) =
+            f.admin("POST", path, Some(json!({"name":" TV "}))).await;
+        assert_eq!(status, StatusCode::OK);
+        let token = issued["token"].as_str().unwrap();
+        let (_, _, keys) = f.admin("GET", path, None).await;
+        assert_eq!(keys.as_array().unwrap().len(), 2);
+        assert_eq!(keys[0]["name"], "TV");
+        assert!(keys[0].get("token").is_none());
+        assert!(keys[0].get("digest").is_none());
+        let id = keys[0]["id"].as_i64().unwrap();
+        assert_eq!(
+            f.admin("DELETE", &format!("/api/v1/users/1/keys/{id}"), None)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            f.admin("DELETE", &format!("{path}/{id}"), None).await.0,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            request(&f.app, "GET", "/api/v1/me", Some(token), None)
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            f.admin("GET", path, None).await.2.as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(
+            f.admin("DELETE", path, None).await.0,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(f.admin("GET", path, None).await.2, json!([]));
+        assert_eq!(
+            f.admin("GET", "/api/v1/users/999/keys", None).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    /// Permanent administrator keys retain reads but cannot mint credentials,
+    /// promote accounts, reset passwords or revoke other credentials.
+    #[tokio::test]
+    async fn admin_keys_cannot_mutate_accounts_or_manage_keys() {
+        let fixture = Fixture::new().await;
+        let key = auth::token().unwrap();
+        db::users::issue(&fixture.pool, "operator", &auth::digest(&key))
+            .await
+            .unwrap();
+        for (method, path) in [
+            ("POST", "users"),
+            ("PUT", "users/2"),
+            ("PUT", "users/2/password"),
+            ("PUT", "users/2/role"),
+            ("POST", "users/2/deletion"),
+            ("POST", "users/2/keys"),
+            ("DELETE", "users/2/keys"),
+            ("DELETE", "users/2/sessions"),
+            ("GET", "users/2/keys"),
+            ("DELETE", "users/2/keys/1"),
+            ("PUT", "me/profile"),
+            ("GET", "me/keys"),
+            ("POST", "me/keys"),
+            ("DELETE", "me/keys/1"),
+            ("PUT", "me/password"),
+        ] {
+            let path = format!("/api/v1/{path}");
+            let result =
+                request(&fixture.app, method, &path, Some(&key), None).await;
+            assert_eq!(result.0, StatusCode::FORBIDDEN, "{method} {path}");
+        }
+        let result =
+            request(&fixture.app, "GET", "/api/v1/users", Some(&key), None)
+                .await;
+        assert_eq!(result.0, StatusCode::OK);
+    }
+
+    /// Administrators cannot skip their own current-password challenge.
+    #[tokio::test]
+    async fn own_credentials_require_self_service() {
+        let fixture = Fixture::new().await;
+        for (method, path, body) in [
+            ("POST", "/api/v1/users/1/keys", None),
+            (
+                "PUT",
+                "/api/v1/users/1/password",
+                Some(json!({
+                    "password": "replacement password"
+                })),
+            ),
+            (
+                "PUT",
+                "/api/v1/users/1",
+                Some(json!({
+                    "profile":{"name":"operator"}, "password":"replacement password"
+                })),
+            ),
+        ] {
+            assert_eq!(
+                fixture.admin(method, path, body).await.0,
+                StatusCode::CONFLICT
+            );
+        }
+    }
+
+    /// The owner can change passwords and revoke a single key. No other
+    /// session can revoke it, and changing passwords does not revoke keys.
+    #[tokio::test]
+    async fn self_service_credential_lifecycle() {
+        let _guard = auth::password::test_guard().await;
+        let fixture = Fixture::new().await;
+        let app = &fixture.app;
+        let old = "пароль";
+        let new = "длинныйпароль";
+        let login = "/api/v1/auth/login";
+        let keys = "/api/v1/me/keys";
+        let change = "/api/v1/me/password";
+        let old_login = json!({"name":"member","password":old});
+        // A password accepted under the old byte minimum still works.
+        let hash = auth::password::hash_admitted(
+            Zeroizing::new(old.into()),
+            auth::password::admit().unwrap(),
+        )
+        .await
+        .unwrap();
+        db::sessions::set_password(&fixture.pool, "member", &hash)
+            .await
+            .unwrap();
+        let mut sessions = Vec::new();
+        for _ in 0..2 {
+            let (_, _, body) =
+                request(app, "POST", login, None, Some(old_login.clone()))
+                    .await;
+            sessions.push(body["access_token"].as_str().unwrap().to_owned());
+        }
+        let session = Some(sessions[0].as_str());
+        for (method, path, body) in [
+            (
+                "POST",
+                keys,
+                json!({"name":"TUI","current_password":"incorrect password"}),
+            ),
+            ("POST", keys, json!({"name":"  ","current_password":old})),
+            (
+                "PUT",
+                change,
+                json!({"new_password":new,"current_password":"incorrect password"}),
+            ),
+            (
+                "PUT",
+                change,
+                json!({"new_password":"короткий","current_password":old}),
+            ),
+        ] {
+            assert_eq!(
+                request(app, method, path, session, Some(body)).await.0,
+                StatusCode::UNPROCESSABLE_ENTITY
+            );
+        }
+        let (status, headers, issued) = request(
+            app,
+            "POST",
+            keys,
+            session,
+            Some(json!({"name":" TUI ","current_password":old})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+        let token = issued["token"].as_str().unwrap();
+        let path = format!("{keys}/{}", issued["id"]);
+        let (_, _, list) = request(app, "GET", keys, session, None).await;
+        assert_eq!(list.as_array().unwrap().len(), 2);
+        assert_eq!(list[0]["name"], "TUI");
+        assert!(list[0]["created_at"].is_i64());
+        assert_eq!(list[0].as_object().unwrap().len(), 3);
+        assert_eq!(
+            fixture.admin("DELETE", &path, None).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let changed = request(
+            app,
+            "PUT",
+            change,
+            session,
+            Some(json!({"new_password":new,"current_password":old})),
+        )
+        .await;
+        assert_eq!(changed.0, StatusCode::NO_CONTENT);
+        for session in &sessions {
+            assert_eq!(
+                request(app, "GET", keys, Some(session), None).await.0,
+                StatusCode::UNAUTHORIZED
+            );
+        }
+        assert_eq!(
+            request(app, "POST", login, None, Some(old_login)).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let (_, _, logged_in) = request(
+            app,
+            "POST",
+            login,
+            None,
+            Some(json!({"name":"member","password":new})),
+        )
+        .await;
+        let session = logged_in["access_token"].as_str();
+        assert_eq!(
+            request(app, "GET", "/api/v1/me", Some(token), None).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            request(app, "DELETE", &path, session, None).await.0,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            request(app, "GET", "/api/v1/me", Some(token), None).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            request(app, "GET", "/api/v1/me", Some(&fixture.member), None)
+                .await
+                .0,
+            StatusCode::OK
+        );
     }
 }

@@ -1025,6 +1025,25 @@
         ],
         "type": "object"
       },
+      "ChangePassword": {
+        "additionalProperties": false,
+        "properties": {
+          "current_password": {
+            "format": "password",
+            "type": "string"
+          },
+          "new_password": {
+            "description": "At least 12 Unicode scalar values, at most 1024 UTF-8 bytes.\nNo control characters. Spaces are preserved.",
+            "format": "password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "type": "object"
+      },
       "ChartCountry": {
         "description": "One Apple Music storefront.",
         "properties": {
@@ -1126,6 +1145,31 @@
         "required": [
           "settings"
         ],
+        "type": "object"
+      },
+      "ContactInput": {
+        "additionalProperties": false,
+        "description": "Replace contact details. Omitted or null fields are cleared.",
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "first_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "Correction": {
@@ -1262,6 +1306,43 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "CreatedKey": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PersonalKey"
+          },
+          {
+            "properties": {
+              "token": {
+                "description": "Bearer credential shown once. Never included in list responses.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "token"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CreateKey": {
+        "additionalProperties": false,
+        "properties": {
+          "current_password": {
+            "format": "password",
+            "type": "string"
+          },
+          "name": {
+            "description": "Display name, trimmed, 1–64 characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "current_password"
         ],
         "type": "object"
       },
@@ -1431,7 +1512,7 @@
             "type": "string"
           },
           "password": {
-            "description": "Exact 12–1024 UTF-8 bytes, without control characters.",
+            "description": "At least 12 Unicode scalar values, at most 1024 UTF-8 bytes.\nNo control characters. Spaces are preserved.",
             "format": "password",
             "type": "string"
           },
@@ -3678,6 +3759,20 @@
         ],
         "type": "object"
       },
+      "KeyLabel": {
+        "additionalProperties": false,
+        "description": "Optional label for an administrator-issued key.",
+        "properties": {
+          "name": {
+            "description": "1–64 characters after trimming.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "LibraryStats": {
         "description": "Counts of the common catalog, without personal data or filesystem paths.",
         "properties": {
@@ -4381,6 +4476,31 @@
         "required": [
           "default",
           "maximum"
+        ],
+        "type": "object"
+      },
+      "PersonalKey": {
+        "description": "Safe to list even after initial delivery.",
+        "properties": {
+          "created_at": {
+            "description": "Unix seconds, unknown for keys issued before timestamps were recorded.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -6745,7 +6865,7 @@
         "description": "Replace a password without exposing the old password or its hash.",
         "properties": {
           "password": {
-            "description": "Exact 12–1024 UTF-8 bytes, without control characters.",
+            "description": "At least 12 Unicode scalar values, at most 1024 UTF-8 bytes.\nNo control characters. Spaces are preserved.",
             "format": "password",
             "type": "string"
           }
@@ -7529,7 +7649,7 @@
         "description": "Replace the profile and optionally edit permissions and the password.",
         "properties": {
           "password": {
-            "description": "Omit to keep the current password and sessions.",
+            "description": "Omit to keep the current password and sessions.\nAt least 12 Unicode scalar values, at most 1024 UTF-8 bytes.\nNo control characters. Spaces are preserved.",
             "format": "password",
             "type": [
               "string",
@@ -8012,7 +8132,7 @@
     }
   },
   "info": {
-    "description": "Self-hosted music server HTTP API, version 1.\nAll API operations are served under `/api/v1`.\n\nSections follow the client workflow: sign in, browse the catalog, play music,\nmanage personal collections, discover music and acquire selected tracks.\nSections prefixed `Admin:` require the administrator role. Catalog reads,\nsearch, artwork, playback and personal data require an active Bearer\ncredential. Each operation documents its own permissions.\n\nLibrary scans and shared catalog maintenance are under `Admin: Library`\nand `Admin: Catalog`. Metadata corrections and external proposal review are\nseparate workflows. Library timer status is under `Admin: Automation`.\n\nErrors use a JSON envelope with `error.code` and `error.message`:\n- 400: `bad_request` — Malformed request or invalid parameters.\n- 401: `unauthorized` — Invalid/expired credential; Bearer challenge.\n- 403: `forbidden` — Administrator role required.\n- 413: `payload_too_large` — Request body exceeds the size limit.\n- 415: `unsupported_media_type` — JSON content type is required.\n- 416: `range_not_satisfiable` — Requested file bytes are unavailable.\n- 422: `validation_error` — Invalid JSON fields or domain input.\n- 429: `too_many_requests` — Password workers busy; includes `Retry-After`.\n- 404: `not_found` — Resource not found.\n- 405: `method_not_allowed` — Method not allowed; includes `Allow`.\n- 409: `conflict` — Catalog state conflicts with the requested change.\n- 500: `internal_error` — Internal server error.\n\nInternal failure details are logged on the server and never returned.\nHEAD responses have no body, including error responses.",
+    "description": "Self-hosted music server HTTP API, version 1.\nAll API operations are served under `/api/v1`.\n\nSections follow the client workflow: sign in, browse the catalog, play music,\nmanage personal collections, discover music and acquire selected tracks.\nSections prefixed `Admin:` require the administrator role. Catalog reads,\nsearch, artwork, playback and personal data require an active Bearer\ncredential. Use a password session from /auth/login for /me/password,\n/me/profile, /me/keys, all writes under /users and all /users/{id}/keys\noperations. Personal keys cannot manage credentials.\n\nLibrary scans and shared catalog maintenance are under `Admin: Library`\nand `Admin: Catalog`. Metadata corrections and external proposal review are\nseparate workflows. Library timer status is under `Admin: Automation`.\n\nErrors use a JSON envelope with `error.code` and `error.message`:\n- 400: `bad_request` — Malformed request or invalid parameters.\n- 401: `unauthorized` — Invalid/expired credential; Bearer challenge.\n- 403: `forbidden` — Insufficient role or password session required.\n- 413: `payload_too_large` — Request body exceeds the size limit.\n- 415: `unsupported_media_type` — JSON content type is required.\n- 416: `range_not_satisfiable` — Requested file bytes are unavailable.\n- 422: `validation_error` — Invalid JSON fields or domain input.\n- 429: `too_many_requests` — Password workers busy; includes `Retry-After`.\n- 404: `not_found` — Resource not found.\n- 405: `method_not_allowed` — Method not allowed; includes `Allow`.\n- 409: `conflict` — Catalog state conflicts with the requested change.\n- 500: `internal_error` — Internal server error.\n\nInternal failure details are logged on the server and never returned.\nHEAD responses have no body, including error responses.",
     "license": {
       "identifier": "GPL-3.0-only",
       "name": "GPL-3.0-only"
@@ -8807,7 +8927,7 @@
             "personal_key": []
           }
         ],
-        "summary": "Revoke the presented active session; personal keys require CLI revocation.",
+        "summary": "Revoke the presented password session. Keys are revoked separately.",
         "tags": [
           "Authentication"
         ]
@@ -13892,6 +14012,203 @@
         ]
       }
     },
+    "/api/v1/me/keys": {
+      "get": {
+        "operationId": "list_keys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PersonalKey"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "List your keys by descending ID. Requires a password session.",
+        "tags": [
+          "Authentication"
+        ]
+      },
+      "post": {
+        "operationId": "create_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Issue a permanent key using a password session and your current password.\nUp to ten keys per account. Keys inherit current account permissions\nexcept operations requiring a password session.",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/me/keys/{id}": {
+      "delete": {
+        "operationId": "revoke_key",
+        "parameters": [
+          {
+            "description": "Personal key ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Key revoked"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Revoke one of your keys. Requires a password session.",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/me/password": {
+      "put": {
+        "operationId": "change_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Password changed, sessions revoked"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Change your password using a password session and your current password.\nThis signs out all password sessions immediately. API keys stay valid.",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
     "/api/v1/me/playlists": {
       "get": {
         "operationId": "list_playlists",
@@ -14409,6 +14726,62 @@
         "summary": "Publish/unpublish an owned playlist using the current mutation version.\nVisibility changes do not grant editing rights to other accounts.",
         "tags": [
           "Playlists"
+        ]
+      }
+    },
+    "/api/v1/me/profile": {
+      "put": {
+        "operationId": "update_my_profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedUser"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Update your own contact details using a password session.\nChanging email disables Gravatar until you opt in again.",
+        "tags": [
+          "Account"
         ]
       }
     },
@@ -18692,7 +19065,7 @@
             "personal_key": []
           }
         ],
-        "summary": "Save an account edit as one transaction, keeping its stable identifier.",
+        "summary": "Save an account edit as one transaction, keeping its stable identifier.\nUse PUT /me/password to change your own password.",
         "tags": [
           "Admin: Users"
         ]
@@ -18813,6 +19186,60 @@
           "Admin: Users"
         ]
       },
+      "get": {
+        "operationId": "list_user_keys",
+        "parameters": [
+          {
+            "description": "Account ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PersonalKey"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "List key metadata without secrets. Requires an administrator session.",
+        "tags": [
+          "Admin: Users"
+        ]
+      },
       "post": {
         "operationId": "issue_user_key",
         "parameters": [
@@ -18828,6 +19255,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/KeyLabel"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -18851,6 +19294,18 @@
           "404": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "500": {
             "$ref": "#/components/responses/ErrorResponse"
           }
@@ -18860,7 +19315,65 @@
             "personal_key": []
           }
         ],
-        "summary": "Issue an additional permanent key; requires admin and returns it once.",
+        "summary": "Issue a permanent key for another account, returned only once.\nRequires an admin session. Use POST /me/keys for your own account.",
+        "tags": [
+          "Admin: Users"
+        ]
+      }
+    },
+    "/api/v1/users/{id}/keys/{key_id}": {
+      "delete": {
+        "operationId": "revoke_user_key",
+        "parameters": [
+          {
+            "description": "Account ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Key ID",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Key revoked"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Revoke a single key belonging to the selected account.",
         "tags": [
           "Admin: Users"
         ]
@@ -18915,6 +19428,9 @@
           "404": {
             "$ref": "#/components/responses/ErrorResponse"
           },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
           "413": {
             "$ref": "#/components/responses/ErrorResponse"
           },
@@ -18936,7 +19452,7 @@
             "personal_key": []
           }
         ],
-        "summary": "Reset a password and revoke all of its sessions, retaining personal keys.\nRequires admin; returns no password, hash, or new session.",
+        "summary": "Reset a password and revoke all of its sessions, retaining personal keys.\nRequires an admin session. Use PUT /me/password for your own account.",
         "tags": [
           "Admin: Users"
         ]
@@ -19065,7 +19581,7 @@
   },
   "tags": [
     {
-      "description": "Password login and session logout.",
+      "description": "Password sessions, password changes and personal API keys.",
       "name": "Authentication"
     },
     {
@@ -19145,7 +19661,7 @@
       "name": "Admin: Server"
     },
     {
-      "description": "Administrator only: accounts and credentials.",
+      "description": "Administrator only. Account changes and key lists require a password session.",
       "name": "Admin: Users"
     },
     {

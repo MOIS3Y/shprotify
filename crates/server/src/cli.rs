@@ -160,7 +160,8 @@ fn read_password(
         anyhow::ensure!(*password == *confirmation, "Passwords do not match");
         password
     };
-    crate::auth::password::validate(&password)?;
+    crate::auth::password::validate_new(&password)
+        .map_err(anyhow::Error::msg)?;
     Ok(password)
 }
 
@@ -179,7 +180,7 @@ fn password_from_reader(
             input.pop();
         }
     }
-    crate::auth::password::validate(&input)?;
+    crate::auth::password::validate_new(&input).map_err(anyhow::Error::msg)?;
     Ok(input)
 }
 

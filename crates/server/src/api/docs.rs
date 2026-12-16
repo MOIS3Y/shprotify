@@ -25,7 +25,9 @@ Sections follow the client workflow: sign in, browse the catalog, play music,
 manage personal collections, discover music and acquire selected tracks.
 Sections prefixed `Admin:` require the administrator role. Catalog reads,
 search, artwork, playback and personal data require an active Bearer
-credential. Each operation documents its own permissions.
+credential. Use a password session from /auth/login for /me/password,
+/me/profile, /me/keys, all writes under /users and all /users/{id}/keys
+operations. Personal keys cannot manage credentials.
 
 Library scans and shared catalog maintenance are under `Admin: Library`
 and `Admin: Catalog`. Metadata corrections and external proposal review are
@@ -34,7 +36,7 @@ separate workflows. Library timer status is under `Admin: Automation`.
 Errors use a JSON envelope with `error.code` and `error.message`:
 - 400: `bad_request` — Malformed request or invalid parameters.
 - 401: `unauthorized` — Invalid/expired credential; Bearer challenge.
-- 403: `forbidden` — Administrator role required.
+- 403: `forbidden` — Insufficient role or password session required.
 - 413: `payload_too_large` — Request body exceeds the size limit.
 - 415: `unsupported_media_type` — JSON content type is required.
 - 416: `range_not_satisfiable` — Requested file bytes are unavailable.
@@ -50,7 +52,7 @@ HEAD responses have no body, including error responses."
     ),
     tags(
         (name = "Authentication", description =
-            "Password login and session logout."),
+            "Password sessions, password changes and personal API keys."),
         (name = "Account", description =
             "Current account identity and role."),
         (name = "Sharing", description =
@@ -90,7 +92,7 @@ HEAD responses have no body, including error responses."
         (name = "Admin: Server", description =
             "Administrator only: effective startup settings."),
         (name = "Admin: Users", description =
-            "Administrator only: accounts and credentials."),
+            "Administrator only. Account changes and key lists require a password session."),
         (name = "Admin: Catalog", description =
             "Administrator only: catalog creation and file registration."),
         (name = "Admin: Library", description =

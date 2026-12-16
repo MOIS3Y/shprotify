@@ -882,12 +882,22 @@ mod tests {
     async fn app(f: &Fixture) -> (Router, String, String) {
         let alice = crate::auth::token().unwrap();
         let bob = crate::auth::token().unwrap();
-        db::users::issue_by_id(&f.pool, 1, &crate::auth::digest(&alice))
-            .await
-            .unwrap();
-        db::users::issue_by_id(&f.pool, 2, &crate::auth::digest(&bob))
-            .await
-            .unwrap();
+        db::users::issue_by_id(
+            &f.pool,
+            1,
+            "Import test",
+            &crate::auth::digest(&alice),
+        )
+        .await
+        .unwrap();
+        db::users::issue_by_id(
+            &f.pool,
+            2,
+            "Import test",
+            &crate::auth::digest(&bob),
+        )
+        .await
+        .unwrap();
         let scans = crate::jobs::ScanService::new(f.pool.clone(), vec![]);
         let metadata = crate::jobs::metadata::MetadataService::new(
             f.pool.clone(),
