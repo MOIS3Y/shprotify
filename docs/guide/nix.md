@@ -178,7 +178,7 @@ Run these commands from the checkout:
 
 | Command | Result |
 | --- | --- |
-| `nix develop` | A shell with tools for working on the server and documentation. |
+| `nix develop` | A shell with tools for working on the server, Web client and documentation. |
 | `nix flake check` | Project checks, including server tests, OpenAPI and the documentation build. |
 | `nix build .#docs -o result-docs` | A static site for `/shprotify/`, as used by GitHub Pages. |
 | `nix build .#docsRoot -o result-docs-root` | A static site for the root of a domain (`/`). |

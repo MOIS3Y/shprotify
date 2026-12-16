@@ -33,6 +33,13 @@ development.
 
 [English][docs] · [Русский][docs-ru]
 
+## Development
+
+Run `just admin` once to create a local account, then `just dev` to build
+and serve the Web client with the API. For setup with or without Nix and
+live UI updates, see [Contributing](docs/reference/development.md)
+or [Участие в проекте](docs/ru/reference/development.md).
+
 [docs]: https://mois3y.github.io/shprotify/
 [docs-ru]: https://mois3y.github.io/shprotify/ru/
 [docs-badge]: https://img.shields.io/badge/docs-latest-89b4fa?style=for-the-badge&labelColor=101418

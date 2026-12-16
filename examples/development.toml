@@ -1,0 +1,17 @@
+# Local development only. Run just setup to copy this to dev/shprotify.toml.
+# Keep the API address in sync with the proxy in crates/web/Dioxus.toml.
+[http]
+bind = "127.0.0.1:3000"
+
+[database]
+path = "dev/shprotify.db"
+
+[docs]
+enabled = true
+
+[[library.external.sources]]
+id = "music"
+directory = "dev/music"
+
+[library.managed]
+directory = "dev/imports"

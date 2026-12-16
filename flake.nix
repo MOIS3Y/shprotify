@@ -136,7 +136,7 @@
             }
           );
 
-          rustfmt = craneLib.cargoFmt { src = commonArgs.src; };
+          rustfmt = craneLib.cargoFmt { inherit (commonArgs) src pname version; };
           tests = craneLib.cargoTest (packageArgs // { cargoTestExtraArgs = "--all-targets"; });
 
           # Exercise installed files and startup without the source checkout.
@@ -199,16 +199,23 @@
           inherit checks;
 
           packages =
-            runtimeTools
-            ++ (with pkgs; [
+            (with pkgs; [
+              just
+              # Deno also ships a dx command. Prefer the Dioxus CLI.
+              dioxus-cli
+              wasm-bindgen-cli
+              binaryen
+              lld
               nixfmt
               rust-analyzer
               tombi
               nodejs_24
               python3
               graphviz
-            ]);
+            ])
+            ++ runtimeTools;
 
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER = "${pkgs.lld}/bin/wasm-ld";
           ORT_DYLIB_PATH = onnxRuntimeLibrary;
           RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
           FONTCONFIG_FILE = pkgs.makeFontsConf {

@@ -1,2 +1,6 @@
 [web.app]
 title = "Shprotify"
+
+# Forward same-origin API requests to the local Axum server during dx serve.
+[[web.proxy]]
+backend = "http://127.0.0.1:3000/api/"

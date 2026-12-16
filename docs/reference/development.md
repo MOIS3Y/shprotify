@@ -11,63 +11,115 @@ what you expected and what happened.
 | How data is stored | Review the table relationships and migration workflow. [Database](./database.md) |
 | A guide, example or the API reference | Run the website locally. [Documentation and references](./documentation.md) |
 
-## Run the server from source
-
-Clone the repository and enter its directory:
+## Start a development environment
 
 ```sh
 git clone https://github.com/MOIS3Y/shprotify.git
 cd shprotify
 ```
 
-You'll need Rust 1.99 or newer, Cargo and a C compiler for SQLite.
-Install `rustfmt` and Clippy too. If you use Nix, `nix develop`
-opens a shell with the development tools. [Nix guide](../guide/nix.md)
+With Nix, run `nix develop` in each terminal. The shell includes the
+server, Web and documentation build tools. [Nix guide](../guide/nix.md)
+
+Without Nix, install Git, a C/C++ toolchain, Rust 1.99 or newer with Cargo,
+and FFmpeg. The project commands use a POSIX shell and `just`.
 
 ```sh
-mkdir -p dev/music
-test -f dev/shprotify.toml || cp examples/shprotify.toml dev/shprotify.toml
-cargo run --locked -- --config dev/shprotify.toml
+rustup component add rustfmt clippy
+cargo install --locked just
 ```
 
-The example creates `dev/shprotify.db`. To work with the catalog, put a few
-files in `dev/music/` and set `directories = ["dev/music"]` under the existing
-`[library]` section. Set `enabled = true` under `[docs]` if you need Swagger.
-Git ignores `dev/`.
-
-Check the server from a second terminal:
+For the Web client, add the WebAssembly target and
+install the CLIs below. The versions match the workspace lockfile.
 
 ```sh
-curl -fsS http://localhost:3000/api/v1/health
+rustup target add wasm32-unknown-unknown
+cargo install --locked dioxus-cli --version 0.7.10
+cargo install --locked wasm-bindgen-cli --version 0.2.130
 ```
 
-Expect `{"status":"ok"}`. Use the same config with local account commands
-so they open the same database:
+Check that `dx --version` reports Dioxus. Deno also provides a command called
+`dx`. Put the directory containing the Dioxus CLI first in `PATH`.
+You can skip the Web tools for server-only development.
+
+### First run
 
 ```sh
-cargo run -- --config dev/shprotify.toml user --help
+just setup
+just admin
+just dev
 ```
+
+Open [Shprotify](http://127.0.0.1:3000) and sign in as `admin`. Run
+`just admin alice` to choose another name when creating an account.
+The password prompt requires a terminal and at least 12 bytes.
+Use `just cli user password --name admin` to reset an existing password.
+If you interrupted the first password prompt, set the password this way
+and finish with `just cli user role --name admin --role admin`.
+
+`just setup` creates `dev/music/` and copies `examples/development.toml` to
+`dev/shprotify.toml` only if the file is missing. The launch and account
+commands also run setup, so returning contributors can start with `just dev`.
+Git ignores `dev/`. The development config keeps the database in
+`dev/shprotify.db` and managed audio in `dev/imports/`. To scan existing
+music, copy tracks into `dev/music/` and start a scan under **Server**.
+
+For the full list of commands, run `just`. Use `just cli config check` to
+validate local settings. The CLI uses the same config as the server.
+As usual, `SHPROTIFY_*` environment variables override the file. Check for
+overrides such as `SHPROTIFY_DATABASE__PATH` before creating a dev account.
+
+### Choose a workflow
+
+| Command | Result |
+| --- | --- |
+| `just dev` | Build Web and serve it alongside the API with Axum on port 3000 |
+| `just server` | Run the API alone on port 3000 |
+| `just web` | Build static files in `target/dev-web/public/` |
+| `just dev-web` | Run Dioxus with hot reload on port 8080 |
+
+`just dev` and `just server` select the Web mode for that process only.
+Restart `just dev` after editing Web files. The development config also
+enables [Swagger UI](http://127.0.0.1:3000/docs/).
+
+For live UI changes, run `just server` in one terminal and `just dev-web`
+in another. Open [the Dioxus dev server](http://127.0.0.1:8080).
+Dioxus forwards `/api/` to Axum. If you change the API address, update
+the proxy in `crates/web/Dioxus.toml` too. CSS and many RSX edits appear
+immediately. Other Rust changes trigger a client rebuild. Restart the
+API separately for server changes. Use `just dev` to check the palette
+injected by Axum and the final routing behavior.
+
+You can also run the server directly after creating the dev config.
+
+```sh
+cargo run --locked -p shprotify -- --config dev/shprotify.toml
+```
+
+From another terminal, check the API with
+`curl -fsS http://127.0.0.1:3000/api/v1/health`.
 
 ## Make and check the change
 
 Keep module tests next to the code they cover. For workflows that cross
-several parts of the server, use the HTTP tests in `tests/e2e/`. These start
-the real executable with a temporary SQLite database and test audio.
+several parts of the server, use the HTTP tests in `crates/server/tests/e2e/`.
+These start the real executable with a temporary SQLite database and test audio.
 Where needed, local fixtures stand in for external providers. The
 scenarios only need loopback sockets.
 
 ```sh
-cargo test --locked --test e2e
+cargo test --locked -p shprotify --test e2e
 ```
 
-Before submitting a change, run these from the repository root:
+Before submitting a change, check formatting, run Clippy and run the tests.
 
 ```sh
-cargo fmt --all -- --check
-cargo check --all-targets
-cargo test --all-targets
-cargo clippy --all-targets --all-features -- -D warnings
+just check
+just test
 ```
+
+For Web changes, also run `just check-web` to lint the WebAssembly target.
+Use `just fmt` to format Rust code.
 
 Keep contracts and important constraints next to the Rust code in
 `///` and `//!` comments. When user-visible behavior changes, update
