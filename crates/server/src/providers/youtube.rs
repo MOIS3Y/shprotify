@@ -382,7 +382,7 @@ pub(crate) async fn download(
             "--audio-format",
             "best",
             "--max-filesize",
-            &config.max_file_bytes.to_string(),
+            &config.max_file_bytes().to_string(),
             "--match-filters",
             &format!(
                 "duration <= {} & !is_live & live_status !=? is_upcoming \

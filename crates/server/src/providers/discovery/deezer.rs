@@ -160,7 +160,7 @@ impl DiscoveryProviders {
 
     /// Whether this operator has enabled the public Deezer adapter.
     pub(crate) fn deezer_enabled(&self) -> bool {
-        self.config.enabled && self.config.deezer.enabled
+        self.config.deezer.enabled
     }
 }
 
@@ -211,11 +211,11 @@ mod tests {
     #[tokio::test]
     async fn loads_all_playlist_pages_in_provider_order() {
         let (_dir, pool) = crate::db::discovery::tests::setup().await;
-        let config = crate::config::DiscoveryConfig {
-            enabled: true,
+        let mut config = crate::config::DiscoveryConfig {
             user_agent: "Shprotify tests (test@example.org)".into(),
             ..Default::default()
         };
+        config.deezer.enabled = true;
         let provider = DiscoveryProviders::new(pool.clone(), config).unwrap();
         let app = Router::new().route("/playlist/42/tracks", get(
             |Query(query): Query<HashMap<String, String>>| async move {

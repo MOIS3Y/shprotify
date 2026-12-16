@@ -29,8 +29,7 @@ credential. Each operation documents its own permissions.
 
 Library scans and shared catalog maintenance are under `Admin: Library`
 and `Admin: Catalog`. Metadata corrections and external proposal review are
-separate workflows. Personal feed schedules stay with `Discovery`; global
-policy and metadata schedules are under `Admin: Automation`.
+separate workflows. Library timer status is under `Admin: Automation`.
 
 Errors use a JSON envelope with `error.code` and `error.message`:
 - 400: `bad_request` — Malformed request or invalid parameters.
@@ -85,7 +84,7 @@ HEAD responses have no body, including error responses."
         (name = "Recommendations", description =
             "Personal radio from playable local recordings."),
         (name = "Discovery", description =
-            "Preferences, feeds, decisions, wishlist and feed schedules."),
+            "Preferences, feeds, decisions, wishlist and personal mixes."),
         (name = "Imports", description =
             "Local audio uploads, source acquisition and owned job history."),
         (name = "Admin: Server", description =
@@ -101,7 +100,7 @@ HEAD responses have no body, including error responses."
         (name = "Admin: Enrichment", description =
             "Administrator only: lookups, identification and reviews."),
         (name = "Admin: Automation", description =
-            "Administrator only: global policy and metadata schedules."),
+            "Administrator only: library timer status."),
         (name = "System", description =
             "Process health.")
     ),
@@ -389,9 +388,8 @@ mod tests {
                 "get",
                 "Admin: Enrichment",
             ),
-            ("/me/discovery/feeds/{id}/schedule", "put", "Discovery"),
             ("/me/wave/next", "post", "Recommendations"),
-            ("/metadata/{kind}/{id}/schedule", "put", "Admin: Automation"),
+            ("/automation", "get", "Admin: Automation"),
         ] {
             assert_eq!(
                 schema["paths"][format!("/api/v1{path}")][method]["tags"][0],

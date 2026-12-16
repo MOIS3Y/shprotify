@@ -4,7 +4,6 @@
 //! Only the server validates and publishes files into managed storage.
 
 pub(crate) mod encoding;
-pub(crate) mod policy;
 pub(crate) mod storage;
 
 use crate::{

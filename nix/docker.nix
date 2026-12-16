@@ -47,9 +47,7 @@ pkgs.dockerTools.buildLayeredImage {
       "XDG_CONFIG_HOME=/config"
       "TMPDIR=/tmp"
       "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"
-      "SHPROTIFY_HTTP__BIND=0.0.0.0:3000"
-      "SHPROTIFY_DATABASE__PATH=/data/shprotify.db"
-      "SHPROTIFY_LOGGING__FORMAT=json"
+      "SHPROTIFY_DEFAULTS=docker"
     ];
     Labels = {
       "org.opencontainers.image.title" = cargoPackage.name;

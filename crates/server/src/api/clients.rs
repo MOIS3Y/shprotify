@@ -28,6 +28,8 @@ struct Capabilities {
     server_version: &'static str,
     /// At least one external library folder is configured.
     external_library_enabled: bool,
+    /// Whether administrators can query MusicBrainz and Cover Art Archive.
+    metadata_enabled: bool,
     /// Whether administrators may identify tracks by audio.
     acoustid_enabled: bool,
     /// Whether accounts may opt into Gravatar.
@@ -67,6 +69,7 @@ struct PageLimits {
 pub(super) struct LibraryFeatures {
     pub(super) external: bool,
     pub(super) audio_analysis: bool,
+    pub(super) metadata: bool,
     pub(super) acoustid: bool,
 }
 
@@ -100,6 +103,7 @@ pub(super) fn router(
             import_format,
             automation_enabled,
             audio_analysis_enabled: library.audio_analysis,
+            metadata_enabled: library.metadata,
             acoustid_enabled: library.acoustid,
             external_library_enabled: library.external,
         })

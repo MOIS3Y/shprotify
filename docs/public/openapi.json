@@ -743,60 +743,19 @@
         },
         "type": "object"
       },
-      "AutomationConfig": {
-        "additionalProperties": false,
-        "description": "Global scheduler policy; disabled instances retain configured schedules.",
-        "properties": {
-          "discovery": {
-            "$ref": "#/components/schemas/DiscoveryAutomation",
-            "description": "User-owned feed schedule defaults and bounds."
-          },
-          "enabled": {
-            "description": "Allow automatic dispatch; manual operations remain independent.",
-            "type": "boolean"
-          },
-          "library": {
-            "$ref": "#/components/schemas/LibraryAutomation",
-            "description": "Intervals for scans and audio analysis."
-          },
-          "metadata": {
-            "$ref": "#/components/schemas/MetadataAutomation",
-            "description": "Administrator-selected metadata proposal schedules."
-          }
-        },
-        "required": [
-          "enabled",
-          "library",
-          "discovery",
-          "metadata"
-        ],
-        "type": "object"
-      },
       "AutomationStatus": {
-        "description": "Administration view without exposing integration keys or filesystem paths.",
+        "description": "Storage verification has its own status under /library/storage.",
         "properties": {
           "audio_analysis": {
-            "$ref": "#/components/schemas/Schedule",
-            "description": "Singleton incremental audio analysis controlled through TOML."
-          },
-          "config": {
-            "$ref": "#/components/schemas/AutomationConfig",
-            "description": "Read-only startup policy; no cron expressions or external service\nneeded."
-          },
-          "import_policy": {
-            "$ref": "#/components/schemas/ImportPolicy",
-            "description": "Read-only finite import policy configured through TOML."
+            "$ref": "#/components/schemas/Schedule"
           },
           "library": {
-            "$ref": "#/components/schemas/Schedule",
-            "description": "Singleton incremental scan schedule controlled through TOML."
+            "$ref": "#/components/schemas/Schedule"
           }
         },
         "required": [
-          "config",
           "library",
-          "audio_analysis",
-          "import_policy"
+          "audio_analysis"
         ],
         "type": "object"
       },
@@ -1010,6 +969,10 @@
             "description": "Whether direct audio links can be imported.",
             "type": "boolean"
           },
+          "metadata_enabled": {
+            "description": "Whether administrators can query MusicBrainz and Cover Art Archive.",
+            "type": "boolean"
+          },
           "pagination": {
             "$ref": "#/components/schemas/PageLimits",
             "description": "Default and maximum catalog page sizes."
@@ -1047,6 +1010,7 @@
           "api_version",
           "server_version",
           "external_library_enabled",
+          "metadata_enabled",
           "acoustid_enabled",
           "gravatar_enabled",
           "pagination",
@@ -1596,35 +1560,6 @@
         ],
         "type": "object"
       },
-      "DiscoveryAutomation": {
-        "additionalProperties": false,
-        "description": "Personal schedules are explicitly enabled per existing feed through HTTP.",
-        "properties": {
-          "default_interval_seconds": {
-            "description": "Interval proposed to clients for a disabled/virtual schedule.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "max_schedules_per_user": {
-            "description": "Maximum enabled feed schedules per account; 1–100.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "min_interval_seconds": {
-            "description": "Lower bound for accepted and effective stored intervals.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "default_interval_seconds",
-          "min_interval_seconds",
-          "max_schedules_per_user"
-        ],
-        "type": "object"
-      },
       "DiscoveryGenre": {
         "description": "A genre on the public Discovery shelf.",
         "properties": {
@@ -1964,14 +1899,6 @@
           "offset"
         ],
         "type": "object"
-      },
-      "DuplicatePolicy": {
-        "description": "Exact source/content duplicate handling, applied again inside commit.",
-        "enum": [
-          "reuse",
-          "reject"
-        ],
-        "type": "string"
       },
       "EditPlaylist": {
         "additionalProperties": false,
@@ -3455,25 +3382,6 @@
         ],
         "type": "object"
       },
-      "ImportPolicy": {
-        "additionalProperties": false,
-        "description": "Explicit import policy without expressions, commands or provider\nheuristics.",
-        "properties": {
-          "create_recordings": {
-            "description": "Allow user-selected unknown tracks to create a shared Recording.\nFalse requires an existing target or previously linked candidate.",
-            "type": "boolean"
-          },
-          "duplicates": {
-            "$ref": "#/components/schemas/DuplicatePolicy",
-            "description": "Decide whether verified exact duplicates can be reused."
-          }
-        },
-        "required": [
-          "duplicates",
-          "create_recordings"
-        ],
-        "type": "object"
-      },
       "ImportReview": {
         "allOf": [
           {
@@ -3767,35 +3675,6 @@
         },
         "required": [
           "action"
-        ],
-        "type": "object"
-      },
-      "LibraryAutomation": {
-        "additionalProperties": false,
-        "description": "A zero interval disables the corresponding library schedule.",
-        "properties": {
-          "audio_analysis_interval_seconds": {
-            "description": "Zero or 60 seconds through thirty days; analysis is incremental.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "scan_interval_seconds": {
-            "description": "Zero or 60 seconds through thirty days; scans use incremental mode.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "storage_check_interval_seconds": {
-            "description": "Optional managed object verification, zero or 60..2592000 seconds.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "scan_interval_seconds",
-          "audio_analysis_interval_seconds"
         ],
         "type": "object"
       },
@@ -4261,33 +4140,6 @@
         ],
         "type": "object"
       },
-      "MetadataAutomation": {
-        "additionalProperties": false,
-        "description": "Only explicitly selected catalog objects produce automatic proposals.",
-        "properties": {
-          "enabled": {
-            "description": "Additional opt-in; catalog fields and artwork are never auto-applied.",
-            "type": "boolean"
-          },
-          "interval_seconds": {
-            "description": "Default and minimum metadata interval, 3600 seconds through thirty\ndays.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "max_schedules": {
-            "description": "Maximum enabled metadata targets across the instance; 1–100.",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "enabled",
-          "interval_seconds",
-          "max_schedules"
-        ],
-        "type": "object"
-      },
       "MetadataJob": {
         "description": "Persisted administrative job snapshot, independent of scan admission.",
         "properties": {
@@ -4359,58 +4211,6 @@
           },
           "offset": {
             "description": "Number skipped.",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "items",
-          "limit",
-          "offset"
-        ],
-        "type": "object"
-      },
-      "MetadataSchedule": {
-        "description": "One explicitly selected catalog metadata target and its execution status.",
-        "properties": {
-          "id": {
-            "description": "Positive shared catalog ID.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/EntityKind",
-            "description": "Artist/release/recording namespace."
-          },
-          "schedule": {
-            "$ref": "#/components/schemas/Schedule",
-            "description": "Versioned opt-in and latest automatic proposal job."
-          }
-        },
-        "required": [
-          "kind",
-          "id",
-          "schedule"
-        ],
-        "type": "object"
-      },
-      "MetadataSchedulePage": {
-        "description": "Bounded administrator view of configured metadata targets.",
-        "properties": {
-          "items": {
-            "description": "Includes disabled schedules for later re-enabling.",
-            "items": {
-              "$ref": "#/components/schemas/MetadataSchedule"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "description": "Effective page size.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "offset": {
-            "description": "Number of configured targets skipped.",
             "format": "int64",
             "type": "integer"
           }
@@ -6564,32 +6364,25 @@
         "type": "string"
       },
       "Schedule": {
-        "description": "Private schedule settings and its most recent automatic job outcome.",
+        "description": "Last automatic attempt and future dispatch time, in Unix seconds.",
         "properties": {
           "effective_interval_seconds": {
-            "description": "Current interval after applying the administrator's lower bound.",
+            "description": "Configured interval, or zero when disabled.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
           },
           "enabled": {
-            "description": "Requested enabled state, retained while global automation is off.",
+            "description": "True for a nonzero interval, including a temporarily paused timer.",
             "type": "boolean"
           },
           "failures": {
-            "description": "Consecutive terminal failures; successful execution resets this count.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "interval_seconds": {
-            "description": "Stored user-selected interval.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
           },
           "last_job_id": {
-            "description": "Native job ID in its usual API namespace.",
+            "description": "Native scan or analysis job, if the last attempt started one.",
             "format": "int64",
             "type": [
               "integer",
@@ -6597,7 +6390,6 @@
             ]
           },
           "last_run_at": {
-            "description": "Unix seconds of the latest automatic dispatch attempt.",
             "format": "int64",
             "type": [
               "integer",
@@ -6605,30 +6397,16 @@
             ]
           },
           "last_status": {
-            "description": "Idle, dispatching, running, completed, failed, deferred or paused.",
             "type": "string"
           },
-          "max_interval_seconds": {
-            "description": "Upper interval bound, currently thirty days.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
           "message": {
-            "description": "Safe automatic-run diagnostic, independent of settings validation.",
             "type": [
               "string",
               "null"
             ]
           },
-          "min_interval_seconds": {
-            "description": "Lower interval bound clients may offer for this target.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
           "next_run_at": {
-            "description": "Unix seconds of the next attempt; null while disabled or active.",
+            "description": "Next attempt, absent while disabled or running.",
             "format": "int64",
             "type": [
               "integer",
@@ -6636,54 +6414,18 @@
             ]
           },
           "paused_reason": {
-            "description": "Global/configuration/permission suspension reason, if any.",
+            "description": "Current unmet prerequisite, if any.",
             "type": [
               "string",
               "null"
             ]
-          },
-          "version": {
-            "description": "Settings revision; execution/status changes do not change this value.",
-            "format": "int64",
-            "type": "integer"
           }
         },
         "required": [
-          "version",
           "enabled",
-          "interval_seconds",
-          "min_interval_seconds",
-          "max_interval_seconds",
           "effective_interval_seconds",
           "last_status",
           "failures"
-        ],
-        "type": "object"
-      },
-      "ScheduleUpdate": {
-        "additionalProperties": false,
-        "description": "Compare-and-swap schedule update; interval is measured in elapsed seconds.",
-        "properties": {
-          "enabled": {
-            "description": "Disable future launches without cancelling already admitted work.",
-            "type": "boolean"
-          },
-          "interval_seconds": {
-            "description": "Desired interval within the instance's policy bounds.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "version": {
-            "description": "Last observed settings version; zero creates a virtual schedule.",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "version",
-          "enabled",
-          "interval_seconds"
         ],
         "type": "object"
       },
@@ -7078,6 +6820,13 @@
           "environment": {
             "description": "Corresponding override variable.",
             "type": "string"
+          },
+          "inactive_reason": {
+            "description": "Why a configured value has no effect at this startup.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "key": {
             "description": "Fully qualified TOML key.",
@@ -8263,7 +8012,7 @@
     }
   },
   "info": {
-    "description": "Self-hosted music server HTTP API, version 1.\nAll API operations are served under `/api/v1`.\n\nSections follow the client workflow: sign in, browse the catalog, play music,\nmanage personal collections, discover music and acquire selected tracks.\nSections prefixed `Admin:` require the administrator role. Catalog reads,\nsearch, artwork, playback and personal data require an active Bearer\ncredential. Each operation documents its own permissions.\n\nLibrary scans and shared catalog maintenance are under `Admin: Library`\nand `Admin: Catalog`. Metadata corrections and external proposal review are\nseparate workflows. Personal feed schedules stay with `Discovery`; global\npolicy and metadata schedules are under `Admin: Automation`.\n\nErrors use a JSON envelope with `error.code` and `error.message`:\n- 400: `bad_request` — Malformed request or invalid parameters.\n- 401: `unauthorized` — Invalid/expired credential; Bearer challenge.\n- 403: `forbidden` — Administrator role required.\n- 413: `payload_too_large` — Request body exceeds the size limit.\n- 415: `unsupported_media_type` — JSON content type is required.\n- 416: `range_not_satisfiable` — Requested file bytes are unavailable.\n- 422: `validation_error` — Invalid JSON fields or domain input.\n- 429: `too_many_requests` — Password workers busy; includes `Retry-After`.\n- 404: `not_found` — Resource not found.\n- 405: `method_not_allowed` — Method not allowed; includes `Allow`.\n- 409: `conflict` — Catalog state conflicts with the requested change.\n- 500: `internal_error` — Internal server error.\n\nInternal failure details are logged on the server and never returned.\nHEAD responses have no body, including error responses.",
+    "description": "Self-hosted music server HTTP API, version 1.\nAll API operations are served under `/api/v1`.\n\nSections follow the client workflow: sign in, browse the catalog, play music,\nmanage personal collections, discover music and acquire selected tracks.\nSections prefixed `Admin:` require the administrator role. Catalog reads,\nsearch, artwork, playback and personal data require an active Bearer\ncredential. Each operation documents its own permissions.\n\nLibrary scans and shared catalog maintenance are under `Admin: Library`\nand `Admin: Catalog`. Metadata corrections and external proposal review are\nseparate workflows. Library timer status is under `Admin: Automation`.\n\nErrors use a JSON envelope with `error.code` and `error.message`:\n- 400: `bad_request` — Malformed request or invalid parameters.\n- 401: `unauthorized` — Invalid/expired credential; Bearer challenge.\n- 403: `forbidden` — Administrator role required.\n- 413: `payload_too_large` — Request body exceeds the size limit.\n- 415: `unsupported_media_type` — JSON content type is required.\n- 416: `range_not_satisfiable` — Requested file bytes are unavailable.\n- 422: `validation_error` — Invalid JSON fields or domain input.\n- 429: `too_many_requests` — Password workers busy; includes `Retry-After`.\n- 404: `not_found` — Resource not found.\n- 405: `method_not_allowed` — Method not allowed; includes `Allow`.\n- 409: `conflict` — Catalog state conflicts with the requested change.\n- 500: `internal_error` — Internal server error.\n\nInternal failure details are logged on the server and never returned.\nHEAD responses have no body, including error responses.",
     "license": {
       "identifier": "GPL-3.0-only",
       "name": "GPL-3.0-only"
@@ -9076,7 +8825,7 @@
                 }
               }
             },
-            "description": "Configuration and library schedule state"
+            "description": "Library schedule state"
           },
           "401": {
             "$ref": "#/components/responses/ErrorResponse"
@@ -9093,72 +8842,7 @@
             "personal_key": []
           }
         ],
-        "summary": "Read global interval/import policy and local job schedules as admin.",
-        "tags": [
-          "Admin: Automation"
-        ]
-      }
-    },
-    "/api/v1/automation/metadata": {
-      "get": {
-        "operationId": "list_metadata_schedules",
-        "parameters": [
-          {
-            "description": "Maximum items to return; between 1 and 100, default 50.",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "format": "int64",
-              "maximum": 100,
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "description": "Number of resources to skip; nonnegative, default zero.",
-            "in": "query",
-            "name": "offset",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "format": "int64",
-              "minimum": 0,
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MetadataSchedulePage"
-                }
-              }
-            },
-            "description": "Configured targets"
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "personal_key": []
-          }
-        ],
-        "summary": "Review administrator-selected metadata targets; no implicit whole-catalog\nrun.",
+        "summary": "Read automatic scan and analysis status.",
         "tags": [
           "Admin: Automation"
         ]
@@ -11846,126 +11530,6 @@
           }
         ],
         "summary": "Refresh a saved definition; old contents survive failed external requests.",
-        "tags": [
-          "Discovery"
-        ]
-      }
-    },
-    "/api/v1/me/discovery/feeds/{id}/schedule": {
-      "get": {
-        "operationId": "get_feed_schedule",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "int64",
-              "minimum": 1,
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Schedule"
-                }
-              }
-            },
-            "description": "Schedule settings and outcome"
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "personal_key": []
-          }
-        ],
-        "summary": "Read interval settings; GET does not create a schedule.",
-        "tags": [
-          "Discovery"
-        ]
-      },
-      "put": {
-        "operationId": "set_feed_schedule",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "int64",
-              "minimum": 1,
-              "type": "integer"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ScheduleUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Schedule"
-                }
-              }
-            },
-            "description": "Schedule settings and outcome"
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "413": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "415": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "422": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "personal_key": []
-          }
-        ],
-        "summary": "Replace settings with a version check; disabling leaves active work\nattached.",
         "tags": [
           "Discovery"
         ]
@@ -15803,148 +15367,6 @@
         ]
       }
     },
-    "/api/v1/metadata/{kind}/{id}/schedule": {
-      "get": {
-        "operationId": "get_metadata_schedule",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "int64",
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "in": "path",
-            "name": "kind",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/EntityKind"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Schedule"
-                }
-              }
-            },
-            "description": "Schedule settings and outcome"
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "personal_key": []
-          }
-        ],
-        "summary": "Read interval settings; GET does not create a schedule. Metadata jobs only\nproduce proposals for manual review.",
-        "tags": [
-          "Admin: Automation"
-        ]
-      },
-      "put": {
-        "operationId": "set_metadata_schedule",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "int64",
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "in": "path",
-            "name": "kind",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/EntityKind"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ScheduleUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Schedule"
-                }
-              }
-            },
-            "description": "Schedule settings and outcome"
-          },
-          "400": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "403": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "404": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "409": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "413": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "415": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "422": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "personal_key": []
-          }
-        ],
-        "summary": "Replace settings with a version check; disabling leaves active work\nattached. Metadata jobs only produce proposals for manual review.",
-        "tags": [
-          "Admin: Automation"
-        ]
-      }
-    },
     "/api/v1/metadata/candidates/{id}": {
       "delete": {
         "operationId": "reject_candidate",
@@ -19711,7 +19133,7 @@
       "name": "Recommendations"
     },
     {
-      "description": "Preferences, feeds, decisions, wishlist and feed schedules.",
+      "description": "Preferences, feeds, decisions, wishlist and personal mixes.",
       "name": "Discovery"
     },
     {
@@ -19743,7 +19165,7 @@
       "name": "Admin: Enrichment"
     },
     {
-      "description": "Administrator only: global policy and metadata schedules.",
+      "description": "Administrator only: library timer status.",
       "name": "Admin: Automation"
     },
     {

@@ -229,13 +229,10 @@ struct Sessions {
 impl Analyzer {
     /// Load and validate the supported model pair at server start.
     pub(crate) fn load(config: &NeuralAnalysisConfig) -> Result<Option<Self>> {
-        if !config.enabled {
+        let Some(embedding_path) = config.embedding_model_path.as_deref()
+        else {
             return Ok(None);
-        }
-        let embedding_path = config
-            .embedding_model_path
-            .as_deref()
-            .context("Missing neural embedding model path")?;
+        };
         let runtime = env::var_os("ORT_DYLIB_PATH")
             .filter(|path| !path.is_empty())
             .map_or_else(

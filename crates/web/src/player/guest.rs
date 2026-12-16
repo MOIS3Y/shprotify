@@ -322,12 +322,7 @@ fn GuestPlayer() -> Element {
             },
         }
         header { class: "guest-heading",
-            img {
-                src: asset!("/assets/logo.svg"),
-                alt: "Shprotify",
-                width: "25",
-                height: "25",
-            }
+            crate::theme::Logo { size: 25, labelled: true }
             div {
                 strong { "{session.music.title}" }
                 if !session.music.description.is_empty() {

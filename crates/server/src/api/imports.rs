@@ -906,6 +906,7 @@ mod tests {
             &crate::config::DocsConfig { enabled: true },
             &f.pool,
             crate::api::Services {
+                web: None,
                 configuration: Default::default(),
                 storage: None,
                 lyrics: Default::default(),
@@ -990,6 +991,36 @@ mod tests {
         .unwrap();
         assert_eq!(job.status, "ready", "{:?}", job.message);
         job
+    }
+
+    #[tokio::test]
+    async fn disabled_imports_block_publication_of_existing_drafts() {
+        let mut f = Fixture::new().await;
+        let job =
+            staged_upload(&f, crate::library::metadata::tests::wave(), 0)
+                .await;
+        f.service.close().await;
+        f.config.enabled = false;
+        f.service = ImportService::new(
+            f.pool.clone(),
+            f.config.clone(),
+            Some(f.storage.clone()),
+        );
+        let (app, token, _) = app(&f).await;
+        let path = format!("/api/v1/me/imports/{}", job.id);
+        let (status, _, _) = call(
+            &app,
+            "POST",
+            &format!("{path}/review"),
+            &token,
+            Some(json!({"title":"Test","artists":[]})),
+        )
+        .await;
+        assert_eq!(status, 422);
+        let (_, _, after) = call(&app, "GET", &path, &token, None).await;
+        assert_eq!(after["status"], "ready");
+        f.service.close().await;
+        f.pool.close().await;
     }
 
     #[tokio::test]
@@ -2195,7 +2226,7 @@ mod tests {
         .await;
         assert_eq!(history["items"].as_array().unwrap().len(), 2);
 
-        let oversize = f.config.max_file_bytes as usize + 1;
+        let oversize = f.config.max_file_bytes() as usize + 1;
         let too_large = app
             .clone()
             .oneshot(

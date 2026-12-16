@@ -1279,6 +1279,7 @@ mod tests {
                 &crate::config::DocsConfig { enabled: true },
                 &pool,
                 crate::api::Services {
+                    web: None,
                     configuration: Default::default(),
                     storage: None,
                     lyrics: Default::default(),
@@ -1436,7 +1437,6 @@ mod tests {
     #[tokio::test]
     async fn personal_picks_can_start_cold_with_only_genres() {
         let mut config = crate::config::DiscoveryConfig {
-            enabled: true,
             user_agent: "Shprotify tests (test@example.org)".into(),
             ..Default::default()
         };
@@ -1516,7 +1516,6 @@ mod tests {
     #[tokio::test]
     async fn generates_track_picks_and_retains_a_saved_candidate() {
         let mut config = crate::config::DiscoveryConfig {
-            enabled: true,
             user_agent: "Shprotify tests (test@example.org)".into(),
             ..Default::default()
         };
@@ -1997,7 +1996,6 @@ mod tests {
     #[tokio::test]
     async fn public_mixes_use_shared_metadata_and_private_feeds() {
         let mut config = crate::config::DiscoveryConfig {
-            enabled: true,
             user_agent: "Shprotify tests (test@example.org)".into(),
             ..Default::default()
         };
@@ -2214,7 +2212,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, 26);
+        assert_eq!(count, 24);
         for (path, method) in [
             ("/discovery/charts/countries", "get"),
             ("/discovery/genres", "get"),

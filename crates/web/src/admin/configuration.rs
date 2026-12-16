@@ -120,7 +120,14 @@ fn SettingRow(row: Setting) -> Element {
                 }
             }
             dd { class: "configuration-value",
-                if row.redacted {
+                if let Some(reason) = &row.inactive_reason {
+                    span { class: "muted",
+                        if row.redacted { "Configured" }
+                        else if row.value == true { "Enabled" }
+                        else { {display_value(&row.value)} }
+                        " · Inactive ({reason})"
+                    }
+                } else if row.redacted {
                     LockKeyhole { size: ".95rem" }
                     if row.value == true { "Configured" } else { "Not set" }
                 } else {

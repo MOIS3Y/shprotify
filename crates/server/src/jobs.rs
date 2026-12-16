@@ -30,8 +30,8 @@ use crate::{
 };
 
 /// Manual requests defer new automatic admissions for thirty seconds.
-/// Already admitted work is never preempted; each service shares this clock.
-pub(crate) struct ManualPriority {
+/// Already admitted scans are never preempted.
+struct ManualPriority {
     /// Monotonic process-local baseline; wall-clock changes cannot shorten it.
     started: std::time::Instant,
     /// Most recent manual attempt in milliseconds, or MAX before the first.
@@ -50,14 +50,14 @@ impl Default for ManualPriority {
 
 impl ManualPriority {
     /// Record intent before waiting on the service admission mutex.
-    pub(crate) fn manual(&self) {
+    fn manual(&self) {
         self.last
             .store(self.millis(), std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Automatic work yields even when a recent manual request found a busy
     /// slot.
-    pub(crate) fn automatic_allowed(&self) -> bool {
+    fn automatic_allowed(&self) -> bool {
         let last = self.last.load(std::sync::atomic::Ordering::Relaxed);
         last == u64::MAX || self.millis().saturating_sub(last) >= 30_000
     }

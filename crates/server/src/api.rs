@@ -82,6 +82,7 @@ pub(crate) fn router(
         config,
         pool,
         Services {
+            web: None,
             configuration: Default::default(),
             storage: None,
             lyrics: Default::default(),
@@ -103,6 +104,8 @@ pub(crate) fn router(
 
 /// Application-owned services and immutable scheduling policy for HTTP routes.
 pub(crate) struct Services {
+    /// Optional browser application for paths outside the API.
+    pub(crate) web: Option<Router>,
     pub(crate) configuration: crate::config::Configuration,
     pub(crate) storage: Option<crate::jobs::storage::StorageService>,
     /// Playback lyrics source policy.
@@ -134,6 +137,7 @@ pub(crate) fn router_with_services(
     services: Services,
 ) -> Router {
     let Services {
+        web,
         configuration,
         storage,
         lyrics: lyrics_config,
@@ -150,7 +154,6 @@ pub(crate) fn router_with_services(
         || imports_service.links_enabled()
         || imports_service.upload_limit().is_some();
     let disk = imports_service.disk();
-    let import_policy = imports_service.import_policy().clone();
     let mut media_roots = scans.roots().as_ref().clone();
     if let Some(root) = imports_service.media_root() {
         media_roots.push(root);
@@ -190,10 +193,11 @@ pub(crate) fn router_with_services(
             imports_service.links_enabled(),
             imports_service.format(),
             imports_service.upload_limit(),
-            automation_config.enabled,
+            automation_config.enabled(),
             clients::LibraryFeatures {
                 external: !scans.roots().is_empty(),
                 audio_analysis: audio_analysis.enabled(),
+                metadata: metadata_service.enabled(),
                 acoustid: metadata_service.acoustid_enabled(),
             },
         ))
@@ -206,7 +210,6 @@ pub(crate) fn router_with_services(
         .merge(automation::router(
             pool.clone(),
             automation_config,
-            import_policy,
             !scans.roots().is_empty(),
             audio_analysis.enabled(),
         ))
@@ -251,12 +254,13 @@ pub(crate) fn router_with_services(
             .split_for_parts();
 
     docs::catalog_policy(&mut schema);
-    clients::cors(
-        docs::attach(router, schema, config)
-            .fallback(not_found)
-            .method_not_allowed_fallback(method_not_allowed),
-        &client_settings,
-    )
+    let router = docs::attach(router, schema, config)
+        .method_not_allowed_fallback(method_not_allowed);
+    let router = match web {
+        Some(web) => router.fallback_service(web),
+        None => router.fallback(not_found),
+    };
+    clients::cors(router, &client_settings)
 }
 
 /// Return a JSON 404 for paths that do not match any API route.

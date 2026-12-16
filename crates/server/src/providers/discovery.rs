@@ -135,7 +135,7 @@ impl DiscoveryProviders {
         pool: SqlitePool,
         config: DiscoveryConfig,
     ) -> Result<Self> {
-        let http = if config.enabled {
+        let http = if config.enabled() {
             Some(Transport::new(&config.user_agent)?)
         } else {
             None
@@ -157,7 +157,7 @@ impl DiscoveryProviders {
 
     /// Apple charts use the public Discovery transport.
     pub(crate) fn charts_enabled(&self) -> bool {
-        self.config.enabled && self.config.apple_music.enabled
+        self.config.apple_music.enabled
     }
 
     /// Storefronts accepted by chart jobs and exposed through the selector.
@@ -169,7 +169,7 @@ impl DiscoveryProviders {
 
     /// Public ListenBrainz endpoints are available without an account.
     pub(crate) fn listenbrainz_enabled(&self) -> bool {
-        self.config.enabled && self.config.listenbrainz.enabled
+        self.config.listenbrainz.enabled
     }
 
     /// Return recording identities from artist or tag radio, cached per seed.
@@ -371,9 +371,7 @@ impl DiscoveryProviders {
             FeedRequest::PersonalPicks { .. } => {
                 Err("The requested Personal Picks source is disabled")
             }
-            FeedRequest::NewReleases {}
-                if self.config.enabled && self.config.musicbrainz.enabled =>
-            {
+            FeedRequest::NewReleases {} if self.config.musicbrainz.enabled => {
                 Ok(())
             }
             FeedRequest::GenreMix { .. }
@@ -1074,7 +1072,6 @@ mod tests {
                 axum::serve(listener, app).await.unwrap();
             });
             let mut config = DiscoveryConfig {
-                enabled: true,
                 user_agent: "shprotify/test (test@example.org)".into(),
                 ..DiscoveryConfig::default()
             };

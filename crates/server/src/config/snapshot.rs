@@ -24,6 +24,9 @@ struct Setting {
     value: Value,
     /// The original value must never be returned to clients.
     redacted: bool,
+    /// Why a configured value has no effect at this startup.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inactive_reason: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -35,7 +38,69 @@ enum SettingSource {
     Derived,
 }
 
+fn inactive_reason(config: &Config, key: &str) -> Option<&'static str> {
+    let imports = &config.library.imports;
+    let analysis = &config.library.audio_analysis;
+    let timers = &config.automation;
+    let neural = &analysis.neural;
+    match key {
+        "library.imports.files.enabled"
+            if !imports.enabled && imports.files.enabled =>
+        {
+            Some("Imports are disabled")
+        }
+        "library.imports.links.enabled"
+            if !imports.enabled && imports.links.enabled =>
+        {
+            Some("Imports are disabled")
+        }
+        "library.imports.youtube.enabled"
+            if !imports.enabled && imports.youtube.enabled =>
+        {
+            Some("Imports are disabled")
+        }
+        "automation.scan_interval_seconds"
+            if timers.scan_interval_seconds != 0
+                && config.library.external.sources.is_empty() =>
+        {
+            Some("No external library sources")
+        }
+        "automation.audio_analysis_interval_seconds"
+            if timers.audio_analysis_interval_seconds != 0
+                && !analysis.enabled =>
+        {
+            Some("Audio analysis is disabled")
+        }
+        "library.audio_analysis.neural.embedding_model_path"
+            if neural.embedding_model_path.is_some() && !analysis.enabled =>
+        {
+            Some("Audio analysis is disabled")
+        }
+        "library.audio_analysis.neural.mood_model_path"
+            if neural.mood_model_path.is_some() && !analysis.enabled =>
+        {
+            Some("Audio analysis is disabled")
+        }
+        "metadata.acoustid.app_key" | "metadata.acoustid.user_key"
+            if !config.metadata.enabled
+                && !config.metadata.acoustid.app_key.is_empty() =>
+        {
+            Some("External metadata is disabled")
+        }
+        _ => None,
+    }
+}
+
 impl Configuration {
+    /// Report inactive dependencies without printing any values.
+    pub(crate) fn inactive_settings(
+        &self,
+    ) -> impl Iterator<Item = (&str, &str)> {
+        self.settings
+            .iter()
+            .filter_map(|s| Some((s.key.as_str(), s.inactive_reason?)))
+    }
+
     /// Project validated fields only. An explicit list keeps new credentials
     /// private by default and avoids leaking provider metadata.
     pub(super) fn capture(
@@ -57,9 +122,7 @@ impl Configuration {
                     "database.path" | "library.managed.directory" => {
                         SettingSource::Derived
                     }
-                    "clients.web.enabled" | "clients.web.directory"
-                        if bundled =>
-                    {
+                    "web.enabled" | "web.directory" if bundled => {
                         SettingSource::Derived
                     }
                     _ => SettingSource::Default,
@@ -72,6 +135,7 @@ impl Configuration {
                 source,
                 value,
                 redacted,
+                inactive_reason: inactive_reason(config, key),
             });
         };
 
@@ -91,8 +155,8 @@ impl Configuration {
             logging.level,
             logging.format,
             docs.enabled,
-            clients.web.enabled,
-            clients.web.directory,
+            web.enabled,
+            web.directory,
             auth.session_ttl_seconds,
             profile.gravatar.enabled,
             playback.ticket_ttl_seconds,
@@ -106,7 +170,6 @@ impl Configuration {
             library.audio_analysis.enabled,
             library.audio_analysis.max_audio_seconds,
             library.audio_analysis.similar_tracks_limit,
-            library.audio_analysis.neural.enabled,
             library.audio_analysis.neural.embedding_model_path,
             library.audio_analysis.neural.mood_model_path,
             library.audio_analysis.neural.threads,
@@ -114,7 +177,8 @@ impl Configuration {
             library.imports.format,
             library.imports.max_parallel_jobs,
             library.imports.draft_retention_hours,
-            library.imports.max_file_bytes,
+            library.imports.max_file_mib,
+            library.imports.max_temporary_mib,
             library.imports.timeout_seconds,
             library.imports.max_duration_seconds,
             library.imports.ffmpeg_path,
@@ -124,30 +188,18 @@ impl Configuration {
             library.imports.youtube.yt_dlp_path,
             library.imports.youtube.deno_path,
             library.imports.youtube.request_interval_seconds,
-            library.imports.policy.duplicates,
-            library.imports.policy.create_recordings,
             metadata.enabled,
-            metadata.user_agent,
+            providers.contact,
             metadata.acoustid.fpcalc_path,
-            discovery.enabled,
-            discovery.user_agent,
             discovery.cache_ttl_seconds,
             discovery.refresh_interval_seconds,
             discovery.apple_music.enabled,
             discovery.deezer.enabled,
             discovery.listenbrainz.enabled,
             discovery.musicbrainz.enabled,
-            automation.enabled,
-            automation.library.scan_interval_seconds,
-            automation.library.audio_analysis_interval_seconds,
-            automation.library.storage_check_interval_seconds,
-            automation.discovery.default_interval_seconds,
-            automation.discovery.min_interval_seconds,
-            automation.discovery.max_schedules_per_user,
-            automation.metadata.enabled,
-            automation.metadata.interval_seconds,
-            automation.metadata.max_schedules,
-            lyrics.local,
+            automation.scan_interval_seconds,
+            automation.audio_analysis_interval_seconds,
+            automation.storage_check_interval_seconds,
             lyrics.providers,
         );
         let keys = &config.metadata.acoustid;
@@ -166,11 +218,6 @@ impl Configuration {
             "library.imports.youtube.cookies_file",
             json!(imports.youtube.cookies_file.is_some()),
             true,
-        );
-        add(
-            "library.imports.max_temporary_gb",
-            json!(imports.temporary_bytes() as f64 / 1e9),
-            false,
         );
         add(
             "library.managed.directory",
@@ -192,12 +239,12 @@ impl Configuration {
             .collect::<std::collections::BTreeMap<_, _>>();
         add("discovery.apple_music.countries", json!(countries), false);
 
-        let palette = json!(config.clients.web.palette);
+        let palette = json!(config.web.palette);
         for scheme in ["light", "dark"] {
             if let Some(colors) = palette[scheme].as_object() {
                 for (role, color) in colors {
                     add(
-                        &format!("clients.web.palette.{scheme}.{role}"),
+                        &format!("web.palette.{scheme}.{role}"),
                         color.clone(),
                         false,
                     );
@@ -254,7 +301,7 @@ mod tests {
             cookies_file = "/private-cookies"
             [library.managed]
             directory = "audio"
-            [clients.web.palette.dark]
+            [web.palette.dark]
             accent = "#aabbcc"
             [recommendations.moods.mixes.calm]
             size = 25
@@ -285,7 +332,7 @@ mod tests {
             "SHPROTIFY_RECOMMENDATIONS__MOODS__MIXES__CALM__SIZE"
         );
         assert!(matches!(mix.source, SettingSource::ConfigFile));
-        assert_eq!(get("clients.web.palette.dark.accent").value, "#aabbcc");
+        assert_eq!(get("web.palette.dark.accent").value, "#aabbcc");
         assert_eq!(get("library.managed.directory").value, "audio");
         assert!(matches!(
             get("discovery.apple_music.countries").source,

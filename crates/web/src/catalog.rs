@@ -35,7 +35,7 @@ use crate::{
     controls::{
         button::{Button, ButtonVariant},
         card::{Card, CardDescription, CardHeader, CardTitle},
-        empty_state::EmptyState,
+        empty_state::{EmptyState, NotFound},
         pagination as styled_pagination,
         skeleton::Skeleton,
     },
@@ -2096,7 +2096,7 @@ pub(crate) fn CatalogLoading() -> Element {
     }
 }
 
-/// Render loading and retryable error states shared by the catalog screens.
+/// Share loading, missing resource and retry states across catalog screens.
 pub(crate) fn query_view<T: 'static>(
     mut query: Resource<Option<Result<T, Error>>>,
     render: impl FnOnce(&T) -> Element,
@@ -2106,6 +2106,7 @@ pub(crate) fn query_view<T: 'static>(
     }
     match query.read().as_ref().and_then(Option::as_ref) {
         Some(Ok(data)) => render(data),
+        Some(Err(error)) if error.is_not_found() => rsx! { NotFound {} },
         Some(Err(error)) => {
             let message = match error {
                 Error::Http(response) => response.message().map(str::to_owned),

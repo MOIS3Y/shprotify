@@ -171,6 +171,8 @@ enum Route {
     ServerAudioAnalysis {},
     #[route("/server/audio-analysis/history")]
     ServerAnalysisHistory {},
+    #[route("/:..segments")]
+    PageNotFound { segments: Vec<String> },
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -180,13 +182,13 @@ fn App() -> Element {
         .and_then(|window| window.location().pathname().ok())
         .is_some_and(|path| path == "/share");
     rsx! {
-        document::Link {
-            rel: "icon",
-            r#type: "image/svg+xml",
-            sizes: "any",
-            href: asset!("/assets/logo.svg"),
+        document::Stylesheet {
+            id: "app-palette", href: asset!("/assets/palette.css")
         }
-        document::Stylesheet { href: asset!("/assets/palette.css") }
+        document::Link {
+            id: "app-icon", rel: "icon", r#type: "image/svg+xml", sizes: "any"
+        }
+        theme::Favicon {}
         document::Stylesheet { href: asset!("/assets/dx-components-theme.css") }
         document::Stylesheet { href: asset!("/assets/main.css") }
         if guest { player::guest::GuestPage {} }
@@ -326,7 +328,7 @@ fn Library() -> Element {
             Sidebar {
                 SidebarHeader {
                     SidebarBrand {
-                        img { src: asset!("/assets/logo.svg"), alt: "", width: "32", height: "32" }
+                        theme::Logo { size: 32 }
                         span { "Shprotify" }
                     }
                 }
@@ -469,6 +471,12 @@ fn Library() -> Element {
 #[component]
 fn Home(browse: catalog::BrowseQuery) -> Element {
     rsx! { catalog::ReleaseList { browse } }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn PageNotFound(segments: Vec<String>) -> Element {
+    rsx! { controls::empty_state::NotFound { page: true } }
 }
 
 #[cfg(target_arch = "wasm32")]

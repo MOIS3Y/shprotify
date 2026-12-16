@@ -4,12 +4,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 90s
     environment:
-      SHPROTIFY_HTTP__BIND: "0.0.0.0:3000"
-      SHPROTIFY_DATABASE__PATH: "/data/shprotify.db"
       SHPROTIFY_LIBRARY__EXTERNAL__SOURCES: '[{id="music",directory="/music"}]'
-      SHPROTIFY_LIBRARY__PUBLIC_CATALOG: "false"
-      SHPROTIFY_LOGGING__FORMAT: "json"
-      SHPROTIFY_DOCS__ENABLED: "true"
     volumes:
       - ./data:/data
       - ./music:/music:ro

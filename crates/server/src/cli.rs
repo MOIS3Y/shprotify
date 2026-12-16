@@ -19,6 +19,11 @@ pub(crate) struct Cli {
 /// Explicit operations that share the server configuration.
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Inspect startup configuration without opening the database.
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
     /// Manage local accounts and revocable personal bearer keys.
     User {
         /// Operation; generated credentials are printed once to stdout.
@@ -27,6 +32,13 @@ pub(crate) enum Command {
     },
     /// Read tags/properties as JSON Lines without changing the catalog.
     Scan,
+}
+
+/// Configuration maintenance commands.
+#[derive(Debug, Subcommand)]
+pub(crate) enum ConfigCommand {
+    /// Validate settings, external roots and enabled local dependencies.
+    Check,
 }
 
 /// Account operations require local access to the configured SQLite database.

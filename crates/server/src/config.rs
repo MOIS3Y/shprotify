@@ -5,6 +5,7 @@
 //! Relative database paths are resolved against the working directory.
 
 pub(crate) mod automation;
+mod check;
 pub(crate) mod clients;
 mod palette;
 mod snapshot;
@@ -27,6 +28,7 @@ use anyhow::{Context, Result, ensure};
 use figment::{
     Figment,
     providers::{Env, Format, Serialized, Toml},
+    value::Value,
 };
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +44,8 @@ pub(crate) struct Config {
     pub(crate) profile: ProfileConfig,
     /// Opt-in recurring work and interval policy.
     pub(crate) automation: AutomationConfig,
+    /// Shared operator contact for external requests.
+    pub(crate) providers: ProvidersConfig,
     /// Recommendation adapters, response caching and refresh admission.
     pub(crate) discovery: DiscoveryConfig,
     /// Selection rules for local recommendations.
@@ -62,27 +66,16 @@ pub(crate) struct Config {
     pub(crate) logging: LoggingConfig,
     /// Optional interactive API documentation and OpenAPI schema.
     pub(crate) docs: DocsConfig,
-    /// Client settings managed by this server.
-    pub(crate) clients: ClientsConfig,
+    /// Optional browser client served on the API port.
+    pub(crate) web: WebConfig,
 }
 
 /// Ordered list of online lyrics sources, empty for local-only lookups.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct LyricsConfig {
-    /// Read a sibling LRC file when present.
-    pub(crate) local: bool,
     /// External services allowed to receive track metadata.
     pub(crate) providers: Vec<LyricsProvider>,
-}
-
-impl Default for LyricsConfig {
-    fn default() -> Self {
-        Self {
-            local: true,
-            providers: Vec::new(),
-        }
-    }
 }
 
 /// Supported external lyrics services.
@@ -103,17 +96,12 @@ pub(crate) struct ImportsConfig {
     pub(crate) format: crate::imports::ImportFormat,
     /// Concurrent acquisition workers, including searches; 1–8.
     pub(crate) max_parallel_jobs: usize,
-    /// Shared staging budget, normalized to bytes when reading the config.
-    #[serde(
-        rename = "max_temporary_gb",
-        deserialize_with = "temporary_gb",
-        serialize_with = "serialize_temporary_gb"
-    )]
-    temporary_bytes: u64,
+    /// Shared staging budget in mebibytes.
+    pub(crate) max_temporary_mib: u64,
     /// Time to keep unconfirmed audio after it is ready.
     draft_retention_hours: u64,
-    /// Maximum encoded audio bytes per job; 1 MiB–1 GiB.
-    pub(crate) max_file_bytes: u64,
+    /// Maximum encoded audio size per job; 1 MiB–1 GiB.
+    pub(crate) max_file_mib: u64,
     /// Deadline per transfer or conversion stage; 30–1800 seconds.
     pub(crate) timeout_seconds: u64,
     /// Maximum accepted source/audio duration; 1–14400 seconds.
@@ -126,52 +114,26 @@ pub(crate) struct ImportsConfig {
     pub(crate) links: ImportSourceConfig,
     /// Experimental YouTube adapter and executable paths.
     pub(crate) youtube: YoutubeConfig,
-    /// Finite catalog admission rules, independent of provider selection.
-    pub(crate) policy: crate::imports::policy::ImportPolicy,
 }
 
 impl Default for ImportsConfig {
-    /// Enable local uploads and direct links by default.
+    /// Enable local uploads by default.
     fn default() -> Self {
         Self {
             enabled: true,
             format: crate::imports::ImportFormat::Original,
             max_parallel_jobs: 4,
-            temporary_bytes: 10_000_000_000,
+            max_temporary_mib: 10240,
             draft_retention_hours: 24,
-            max_file_bytes: 256 * 1024 * 1024,
+            max_file_mib: 256,
             timeout_seconds: 600,
             max_duration_seconds: 1800,
             ffmpeg_path: "ffmpeg".into(),
             files: ImportSourceConfig::default(),
-            links: ImportSourceConfig::default(),
+            links: ImportSourceConfig { enabled: false },
             youtube: YoutubeConfig::default(),
-            policy: crate::imports::policy::ImportPolicy::default(),
         }
     }
-}
-
-fn temporary_gb<'de, D>(deserializer: D) -> Result<u64, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let bytes = f64::deserialize(deserializer)? * 1_000_000_000.0;
-    if !(1.0..u64::MAX as f64).contains(&bytes) {
-        return Err(serde::de::Error::custom(
-            "max_temporary_gb must be a positive size representable in bytes",
-        ));
-    }
-    Ok(bytes.round() as u64)
-}
-
-fn serialize_temporary_gb<S>(
-    bytes: &u64,
-    serializer: S,
-) -> Result<S::Ok, S::Error>
-where
-    S: serde::Serializer,
-{
-    serializer.serialize_f64(*bytes as f64 / 1_000_000_000.0)
 }
 
 /// An empty setting is equivalent to leaving the output format at Original.
@@ -236,27 +198,47 @@ impl Default for YoutubeConfig {
     }
 }
 
+const MIB: u64 = 1024 * 1024;
+
 impl ImportsConfig {
     /// Reject resource limits and paths that cannot be safely represented.
     fn validate(&self) -> Result<()> {
         ensure!(
-            (1..=8).contains(&self.max_parallel_jobs)
-                && (1_048_576..=1_073_741_824).contains(&self.max_file_bytes)
-                && (30..=1800).contains(&self.timeout_seconds)
-                && (1..=14400).contains(&self.max_duration_seconds),
-            "Invalid import resource limits"
+            (1..=8).contains(&self.max_parallel_jobs),
+            "library.imports.max_parallel_jobs must be 1..8"
+        );
+        ensure!(
+            (1..=1024).contains(&self.max_file_mib),
+            "library.imports.max_file_mib must be 1..1024"
+        );
+        ensure!(
+            (1..=u64::MAX / MIB).contains(&self.max_temporary_mib),
+            "library.imports.max_temporary_mib must be positive and representable in bytes"
+        );
+        ensure!(
+            (30..=1800).contains(&self.timeout_seconds),
+            "library.imports.timeout_seconds must be 30..1800"
+        );
+        ensure!(
+            (1..=14400).contains(&self.max_duration_seconds),
+            "library.imports.max_duration_seconds must be 1..14400"
         );
         ensure!(
             (1..=i64::MAX as u64 / 3600).contains(&self.draft_retention_hours),
-            "imports.draft_retention_hours must be positive and representable in seconds"
+            "library.imports.draft_retention_hours must be positive and representable in seconds"
         );
         validate_import_tool(&self.ffmpeg_path)?;
         self.youtube.validate()
     }
 
-    /// Validated decimal gigabytes converted to the filesystem byte unit.
+    /// Per-job limit for transports and clients.
+    pub(crate) fn max_file_bytes(&self) -> u64 {
+        self.max_file_mib * MIB
+    }
+
+    /// Total staging space available to all jobs.
     pub(crate) fn temporary_bytes(&self) -> u64 {
-        self.temporary_bytes
+        self.max_temporary_mib * MIB
     }
 
     /// Retention in seconds for the persisted draft timestamps.
@@ -268,7 +250,7 @@ impl ImportsConfig {
 fn validate_import_tool(path: &str) -> Result<()> {
     ensure!(
         !path.trim().is_empty() && !path.chars().any(char::is_control),
-        "Import tool paths must be nonblank without controls"
+        "Executable paths must be nonblank without controls"
     );
     Ok(())
 }
@@ -293,13 +275,39 @@ impl YoutubeConfig {
     }
 }
 
+/// Contact included in requests to external metadata and discovery services.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ProvidersConfig {
+    pub(crate) contact: String,
+}
+
+impl ProvidersConfig {
+    fn user_agent(&self, required: bool) -> Result<String> {
+        let contact = &self.contact;
+        let agent =
+            format!("shprotify/{} ({contact})", env!("CARGO_PKG_VERSION"));
+        ensure!(
+            !required || !contact.is_empty(),
+            "providers.contact is required for metadata or discovery providers"
+        );
+        ensure!(
+            agent.len() <= 255
+                && contact
+                    .bytes()
+                    .all(|b| b.is_ascii_graphic() && b != b'(' && b != b')'),
+            "providers.contact must be a short ASCII contact without spaces or parentheses"
+        );
+        Ok(agent)
+    }
+}
+
 /// Optional discovery providers; local recommendations need no external key.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DiscoveryConfig {
-    /// Enable explicit external recommendation requests.
-    pub(crate) enabled: bool,
-    /// Meaningful application identity and operator contact.
+    /// Derived during validation.
+    #[serde(skip)]
     pub(crate) user_agent: String,
     /// ListenBrainz artist radio and public playlists.
     pub(crate) listenbrainz: DiscoveryProviderConfig,
@@ -315,11 +323,20 @@ pub(crate) struct DiscoveryConfig {
     pub(crate) refresh_interval_seconds: u32,
 }
 
+impl DiscoveryConfig {
+    /// Whether to initialize the external discovery transport.
+    pub(crate) fn enabled(&self) -> bool {
+        self.apple_music.enabled
+            || self.deezer.enabled
+            || self.listenbrainz.enabled
+            || self.musicbrainz.enabled
+    }
+}
+
 impl Default for DiscoveryConfig {
     /// Local-only discovery; no network requests occur automatically.
     fn default() -> Self {
         Self {
-            enabled: false,
             user_agent: String::new(),
             listenbrainz: DiscoveryProviderConfig::default(),
             apple_music: AppleMusicDiscoveryConfig::default(),
@@ -390,19 +407,30 @@ impl AppleMusicDiscoveryConfig {
 pub(crate) struct MetadataConfig {
     /// Allow MusicBrainz search/lookup and Cover Art Archive jobs.
     pub(crate) enabled: bool,
-    /// Application identity with operator contact, required when enabled.
+    /// Derived during validation.
+    #[serde(skip)]
     pub(crate) user_agent: String,
     /// Optional acoustic identification settings.
     pub(crate) acoustid: AcoustIdConfig,
 }
 
 /// Server-side credentials and executable for acoustic identification.
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AcoustIdConfig {
     pub(crate) app_key: String,
     pub(crate) user_key: String,
     pub(crate) fpcalc_path: String,
+}
+
+impl Default for AcoustIdConfig {
+    fn default() -> Self {
+        Self {
+            app_key: String::new(),
+            user_key: String::new(),
+            fpcalc_path: "fpcalc".into(),
+        }
+    }
 }
 
 impl std::fmt::Debug for AcoustIdConfig {
@@ -530,6 +558,28 @@ fn absolute_env(key: &str) -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
 }
 
+/// Keep explicit empty strings distinct from missing settings. Figment
+/// otherwise treats an empty variable as unit and numeric keys as numbers.
+fn environment() -> Figment {
+    const TEXT: &[&str] = &[
+        "library.imports.format",
+        "providers.contact",
+        "metadata.acoustid.app_key",
+        "metadata.acoustid.user_key",
+    ];
+    let env = Env::prefixed("SHPROTIFY_")
+        .ignore(&["bundled_web_directory", "config", "defaults"])
+        .split("__");
+    let strings = env.clone().only(TEXT).parser(|raw| {
+        let Ok(parsed) = raw.parse::<Value>();
+        match parsed {
+            Value::String(..) => parsed,
+            _ => raw.into(),
+        }
+    });
+    Figment::from(env.ignore(TEXT)).merge(strings)
+}
+
 fn config_file(explicit: Option<&Path>) -> Result<Option<PathBuf>> {
     if let Some(path) = explicit
         .map(Path::to_owned)
@@ -576,7 +626,7 @@ pub(crate) struct AudioAnalysisConfig {
 impl Default for AudioAnalysisConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             max_audio_seconds: 0,
             similar_tracks_limit: 12,
             neural: NeuralAnalysisConfig::default(),
@@ -588,8 +638,6 @@ impl Default for AudioAnalysisConfig {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NeuralAnalysisConfig {
-    /// Enable embedding analysis with locally provided weights.
-    pub(crate) enabled: bool,
     /// Official dynamic-batch Discogs-EffNet ONNX export.
     pub(crate) embedding_model_path: Option<PathBuf>,
     /// Matching MTG-Jamendo Mood and Theme ONNX classifier.
@@ -601,7 +649,6 @@ pub(crate) struct NeuralAnalysisConfig {
 impl Default for NeuralAnalysisConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
             embedding_model_path: None,
             mood_model_path: None,
             threads: 1,
@@ -615,14 +662,6 @@ impl Default for NeuralAnalysisConfig {
 pub(crate) struct DocsConfig {
     /// Publish Swagger UI and its OpenAPI JSON together after a restart.
     pub(crate) enabled: bool,
-}
-
-/// Configuration for clients hosted by Shprotify.
-#[derive(Debug, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ClientsConfig {
-    /// Built-in browser client.
-    pub(crate) web: WebConfig,
 }
 
 /// Static Web bundle settings.
@@ -729,14 +768,10 @@ impl Config {
     /// Read the explicit file, or search XDG locations when not specified.
     pub(crate) fn load(path: Option<&Path>) -> Result<(Self, Configuration)> {
         let path = config_file(path)?;
-        let file = Self::file_source(path.as_deref())?;
-        let env = Figment::from(
-            Env::prefixed("SHPROTIFY_")
-                .ignore(&["bundled_web_directory", "config"])
-                .split("__"),
-        );
+        let env = environment();
+        let file = Self::file_source(path.as_deref(), &env)?;
         let defaults = Self::package_defaults()?;
-        let bundled = defaults.clients.web.enabled;
+        let bundled = defaults.web.enabled;
         let figment = Figment::from(Serialized::defaults(defaults))
             .merge(&file)
             .merge(&env);
@@ -768,11 +803,20 @@ impl Config {
             .into_os_string()
             .into_string()
             .map_err(|_| anyhow::anyhow!("Data directory is not UTF-8"))?;
+        if let Some(profile) = std::env::var_os("SHPROTIFY_DEFAULTS") {
+            ensure!(
+                profile == "docker",
+                "Unsupported SHPROTIFY_DEFAULTS profile"
+            );
+            defaults.http.bind = SocketAddr::from(([0, 0, 0, 0], 3000));
+            defaults.database.path = "/data/shprotify.db".into();
+            defaults.logging.format = LogFormat::Json;
+        }
         if let Some(directory) =
             std::env::var_os("SHPROTIFY_BUNDLED_WEB_DIRECTORY")
         {
-            defaults.clients.web.enabled = true;
-            defaults.clients.web.directory = Some(directory.into());
+            defaults.web.enabled = true;
+            defaults.web.directory = Some(directory.into());
         }
         Ok(defaults)
     }
@@ -787,21 +831,48 @@ impl Config {
     /// Merge defaults with an optional file, leaving environment unapplied.
     ///
     /// Read the file explicitly so a missing or unreadable file cannot be
-    /// silently replaced with defaults. TOML parsing errors are retained
-    /// by Figment and reported during extraction.
+    /// silently replaced with defaults.
     #[cfg(test)]
     fn sources(path: Option<&Path>) -> Result<Figment> {
         Ok(Figment::from(Serialized::defaults(Self::default()))
-            .merge(Self::file_source(path)?))
+            .merge(Self::file_source(path, &Figment::new())?))
     }
 
-    fn file_source(path: Option<&Path>) -> Result<Figment> {
+    fn file_source(path: Option<&Path>, env: &Figment) -> Result<Figment> {
         let mut figment = Figment::new();
         if let Some(path) = path {
             let contents = fs::read_to_string(path).with_context(|| {
                 format!("Failed to read configuration {}", path.display())
             })?;
-            figment = figment.merge(Toml::string(&contents));
+            // Diagnostic excerpts may contain credentials. Report only
+            // the location of invalid TOML, even for unterminated strings.
+            let mut values = Toml::from_str::<figment::value::Dict>(&contents)
+                .map_err(|error| {
+                    let file = path.display();
+                    if let Some(span) = error.span() {
+                        let line = contents.as_bytes()[..span.start]
+                            .iter()
+                            .filter(|&&b| b == b'\n')
+                            .count()
+                            + 1;
+                        anyhow::anyhow!(
+                            "Invalid TOML in {file} at line {line}"
+                        )
+                    } else {
+                        anyhow::anyhow!("Invalid TOML in {file}")
+                    }
+                })?;
+            // Countries are one setting. Figment would otherwise merge
+            // individual storefronts and keep countries omitted by env.
+            if env.contains("discovery.apple_music.countries")
+                && let Some(Value::Dict(_, discovery)) =
+                    values.get_mut("discovery")
+                && let Some(Value::Dict(_, apple)) =
+                    discovery.get_mut("apple_music")
+            {
+                apple.remove("countries");
+            }
+            figment = figment.merge(Serialized::defaults(values));
         }
         Ok(figment)
     }
@@ -811,7 +882,7 @@ impl Config {
     /// Serde rejects unknown fields, invalid enum variants, and malformed
     /// socket addresses before semantic validation runs.
     fn extract(figment: Figment) -> Result<Self> {
-        let config: Self =
+        let mut config: Self =
             figment.extract().context("Invalid configuration")?;
         ensure!(
             config.auth.session_ttl_seconds > 0,
@@ -834,23 +905,34 @@ impl Config {
             (1..=16).contains(&neural.threads),
             "library.audio_analysis.neural.threads must be between 1 and 16"
         );
+        for (key, path) in [
+            ("embedding_model_path", &neural.embedding_model_path),
+            ("mood_model_path", &neural.mood_model_path),
+        ] {
+            if let Some(path) = path {
+                ensure!(
+                    !path.to_string_lossy().trim().is_empty(),
+                    "library.audio_analysis.neural.{key} must not be blank"
+                );
+            }
+        }
         ensure!(
-            !neural.enabled
-                || (analysis.enabled && neural.embedding_model_path.is_some()),
-            "Neural analysis requires audio_analysis.enabled and +             neural.embedding_model_path"
+            neural.mood_model_path.is_none()
+                || neural.embedding_model_path.is_some(),
+            "library.audio_analysis.neural.mood_model_path requires embedding_model_path"
         );
+        let agent = config.providers.user_agent(
+            config.metadata.enabled || config.discovery.enabled(),
+        )?;
+        config.metadata.user_agent.clone_from(&agent);
+        config.discovery.user_agent = agent;
+        let acoustid = &config.metadata.acoustid;
         ensure!(
-            !config.metadata.enabled
-                || (config.metadata.user_agent.len() >= 10
-                    && config.metadata.user_agent.len() <= 255
-                    && config.metadata.user_agent.is_ascii()
-                    && !config
-                        .metadata
-                        .user_agent
-                        .chars()
-                        .any(char::is_control)),
-            "metadata.user_agent must identify the app and operator contact"
+            acoustid.app_key.is_empty() == acoustid.user_key.is_empty(),
+            "metadata.acoustid requires both app_key and user_key"
         );
+        validate_import_tool(&acoustid.fpcalc_path)
+            .context("Invalid metadata.acoustid.fpcalc_path")?;
         for (name, key) in [
             ("app_key", &config.metadata.acoustid.app_key),
             ("user_key", &config.metadata.acoustid.user_key),
@@ -861,22 +943,12 @@ impl Config {
             );
         }
         ensure!(
-            !config.discovery.enabled
-                || (config.discovery.user_agent.len() >= 10
-                    && config.discovery.user_agent.len() <= 255
-                    && config.discovery.user_agent.is_ascii()
-                    && !config
-                        .discovery
-                        .user_agent
-                        .chars()
-                        .any(char::is_control)),
-            "discovery.user_agent must identify the app and operator contact"
+            (60..=86400).contains(&config.discovery.cache_ttl_seconds),
+            "discovery.cache_ttl_seconds must be 60..86400"
         );
         ensure!(
-            (60..=86400).contains(&config.discovery.cache_ttl_seconds)
-                && (1..=3600)
-                    .contains(&config.discovery.refresh_interval_seconds),
-            "Invalid discovery cache TTL or refresh interval"
+            (1..=3600).contains(&config.discovery.refresh_interval_seconds),
+            "discovery.refresh_interval_seconds must be 1..3600"
         );
         ensure!(
             (1..=3600).contains(&config.playback.ticket_ttl_seconds),
@@ -926,6 +998,7 @@ impl Config {
                 .is_none_or(|path| !path.to_string_lossy().trim().is_empty()),
             "library.managed.directory must not be empty"
         );
+        config.validate_storage_paths()?;
         config.library.imports.validate()?;
         Ok(config)
     }
@@ -945,15 +1018,15 @@ mod tests {
     #[test]
     fn web_palette_validates_roles_and_uses_partial_schemes() {
         let defaults = from_toml("").unwrap();
-        assert!(defaults.clients.web.palette.stylesheet().is_none());
+        assert!(defaults.web.palette.stylesheet().is_none());
 
         let config = from_toml(
-            "[clients.web.palette.light]\naccent = '#ffae00'\n\
-             [clients.web.palette.dark]\naccent = '#301e60'\n\
+            "[web.palette.light]\naccent = '#ffae00'\n\
+             [web.palette.dark]\naccent = '#301e60'\n\
              accent_text = '#faffff'\npurple = '#813cb6'",
         )
         .unwrap();
-        let stylesheet = config.clients.web.palette.stylesheet().unwrap();
+        let stylesheet = config.web.palette.stylesheet().unwrap();
         assert!(stylesheet.contains("--palette-light-accent-text: #000000;"));
         assert!(stylesheet.contains("--palette-dark-accent-text: #faffff;"));
         assert!(stylesheet.contains("--palette-dark-purple: #813cb6;"));
@@ -966,7 +1039,7 @@ mod tests {
             "accent = 'red'",
             "accent = 123",
         ] {
-            let config = format!("[clients.web.palette.dark]\n{input}");
+            let config = format!("[web.palette.dark]\n{input}");
             assert!(from_toml(&config).is_err(), "accepted {input}");
         }
     }
@@ -1030,13 +1103,16 @@ mod tests {
         }
     }
 
-    /// Download defaults are inert; enabled acquisition requires bounded
+    /// Enabled acquisition requires bounded
     /// policy.
     #[test]
     fn validates_experimental_download_limits_and_tool_paths() {
         let config = from_toml("").unwrap();
         assert!(config.library.imports.enabled);
+        assert!(config.library.imports.files.enabled);
+        assert!(!config.library.imports.links.enabled);
         assert!(!config.library.imports.youtube.enabled);
+        assert_eq!(config.library.imports.max_file_bytes(), 256 * MIB);
         assert_eq!(config.managed_directory(), Path::new("music"));
         let enabled = from_toml(
             "[library.imports]\nenabled=true\n\
@@ -1045,29 +1121,29 @@ mod tests {
         .unwrap();
         assert!(enabled.library.imports.enabled);
         let limits = from_toml(
-            "[library.imports]\nmax_temporary_gb=0.5\ndraft_retention_hours=48",
+            "[library.imports]\nmax_temporary_mib=512\ndraft_retention_hours=48",
         )
         .unwrap()
         .library.imports;
-        assert_eq!(limits.temporary_bytes(), 500_000_000);
+        assert_eq!(limits.temporary_bytes(), 512 * MIB);
         assert_eq!(limits.draft_retention_seconds(), 172_800);
         assert_eq!(
-            from_toml("[library.imports]\nmax_temporary_gb=10")
+            from_toml("[library.imports]\nmax_temporary_mib=10")
                 .unwrap()
                 .library
                 .imports
                 .temporary_bytes(),
-            10_000_000_000,
+            10 * MIB,
         );
         for input in [
             "max_parallel_jobs=0",
             "max_parallel_jobs=9",
-            "max_temporary_gb=0",
-            "max_temporary_gb=inf",
-            "max_temporary_gb=nan",
+            "max_temporary_mib=0",
+            "max_temporary_mib=inf",
+            "max_temporary_mib=nan",
             "draft_retention_hours=0",
-            "max_file_bytes=1048575",
-            "max_file_bytes=1073741825",
+            "max_file_mib=0",
+            "max_file_mib=1025",
             "timeout_seconds=29",
             "timeout_seconds=1801",
             "max_duration_seconds=0",
@@ -1145,49 +1221,30 @@ mod tests {
 
     /// Automatic execution is inert by default; finite policy is strict TOML.
     #[test]
-    fn validates_interval_automation_and_import_policy() {
-        let defaults = from_toml("").unwrap();
-        assert!(!defaults.automation.enabled);
-        assert!(!defaults.automation.metadata.enabled);
-        assert_eq!(defaults.automation.library.scan_interval_seconds, 0);
-        assert_eq!(
-            defaults.automation.library.audio_analysis_interval_seconds,
-            0
-        );
-        assert!(defaults.library.imports.policy.create_recordings);
-        let configured = from_toml(
-            "[automation]\nenabled=true\n\
-             [automation.library]\nscan_interval_seconds=3600\n\
-             audio_analysis_interval_seconds=1800\n\
-             [library.imports.policy]\nduplicates='reject'\ncreate_recordings=false",
-        )
-        .unwrap();
-        assert!(configured.automation.enabled);
-        assert_eq!(
-            configured
-                .automation
-                .library
-                .audio_analysis_interval_seconds,
-            1800
-        );
-        assert!(!configured.library.imports.policy.create_recordings);
-        for input in [
-            "[automation]\ncron='* * * * *'",
-            "[automation.library]\nscan_interval_seconds=1",
-            "[automation.library]\nscan_interval_seconds=2592001",
-            "[automation.library]\naudio_analysis_interval_seconds=1",
-            "[automation.library]\naudio_analysis_interval_seconds=2592001",
-            "[automation.discovery]\nmin_interval_seconds=0",
-            "[automation.discovery]\ndefault_interval_seconds=60",
-            "[automation.discovery]\nmax_schedules_per_user=101",
-            "[automation.metadata]\ninterval_seconds=3599",
-            "[automation.metadata]\nmax_schedules=0",
-            "[automation.metadata]\nauto_apply=true",
-            "[library.imports.policy]\nduplicates='merge'",
-            "[library.imports.policy]\ncreate_recordings='yes'",
-            "[library.imports.policy]\ncommand='shell'",
+    fn validates_library_timers() {
+        assert!(!from_toml("").unwrap().automation.enabled());
+        for key in [
+            "scan_interval_seconds",
+            "audio_analysis_interval_seconds",
+            "storage_check_interval_seconds",
         ] {
-            assert!(from_toml(input).is_err(), "accepted {input}");
+            for seconds in [0, 60, 2592000] {
+                let c = from_toml(&format!("[automation]\n{key}={seconds}"))
+                    .unwrap();
+                assert_eq!(c.automation.enabled(), seconds > 0);
+            }
+            for seconds in [1, 59, 2592001] {
+                let err = from_toml(&format!("[automation]\n{key}={seconds}"))
+                    .unwrap_err();
+                assert!(err.to_string().contains(key));
+            }
+        }
+        for input in [
+            "[automation]\nenabled=true",
+            "[automation.discovery]\nmin_interval_seconds=60",
+            "[automation.metadata]\nenabled=false",
+        ] {
+            assert!(from_toml(input).is_err());
         }
     }
 
@@ -1197,13 +1254,13 @@ mod tests {
         let config = Config::extract(Config::sources(None).unwrap()).unwrap();
         assert_eq!(config.http.bind.to_string(), "127.0.0.1:3000");
         assert_eq!(config.database.path, "shprotify.db");
-        assert!(!config.clients.web.enabled);
+        assert!(!config.web.enabled);
         assert_eq!(config.auth.session_ttl_seconds, 2_592_000);
         assert!(matches!(config.logging.level, LogLevel::Info));
         assert!(matches!(config.logging.format, LogFormat::Pretty));
         assert!(!config.docs.enabled);
         assert!(config.library.external.paths().is_empty());
-        assert!(!config.discovery.enabled);
+        assert!(!config.discovery.enabled());
         assert_eq!(config.discovery.cache_ttl_seconds, 3600);
         assert_eq!(config.discovery.refresh_interval_seconds, 60);
         assert!(!config.metadata.enabled);
@@ -1281,6 +1338,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn malformed_toml_never_echoes_credentials() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("bad.toml");
+        fs::write(&path, "[metadata.acoustid]\napp_key='private-value")
+            .unwrap();
+        let error =
+            Config::file_source(Some(&path), &Figment::new()).unwrap_err();
+        let report = format!("{error:#}");
+        assert!(report.contains("line 2"));
+        assert!(!report.contains("private-value"));
+    }
+
     /// An unreadable explicit path is reported in the error.
     #[test]
     fn explicit_missing_file_is_an_error() {
@@ -1320,17 +1390,60 @@ mod tests {
     }
 
     #[test]
+    fn provider_contact_is_shared_and_acoustid_needs_both_keys() {
+        let source = "[providers]\ncontact='mailto:test@example.org'\n\
+            [metadata]\nenabled=true\n[discovery.deezer]\nenabled=true";
+        let config = from_toml(source).unwrap();
+        assert_eq!(config.discovery.user_agent, config.metadata.user_agent);
+        assert!(
+            config
+                .discovery
+                .user_agent
+                .ends_with("(mailto:test@example.org)")
+        );
+        assert!(!config.metadata.acoustid_enabled());
+        let keys = format!("{source}\n[metadata.acoustid]\napp_key='app'");
+        assert!(from_toml(&keys).is_err());
+        let config = from_toml(&format!("{keys}\nuser_key='user'")).unwrap();
+        assert!(config.metadata.acoustid_enabled());
+        assert_eq!(config.metadata.acoustid.fpcalc_path, "fpcalc");
+        for input in [
+            "[discovery.deezer]\nenabled=true",
+            "[discovery]\nuser_agent='old'",
+            "[metadata]\nuser_agent='old'",
+            "[metadata.acoustid]\nfpcalc_path=' '",
+            "[library.audio_analysis.neural]\nmood_model_path='m.onnx'",
+            "[lyrics]\nlocal=false",
+            "[library.imports.policy]\ncreate_recordings=true",
+        ] {
+            assert!(from_toml(input).is_err(), "accepted {input}");
+        }
+    }
+
+    #[test]
     fn validates_opt_in_neural_analysis() {
         let config = from_toml("").unwrap();
-        assert!(!config.library.audio_analysis.neural.enabled);
+        assert!(
+            config
+                .library
+                .audio_analysis
+                .neural
+                .embedding_model_path
+                .is_none()
+        );
         let section = "[library.audio_analysis]\nenabled=true\n\
                        [library.audio_analysis.neural]\n";
         assert!(from_toml(&format!("{section}enabled=true")).is_err());
-        let enabled = format!(
-            "{section}enabled=true\nembedding_model_path='discogs.onnx'"
-        );
+        let enabled = format!("{section}embedding_model_path='discogs.onnx'");
         let config = from_toml(&enabled).unwrap();
-        assert!(config.library.audio_analysis.neural.enabled);
+        assert!(
+            config
+                .library
+                .audio_analysis
+                .neural
+                .embedding_model_path
+                .is_some()
+        );
         assert!(
             config
                 .library
@@ -1359,7 +1472,7 @@ mod tests {
         assert_eq!(config.library.audio_analysis.max_audio_seconds, 45);
 
         let defaults = Config::default().library.audio_analysis;
-        assert!(!defaults.enabled);
+        assert!(defaults.enabled);
         assert_eq!(defaults.max_audio_seconds, 0);
         assert_eq!(config.library.audio_analysis.similar_tracks_limit, 12);
         for (limit, valid) in [(0, false), (1, true), (50, true), (51, false)]
@@ -1387,6 +1500,104 @@ mod tests {
         assert_eq!(config.database.path, "shprotify.db");
     }
 
+    #[test]
+    fn rejects_overlapping_storage_before_creating_the_database() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().display();
+        for (db, managed) in [
+            ("store", "store"),
+            ("store/catalog.db", "store"),
+            ("store", "store/objects"),
+            ("data/../store/catalog.db", "store"),
+        ] {
+            let err = from_toml(&format!(
+                "database.path='{root}/{db}'\n\
+                 library.managed.directory='{root}/{managed}'"
+            ))
+            .unwrap_err();
+            assert!(err.to_string().contains("must not overlap"));
+        }
+        assert!(from_toml(&format!("database.path='{root}/music'")).is_err());
+        assert!(
+            from_toml(&format!("database.path='{root}/music.db'")).is_ok()
+        );
+        assert_eq!(tmp.path().read_dir().unwrap().count(), 0);
+
+        std::os::unix::fs::symlink(tmp.path(), tmp.path().join("alias"))
+            .unwrap();
+        assert!(
+            from_toml(&format!(
+                "database.path='{root}/alias/store/catalog.db'\n\
+             library.managed.directory='{root}/store'"
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn environment_replaces_countries_and_clears_text() {
+        const CHILD: &str = "_SHPROTIFY_TEXT_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let (config, snapshot) = Config::load(None).unwrap();
+            assert_eq!(
+                config.discovery.apple_music.countries().collect::<Vec<_>>(),
+                [("fr", "France")]
+            );
+            assert!(config.metadata.acoustid.app_key.is_empty());
+            assert!(config.metadata.acoustid.user_key.is_empty());
+            assert!(config.providers.contact.is_empty());
+            assert!(matches!(
+                config.library.imports.format,
+                crate::imports::ImportFormat::Original
+            ));
+            let settings = serde_json::to_value(snapshot).unwrap();
+            let countries = settings["settings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["key"] == "discovery.apple_music.countries")
+                .unwrap();
+            assert_eq!(countries["source"], "environment");
+            assert_eq!(countries["value"], serde_json::json!({"fr":"France"}));
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.toml");
+        fs::write(
+            &path,
+            r#"
+            discovery.apple_music.countries = { us = "USA", de = "Germany" }
+            metadata.acoustid.app_key = "app"
+            metadata.acoustid.user_key = "user"
+            providers.contact = "admin@example.org"
+            library.imports.format = "mp3"
+        "#,
+        )
+        .unwrap();
+        let output = std::process::Command::new(
+            std::env::current_exe().unwrap(),
+        )
+        .args([
+            "--exact",
+            "config::tests::environment_replaces_countries_and_clears_text",
+        ])
+        .env_clear()
+        .env(CHILD, "1")
+        .env("HOME", tmp.path())
+        .env("SHPROTIFY_CONFIG", path)
+        .env(
+            "SHPROTIFY_DISCOVERY__APPLE_MUSIC__COUNTRIES",
+            r#"{fr="France"}"#,
+        )
+        .env("SHPROTIFY_METADATA__ACOUSTID__APP_KEY", "")
+        .env("SHPROTIFY_METADATA__ACOUSTID__USER_KEY", "")
+        .env("SHPROTIFY_PROVIDERS__CONTACT", "")
+        .env("SHPROTIFY_LIBRARY__IMPORTS__FORMAT", "")
+        .output()
+        .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
     /// Real environment overrides apply in an isolated child process.
     #[test]
     fn environment_overrides_file() {
@@ -1407,8 +1618,8 @@ mod tests {
             };
             assert_eq!(setting("http.bind")["source"], "environment");
             assert_eq!(setting("http.bind")["value"], "127.0.0.1:9000");
-            assert_eq!(setting("http.cors_origins")["source"], "config_file");
-            assert_eq!(setting("clients.web.directory")["source"], "derived");
+            assert_eq!(setting("http.cors_origins")["source"], "default");
+            assert_eq!(setting("web.directory")["source"], "derived");
             assert_eq!(
                 setting("library.managed.directory")["value"],
                 "music files/music"
@@ -1417,14 +1628,8 @@ mod tests {
                 setting("library.external.sources")["source"],
                 "environment"
             );
-            assert_eq!(
-                setting("library.imports.format")["source"],
-                "config_file"
-            );
-            assert_eq!(
-                setting("clients.web.enabled")["source"],
-                "environment"
-            );
+            assert_eq!(setting("library.imports.format")["source"], "default");
+            assert_eq!(setting("web.enabled")["source"], "environment");
             assert_eq!(
                 setting("recommendations.moods.size")["source"],
                 "default"
@@ -1435,11 +1640,11 @@ mod tests {
             assert!(matches!(config.logging.format, LogFormat::Json));
             assert!(config.docs.enabled);
             assert_eq!(config.auth.session_ttl_seconds, 3600);
-            assert!(!config.clients.web.enabled);
+            assert!(!config.web.enabled);
             assert!(config.discovery.listenbrainz.enabled);
             assert!(config.discovery.musicbrainz.enabled);
             assert_eq!(
-                config.clients.web.directory.as_deref(),
+                config.web.directory.as_deref(),
                 Some(Path::new("/bundled"))
             );
             assert_eq!(
@@ -1462,7 +1667,8 @@ mod tests {
             .env(CHILD, "1")
             .env("SHPROTIFY_HTTP__BIND", "127.0.0.1:9000")
             .env("SHPROTIFY_BUNDLED_WEB_DIRECTORY", "/bundled")
-            .env("SHPROTIFY_CLIENTS__WEB__ENABLED", "false")
+            .env("SHPROTIFY_WEB__ENABLED", "false")
+            .env("SHPROTIFY_PROVIDERS__CONTACT","test@example.org")
             .env("SHPROTIFY_DISCOVERY__LISTENBRAINZ__ENABLED", "true")
             .env("SHPROTIFY_DISCOVERY__MUSICBRAINZ__ENABLED", "true")
             .env("SHPROTIFY_DATABASE__PATH", "music files/test.db")
@@ -1483,7 +1689,7 @@ mod tests {
     #[test]
     fn apple_music_countries_replace_defaults() {
         let default =
-            from_toml("[discovery.apple_music]\nenabled = true").unwrap();
+            from_toml("[providers]\ncontact='test@example.org'\n[discovery.apple_music]\nenabled = true").unwrap();
         assert_eq!(
             default
                 .discovery
@@ -1524,8 +1730,8 @@ countries = { de = "Германия", us = "США" }"#,
     #[test]
     fn loads_discovery_provider_settings() {
         let config =
-            from_toml("[discovery.musicbrainz]\nenabled = true").unwrap();
-        assert!(!config.discovery.enabled);
+            from_toml("[providers]\ncontact='test@example.org'\n[discovery.musicbrainz]\nenabled = true").unwrap();
+        assert!(config.discovery.enabled());
         assert!(!config.discovery.listenbrainz.enabled);
         assert!(config.discovery.musicbrainz.enabled);
     }
@@ -1534,12 +1740,12 @@ countries = { de = "Германия", us = "США" }"#,
     #[test]
     fn loads_web_client_settings() {
         let config = from_toml(
-            "[clients.web]\nenabled = true\ndirectory = '/srv/shprotify/web'",
+            "[web]\nenabled = true\ndirectory = '/srv/shprotify/web'",
         )
         .unwrap();
-        assert!(config.clients.web.enabled);
+        assert!(config.web.enabled);
         assert_eq!(
-            config.clients.web.directory.as_deref(),
+            config.web.directory.as_deref(),
             Some(Path::new("/srv/shprotify/web"))
         );
     }

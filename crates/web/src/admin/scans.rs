@@ -54,8 +54,14 @@ pub(super) fn LibraryScans() -> Element {
         .and_then(|page| page.items.first())
         .filter(|scan| scan.status == ScanStatus::Running)
         .cloned();
-    let can_start =
-        history_ready && page.is_some() && active.is_none() && !starting();
+    let has_sources = app.snapshot().is_some_and(|(_, connection)| {
+        connection.capabilities().external_library_enabled
+    });
+    let can_start = has_sources
+        && history_ready
+        && page.is_some()
+        && active.is_none()
+        && !starting();
     let can_refresh = history_ready && active.is_none() && !starting();
 
     let start_scan = move |_: MouseEvent| async move {
@@ -94,7 +100,11 @@ pub(super) fn LibraryScans() -> Element {
                             h2 { id: "scan-heading", "Library scans" }
                         }
                         CardDescription {
-                            "Index files from connected folders. To change how they appear, edit their tags and scan again."
+                            if has_sources {
+                                "Index files from connected folders. To change how they appear, edit their tags and scan again."
+                            } else {
+                                "Configure an external library source to start scanning."
+                            }
                         }
                     }
                     div { class: "scan-actions",

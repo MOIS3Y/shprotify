@@ -24,6 +24,20 @@ use crate::{
     logging,
 };
 
+/// Build the same Web routes for preflight and normal startup.
+async fn web_router(config: &Config) -> Result<Option<Router>> {
+    let web = &config.web;
+    if !web.enabled {
+        return Ok(None);
+    }
+    let directory = web
+        .directory
+        .as_deref()
+        .filter(|path| !path.as_os_str().is_empty())
+        .context("web.directory is required for the Web client")?;
+    crate::web::router(directory, &web.palette).await.map(Some)
+}
+
 /// Load settings and either scan the collection or serve HTTP.
 ///
 /// Signal registration and binding errors stop startup. The server drains
@@ -36,6 +50,18 @@ use crate::{
 pub(crate) async fn run() -> Result<()> {
     let cli = Cli::parse();
     let (config, configuration) = Config::load(cli.config.as_deref())?;
+    if let Some(Command::Config {
+        command: crate::cli::ConfigCommand::Check,
+    }) = cli.command
+    {
+        config.check()?;
+        drop(web_router(&config).await?);
+        for (key, reason) in configuration.inactive_settings() {
+            eprintln!("Inactive {key} ({reason})");
+        }
+        println!("Configuration OK");
+        return Ok(());
+    }
     logging::init(&config.logging)?;
     if let Some(Command::User { command }) = &cli.command {
         return crate::cli::run_user(
@@ -63,18 +89,7 @@ pub(crate) async fn run() -> Result<()> {
     if scan_only {
         return scan_library(roots).await;
     }
-    let web = if config.clients.web.enabled {
-        let directory = config
-            .clients
-            .web
-            .directory
-            .as_deref()
-            .filter(|path| !path.as_os_str().is_empty())
-            .context("clients.web.directory is required when clients.web.enabled is true")?;
-        crate::web::router(directory, &config.clients.web.palette).await?
-    } else {
-        Router::new()
-    };
+    let web = web_router(&config).await?;
     let shutdown = shutdown_signal()?;
     let managed = std::path::absolute(config.managed_directory())?;
     let database =
@@ -150,11 +165,7 @@ pub(crate) async fn run() -> Result<()> {
         config.library.imports.clone(),
         Some(storage.clone()),
     );
-    let interval = if config.automation.enabled {
-        config.automation.library.storage_check_interval_seconds
-    } else {
-        0
-    };
+    let interval = config.automation.storage_check_interval_seconds;
     let storage = crate::jobs::storage::StorageService::new(
         database.clone(),
         storage,
@@ -178,8 +189,6 @@ pub(crate) async fn run() -> Result<()> {
         config.automation.clone(),
         scans.clone(),
         audio_analysis.clone(),
-        discovery.clone(),
-        metadata.clone(),
     )
     .with_storage(storage.clone())
     .start()
@@ -206,6 +215,7 @@ pub(crate) async fn run() -> Result<()> {
         &config,
         &database,
         api::Services {
+            web,
             configuration,
             storage: Some(storage.clone()),
             lyrics: config.lyrics.clone(),
@@ -218,7 +228,6 @@ pub(crate) async fn run() -> Result<()> {
             clients: config.client_settings(),
             removals: removals.clone(),
         },
-        web,
         shutdown,
     )
     .await;
@@ -264,7 +273,6 @@ async fn serve_http(
     config: &Config,
     database: &sqlx::SqlitePool,
     services: api::Services,
-    web: Router,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<()> {
     let address = config.http.bind;
@@ -283,8 +291,7 @@ async fn serve_http(
             &config.docs,
             database,
             services,
-        )
-        .merge(web),
+        ),
     )
     .with_graceful_shutdown(shutdown)
     .await

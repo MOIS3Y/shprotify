@@ -209,17 +209,6 @@ mod tests {
         .unwrap();
         pool.close().await;
         let pool = connect(&path).await.unwrap();
-        let config = crate::config::AutomationConfig::default();
-        let schedule = automation::get(
-            &pool,
-            &config,
-            1,
-            crate::automation::Target::Discovery(feed.feed_id),
-        )
-        .await
-        .unwrap();
-        assert!(!schedule.enabled);
-        assert_eq!(schedule.version, 0);
         assert_eq!(
             discovery::feed(&pool, 1, feed.feed_id)
                 .await

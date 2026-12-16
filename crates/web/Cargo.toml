@@ -36,6 +36,7 @@ features = [
   "Blob",
   "BlobPropertyBag",
   "Clipboard",
+  "CssStyleDeclaration",
   "Document",
   "Element",
   "File",

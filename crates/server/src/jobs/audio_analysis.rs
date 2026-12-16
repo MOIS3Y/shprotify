@@ -178,6 +178,9 @@ impl AnalysisService {
 
     /// Attach neural inference when its runtime and models are available.
     pub(crate) async fn with_neural(mut self) -> Self {
+        if !self.config.enabled {
+            return self;
+        }
         let config = self.config.neural.clone();
         let analyzer =
             tokio::task::spawn_blocking(move || Analyzer::load(&config))
@@ -294,7 +297,14 @@ impl AnalysisService {
     /// Construct a default disabled service for unrelated router tests.
     #[cfg(test)]
     pub(crate) fn disabled(pool: &SqlitePool) -> Self {
-        Self::new(pool.clone(), AudioAnalysisConfig::default(), vec![])
+        Self::new(
+            pool.clone(),
+            AudioAnalysisConfig {
+                enabled: false,
+                ..Default::default()
+            },
+            vec![],
+        )
     }
 
     /// Whether this instance accepts local analysis and serves similarity.

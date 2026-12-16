@@ -660,9 +660,18 @@ fn LookupMetadata(
     on_delete: EventHandler<()>,
 ) -> Element {
     let app: AppState = use_context();
+    let can_lookup = app.snapshot().is_some_and(|(_, connection)| {
+        connection.capabilities().metadata_enabled
+    });
     let saved_id = metadata.mbid.clone();
     let mut input = use_signal(|| {
-        saved_id.clone().unwrap_or_else(|| metadata.name.clone())
+        saved_id.clone().unwrap_or_else(|| {
+            if can_lookup {
+                metadata.name.clone()
+            } else {
+                String::new()
+            }
+        })
     });
     let mut artist = use_signal(move || artist_name);
     let mut searching = use_signal(|| false);
@@ -836,9 +845,11 @@ fn LookupMetadata(
             form { class: "metadata-fields",
                 onsubmit: move |event: FormEvent| {
                     event.prevent_default();
-                    lookup.call(false);
+                    if can_lookup {lookup.call(false);}
                 },
-                label { r#for: "metadata-lookup-query", "Name or MusicBrainz ID" }
+                label { r#for: "metadata-lookup-query",
+                    if can_lookup {"Name or MusicBrainz ID"} else {"MusicBrainz ID"}
+                }
                 Input { id: "metadata-lookup-query", r#type: "search", maxlength: "255",
                     value: input(), disabled: searching() || saving(),
                     oninput: move |event: FormEvent| {
@@ -847,28 +858,32 @@ fn LookupMetadata(
                         found.set(None);
                     },
                 }
-                if kind == EntityKind::Recording {
+                if can_lookup && kind == EntityKind::Recording {
                     label { r#for: "metadata-lookup-artist", "Artist (optional)" }
                     Input { id: "metadata-lookup-artist", r#type: "search", maxlength: "255",
                         value: artist(), disabled: searching() || saving() || looks_like_mbid(input().trim()),
                         oninput: move |event: FormEvent| artist.set(event.value()),
                     }
                 }
-                div { class: "metadata-lookup-actions",
-                    if can_identify {
-                        Button { r#type: "button", variant: ButtonVariant::Outline,
+                if can_lookup {
+                    div { class: "metadata-lookup-actions",
+                        if can_identify {
+                            Button { r#type: "button", variant: ButtonVariant::Outline,
+                                disabled: searching() || saving(),
+                                onclick: move |_| lookup.call(true),
+                                AudioLines { size: "1rem" }
+                                "Identify by audio"
+                            }
+                        }
+                        Button { r#type: "submit",
                             disabled: searching() || saving(),
-                            onclick: move |_| lookup.call(true),
-                            AudioLines { size: "1rem" }
-                            "Identify by audio"
+                            Search { size: "1rem" }
+                            if looks_like_mbid(input.read().trim()) { "Look up ID" }
+                            else { "Search" }
                         }
                     }
-                    Button { r#type: "submit",
-                        disabled: searching() || saving(),
-                        Search { size: "1rem" }
-                        if looks_like_mbid(input.read().trim()) { "Look up ID" }
-                        else { "Search" }
-                    }
+                } else {
+                    small { class: "muted", "Online search is disabled. You can still link an ID manually." }
                 }
             }
             if searching() {

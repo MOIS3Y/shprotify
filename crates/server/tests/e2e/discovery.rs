@@ -136,7 +136,6 @@ async fn missing_neural_runtime_keeps_local_analysis_available() -> Result<()>
 [library.audio_analysis]
 enabled = true
 [library.audio_analysis.neural]
-enabled = true
 embedding_model_path = "unused.onnx"
 [recommendations.moods.mixes.calm]
 enabled = false

@@ -1,9 +1,27 @@
-# Complete example of all currently supported configuration settings.
-# Copy examples/shprotify.toml to dev/shprotify.toml and run:
-# cargo run -- --config dev/shprotify.toml
-# Without --config or SHPROTIFY_CONFIG, search standard XDG config directories.
-# Override nested keys with SHPROTIFY_ and __, for example:
-# SHPROTIFY_HTTP__BIND=127.0.0.1:8080
+# ============================================================================
+#   Shprotify  /  Server configuration
+# ============================================================================
+#
+# Shprotify can start without a configuration file. To change the defaults,
+# save this file as shprotify.toml and uncomment only the settings you need.
+# Restart the server to apply changes. Environment variables override the
+# file. Use two underscores between sections, e.g. SHPROTIFY_HTTP__BIND.
+#
+# Default locations
+#   Linux user     ~/.config/shprotify/shprotify.toml
+#   System-wide    /etc/xdg/shprotify/shprotify.toml
+#   Docker         /config/shprotify/shprotify.toml  (inside the container)
+#
+# Linux searches XDG_CONFIG_HOME first, then XDG_CONFIG_DIRS in order.
+# Only the first file found is used. To select a specific file, pass --config
+# or set SHPROTIFY_CONFIG. The command-line option takes precedence.
+#
+#   shprotify config check
+#   shprotify --config /etc/xdg/shprotify/shprotify.toml config check
+#   shprotify --config /etc/xdg/shprotify/shprotify.toml
+#
+# Docker listens on 0.0.0.0:3000, stores the database at /data/shprotify.db
+# and writes JSON logs by default. Use container paths for mounted files.
 
 # --- HTTP server and diagnostics ---
 
@@ -11,43 +29,29 @@
 # GET /api/v1/health reports liveness. SIGINT/SIGTERM stop the server.
 # Example: bind = "127.0.0.1:3000"
 # Env: SHPROTIFY_HTTP__BIND=127.0.0.1:3000
-bind = "127.0.0.1:3000"
+# bind = "127.0.0.1:3000"
 # Browser clients at another origin must be explicitly allowed. No cookies.
 # Exact canonical HTTP(S) origins, no wildcard/path/trailing slash; max 32.
-# Example: cors_origins = ["http://localhost:5173"]
-# Env: SHPROTIFY_HTTP__CORS_ORIGINS='["http://localhost:5173"]'
-cors_origins = []
+# Example: cors_origins = ["https://player.example.com"]
+# Env: SHPROTIFY_HTTP__CORS_ORIGINS='["https://player.example.com"]'
+# cors_origins = []
 
 [logging]
 # Minimum severity: trace, debug, info, warn, error. RUST_LOG is not used.
 # Example: level = "info"
 # Env: SHPROTIFY_LOGGING__LEVEL=info
-level = "info"
+# level = "info"
 # stderr output: pretty (terminal colors when available), json.
 # Example: format = "pretty"
 # Env: SHPROTIFY_LOGGING__FORMAT=pretty
-format = "pretty"
+# format = "pretty"
 
 [docs]
 # Publish /docs and /openapi.json. Both are absent when disabled.
 # Change requires a restart; override with SHPROTIFY_DOCS__ENABLED=true.
 # Example: enabled = false
 # Env: SHPROTIFY_DOCS__ENABLED=false
-enabled = false
-
-# --- Built-in Web client ---
-
-[clients.web]
-# The full Nix package and Docker serve Web on the API port by default.
-# The server package and cargo run use headless mode by default.
-# Override with SHPROTIFY_CLIENTS__WEB__ENABLED=true or false.
-# Example: enabled = false
-# Env: SHPROTIFY_CLIENTS__WEB__ENABLED=false
 # enabled = false
-# Only set a path when using a separately built bundle with index.html.
-# Example: directory = "dev/web"
-# Env: SHPROTIFY_CLIENTS__WEB__DIRECTORY=dev/web
-# directory = "dev/web"
 
 # --- Authentication and playback ---
 
@@ -58,14 +62,14 @@ enabled = false
 # Personal API keys do not expire and are unaffected by this setting.
 # Example: session_ttl_seconds = 2592000
 # Env: SHPROTIFY_AUTH__SESSION_TTL_SECONDS=2592000
-session_ttl_seconds = 2592000
+# session_ttl_seconds = 2592000
 
 [profile.gravatar]
 # Allow users to opt in to Gravatar from their account page.
 # The server sends a SHA-256 hash of the email only after opt-in.
 # Example: enabled = false
 # Env: SHPROTIFY_PROFILE__GRAVATAR__ENABLED=false
-enabled = false
+# enabled = false
 
 [playback]
 # Browser <audio> uses scoped URLs issued with an authenticated POST to
@@ -75,39 +79,52 @@ enabled = false
 # Renew on expiry; do not log or share these URLs. At most 100 active per user.
 # Example: ticket_ttl_seconds = 300
 # Env: SHPROTIFY_PLAYBACK__TICKET_TTL_SECONDS=300
-ticket_ttl_seconds = 300
+# ticket_ttl_seconds = 300
 
-# --- Database and music library ---
+[lyrics]
+# For library tracks, Shprotify checks a matching .lrc file first, then
+# embedded lyrics. Enable LRCLIB to send track metadata for online lookup.
+# Example: providers = ["lrclib"]
+# Env: SHPROTIFY_LYRICS__PROVIDERS='["lrclib"]'
+# providers = []
+
+# --- Public sharing links ---
 
 [sharing]
 # Allow accounts to create public links to selected music.
 # Example: enabled = true
 # Env: SHPROTIFY_SHARING__ENABLED=true
-enabled = false
+# enabled = false
 # External origin for copied links. Defaults to the client’s server address.
+# Use an HTTP(S) origin without a path, trailing slash, query or fragment.
 # Example: public_url = "https://music.example.com"
 # Env: SHPROTIFY_SHARING__PUBLIC_URL=https://music.example.com
 # public_url = "https://music.example.com"
 # Default expiry in days, 1..365.
 # Example: default_expiration_days = 7
 # Env: SHPROTIFY_SHARING__DEFAULT_EXPIRATION_DAYS=7
-default_expiration_days = 7
+# default_expiration_days = 7
 # Allow a download button. Playback always delivers the original bytes.
 # Example: allow_downloads = true
 # Env: SHPROTIFY_SHARING__ALLOW_DOWNLOADS=true
-allow_downloads = false
+# allow_downloads = false
 # Allow owners to create links that never expire.
 # Example: allow_permanent = true
 # Env: SHPROTIFY_SHARING__ALLOW_PERMANENT=true
-allow_permanent = false
+# allow_permanent = false
 # Saved links per account including expired links, 1..1000.
 # Example: max_links_per_user = 100
 # Env: SHPROTIFY_SHARING__MAX_LINKS_PER_USER=100
-max_links_per_user = 100
+# max_links_per_user = 100
+
+# --- Database and music library ---
 
 [database]
 # Relative paths use the process working directory.
-# Defaults to shprotify.db in the application data directory.
+# Linux defaults to ~/.local/share/shprotify/shprotify.db.
+# XDG_DATA_HOME replaces ~/.local/share when set. A service that sets
+# STATE_DIRECTORY uses $STATE_DIRECTORY/shprotify.db instead.
+# Selecting a different TOML file does not change the default database path.
 # The directory and database are created if missing.
 # Uses WAL, foreign keys, and a 5-second write-lock wait (pool: 1–5).
 # Example: path = "/srv/shprotify/shprotify.db"
@@ -120,6 +137,7 @@ max_links_per_user = 100
 # directory so the server can associate existing tracks with this ID.
 # Paths may be absolute or relative to the working directory. Roots must
 # not overlap. A scan hides missing tracks and retains personal links.
+# After adding a source, run a library scan or set automation.scan_interval_seconds.
 # Example:
 # [[library.external.sources]]
 # id = "music"
@@ -129,31 +147,30 @@ max_links_per_user = 100
 # --- Local audio analysis ---
 
 [library.audio_analysis]
-# Enable background audio analysis.
-# Example: enabled = false
-# Env: SHPROTIFY_LIBRARY__AUDIO_ANALYSIS__ENABLED=false
-enabled = false
+# Local analysis is available by default. Scheduled runs are opt-in.
+# Example: enabled = true
+# Env: SHPROTIFY_LIBRARY__AUDIO_ANALYSIS__ENABLED=true
+# enabled = true
 # Maximum duration for Bliss. 0 analyzes the whole track.
 # Example: max_audio_seconds = 0
 # Env: SHPROTIFY_LIBRARY__AUDIO_ANALYSIS__MAX_AUDIO_SECONDS=0
-max_audio_seconds = 0
+# max_audio_seconds = 0
 # Maximum number of similar tracks returned per recording (1–50).
 # Example: similar_tracks_limit = 12
 # Env: SHPROTIFY_LIBRARY__AUDIO_ANALYSIS__SIMILAR_TRACKS_LIMIT=12
-similar_tracks_limit = 12
+# similar_tracks_limit = 12
 
 [library.audio_analysis.neural]
-# Enable local Discogs-EffNet embeddings for My Wave.
-# Example: enabled = false
-# Env: SHPROTIFY_LIBRARY__AUDIO_ANALYSIS__NEURAL__ENABLED=false
-enabled = false
+# Setting embedding_model_path enables embeddings when analysis is enabled.
+# CPU threads per inference session, 1..16.
 # Example: threads = 1
 # Env: SHPROTIFY_LIBRARY__AUDIO_ANALYSIS__NEURAL__THREADS=1
-threads = 1
+# threads = 1
 # Example: embedding_model_path = "/models/discogs-effnet-bsdynamic-1.onnx"
 # Env: SHPROTIFY_LIBRARY__AUDIO_ANALYSIS__NEURAL__EMBEDDING_MODEL_PATH=/models/discogs-effnet-bsdynamic-1.onnx
 # embedding_model_path = "/models/discogs-effnet-bsdynamic-1.onnx"
 # Optional MTG-Jamendo classifier for shared Mood Mixes.
+# Requires embedding_model_path above. Run audio analysis after adding models.
 # Example: mood_model_path = "/models/mtg_jamendo_moodtheme-discogs-effnet-1.onnx"
 # Env: SHPROTIFY_LIBRARY__AUDIO_ANALYSIS__NEURAL__MOOD_MODEL_PATH=/models/mtg_jamendo_moodtheme-discogs-effnet-1.onnx
 # mood_model_path = "/models/mtg_jamendo_moodtheme-discogs-effnet-1.onnx"
@@ -162,6 +179,9 @@ threads = 1
 
 [library.managed]
 # Private server-owned storage. When omitted, uses music/ beside the database.
+# For a new library, let Shprotify create this directory or provide an empty
+# directory owned by the server user (mode 0700). Keep the database outside
+# it. To index existing music, use library.external.sources instead.
 # Example: directory = "/srv/shprotify/music"
 # Env: SHPROTIFY_LIBRARY__MANAGED__DIRECTORY=/srv/shprotify/music
 # directory = "/srv/shprotify/music"
@@ -170,145 +190,128 @@ threads = 1
 # Allow authenticated users to add music to the managed library.
 # Example: enabled = true
 # Env: SHPROTIFY_LIBRARY__IMPORTS__ENABLED=true
-enabled = true
+# enabled = true
 # Default for file uploads, direct links and YouTube: original, mp3 or flac.
 # Empty selects original.
 # Example: format = "original"
 # Env: SHPROTIFY_LIBRARY__IMPORTS__FORMAT=original
-format = "original"
+# format = "original"
 # Concurrent searches/downloads/verifications/imports: 1..8.
 # Example: max_parallel_jobs = 4
 # Env: SHPROTIFY_LIBRARY__IMPORTS__MAX_PARALLEL_JOBS=4
-max_parallel_jobs = 4
-# Shared temporary storage. Decimal GB (1 GB = 1,000,000,000 bytes).
-# Fractional values are accepted. Available filesystem space may be lower.
-# Example: max_temporary_gb = 10
-# Env: SHPROTIFY_LIBRARY__IMPORTS__MAX_TEMPORARY_GB=10
-max_temporary_gb = 10
-# Keep unconfirmed drafts for this many hours after they are ready.
+# max_parallel_jobs = 4
+# Shared staging budget in whole MiB. Available disk space may be lower.
+# Example: max_temporary_mib = 10240
+# Env: SHPROTIFY_LIBRARY__IMPORTS__MAX_TEMPORARY_MIB=10240
+# max_temporary_mib = 10240
+# Keep unconfirmed drafts for this many hours after they are ready (at least 1).
 # Example: draft_retention_hours = 24
 # Env: SHPROTIFY_LIBRARY__IMPORTS__DRAFT_RETENTION_HOURS=24
-draft_retention_hours = 24
+# draft_retention_hours = 24
 # Maximum encoded audio size: 1 MiB..1 GiB. Remuxing can use twice this space.
-# Example: max_file_bytes = 268435456
-# Env: SHPROTIFY_LIBRARY__IMPORTS__MAX_FILE_BYTES=268435456
-max_file_bytes = 268435456
+# Example: max_file_mib = 256
+# Env: SHPROTIFY_LIBRARY__IMPORTS__MAX_FILE_MIB=256
+# max_file_mib = 256
 # Download and conversion timeout per stage: 30..1800 seconds.
 # Source searches time out at 60 s.
 # Example: timeout_seconds = 600
 # Env: SHPROTIFY_LIBRARY__IMPORTS__TIMEOUT_SECONDS=600
-timeout_seconds = 600
+# timeout_seconds = 600
 # Maximum track/source duration: 1..14400 seconds. No live streams.
 # Example: max_duration_seconds = 1800
 # Env: SHPROTIFY_LIBRARY__IMPORTS__MAX_DURATION_SECONDS=1800
-max_duration_seconds = 1800
+# max_duration_seconds = 1800
 # FFmpeg handles audio extraction and conversion for all import sources.
 # Example: ffmpeg_path = "ffmpeg"
 # Env: SHPROTIFY_LIBRARY__IMPORTS__FFMPEG_PATH=ffmpeg
-ffmpeg_path = "ffmpeg"
+# ffmpeg_path = "ffmpeg"
 
 [library.imports.files]
 # Allow audio uploaded from a device when imports are enabled.
 # Example: enabled = true
 # Env: SHPROTIFY_LIBRARY__IMPORTS__FILES__ENABLED=true
-enabled = true
+# enabled = true
 
 [library.imports.links]
 # Allow audio fetched from public direct links when imports are enabled.
-# Example: enabled = true
-# Env: SHPROTIFY_LIBRARY__IMPORTS__LINKS__ENABLED=true
-enabled = true
+# Example: enabled = false
+# Env: SHPROTIFY_LIBRARY__IMPORTS__LINKS__ENABLED=false
+# enabled = false
 
 [library.imports.youtube]
 # Unstable external source: no availability guarantee; explicit source choice.
 # Both library.imports.enabled and this switch must be true to accept new jobs.
 # Example: enabled = false
 # Env: SHPROTIFY_LIBRARY__IMPORTS__YOUTUBE__ENABLED=false
-enabled = false
-# The Nix package/dev shell provides these tools. yt_dlp_path can also point
+# enabled = false
+# The Nix package includes these tools. yt_dlp_path can also point
 # to a trusted executable wrapper that adds flags and forwards arguments.
 # yt-dlp must include yt-dlp-ejs. No runtime self-updates or script downloads.
 # Example: yt_dlp_path = "yt-dlp"
 # Env: SHPROTIFY_LIBRARY__IMPORTS__YOUTUBE__YT_DLP_PATH=yt-dlp
-yt_dlp_path = "yt-dlp"
+# yt_dlp_path = "yt-dlp"
 # Example: deno_path = "deno"
 # Env: SHPROTIFY_LIBRARY__IMPORTS__YOUTUBE__DENO_PATH=deno
-deno_path = "deno"
+# deno_path = "deno"
 # Per-account source-search cooldown: 1..300 seconds.
 # Example: request_interval_seconds = 5
 # Env: SHPROTIFY_LIBRARY__IMPORTS__YOUTUBE__REQUEST_INTERVAL_SECONDS=5
-request_interval_seconds = 5
+# request_interval_seconds = 5
 
 # Optional Netscape cookie file. The server can read it from a read-only mount.
 # Example: cookies_file = "/run/secrets/shprotify/youtube.cookies"
 # Env: SHPROTIFY_LIBRARY__IMPORTS__YOUTUBE__COOKIES_FILE=/run/secrets/shprotify/youtube.cookies
 # cookies_file = "/run/secrets/shprotify/youtube.cookies"
 
-[library.imports.policy]
-# Finite import rules, applied again inside the catalog transaction.
-# "reuse": reuse verified source/content duplicates; "reject": fail the job.
-# Example: duplicates = "reuse"
-# Env: SHPROTIFY_LIBRARY__IMPORTS__POLICY__DUPLICATES=reuse
-duplicates = "reuse"
-# False requires an existing recording/provenance; no automatic catalog creation.
-# Example: create_recordings = true
-# Env: SHPROTIFY_LIBRARY__IMPORTS__POLICY__CREATE_RECORDINGS=true
-create_recordings = true
+# --- External metadata and recommendations ---
 
-# --- Metadata and discovery ---
+[providers]
+# Required for metadata or external discovery. Version is added automatically.
+# Example: contact = "mailto:operator@example.org"
+# Env: SHPROTIFY_PROVIDERS__CONTACT=mailto:operator@example.org
+# contact = ""
 
 [metadata]
 # Explicit admin jobs only; normal scans never contact external services.
 # Changes require a restart. Embedded art and manual edits work when disabled.
 # Example: enabled = false
 # Env: SHPROTIFY_METADATA__ENABLED=false
-enabled = false
-# Required when enabled: identify this app/version and an operator contact.
-# Example: user_agent = "shprotify/0.1.0 (mailto:operator@example.org)"
-# Env: SHPROTIFY_METADATA__USER_AGENT='shprotify/0.1.0 (mailto:operator@example.org)'
-user_agent = ""
+# enabled = false
 
 [metadata.acoustid]
-# Both keys and fpcalc_path are required for audio identification.
+# Set both keys for audio identification. Requires metadata.enabled.
 # Example: app_key = "YOUR_APPLICATION_KEY"
-# Env: SHPROTIFY_METADATA__ACOUSTID__APP_KEY=
-app_key = ""
+# Env: SHPROTIFY_METADATA__ACOUSTID__APP_KEY=YOUR_APPLICATION_KEY
+# app_key = ""
 # Personal key of the server administrator.
 # Example: user_key = "YOUR_USER_KEY"
-# Env: SHPROTIFY_METADATA__ACOUSTID__USER_KEY=
-user_key = ""
-# Optional Chromaprint executable; Nix package/dev shell supplies fpcalc.
-# Empty disables execution.
-# Example: fpcalc_path = "/run/current-system/sw/bin/fpcalc"
-# Env: SHPROTIFY_METADATA__ACOUSTID__FPCALC_PATH=/run/current-system/sw/bin/fpcalc
-fpcalc_path = ""
+# Env: SHPROTIFY_METADATA__ACOUSTID__USER_KEY=YOUR_USER_KEY
+# user_key = ""
+# Shprotify looks for fpcalc on PATH. Set a full path if installed elsewhere.
+# Example: fpcalc_path = "/usr/local/bin/fpcalc"
+# Env: SHPROTIFY_METADATA__ACOUSTID__FPCALC_PATH=/usr/local/bin/fpcalc
+# fpcalc_path = "fpcalc"
 
 [discovery]
 # Local recommendations, profiles and feedback work without external services.
-# Enabling adapters allows explicit personal refresh jobs to contact providers.
-# Example: enabled = false
-# Env: SHPROTIFY_DISCOVERY__ENABLED=false
-enabled = false
-# Application identity and operator contact; required when enabled.
-# Example: user_agent = "shprotify/0.1.0 (mailto:operator@example.org)"
-# Env: SHPROTIFY_DISCOVERY__USER_AGENT='shprotify/0.1.0 (mailto:operator@example.org)'
-user_agent = ""
+# Enable each external provider separately for explicit refreshes.
 # Public normalized response cache: 60..86400 seconds. Keys are never cached.
 # Example: cache_ttl_seconds = 3600
 # Env: SHPROTIFY_DISCOVERY__CACHE_TTL_SECONDS=3600
-cache_ttl_seconds = 3600
+# cache_ttl_seconds = 3600
 # Account cooldown after success: 1..3600 seconds.
 # Manual administrators bypass this cooldown.
 # Example: refresh_interval_seconds = 60
 # Env: SHPROTIFY_DISCOVERY__REFRESH_INTERVAL_SECONDS=60
-refresh_interval_seconds = 60
+# refresh_interval_seconds = 60
 
 [discovery.apple_music]
 # Enable country charts from Apple Music.
 # Example: enabled = false
 # Env: SHPROTIFY_DISCOVERY__APPLE_MUSIC__ENABLED=false
-enabled = false
+# enabled = false
 # Replace the default chart countries (Japan, Russia, USA).
+# Use two lowercase letters per country. The environment replaces the full map.
 # Example: countries = { us = "USA", de = "Germany" }
 # Env: SHPROTIFY_DISCOVERY__APPLE_MUSIC__COUNTRIES='{ us = "USA", de = "Germany" }'
 # countries = { us = "USA", de = "Germany" }
@@ -317,89 +320,47 @@ enabled = false
 # Enable editorial playlists from Deezer.
 # Example: enabled = false
 # Env: SHPROTIFY_DISCOVERY__DEEZER__ENABLED=false
-enabled = false
+# enabled = false
 
 [discovery.listenbrainz]
-# Public playlist search/import. No user token is required.
+# Personal picks and public playlist search/import. No user token is required.
 # Example: enabled = false
 # Env: SHPROTIFY_DISCOVERY__LISTENBRAINZ__ENABLED=false
-enabled = false
+# enabled = false
 
 [discovery.musicbrainz]
 # Recent-release metadata for exact artist MBIDs.
 # Metadata jobs have their own settings under [metadata].
 # Example: enabled = false
 # Env: SHPROTIFY_DISCOVERY__MUSICBRAINZ__ENABLED=false
-enabled = false
+# enabled = false
 
 # --- Scheduled jobs ---
 
 [automation]
-# One in-process dispatcher; all settings apply after a server restart.
-# Manual operations work independently. No cron, shell commands or missed-run replay.
-# Example: enabled = false
-# Env: SHPROTIFY_AUTOMATION__ENABLED=false
-enabled = false
-
-[automation.library]
 # Incremental scans of external roots: 0 disables; otherwise 60..2592000 seconds.
 # Does not scan or modify managed download storage.
-# Example: scan_interval_seconds = 0
-# Env: SHPROTIFY_AUTOMATION__LIBRARY__SCAN_INTERVAL_SECONDS=0
-scan_interval_seconds = 0
+# Example: scan_interval_seconds = 3600
+# Env: SHPROTIFY_AUTOMATION__SCAN_INTERVAL_SECONDS=3600
+# scan_interval_seconds = 0
 # Incremental analysis of available audio: 0 disables; otherwise 60..2592000.
 # Requires library.audio_analysis.enabled.
 # Example: audio_analysis_interval_seconds = 1800
-# Env: SHPROTIFY_AUTOMATION__LIBRARY__AUDIO_ANALYSIS_INTERVAL_SECONDS=1800
-audio_analysis_interval_seconds = 0
+# Env: SHPROTIFY_AUTOMATION__AUDIO_ANALYSIS_INTERVAL_SECONDS=1800
+# audio_analysis_interval_seconds = 0
 # Check managed objects every 60..2592000 seconds. Zero disables periodic checks.
 # Startup and manual checks remain available.
 # Example: storage_check_interval_seconds = 86400
-# Env: SHPROTIFY_AUTOMATION__LIBRARY__STORAGE_CHECK_INTERVAL_SECONDS=86400
-storage_check_interval_seconds = 0
-
-[automation.discovery]
-# Each owner explicitly enables existing feeds through their schedule API.
-# Default/minimum intervals: 60..2592000 seconds; default must be >= minimum.
-# Example: default_interval_seconds = 21600
-# Env: SHPROTIFY_AUTOMATION__DISCOVERY__DEFAULT_INTERVAL_SECONDS=21600
-default_interval_seconds = 21600
-# Example: min_interval_seconds = 3600
-# Env: SHPROTIFY_AUTOMATION__DISCOVERY__MIN_INTERVAL_SECONDS=3600
-min_interval_seconds = 3600
-# Enabled schedules per account: 1..100. New schedules start after one interval.
-# Example: max_schedules_per_user = 20
-# Env: SHPROTIFY_AUTOMATION__DISCOVERY__MAX_SCHEDULES_PER_USER=20
-max_schedules_per_user = 20
-
-[automation.metadata]
-# Only administrator-selected entities; no implicit whole-catalog batch.
-# Also requires metadata.enabled. Produces proposals; never auto-applies fields.
-# Pending proposals must be reviewed before another automatic lookup/search.
-# Example: enabled = false
-# Env: SHPROTIFY_AUTOMATION__METADATA__ENABLED=false
-enabled = false
-# Default and minimum target interval: 3600..2592000 seconds.
-# Example: interval_seconds = 86400
-# Env: SHPROTIFY_AUTOMATION__METADATA__INTERVAL_SECONDS=86400
-interval_seconds = 86400
-# Enabled metadata targets across the instance: 1..100.
-# Example: max_schedules = 50
-# Env: SHPROTIFY_AUTOMATION__METADATA__MAX_SCHEDULES=50
-max_schedules = 50
-
-[lyrics]
-# Read local lyric sidecars and embedded lyrics.
-# Example: local = true
-# Env: SHPROTIFY_LYRICS__LOCAL=true
-local = true
-# Enable external lookup with ["lrclib"].
-# Example: providers = []
-# Env: SHPROTIFY_LYRICS__PROVIDERS='[]'
-providers = []
+# Env: SHPROTIFY_AUTOMATION__STORAGE_CHECK_INTERVAL_SECONDS=86400
+# storage_check_interval_seconds = 0
 
 # --- Shared mood mixes ---
-# Omit this section to use the built-in mixes and their defaults.
+
+# Mood Mixes require both models under library.audio_analysis.neural and
+# analyzed tracks. Omit this section to use the built-in selection rules.
+# Size and per-artist limits are 1..100. Thresholds are 0..1.
+# Rotation is "daily" or "weekly" (UTC, weeks start on Monday).
+# Each mix inherits the common settings unless overridden below.
 # Mix keys: calm, energetic, melancholic, good_mood, on_the_road, focus,
 # night_mix, workout, dark, party, cinematic, romantic.
 # [recommendations.moods]
@@ -439,3 +400,175 @@ providers = []
 # Example: enabled = false
 # Env: SHPROTIFY_RECOMMENDATIONS__MOODS__MIXES__MELANCHOLIC__ENABLED=false
 # enabled = false
+
+# --- Built-in Web client ---
+
+[web]
+# The full Nix package and Docker serve Web on the API port by default.
+# The server-only package starts with the Web client disabled.
+# To serve a separate Web build, set enabled = true and directory below.
+# Example: enabled = false
+# Env: SHPROTIFY_WEB__ENABLED=false
+# enabled = false
+# Set this only for a separately installed Web client. The server reads
+# index.html on startup and serves static files from assets/ and wasm/.
+# The client handles page routes. /api, /docs and /openapi.json are reserved.
+# Example: directory = "/srv/shprotify/web"
+# Env: SHPROTIFY_WEB__DIRECTORY=/srv/shprotify/web
+# directory = "/srv/shprotify/web"
+
+# --- Web colors ---
+#
+# These optional palettes use Catppuccin Latte and Mocha with a Blue accent.
+# https://catppuccin.com/palette/
+#
+# Uncomment a palette header and any colors you want to override. Use
+# #RRGGBB values. Colors marked Custom are specific to Shprotify.
+# Each browser remembers its own choice of System, Light or Dark.
+# Env: SHPROTIFY_WEB__PALETTE__DARK__ACCENT='#89b4fa'
+
+# --- Catppuccin Latte ---
+
+# [web.palette.light]
+
+# Surfaces, text and focus
+# background = "#eff1f5"             # Base
+# surface = "#e6e9ef"                # Mantle
+# text = "#4c4f69"                   # Text
+# muted_text = "#5c5f77"             # Subtext 1
+# border = "#ccd0da"                 # Surface 0
+# link = "#1e66f5"                   # Blue
+# accent = "#1e66f5"                 # Blue
+# accent_text = "#ffffff"            # White
+# focus = "#1e66f5"                  # Blue
+# sidebar_focus = "#1e66f5"          # Blue
+
+# Components and primary actions
+# control_base = "#eff1f5"           # Base
+# canvas = "#eff1f5"                 # Base
+# recessed_surface = "#dce0e8"       # Crust
+# control_surface = "#e6e9ef"        # Mantle
+# hover_surface = "#ccd0da"          # Surface 0
+# active_surface = "#bcc0cc"         # Surface 1
+# control_border = "#bcc0cc"         # Surface 1
+# strong_border = "#acb0be"          # Surface 2
+# component_text = "#4c4f69"         # Text
+# strong_text = "#4c4f69"            # Text
+# action = "#1e66f5"                 # Blue
+# action_text = "#ffffff"            # White
+# subtle_text = "#5c5f77"            # Subtext 1
+# control_text = "#4c4f69"           # Text
+# placeholder_text = "#6c6f85"       # Subtext 0
+# disabled_text = "#7c7f93"          # Overlay 2
+
+# Feedback and reactions
+# success = "#476f50"                # Custom green
+# success_surface = "#dee9e1"        # Custom green tint
+# warning = "#786252"                # Custom brown
+# warning_surface = "#ede7df"        # Custom amber tint
+# danger = "#cb123b"                 # Custom red
+# danger_surface = "#d20f39"         # Red
+# danger_indicator = "#e64553"       # Maroon
+# danger_text = "#eff1f5"            # Base
+# info = "#2c5fcb"                   # Custom blue
+# info_surface = "#dae3f5"           # Custom blue tint
+# dislike = "#cb123b"                # Custom red
+
+# Overlays and controls on artwork
+# shadow = "#11111b"                 # Mocha Crust
+# scrim = "#11111b"                  # Mocha Crust
+# artwork_surface = "#11111b"        # Mocha Crust
+# artwork_text = "#cdd6f4"           # Mocha Text
+# artwork_action = "#1e66f5"         # Blue
+# artwork_action_text = "#ffffff"    # White
+# artwork_action_hover = "#1d5ee2"   # Blue, darkened
+
+# Color swatches
+# white = "#eff1f5"                  # Base
+# black = "#11111b"                  # Mocha Crust
+# gray = "#8c8fa1"                   # Overlay 1
+# red = "#d20f39"                    # Red
+# orange = "#fe640b"                 # Peach
+# yellow = "#df8e1d"                 # Yellow
+# lime = "#40a02b"                   # Green
+# green = "#40a02b"                  # Green
+# teal = "#179299"                   # Teal
+# cyan = "#04a5e5"                   # Sky
+# blue = "#1e66f5"                   # Blue
+# indigo = "#7287fd"                 # Lavender
+# purple = "#8839ef"                 # Mauve
+# pink = "#ea76cb"                   # Pink
+# brown = "#d25f23"                  # Custom brown
+
+# --- Catppuccin Mocha ---
+
+# [web.palette.dark]
+
+# Surfaces, text and focus
+# background = "#1e1e2e"             # Base
+# surface = "#181825"                # Mantle
+# text = "#cdd6f4"                   # Text
+# muted_text = "#bac2de"             # Subtext 1
+# border = "#313244"                 # Surface 0
+# link = "#89b4fa"                   # Blue
+# accent = "#89b4fa"                 # Blue
+# accent_text = "#11111b"            # Crust
+# focus = "#89b4fa"                  # Blue
+# sidebar_focus = "#89b4fa"          # Blue
+
+# Components and primary actions
+# control_base = "#1e1e2e"           # Base
+# canvas = "#1e1e2e"                 # Base
+# recessed_surface = "#11111b"       # Crust
+# control_surface = "#181825"        # Mantle
+# hover_surface = "#313244"          # Surface 0
+# active_surface = "#45475a"         # Surface 1
+# control_border = "#45475a"         # Surface 1
+# strong_border = "#585b70"          # Surface 2
+# component_text = "#cdd6f4"         # Text
+# strong_text = "#cdd6f4"            # Text
+# action = "#89b4fa"                 # Blue
+# action_text = "#11111b"            # Crust
+# subtle_text = "#bac2de"            # Subtext 1
+# control_text = "#cdd6f4"           # Text
+# placeholder_text = "#a6adc8"       # Subtext 0
+# disabled_text = "#9399b2"          # Overlay 2
+
+# Feedback and reactions
+# success = "#a6e3a1"                # Green
+# success_surface = "#2c323a"        # Custom green tint
+# warning = "#f9e2af"                # Yellow
+# warning_surface = "#34323b"        # Custom yellow tint
+# danger = "#f38ba8"                 # Red
+# danger_surface = "#f38ba8"         # Red
+# danger_indicator = "#eba0ac"       # Maroon
+# danger_text = "#11111b"            # Crust
+# info = "#89b4fa"                   # Blue
+# info_surface = "#292d42"           # Custom blue tint
+# dislike = "#f38ba8"                # Red
+
+# Overlays and controls on artwork
+# shadow = "#11111b"                 # Crust
+# scrim = "#11111b"                  # Crust
+# artwork_surface = "#11111b"        # Crust
+# artwork_text = "#cdd6f4"           # Text
+# artwork_action = "#89b4fa"         # Blue
+# artwork_action_text = "#11111b"    # Crust
+# artwork_action_hover = "#7da4e4"   # Blue, darkened
+
+# Color swatches
+# white = "#eff1f5"                  # Latte Base
+# black = "#11111b"                  # Crust
+# gray = "#7f849c"                   # Overlay 1
+# red = "#f38ba8"                    # Red
+# orange = "#fab387"                 # Peach
+# yellow = "#f9e2af"                 # Yellow
+# lime = "#a6e3a1"                   # Green
+# green = "#a6e3a1"                  # Green
+# teal = "#94e2d5"                   # Teal
+# cyan = "#89dceb"                   # Sky
+# blue = "#89b4fa"                   # Blue
+# indigo = "#b4befe"                 # Lavender
+# purple = "#cba6f7"                 # Mauve
+# pink = "#f5c2e7"                   # Pink
+# brown = "#efbca2"                  # Custom brown

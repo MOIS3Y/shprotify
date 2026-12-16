@@ -97,18 +97,16 @@ impl LyricsService {
         file: AudioFile,
         release: Option<i64>,
     ) -> anyhow::Result<Lyrics> {
-        if self.policy.local {
-            let roots = self.roots.clone();
-            let path = PathBuf::from(&file.path);
-            if let Some(lyrics) = tokio::task::spawn_blocking(move || {
-                local(&roots, &path.with_extension("lrc")).or_else(|| {
-                    embedded(&roots, &path).and_then(|text| parse_local(&text))
-                })
+        let roots = self.roots.clone();
+        let path = PathBuf::from(&file.path);
+        if let Some(lyrics) = tokio::task::spawn_blocking(move || {
+            local(&roots, &path.with_extension("lrc")).or_else(|| {
+                embedded(&roots, &path).and_then(|text| parse_local(&text))
             })
-            .await?
-            {
-                return Ok(lyrics);
-            }
+        })
+        .await?
+        {
+            return Ok(lyrics);
         }
         if !self.policy.providers.contains(&LyricsProvider::Lrclib) {
             return Ok(Lyrics::NotFound);

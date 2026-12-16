@@ -136,7 +136,7 @@ impl ImportService {
     /// Return the byte limit when device uploads are configured.
     pub(crate) fn upload_limit(&self) -> Option<u64> {
         (self.accepting() && self.0.config.files.enabled)
-            .then_some(self.0.config.max_file_bytes)
+            .then_some(self.0.config.max_file_bytes())
     }
 
     /// Accept a bounded upload and supervise it beyond the request lifetime.
@@ -263,6 +263,14 @@ impl ImportService {
         .map_err(|_| ImportError::Failed("Preview worker failed"))?
     }
 
+    /// Apply the global switch to drafts that predate a restart.
+    fn require_imports(&self) -> Result<()> {
+        if !self.0.config.enabled {
+            return Err(ImportError::Invalid("Imports are disabled"));
+        }
+        Ok(())
+    }
+
     /// Confirm the audible alternative without publishing a catalog entry.
     pub(crate) async fn replace_preview(
         &self,
@@ -270,6 +278,7 @@ impl ImportService {
         current: i64,
         replacement: i64,
     ) -> Result<ImportJob> {
+        self.require_imports()?;
         db::imports::preview_format(
             &self.0.pool,
             replacement,
@@ -357,6 +366,7 @@ impl ImportService {
                 "Import is not ready for review",
             ));
         }
+        self.require_imports()?;
         self.require_online().await?;
         let mut work = db::imports::work(&self.0.pool, id).await?;
         // A returned-to-review job must not inherit an earlier confirmation.
@@ -447,13 +457,6 @@ impl ImportService {
             ));
         }
         Ok(done)
-    }
-
-    /// Read-only policy projection for administrator configuration inspection.
-    pub(crate) fn import_policy(
-        &self,
-    ) -> &crate::imports::policy::ImportPolicy {
-        &self.0.config.policy
     }
 
     /// Include previously managed audio in streaming even when fetching is
@@ -720,13 +723,8 @@ impl ImportService {
         let mut source = self.probe(object.clone(), true).await?;
         source.path = path.to_owned();
         self.require_storage().await?;
-        let result = db::import_publication::commit(
-            &self.0.pool,
-            &work,
-            source,
-            &self.0.config.policy,
-        )
-        .await;
+        let result =
+            db::import_publication::commit(&self.0.pool, &work, source).await;
         if let Err(error) = result {
             let association_changed = matches!(
                 &error,
@@ -1302,10 +1300,9 @@ impl ImportService {
                 ExistingAudio::Reused => return Ok(()),
                 ExistingAudio::Missing => {}
                 ExistingAudio::New => {
-                    db::import_publication::check_policy(
+                    db::import_publication::check_target(
                         &self.0.pool,
                         &work.target,
-                        &self.0.config.policy,
                     )
                     .await?
                 }
@@ -1448,7 +1445,7 @@ impl ImportService {
         .map_err(|_| {
             ImportError::Failed("Could not fetch audio from this URL")
         })?;
-        let limit = self.0.config.max_file_bytes;
+        let limit = self.0.config.max_file_bytes();
         if response.content_length().is_some_and(|size| size > limit) {
             return Err(ImportError::TooLarge);
         }
@@ -1484,7 +1481,7 @@ impl ImportService {
         })?;
         let mut shutdown = self.0.shutdown.subscribe();
         let seconds = self.0.config.timeout_seconds;
-        let limit = self.0.config.max_file_bytes;
+        let limit = self.0.config.max_file_bytes();
         let path = stage.join("audio.upload");
         let transfer = async {
             self.check_staging_space(1).await?;
@@ -1580,7 +1577,7 @@ impl ImportService {
                 0
             };
             // Postprocessing can retain both the input and output file.
-            if size > self.0.config.max_file_bytes.saturating_mul(2) {
+            if size > self.0.config.max_file_bytes().saturating_mul(2) {
                 return Err(ImportError::Failed(
                     "Download exceeds disk size limit",
                 ));
@@ -1707,12 +1704,8 @@ impl ImportService {
             && !work.target.pick_preview
             && !work.target.stage_audio
         {
-            db::import_publication::check_policy(
-                &self.0.pool,
-                &work.target,
-                &self.0.config.policy,
-            )
-            .await?;
+            db::import_publication::check_target(&self.0.pool, &work.target)
+                .await?;
         }
         let recommended_release = work
             .target
@@ -1838,21 +1831,15 @@ impl ImportService {
                 "Registered duplicate is unavailable or changed",
             ));
         }
-        db::import_publication::reuse(
-            &self.0.pool,
-            work,
-            recording,
-            file,
-            &self.0.config.policy,
-        )
-        .await?;
+        db::import_publication::reuse(&self.0.pool, work, recording, file)
+            .await?;
         Ok(ExistingAudio::Reused)
     }
 
     /// Decode/probe and hash on a blocking worker with explicit physical
     /// bounds.
     async fn probe(&self, path: PathBuf, cover: bool) -> Result<ScannedFile> {
-        let max_size = self.0.config.max_file_bytes;
+        let max_size = self.0.config.max_file_bytes();
         let duration = i64::from(self.0.config.max_duration_seconds) * 1000;
         let storage = self.storage()?;
         let mut roots = storage.external.clone();
@@ -1969,6 +1956,7 @@ pub(crate) mod tests {
             .unwrap();
             let mut config = ImportsConfig::default();
             config.enabled = true;
+            config.links.enabled = true;
             config.youtube.request_interval_seconds = 1;
             config.max_parallel_jobs = 1;
             config.youtube.enabled = true;
@@ -2451,7 +2439,7 @@ mod failure_tests {
                 config.youtube.yt_dlp_path =
                     "/nonexistent/shprotify-yt-dlp".into();
             } else {
-                config.max_file_bytes = 1000;
+                config.max_file_mib = 0;
             }
             let service = ImportService::new(
                 f.pool.clone(),

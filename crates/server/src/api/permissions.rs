@@ -74,8 +74,8 @@ async fn clears_only_old_terminal_job_reports_and_their_diagnostics() {
          INSERT INTO audio_analysis_errors(job_id,path,message)
            SELECT id,'file','diagnostic' FROM audio_analysis_jobs;
          INSERT INTO automation_schedules
-           (kind,enabled,interval_seconds,last_job_id)
-           VALUES ('library',1,3600,1),('audio_analysis',1,1800,1);
+           (kind,interval_seconds,last_job_id)
+           VALUES ('library',3600,1),('audio_analysis',1800,1);
          INSERT INTO audio_analysis_results VALUES
            (hex(zeroblob(32)),'test',0,zeroblob(4));",
     )
@@ -177,6 +177,7 @@ async fn enforces_the_complete_shared_operation_policy() {
     );
     let operations = [
         ("GET", "/api/v1/configuration"),
+        ("GET", "/api/v1/automation"),
         ("POST", "/api/v1/artists"),
         ("POST", "/api/v1/releases"),
         ("POST", "/api/v1/recordings"),
@@ -401,7 +402,7 @@ async fn schema_documents_every_administrative_operation() {
             }
         }
     }
-    assert_eq!(count, 52);
+    assert_eq!(count, 49);
     assert!(schema["paths"]["/api/v1/artists"]["get"]["security"][0]["personal_key"].is_array());
     assert_eq!(
         schema["components"]["schemas"]["Role"]["enum"],

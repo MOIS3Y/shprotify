@@ -9,6 +9,12 @@
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 
+/* The favicon reads the same resolved colors even before sign-in. */
+.app-logo, #app-icon {
+  color: var(--color-accent);
+  fill: var(--color-accent-text);
+}
+
 :root {
   /* Application roles. */
   --color-background: light-dark(

@@ -2,7 +2,9 @@
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{Contrast, Moon, Sun};
-use web_sys::{Element as HtmlElement, Storage, Window};
+use std::rc::Rc;
+use wasm_bindgen::{JsCast, closure::Closure};
+use web_sys::{CssStyleDeclaration, Element as HtmlElement, Storage, Window};
 
 const STORAGE_KEY: &str = "shprotify.theme";
 
@@ -114,6 +116,7 @@ fn apply(theme: Theme) -> bool {
     if root.set_attribute("data-theme", theme.value()).is_err() {
         return false;
     }
+    update_favicon();
     if let Some(storage) = storage(&window) {
         let _ = storage.set_item(STORAGE_KEY, theme.value());
     }
@@ -126,4 +129,89 @@ fn root(window: &Window) -> Option<HtmlElement> {
 
 fn storage(window: &Window) -> Option<Storage> {
     window.local_storage().ok()?
+}
+
+/// Keep one favicon for the entire browser session, including guest pages.
+#[component]
+pub(crate) fn Favicon() -> Element {
+    let system = use_hook(|| {
+        web_sys::window()?
+            .match_media("(prefers-color-scheme: dark)")
+            .ok()?
+    });
+    let listener =
+        use_hook(|| Rc::new(Closure::<dyn Fn()>::new(update_favicon)));
+    let query = system.clone();
+    let handler = listener.clone();
+    use_effect(move || {
+        let callback = handler.as_ref().as_ref().unchecked_ref();
+        if let Some(palette) = element("app-palette") {
+            let _ = palette.add_event_listener_with_callback("load", callback);
+        }
+        if let Some(system) = &query {
+            system.set_onchange(Some(callback));
+        }
+        update_favicon();
+    });
+    use_drop(move || {
+        if let Some(palette) = element("app-palette") {
+            let callback = listener.as_ref().as_ref().unchecked_ref();
+            let _ =
+                palette.remove_event_listener_with_callback("load", callback);
+        }
+        if let Some(system) = system {
+            system.set_onchange(None);
+        }
+    });
+    rsx! {}
+}
+
+fn element(id: &str) -> Option<HtmlElement> {
+    web_sys::window()?.document()?.get_element_by_id(id)
+}
+
+fn update_favicon() {
+    let Some(icon) = element("app-icon") else {
+        return;
+    };
+    let href = web_sys::window()
+        .and_then(|window| window.get_computed_style(&icon).ok()?)
+        .and_then(favicon_url);
+    if let Some(href) = href
+        && icon.get_attribute("href").as_deref() != Some(&href)
+    {
+        let _ = icon.set_attribute("href", &href);
+    }
+}
+
+fn favicon_url(style: CssStyleDeclaration) -> Option<String> {
+    // On a cold load, wait for the palette before publishing the icon.
+    if style.get_property_value("--color-accent").ok()?.is_empty() {
+        return None;
+    }
+    let color = style.get_property_value("color").ok()?;
+    let fill = style.get_property_value("fill").ok()?;
+    let svg = include_str!("../assets/logo.svg").replacen(
+        "<svg ",
+        &format!(r#"<svg color="{color}" fill="{fill}" "#),
+        1,
+    );
+    let encoded = js_sys::encode_uri_component(&svg);
+    Some(format!("data:image/svg+xml,{encoded}"))
+}
+
+/// Reuse the favicon's silhouette with the active Web palette.
+#[component]
+pub(crate) fn Logo(size: u16, #[props(default)] labelled: bool) -> Element {
+    let source = asset!("/assets/logo.svg");
+    rsx! {
+        svg {
+            class: "app-logo", view_box: "0 0 96 96",
+            width: "{size}", height: "{size}",
+            role: labelled.then_some("img"),
+            "aria-label": labelled.then_some("Shprotify"),
+            "aria-hidden": (!labelled).then_some("true"),
+            r#use { href: "{source}#wave" }
+        }
+    }
 }

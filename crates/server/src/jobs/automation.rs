@@ -5,22 +5,19 @@
 //! workers own network/filesystem work and retain their existing limits.
 
 use crate::{
-    automation::{AutomationError, Result, Target},
+    automation::Target,
     config::AutomationConfig,
     db::{self, automation::Work},
     jobs::{
         ScanService,
         audio_analysis::{AnalysisService, StartError as AnalysisStartError},
-        discovery::DiscoveryService,
-        metadata::{Action, JobRequest, MetadataService},
     },
 };
-use sqlx::SqlitePool;
+use sqlx::{Result, SqlitePool};
 use std::time::Duration;
 use tokio::{sync::watch, task::JoinHandle};
 
-/// Dispatch policy and already supervised executors; no extra provider
-/// clients.
+/// Dispatch local timers through the existing job services.
 #[derive(Clone)]
 pub(crate) struct AutomationService {
     /// Same database used by native jobs and HTTP ownership checks.
@@ -31,10 +28,6 @@ pub(crate) struct AutomationService {
     scans: ScanService,
     audio_analysis: AnalysisService,
     storage: Option<super::storage::StorageService>,
-    /// Private feed refresher, retaining owner cooldown/provider pacing.
-    discovery: DiscoveryService,
-    /// Produces proposals for explicit targets; never applies corrections.
-    metadata: MetadataService,
 }
 
 /// The application stops dispatch before draining native worker services.
@@ -69,8 +62,6 @@ impl AutomationService {
         config: AutomationConfig,
         scans: ScanService,
         audio_analysis: AnalysisService,
-        discovery: DiscoveryService,
-        metadata: MetadataService,
     ) -> Self {
         Self {
             pool,
@@ -78,8 +69,6 @@ impl AutomationService {
             scans,
             audio_analysis,
             storage: None,
-            discovery,
-            metadata,
         }
     }
 
@@ -118,7 +107,7 @@ impl AutomationService {
         Ok(AutomationWorker { stop, task })
     }
 
-    /// Reconcile bounded terminal outcomes before admitting a fair due batch.
+    /// Reconcile completed jobs before dispatching due timers.
     async fn tick(&self, stop: &watch::Receiver<bool>) -> Result<()> {
         self.poll().await?;
         if let Some(storage) = &self.storage
@@ -126,15 +115,16 @@ impl AutomationService {
         {
             tracing::warn!(%error,"Cannot check storage");
         }
-        if !self.config.enabled {
+        if self.config.scan_interval_seconds == 0
+            && self.config.audio_analysis_interval_seconds == 0
+        {
             return Ok(());
         }
         for id in db::automation::due(&self.pool).await? {
             if *stop.borrow() {
                 break;
             }
-            let Some(work) =
-                db::automation::claim(&self.pool, &self.config, id).await?
+            let Some(work) = db::automation::claim(&self.pool, id).await?
             else {
                 continue;
             };
@@ -143,7 +133,6 @@ impl AutomationService {
                     "Automatic dispatch failed");
                 db::automation::settle(
                     &self.pool,
-                    &self.config,
                     work.id,
                     "failed",
                     Some("Automatic admission failed; see server logs"),
@@ -154,8 +143,7 @@ impl AutomationService {
         Ok(())
     }
 
-    /// Retain a successful feed after failure and compute backoff on
-    /// completion.
+    /// Compute retry delays when native jobs finish.
     async fn poll(&self) -> Result<()> {
         for work in db::automation::running(&self.pool).await? {
             let status = db::automation::outcome(&self.pool, &work).await?;
@@ -164,7 +152,6 @@ impl AutomationService {
                 "completed" => {
                     db::automation::settle(
                         &self.pool,
-                        &self.config,
                         work.id,
                         "completed",
                         None,
@@ -174,7 +161,6 @@ impl AutomationService {
                 _ => {
                     db::automation::settle(
                         &self.pool,
-                        &self.config,
                         work.id,
                         "failed",
                         Some("Automatic job failed or was interrupted"),
@@ -189,7 +175,7 @@ impl AutomationService {
     /// Expected worker contention is a short deferral, never a terminal
     /// failure.
     async fn dispatch(&self, work: &Work) -> Result<()> {
-        let result = match db::automation::target(work)? {
+        let result = match work.kind {
             Target::Library => {
                 if self.scans.roots().is_empty() {
                     return self
@@ -202,7 +188,7 @@ impl AutomationService {
                         super::StartError::Busy | super::StartError::Stopping,
                     ) => None,
                     Err(super::StartError::Storage(error)) => {
-                        return Err(error.into());
+                        return Err(error);
                     }
                 }
             }
@@ -217,7 +203,6 @@ impl AutomationService {
                     Ok(None) => {
                         return db::automation::settle(
                             &self.pool,
-                            &self.config,
                             work.id,
                             "completed",
                             Some("No audio files need analysis"),
@@ -226,88 +211,7 @@ impl AutomationService {
                     }
                     Err(AnalysisStartError::Conflict(_)) => None,
                     Err(AnalysisStartError::Storage(error)) => {
-                        return Err(error.into());
-                    }
-                }
-            }
-            Target::Discovery(feed) => {
-                let user = work.owner_id.ok_or(AutomationError::NotFound)?;
-                match self.discovery.refresh_automatic(user, feed).await {
-                    Ok(job) => Some(job.id),
-                    Err(db::discovery::DiscoveryError::Conflict) => None,
-                    Err(db::discovery::DiscoveryError::Storage(error)) => {
-                        return Err(error.into());
-                    }
-                    Err(_) => return self
-                        .pause(
-                            work.id,
-                            "Feed target or required provider is unavailable",
-                        )
-                        .await,
-                }
-            }
-            Target::Metadata(kind, id) => {
-                let pending: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM metadata_candidates c \
-                    JOIN metadata_jobs j ON j.id=c.job_id \
-                    WHERE j.entity_type=? AND j.entity_id=? \
-                        AND c.state='pending')",
-                )
-                .bind(kind.as_str())
-                .bind(id)
-                .fetch_one(&self.pool)
-                .await?;
-                if pending {
-                    return self
-                        .pause(
-                            work.id,
-                            "Existing metadata proposals need manual review",
-                        )
-                        .await;
-                }
-                let entity = match db::metadata::get(&self.pool, kind, id)
-                    .await
-                {
-                    Ok(entity) => entity,
-                    Err(db::metadata::MetadataError::Storage(error)) => {
-                        return Err(error.into());
-                    }
-                    Err(_) => {
-                        return self
-                            .pause(work.id, "Metadata target is unavailable")
-                            .await;
-                    }
-                };
-                let input = JobRequest {
-                    action: if entity.mbid.is_some() {
-                        Action::Lookup
-                    } else {
-                        Action::Search
-                    },
-                    query: None,
-                    artist: None,
-                    mbid: entity.mbid,
-                    file_id: None,
-                    url: None,
-                };
-                match self.metadata.start_automatic(kind, id, input).await {
-                    Ok(job) => Some(job.id),
-                    Err(super::metadata::StartError::Busy) => None,
-                    Err(super::metadata::StartError::Storage(error)) => {
-                        return Err(error.into());
-                    }
-                    Err(super::metadata::StartError::Metadata(
-                        db::metadata::MetadataError::Storage(error),
-                    )) => {
-                        return Err(error.into());
-                    }
-                    Err(_) => {
-                        return self
-                            .pause(
-                                work.id,
-                                "Metadata provider or target is unavailable",
-                            )
-                            .await;
+                        return Err(error);
                     }
                 }
             }
@@ -317,7 +221,6 @@ impl AutomationService {
         } else {
             db::automation::settle(
                 &self.pool,
-                &self.config,
                 work.id,
                 "deferred",
                 Some("Worker busy or a manual request has priority"),
@@ -328,14 +231,7 @@ impl AutomationService {
 
     /// Paused targets retry infrequently without increasing failure backoff.
     async fn pause(&self, id: i64, message: &'static str) -> Result<()> {
-        db::automation::settle(
-            &self.pool,
-            &self.config,
-            id,
-            "paused",
-            Some(message),
-        )
-        .await
+        db::automation::settle(&self.pool, id, "paused", Some(message)).await
     }
 }
 
@@ -344,12 +240,6 @@ mod tests {
     //! Real offline native jobs, restart recovery and manual admission
     //! priority.
     use super::*;
-    use crate::{
-        db::automation::tests::{config, feed, overdue, update},
-        discovery::FeedRequest,
-        library::enrichment::EntityKind,
-    };
-
     /// Share the same native services that production HTTP handlers use.
     fn service(
         pool: &SqlitePool,
@@ -361,20 +251,6 @@ mod tests {
             config,
             ScanService::new(pool.clone(), roots),
             AnalysisService::disabled(pool),
-            DiscoveryService::new(
-                pool.clone(),
-                crate::config::DiscoveryConfig {
-                    refresh_interval_seconds: 1,
-                    ..crate::config::DiscoveryConfig::default()
-                },
-            )
-            .unwrap(),
-            MetadataService::new(
-                pool.clone(),
-                std::sync::Arc::new(vec![]),
-                crate::config::MetadataConfig::default(),
-            )
-            .unwrap(),
         )
     }
 
@@ -401,69 +277,6 @@ mod tests {
         .unwrap();
     }
 
-    /// Real incremental scans and private feed generation stay outside the
-    /// timer.
-    #[tokio::test]
-    async fn runs_native_jobs_once_and_does_not_replay_missed_intervals() {
-        let (dir, pool) = db::discovery::tests::setup().await;
-        let root = dir.path().join("music");
-        std::fs::create_dir(&root).unwrap();
-        db::scans::configure(&pool, [("music", root.as_path())])
-            .await
-            .unwrap();
-        let path = root.join("source.wav");
-        let original = crate::library::metadata::tests::wave();
-        std::fs::write(&path, &original).unwrap();
-        let id = feed(&pool, 1, FeedRequest::Personal {}).await;
-        let mut config = config();
-        config.library.scan_interval_seconds = 60;
-        let service = service(&pool, config.clone(), vec![root]);
-        db::automation::initialize(&pool, &config).await.unwrap();
-        db::automation::set(
-            &pool,
-            &config,
-            1,
-            Target::Discovery(id),
-            update(0, true, 60),
-        )
-        .await
-        .unwrap();
-        overdue(&pool).await;
-        tick(&service).await;
-        complete(&service).await;
-        let scheduled =
-            db::automation::get(&pool, &config, 1, Target::Discovery(id))
-                .await
-                .unwrap();
-        let scan = db::automation::get(&pool, &config, 0, Target::Library)
-            .await
-            .unwrap();
-        assert_eq!(scheduled.last_status, "completed");
-        assert_eq!(scan.last_status, "completed");
-        assert_eq!(
-            db::discovery::feed(&pool, 1, id).await.unwrap().version,
-            2
-        );
-        let (scans, refreshes): (i64, i64) = sqlx::query_as(
-            "SELECT (SELECT count(*) FROM library_scans), \
-                (SELECT count(*) FROM discovery_jobs)",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!((scans, refreshes), (1, 2));
-        tick(&service).await;
-        assert_eq!(
-            db::discovery::feed(&pool, 1, id).await.unwrap().version,
-            2
-        );
-        assert_eq!(std::fs::read(&path).unwrap(), original);
-        service.scans.close().await;
-        service.discovery.close().await;
-        service.metadata.close().await;
-        pool.close().await;
-    }
-
     #[tokio::test]
     async fn analyzes_external_and_managed_audio_and_skips_empty_runs() {
         use sha2::{Digest, Sha256};
@@ -479,9 +292,11 @@ mod tests {
         let mut wave = crate::library::metadata::tests::wave();
         std::fs::write(external.join("source.wav"), &wave).unwrap();
 
-        let mut config = config();
-        config.library.scan_interval_seconds = 3600;
-        config.library.audio_analysis_interval_seconds = 1800;
+        let config = AutomationConfig {
+            scan_interval_seconds: 3600,
+            audio_analysis_interval_seconds: 1800,
+            ..Default::default()
+        };
         let mut service =
             service(&pool, config.clone(), vec![external.clone()]);
         service.audio_analysis = AnalysisService::new(
@@ -564,7 +379,7 @@ mod tests {
                 .unwrap();
         assert_eq!(runs, 1);
         let schedule =
-            db::automation::get(&pool, &config, 0, Target::AudioAnalysis)
+            db::automation::get(&pool, &config, Target::AudioAnalysis)
                 .await
                 .unwrap();
         assert_eq!(schedule.last_status, "completed");
@@ -577,198 +392,29 @@ mod tests {
         service.scans.close().await;
     }
 
-    /// A completed manual request still gets its thirty-second priority
-    /// window.
     #[tokio::test]
-    async fn defers_to_manual_work_and_disabling_preserves_native_outcome() {
-        let (_dir, pool) = db::discovery::tests::setup().await;
-        let id = feed(&pool, 1, FeedRequest::Personal {}).await;
-        let config = config();
-        let service = service(&pool, config.clone(), vec![]);
-        db::automation::set(
-            &pool,
-            &config,
-            1,
-            Target::Discovery(id),
-            update(0, true, 60),
-        )
-        .await
-        .unwrap();
-        let manual = service
-            .discovery
-            .refresh(1, id, crate::auth::Role::Member)
+    async fn incremental_scan_defers_when_manual_work_has_priority() {
+        let (dir, pool) = db::discovery::tests::setup().await;
+        let root = dir.path().join("music");
+        std::fs::create_dir(&root).unwrap();
+        db::scans::configure(&pool, [("music", root.as_path())])
             .await
             .unwrap();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while db::discovery::job(&pool, 1, manual.id)
-                .await
-                .unwrap()
-                .status
-                == "running"
-            {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
-        overdue(&pool).await;
-        tick(&service).await;
-        let schedule =
-            db::automation::get(&pool, &config, 1, Target::Discovery(id))
-                .await
-                .unwrap();
-        assert_eq!(schedule.last_status, "deferred");
-        assert_eq!(schedule.failures, 0);
-        assert_eq!(
-            db::discovery::jobs(&pool, 1, 50, 0).await.unwrap().len(),
-            2
-        );
-        db::automation::set(
-            &pool,
-            &config,
-            1,
-            Target::Discovery(id),
-            update(1, false, 60),
-        )
-        .await
-        .unwrap();
-        tick(&service).await;
-        assert_eq!(
-            db::automation::get(&pool, &config, 1, Target::Discovery(id))
-                .await
-                .unwrap()
-                .next_run_at,
-            None
-        );
-        service.discovery.close().await;
-        pool.close().await;
-    }
-
-    /// Failed native work backs off while global disable still reconciles
-    /// status.
-    #[tokio::test]
-    async fn recovers_failed_dispatch_and_respects_global_disable() {
-        let (_dir, pool) = db::discovery::tests::setup().await;
-        let id = feed(&pool, 1, FeedRequest::Personal {}).await;
-        let mut config = config();
-        db::automation::set(
-            &pool,
-            &config,
-            1,
-            Target::Discovery(id),
-            update(0, true, 60),
-        )
-        .await
-        .unwrap();
-        overdue(&pool).await;
-        let schedule = db::automation::due(&pool).await.unwrap()[0];
-        db::automation::claim(&pool, &config, schedule)
-            .await
-            .unwrap();
+        let config = AutomationConfig {
+            scan_interval_seconds: 60,
+            ..Default::default()
+        };
+        let service = service(&pool, config.clone(), vec![root]);
         db::automation::initialize(&pool, &config).await.unwrap();
-        let after =
-            db::automation::get(&pool, &config, 1, Target::Discovery(id))
-                .await
-                .unwrap();
-        assert_eq!(after.last_status, "failed");
-        assert_eq!(after.failures, 1);
-        overdue(&pool).await;
-        db::automation::claim(&pool, &config, schedule)
-            .await
-            .unwrap();
-        let native =
-            db::discovery::admit(&pool, 1, &FeedRequest::Personal {}, 0)
-                .await
-                .unwrap()
-                .job;
-        db::automation::attach(&pool, schedule, native.id)
-            .await
-            .unwrap();
-        db::discovery::recover(&pool).await.unwrap();
-        config.enabled = false;
-        let service = service(&pool, config.clone(), vec![]);
+        service.scans.start(false).await.unwrap();
+        sqlx::query("UPDATE automation_schedules SET next_run_at=0 WHERE kind='library'")
+            .execute(&pool).await.unwrap();
         tick(&service).await;
-        let after =
-            db::automation::get(&pool, &config, 1, Target::Discovery(id))
-                .await
-                .unwrap();
-        assert_eq!(after.last_status, "failed");
-        assert_eq!(after.failures, 2);
-        assert!(after.paused_reason.is_some());
-        assert_eq!(
-            db::discovery::feed(&pool, 1, id).await.unwrap().version,
-            1
-        );
-        let worker = service.start().await.unwrap();
-        worker.close().await;
-        pool.close().await;
-    }
-
-    /// Pending proposals suppress duplicate searches; metadata is never
-    /// applied.
-    #[tokio::test]
-    async fn metadata_requires_live_admin_and_review_before_another_lookup() {
-        let (_dir, pool) = db::discovery::tests::setup().await;
-        sqlx::query("UPDATE users SET role='admin' WHERE id=1")
-            .execute(&pool)
+        let timer = db::automation::get(&pool, &config, Target::Library)
             .await
             .unwrap();
-        let mut config = config();
-        config.metadata.enabled = true;
-        let target = Target::Metadata(EntityKind::Recording, 1);
-        db::automation::set(&pool, &config, 1, target, update(0, true, 86400))
-            .await
-            .unwrap();
-        let native: i64 = sqlx::query_scalar(
-            "INSERT INTO metadata_jobs (entity_type,entity_id,action,status) \
-            VALUES ('recording',1,'lookup','completed') RETURNING id",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO metadata_candidates (job_id,proposal) \
-            VALUES (?,'{}')",
-        )
-        .bind(native)
-        .execute(&pool)
-        .await
-        .unwrap();
-        let service = service(&pool, config.clone(), vec![]);
-        overdue(&pool).await;
-        tick(&service).await;
-        let schedule = db::automation::get(&pool, &config, 1, target)
-            .await
-            .unwrap();
-        assert_eq!(schedule.last_status, "paused");
-        assert!(schedule.message.unwrap().contains("manual review"));
-        let count: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM metadata_jobs")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(count, 1);
-        sqlx::query("UPDATE users SET role='member' WHERE id=1")
-            .execute(&pool)
-            .await
-            .unwrap();
-        overdue(&pool).await;
-        tick(&service).await;
-        let count: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM metadata_jobs")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(count, 1);
-        let version: i64 = sqlx::query_scalar(
-            "SELECT version FROM catalog_metadata \
-            WHERE entity_type='recording' AND entity_id=1",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(version, 1);
-        service.metadata.close().await;
-        pool.close().await;
+        assert_eq!(timer.last_status, "deferred");
+        assert_eq!(timer.failures, 0);
+        service.scans.close().await;
     }
 }

@@ -24,6 +24,8 @@ pub struct Setting {
     pub value: serde_json::Value,
     /// True if the server disclosed only whether the field is set.
     pub redacted: bool,
+    /// Why a configured value has no effect at this startup.
+    pub inactive_reason: Option<String>,
 }
 
 /// How a startup value was determined.

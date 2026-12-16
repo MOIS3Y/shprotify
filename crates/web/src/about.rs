@@ -31,10 +31,7 @@ pub(crate) fn About(on_close: EventHandler<()>) -> Element {
                     X { size: "1.1rem" }
                 }
                 header {
-                    img {
-                        src: asset!("/assets/logo.svg"), alt: "",
-                        width: "64", height: "64"
-                    }
+                    crate::theme::Logo { size: 64 }
                     DialogTitle { "Shprotify" }
                     span { "v{server}" }
                 }

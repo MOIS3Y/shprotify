@@ -1,30 +1,7 @@
-[http]
-bind = "0.0.0.0:3000"
-
-[database]
-path = "/data/shprotify.db"
-
-[library]
-public_catalog = false
-
+# Docker supplies the HTTP, database and logging defaults.
 [[library.external.sources]]
 id = "music"
 directory = "/music"
 
 [library.managed]
 directory = "/data/downloads"
-
-[logging]
-format = "json"
-
-[docs]
-enabled = true
-
-[lyrics]
-local = true
-# Enable external lookup with ["lrclib"].
-providers = []
-
-[profile.gravatar]
-# Allow users to opt in to Gravatar from their account page.
-enabled = false

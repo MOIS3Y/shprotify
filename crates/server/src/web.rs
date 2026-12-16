@@ -6,42 +6,31 @@ use anyhow::{Context, Result, ensure};
 use axum::{
     Router,
     body::Bytes,
-    http::header,
-    response::{Html, Redirect},
-    routing::get,
+    http::{HeaderMap, Method, Uri, header},
+    response::{Html, IntoResponse, Response},
 };
-use tower_http::services::{ServeDir, ServeFile};
+use tower_http::services::ServeDir;
 
-use crate::config::WebPalette;
+use crate::{api::error::ApiError, config::WebPalette};
 
-/// Register only supported client routes for direct browser navigation.
-///
-/// The index is served for the listed Web routes. The asset directories
-/// handle their own file lookup and 404 responses. Merge this router
-/// with the API router so unknown API paths retain the API error format.
+/// Load the browser shell once. Only the client knows its page routes.
 ///
 /// # Errors
 ///
-/// Returns an error if the index cannot be opened, is not a file, or
-/// cannot be themed with the configured palette.
+/// Returns an error if the index cannot be read or themed.
 pub(crate) async fn router(
     directory: &Path,
     palette: &WebPalette,
 ) -> Result<Router> {
     let index = directory.join("index.html");
-    let file = tokio::fs::File::open(&index)
+    let metadata = tokio::fs::metadata(&index)
         .await
-        .with_context(|| format!("Failed to open {}", index.display()))?;
-    ensure!(
-        file.metadata().await?.is_file(),
-        "{} is not a file",
-        index.display()
-    );
-
-    let themed = if let Some(css) = palette.stylesheet() {
-        let mut html = tokio::fs::read_to_string(&index)
-            .await
-            .with_context(|| format!("Failed to read {}", index.display()))?;
+        .with_context(|| format!("Failed to inspect {}", index.display()))?;
+    ensure!(metadata.is_file(), "{} is not a file", index.display());
+    let mut html = tokio::fs::read_to_string(&index)
+        .await
+        .with_context(|| format!("Failed to read {}", index.display()))?;
+    if let Some(css) = palette.stylesheet() {
         let head = html.to_ascii_lowercase().rfind("</head>").context(
             "Web index needs a closing head tag for palette overrides",
         )?;
@@ -49,103 +38,96 @@ pub(crate) async fn router(
             head,
             &format!("<style id=\"shprotify-palette\">\n{css}</style>\n"),
         );
-        Some(Bytes::from(html))
-    } else {
-        None
-    };
-
-    let mut routes = Router::new();
-    for path in [
-        // Library and search.
-        "/",
-        "/releases",
-        "/releases/{id}",
-        "/artists",
-        "/artists/{id}",
-        "/tracks",
-        "/external-library/releases",
-        "/external-library/artists",
-        "/external-library/tracks",
-        "/recordings/{id}",
-        "/search",
-        // Personal collections and listening history.
-        "/favorites",
-        "/favorites/artists",
-        "/favorites/releases",
-        "/history",
-        "/insights",
-        "/insights/achievements",
-        "/insights/year",
-        "/share",
-        "/shares",
-        "/playlists",
-        "/playlists/new",
-        "/playlists/{id}",
-        "/playlists/{id}/edit",
-        "/wishlist",
-        // Recommendations and discovery.
-        "/wave",
-        "/for-you",
-        "/for-you/beyond",
-        "/for-you/beyond/listenbrainz",
-        "/for-you/beyond/charts",
-        "/for-you/beyond/genres",
-        "/for-you/beyond/genres/{id}",
-        "/for-you/beyond/trending",
-        "/for-you/beyond/trending/{id}",
-        "/for-you/rediscover",
-        "/for-you/unheard",
-        "/for-you/daily",
-        "/for-you/personal-mixes/{mix}",
-        "/for-you/moods/{mood}",
-        "/for-you/genres",
-        "/for-you/genres/{id}",
-        // Downloads and imports.
-        "/import/youtube",
-        "/downloads/youtube",
-        "/downloads/youtube/history",
-        "/import/uploads",
-        "/import/links",
-        "/import/history",
-        // Account and administration.
-        "/account",
-        "/users",
-        "/users/new",
-        "/users/{id}/edit",
-        "/server",
-        "/server/scans",
-        "/server/audio-analysis",
-        "/server/audio-analysis/history",
-    ] {
-        routes = if let Some(html) = themed.clone() {
-            routes.route(
-                path,
-                get(move || async {
-                    ([(header::CACHE_CONTROL, "no-cache")], Html(html))
-                }),
-            )
-        } else {
-            routes.route_service(path, ServeFile::new(&index))
-        };
     }
-    Ok(routes
-        .route(
-            "/for-you/wishlist",
-            get(|| async { Redirect::permanent("/wishlist") }),
-        )
+
+    let shell = Bytes::from(html);
+    Ok(Router::new()
         .nest_service("/assets", ServeDir::new(directory.join("assets")))
-        .nest_service("/wasm", ServeDir::new(directory.join("wasm"))))
+        .nest_service("/wasm", ServeDir::new(directory.join("wasm")))
+        .fallback(move |method: Method, uri: Uri, headers: HeaderMap| {
+            serve_page(shell, method, uri, headers)
+        }))
+}
+
+/// Missing API endpoints, disabled docs and non-page requests stay JSON 404s.
+/// The root also serves clients that do not send an explicit HTML preference.
+async fn serve_page(
+    shell: Bytes,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+) -> Response {
+    let path = uri.path();
+    let namespace = path.trim_start_matches('/').split('/').next();
+    if !matches!(method, Method::GET | Method::HEAD)
+        || matches!(namespace, Some("api" | "docs" | "openapi.json"))
+    {
+        return ApiError::NotFound.into_response();
+    }
+    let response = if accepts_page(&headers, path == "/") {
+        ([(header::CACHE_CONTROL, "no-cache")], Html(shell)).into_response()
+    } else {
+        ApiError::NotFound.into_response()
+    };
+    ([(header::VARY, "Accept")], response).into_response()
+}
+
+fn accepts_page(headers: &HeaderMap, root: bool) -> bool {
+    let mut wildcard = !headers.contains_key(header::ACCEPT);
+    for range in headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+    {
+        let mut parts = range.split(';');
+        let mime = parts.next().unwrap_or_default().trim();
+        let allowed = !parts.any(|param| {
+            param.split_once('=').is_some_and(|(key, value)| {
+                key.trim().eq_ignore_ascii_case("q")
+                    && value.trim().parse::<f32>() == Ok(0.0)
+            })
+        });
+        if mime.eq_ignore_ascii_case("text/html") {
+            return allowed;
+        }
+        if mime == "*/*" {
+            wildcard = allowed;
+        }
+    }
+    root && wildcard
 }
 
 #[cfg(test)]
 mod tests {
     use axum::{
+        Router,
         body::{Body, to_bytes},
-        http::{Request, StatusCode, header},
+        http::{Method, Request, StatusCode, header},
+        response::Response,
     };
     use tower::ServiceExt;
 
     use super::WebPalette;
+
+    async fn request(
+        app: &Router,
+        method: Method,
+        uri: &str,
+        accept: &str,
+    ) -> Response {
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header(header::ACCEPT, accept)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    }
 
     #[tokio::test]
     async fn web_palette_is_applied_to_the_shell_without_mutating_the_bundle()
@@ -161,37 +143,24 @@ mod tests {
         }))
         .unwrap();
         let router = super::router(path, &palette).await.unwrap();
-
-        for route in ["/", "/recordings/1", "/search?q=test"] {
-            let response = router
-                .clone()
-                .oneshot(Request::get(route).body(Body::empty()).unwrap())
-                .await
-                .unwrap();
-            assert_eq!(response.status(), StatusCode::OK);
-            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
-            let body = to_bytes(response.into_body(), 4096).await.unwrap();
-            let html = std::str::from_utf8(&body).unwrap();
-            let (head, _) = html.split_once("</HEAD>").unwrap();
-            assert!(head.contains("<style id=\"shprotify-palette\">"));
-            assert!(head.contains("--palette-dark-background: #211a31;"));
-            assert!(head.contains("--palette-dark-accent-text: #ffffff;"));
-        }
-        let head = router
-            .oneshot(Request::head("/tracks").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(head.status(), StatusCode::OK);
-        assert!(to_bytes(head.into_body(), 4096).await.unwrap().is_empty());
+        let response =
+            request(&router, Method::GET, "/radio", "text/html").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let html = std::str::from_utf8(&body).unwrap();
+        let (head, _) = html.split_once("</HEAD>").unwrap();
+        assert!(head.contains("<style id=\"shprotify-palette\">"));
+        assert!(head.contains("--palette-dark-background: #211a31;"));
+        assert!(head.contains("--palette-dark-accent-text: #ffffff;"));
         assert_eq!(std::fs::read_to_string(index_path).unwrap(), index);
     }
 
     #[tokio::test]
-    async fn web_routes_preserve_api_errors_and_asset_404() {
+    async fn browser_navigation_does_not_mask_api_or_asset_errors() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path();
         assert!(super::router(path, &WebPalette::default()).await.is_err());
-
         std::fs::write(path.join("index.html"), "web shell").unwrap();
         std::fs::create_dir(path.join("assets")).unwrap();
         std::fs::write(path.join("assets/site.css"), "body {}").unwrap();
@@ -199,110 +168,66 @@ mod tests {
         let pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
         let app = crate::api::router(
             &crate::config::AuthConfig::default(),
-            &crate::config::DocsConfig::default(),
+            &crate::config::DocsConfig { enabled: false },
             &pool,
             crate::jobs::ScanService::new(pool.clone(), vec![]),
         )
-        .merge(super::router(path, &WebPalette::default()).await.unwrap());
+        .fallback_service(
+            super::router(path, &WebPalette::default()).await.unwrap(),
+        );
 
-        for (uri, status, content_type) in [
-            // Library and search.
-            ("/", StatusCode::OK, "text/html"),
-            ("/releases", StatusCode::OK, "text/html"),
-            ("/releases/27", StatusCode::OK, "text/html"),
-            ("/artists", StatusCode::OK, "text/html"),
-            ("/artists/27", StatusCode::OK, "text/html"),
-            ("/tracks", StatusCode::OK, "text/html"),
-            ("/external-library/releases", StatusCode::OK, "text/html"),
-            ("/external-library/artists", StatusCode::OK, "text/html"),
-            ("/external-library/tracks", StatusCode::OK, "text/html"),
-            ("/recordings/27", StatusCode::OK, "text/html"),
-            ("/search?q=Kino", StatusCode::OK, "text/html"),
-            // Personal collections and listening history.
-            ("/favorites", StatusCode::OK, "text/html"),
-            ("/favorites/artists", StatusCode::OK, "text/html"),
-            ("/favorites/releases", StatusCode::OK, "text/html"),
-            ("/history", StatusCode::OK, "text/html"),
-            ("/insights", StatusCode::OK, "text/html"),
-            ("/insights/achievements", StatusCode::OK, "text/html"),
-            ("/insights/year", StatusCode::OK, "text/html"),
-            ("/playlists", StatusCode::OK, "text/html"),
-            ("/playlists/new", StatusCode::OK, "text/html"),
-            ("/playlists/2", StatusCode::OK, "text/html"),
-            ("/playlists/2/edit", StatusCode::OK, "text/html"),
-            ("/wishlist", StatusCode::OK, "text/html"),
-            // Recommendations and discovery.
-            ("/wave", StatusCode::OK, "text/html"),
-            ("/for-you", StatusCode::OK, "text/html"),
-            ("/for-you/beyond", StatusCode::OK, "text/html"),
-            ("/for-you/beyond/listenbrainz", StatusCode::OK, "text/html"),
-            ("/for-you/beyond/charts", StatusCode::OK, "text/html"),
-            ("/for-you/beyond/genres", StatusCode::OK, "text/html"),
-            (
-                "/for-you/beyond/genres/genre-pop",
-                StatusCode::OK,
-                "text/html",
-            ),
-            ("/for-you/rediscover", StatusCode::OK, "text/html"),
-            ("/for-you/unheard", StatusCode::OK, "text/html"),
-            ("/for-you/daily", StatusCode::OK, "text/html"),
-            ("/for-you/moods/calm", StatusCode::OK, "text/html"),
-            ("/for-you/genres", StatusCode::OK, "text/html"),
-            ("/for-you/genres/17", StatusCode::OK, "text/html"),
-            // Downloads and imports.
-            ("/import/youtube", StatusCode::OK, "text/html"),
-            ("/downloads/youtube", StatusCode::OK, "text/html"),
-            ("/downloads/youtube/history", StatusCode::OK, "text/html"),
-            ("/import/uploads?candidate=1", StatusCode::OK, "text/html"),
-            ("/import/history", StatusCode::OK, "text/html"),
-            // Account and administration.
-            ("/account", StatusCode::OK, "text/html"),
-            ("/users", StatusCode::OK, "text/html"),
-            ("/users/new", StatusCode::OK, "text/html"),
-            ("/users/2/edit", StatusCode::OK, "text/html"),
-            ("/server", StatusCode::OK, "text/html"),
-            ("/server/scans", StatusCode::OK, "text/html"),
-            ("/server/audio-analysis", StatusCode::OK, "text/html"),
-            (
-                "/server/audio-analysis/history",
-                StatusCode::OK,
-                "text/html",
-            ),
-            // Unregistered pages, assets, and API responses.
-            ("/downloads/missing", StatusCode::NOT_FOUND, ""),
-            ("/assets/site.css", StatusCode::OK, "text/css"),
-            ("/assets/missing.css", StatusCode::NOT_FOUND, ""),
-            ("/wasm/missing.wasm", StatusCode::NOT_FOUND, ""),
-            ("/api/v1/missing", StatusCode::NOT_FOUND, "application/json"),
-            ("/openapi.json", StatusCode::NOT_FOUND, "application/json"),
+        for uri in [
+            "/",
+            "/radio/live?station=4",
+            "/playlists/shared",
+            "/share",
+            "/apiary",
         ] {
-            let response = app
-                .clone()
-                .oneshot(Request::get(uri).body(Body::empty()).unwrap())
-                .await
-                .unwrap();
-            assert_eq!(response.status(), status, "{uri}");
-            if !content_type.is_empty() {
-                assert_eq!(
-                    response.headers()[header::CONTENT_TYPE],
-                    content_type
-                );
-            }
-            let body = to_bytes(response.into_body(), 4096).await.unwrap();
-            if content_type == "text/html" {
-                assert_eq!(&body[..], b"web shell");
-            }
+            let response =
+                request(&app, Method::GET, uri, "text/html, */*;q=0.8").await;
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            assert_eq!(response.headers()[header::VARY], "Accept");
+            assert_eq!(
+                to_bytes(response.into_body(), 128).await.unwrap(),
+                "web shell"
+            );
         }
+        let root = request(&app, Method::GET, "/", "*/*").await;
+        assert_eq!(root.status(), StatusCode::OK);
+        let excluded =
+            request(&app, Method::GET, "/", "*/*, text/html;q=0").await;
+        assert_eq!(excluded.status(), StatusCode::NOT_FOUND);
+        let head = request(&app, Method::HEAD, "/radio", "text/html").await;
+        assert_eq!(head.status(), StatusCode::OK);
+        assert!(to_bytes(head.into_body(), 128).await.unwrap().is_empty());
 
-        let response = app
-            .oneshot(
-                Request::get("/for-you/wishlist")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
-        assert_eq!(response.headers()[header::LOCATION], "/wishlist");
+        for uri in [
+            "/api",
+            "/api/v1/missing",
+            "/api/v2",
+            "/docs",
+            "/docs/index.html",
+            "/openapi.json",
+        ] {
+            let response = request(&app, Method::GET, uri, "text/html").await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+            assert_eq!(
+                response.headers()[header::CONTENT_TYPE],
+                "application/json"
+            );
+        }
+        for uri in ["/assets/missing.css", "/wasm/missing.wasm"] {
+            let response = request(&app, Method::GET, uri, "text/html").await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+        }
+        for accept in ["application/json", "*/*", "text/html;q=0, */*"] {
+            let response = request(&app, Method::GET, "/radio", accept).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
+        let post = request(&app, Method::POST, "/radio", "text/html").await;
+        assert_eq!(post.status(), StatusCode::NOT_FOUND);
+        let css = request(&app, Method::GET, "/assets/site.css", "*/*").await;
+        assert_eq!(css.status(), StatusCode::OK);
+        assert_eq!(css.headers()[header::CONTENT_TYPE], "text/css");
     }
 }

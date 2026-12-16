@@ -8,7 +8,6 @@ use crate::{
     imports::{
         ImportCredit, ImportError, ImportOutcome, ImportPlacement, Result,
         Target,
-        policy::{DuplicatePolicy, ImportPolicy},
     },
     library::metadata::ScannedFile,
 };
@@ -182,10 +181,9 @@ pub(crate) async fn existing(
 /// provider/publishing.
 /// The import transaction repeats these checks to close concurrent-write
 /// races.
-pub(crate) async fn check_policy(
+pub(crate) async fn check_target(
     pool: &SqlitePool,
     target: &Target,
-    policy: &ImportPolicy,
 ) -> Result<()> {
     let recording = if let Some(id) = target.recording_id {
         Some(id)
@@ -200,11 +198,6 @@ pub(crate) async fn check_policy(
     } else {
         None
     };
-    if recording.is_none() && !policy.create_recordings {
-        return Err(ImportError::Conflict(
-            "Import policy requires an explicitly selected existing recording",
-        ));
-    }
     if let Some(recording) = recording {
         let mut connection = pool.acquire().await?;
         require_managed(&mut connection, recording).await?;
@@ -268,11 +261,7 @@ pub(crate) async fn reuse(
     work: &Work,
     recording: i64,
     file: i64,
-    policy: &ImportPolicy,
 ) -> Result<()> {
-    if policy.duplicates == DuplicatePolicy::Reject {
-        return Err(ImportError::Conflict("Import policy rejects duplicates"));
-    }
     compatible(&work.target, recording)?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let state: (String, bool) = sqlx::query_as(
@@ -317,7 +306,6 @@ pub(crate) async fn commit(
     pool: &SqlitePool,
     work: &Work,
     source: ScannedFile,
-    policy: &ImportPolicy,
 ) -> Result<()> {
     let hash = source.sha256.as_deref().ok_or(ImportError::Failed(
         "Audio verification did not produce a content hash",
@@ -367,14 +355,6 @@ pub(crate) async fn commit(
             ));
         }
         restoring = missing;
-        if policy.duplicates == DuplicatePolicy::Reject
-            && !restoring
-            && replaced != Some(pair.1)
-        {
-            return Err(ImportError::Conflict(
-                "Import policy rejects duplicates",
-            ));
-        }
         compatible(&work.target, pair.0)?;
         if let Some(state) = source.state.as_ref() {
             super::storage::restored(
@@ -386,8 +366,7 @@ pub(crate) async fn commit(
         }
         pair
     } else {
-        let recording =
-            resolve(&mut tx, &work.target, &source.tags, policy).await?;
+        let recording = resolve(&mut tx, &work.target, &source.tags).await?;
         if replaced.is_none() {
             let exists: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM audio_files \
@@ -592,7 +571,6 @@ async fn resolve(
     c: &mut SqliteConnection,
     target: &Target,
     tags: &crate::library::metadata::AudioTags,
-    policy: &ImportPolicy,
 ) -> Result<i64> {
     if let Some(id) = target.recording_id {
         require_managed(c, id).await?;
@@ -620,11 +598,6 @@ async fn resolve(
             require_managed(c, id).await?;
             return Ok(id);
         }
-    }
-    if !policy.create_recordings {
-        return Err(ImportError::Conflict(
-            "Import policy requires an explicitly selected existing recording",
-        ));
     }
     let review = target.review.as_ref();
     let id: i64 = sqlx::query_scalar(
@@ -1088,65 +1061,11 @@ mod tests {
 }
 
 #[cfg(test)]
-mod policy_tests {
-    //! Operator policy preserves explicit targets and prevents unwanted
-    //! writes.
+mod publication_tests {
     use crate::{
-        db,
-        imports::{SearchRequest, policy::DuplicatePolicy},
+        imports::SearchRequest,
         jobs::imports::{ImportService, tests::Fixture},
     };
-
-    /// Strict catalog creation requires a selected existing Recording.
-    #[tokio::test]
-    async fn creation_policy_rejects_unknown_tracks_before_provider_work() {
-        let f = Fixture::new().await;
-        let source = f.source().await;
-        f.service.close().await;
-        f.mode("fail");
-        let mut config = f.config.clone();
-        config.policy.create_recordings = false;
-        let service = ImportService::new(
-            f.pool.clone(),
-            config,
-            Some(f.storage.clone()),
-        );
-        let job = service.download(1, source, None, false).await.unwrap();
-        let failed = f.wait_with(&service, 1, job.id).await;
-        assert_eq!(failed.status, "failed");
-        assert!(failed.message.unwrap().contains("existing recording"));
-        let (recordings, journals): (i64, i64) = sqlx::query_as(
-            "SELECT (SELECT count(*) FROM recordings), \
-                (SELECT count(*) FROM download_imports)",
-        )
-        .fetch_one(&f.pool)
-        .await
-        .unwrap();
-        assert_eq!((recordings, journals), (0, 0));
-        let recording = db::recordings::create(
-            &f.pool,
-            crate::library::recordings::NewRecording::new("Curated", vec![])
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-        f.mode("ok");
-        f.cool().await;
-        let search = service
-            .search(1, SearchRequest::Recording { id: recording.id })
-            .await
-            .unwrap();
-        f.wait_with(&service, 1, search.id).await;
-        let source =
-            db::imports::sources(&f.pool, 1, search.id).await.unwrap()[0].id;
-        let job = service.download(1, source, None, false).await.unwrap();
-        assert_eq!(
-            f.wait_with(&service, 1, job.id).await.recording_id,
-            Some(recording.id)
-        );
-        service.close().await;
-        f.pool.close().await;
-    }
 
     /// Exact reuse and alternative-file admission are independent finite
     /// rules.
@@ -1159,21 +1078,6 @@ mod policy_tests {
         let recording = imported.recording_id.unwrap();
         f.service.close().await;
         f.mode("fail");
-        let mut config = f.config.clone();
-        config.policy.duplicates = DuplicatePolicy::Reject;
-        let reject = ImportService::new(
-            f.pool.clone(),
-            config,
-            Some(f.storage.clone()),
-        );
-        let job = reject.download(1, source, None, false).await.unwrap();
-        let failed = f.wait(1, job.id).await;
-        assert_eq!(failed.status, "failed");
-        assert_eq!(
-            failed.message.as_deref(),
-            Some("Import policy rejects duplicates")
-        );
-        reject.close().await;
         let config = f.config.clone();
         let strict = ImportService::new(
             f.pool.clone(),

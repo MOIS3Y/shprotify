@@ -36,8 +36,6 @@ pub(crate) struct DiscoveryService {
     cooldown: u32,
     /// Lifetime of public results before a client can refresh on opening.
     pub(crate) public_mix_ttl: u32,
-    /// Explicit refreshes precede future automatic admissions.
-    priority: Arc<super::ManualPriority>,
 }
 
 /// Serialize admission with shutdown and retain each supervisor task.
@@ -294,7 +292,6 @@ impl DiscoveryService {
             pool,
             workers: Arc::new(Mutex::new(Workers::default())),
             cooldown,
-            priority: Arc::new(super::ManualPriority::default()),
         })
     }
 
@@ -316,37 +313,14 @@ impl DiscoveryService {
     pub(crate) async fn start(
         &self,
         user: i64,
-        request: FeedRequest,
+        mut request: FeedRequest,
         role: crate::auth::Role,
     ) -> Result<DiscoveryJob, DiscoveryError> {
-        self.priority.manual();
         let cooldown = if role == crate::auth::Role::Admin {
             0
         } else {
             self.cooldown
         };
-        self.start_inner(user, request, false, cooldown).await
-    }
-
-    /// Refresh an owned feed without suppressing pending manual requests.
-    pub(crate) async fn refresh_automatic(
-        &self,
-        user: i64,
-        id: i64,
-    ) -> Result<DiscoveryJob, DiscoveryError> {
-        let feed = db::discovery::feed(&self.pool, user, id).await?;
-        self.start_inner(user, feed.request, true, self.cooldown)
-            .await
-    }
-
-    /// Both triggers reuse durable ownership, cooldown and bounded admission.
-    async fn start_inner(
-        &self,
-        user: i64,
-        mut request: FeedRequest,
-        automatic: bool,
-        cooldown: u32,
-    ) -> Result<DiscoveryJob, DiscoveryError> {
         request.validate().map_err(DiscoveryError::Invalid)?;
         if matches!(
             request,
@@ -360,9 +334,6 @@ impl DiscoveryService {
             .supports(&request)
             .map_err(DiscoveryError::Invalid)?;
         let mut workers = self.workers.lock().await;
-        if automatic && !self.priority.automatic_allowed() {
-            return Err(DiscoveryError::Conflict);
-        }
         if workers.stopping {
             return Err(DiscoveryError::Conflict);
         }
@@ -736,7 +707,6 @@ mod tests {
         });
 
         let mut config = DiscoveryConfig {
-            enabled: true,
             user_agent: "Shprotify tests (test@example.org)".into(),
             ..DiscoveryConfig::default()
         };

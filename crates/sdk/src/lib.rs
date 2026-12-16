@@ -143,6 +143,9 @@ pub struct Capabilities {
     /// At least one external library folder is configured.
     #[serde(default)]
     pub external_library_enabled: bool,
+    /// Whether administrators can query MusicBrainz and Cover Art Archive.
+    #[serde(default)]
+    pub metadata_enabled: bool,
     /// Whether administrators may identify tracks by audio.
     #[serde(default)]
     pub acoustid_enabled: bool,
