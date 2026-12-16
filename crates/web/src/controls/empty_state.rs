@@ -32,33 +32,13 @@ pub(crate) fn NotFound(#[props(default)] page: bool) -> Element {
     rsx! {
         section { class: "not-found", "data-page": page.to_string(),
             div { class: "not-found-art", aria_hidden: "true",
-                div { class: "not-found-record",
-                    crate::theme::Logo { size: 40 }
-                }
+                super::turntable::Turntable {}
                 svg { view_box: "0 0 550 212", fill: "currentColor",
                     for x in [0, 401] {
                         path {
                             transform: "translate({x} 0)", fill_rule: "evenodd",
                             d: "M73 29H129V125H149V156H129V184
                                 H91V156H0V127Z M91 65L46 125H91Z",
-                        }
-                    }
-                    // Tonearm, pivot and cartridge.
-                    g { class: "not-found-arm",
-                        circle { cx: "381", cy: "28", r: "15" }
-                        circle {
-                            cx: "381", cy: "28", r: "11",
-                            fill: "var(--color-black)",
-                        }
-                        path {
-                            d: "M381 28L365 90L338 117", fill: "none",
-                            stroke: "currentColor", stroke_width: "6",
-                        }
-                        circle { cx: "381", cy: "28", r: "6" }
-                        rect {
-                            x: "327", y: "109", width: "28", height: "14",
-                            rx: "2", transform: "rotate(-45 341 116)",
-                            fill: "var(--color-accent)",
                         }
                     }
                 }

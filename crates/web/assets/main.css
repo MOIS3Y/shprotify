@@ -47,24 +47,107 @@ a:focus-visible {
   box-sizing: border-box;
 }
 
-.login { width: min(23rem, 100%); }
-.login h1 {
-  margin: 0;
-  font-size: 1.2rem;
-}
-.login-fields {
+.login-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  min-height: 100dvh;
+  box-sizing: border-box;
+  padding: 1.25rem;
+}
+
+.login {
+  display: grid;
+  justify-items: center;
+  width: min(100%, 25rem);
+}
+
+.login .turntable {
+  width: clamp(5rem, min(36vw, 23svh), 12rem);
+}
+
+.login-brand {
+  margin: .55rem 0 clamp(.85rem, 3svh, 1.75rem);
+  font-size: clamp(1.4rem, 4vw, 1.75rem);
+  font-weight: 700;
+  letter-spacing: -.04em;
+}
+
+.login-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  box-sizing: border-box;
+  padding: clamp(1.25rem, 4vw, 2rem);
   gap: .5rem;
-  padding-inline: 1.5rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+  box-shadow: 0 .8rem 2rem
+    color-mix(in srgb, var(--color-shadow) 16%, transparent);
 }
-.login-fields label {
-  margin-block-start: .2rem;
-  font-size: .875rem;
+
+.login h1 {
+  margin: 0 0 .4rem;
+  font-size: 1.6rem;
 }
-.login-fields button { margin-block-start: .55rem; }
-.login-fields p {
+
+.login label {
+  margin-top: .5rem;
+  font-size: .925rem;
+  font-weight: 500;
+}
+
+.login input {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.8rem;
+  font-size: 1.067rem;
+}
+
+.login button[type="submit"] {
+  margin-top: 1rem;
+  min-height: 2.9rem;
+  font-size: 1rem;
+  font-weight: 650;
+  color: var(--color-accent-text);
+  background: var(--color-accent);
+}
+
+.login button[type="submit"]:enabled:hover {
+  background: color-mix(in srgb, var(--color-accent) 90%, var(--color-text));
+}
+
+.login :is(input, button):focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 3px;
+}
+
+.login p {
   margin: 0;
   font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .login .turntable-arm {
+    animation: lower-arm .8s ease-in-out both;
+  }
+  .login .turntable-record {
+    animation:
+      record-start 2s .8s cubic-bezier(.33, 0, .67, .34) both,
+      record-spin 8s 2.8s linear infinite;
+  }
+  @keyframes lower-arm {
+    from { transform: rotate(-32deg); }
+  }
+  @keyframes record-start {
+    to { transform: rotate(45deg); }
+  }
+  @keyframes record-spin {
+    from { transform: rotate(45deg); }
+    to { transform: rotate(405deg); }
+  }
 }
 
 /* Application shell and sidebar */
@@ -5692,6 +5775,57 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .empty-state :is(.for-you-link, button) { margin-block-start: .55rem; }
 
+/* Turntable */
+
+.turntable {
+  position: relative;
+  aspect-ratio: 1;
+}
+.turntable > svg {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.turntable-arm {
+  transform-origin: 212px 28px;
+  color: light-dark(
+    color-mix(in srgb, var(--color-white) 68%, var(--color-black)),
+    var(--color-text)
+  );
+  filter: drop-shadow(1px 3px 2px var(--color-shadow));
+}
+.turntable-record {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 96%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  --groove: color-mix(in srgb, var(--color-accent) 30%, var(--color-black));
+  background:
+    repeating-radial-gradient(circle 4px,
+      transparent 0 52%, var(--groove) 68% 80%, transparent 100%),
+    repeating-conic-gradient(from 25deg, var(--color-black) 0deg 60deg,
+      var(--groove) 99deg, var(--color-black) 136deg 180deg);
+  box-shadow: inset 0 0 0 1px var(--groove),
+    0 .4rem 1rem color-mix(in srgb, var(--color-shadow) 24%, transparent);
+}
+.turntable-record .app-logo {
+  width: 38%;
+  height: auto;
+  padding: 8%;
+  box-sizing: border-box;
+  color: var(--color-accent-text);
+  fill: var(--color-accent);
+  border-radius: 50%;
+  background: var(--color-accent);
+  outline: 1px solid var(--groove);
+  outline-offset: -4px;
+}
+
 /* The record is the zero in 404. Keep it small for inline query failures. */
 .not-found {
   display: grid;
@@ -5716,42 +5850,11 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   width: 100%;
   position: relative;
 }
-.not-found-arm {
-  color: light-dark(
-    color-mix(in srgb, var(--color-white) 68%, var(--color-black)),
-    var(--color-text)
-  );
-  filter: drop-shadow(1px 3px 2px var(--color-shadow));
-}
-.not-found-record {
-  --groove: color-mix(in srgb, var(--color-accent) 30%, var(--color-black));
+.not-found-art .turntable {
   position: absolute;
   inset: 0;
   margin: auto;
-  width: 37%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background:
-    repeating-radial-gradient(circle 4px,
-      transparent 0 52%, var(--groove) 68% 80%, transparent 100%),
-    repeating-conic-gradient(from 25deg, var(--color-black) 0deg 60deg,
-      var(--groove) 99deg, var(--color-black) 136deg 180deg);
-  box-shadow: inset 0 0 0 1px var(--groove),
-    0 .4rem 1rem color-mix(in srgb, var(--color-shadow) 24%, transparent);
-}
-.not-found-record .app-logo {
-  width: 38%;
-  height: auto;
-  padding: 8%;
-  box-sizing: border-box;
-  color: var(--color-accent-text);
-  fill: var(--color-accent);
-  border-radius: 50%;
-  background: var(--color-accent);
-  outline: 1px solid var(--groove);
-  outline-offset: -4px;
+  width: calc(100% * 212 / 550);
 }
 .not-found h1 {
   margin: 0;
@@ -5780,12 +5883,11 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 .not-found-link:hover { opacity: .9; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .not-found-record { animation: record-stop 1.6s ease-out; }
-  .not-found-arm {
-    transform-origin: 381px 28px;
+  .not-found .turntable-record { animation: record-stop 1.6s ease-out; }
+  .not-found .turntable-arm {
     transition: transform .35s ease-in-out;
   }
-  .not-found:has(.not-found-link:is(:hover, :focus-visible)) .not-found-arm {
+  .not-found:has(.not-found-link:is(:hover, :focus-visible)) .turntable-arm {
     transform: rotate(-24deg);
   }
   @keyframes record-stop {

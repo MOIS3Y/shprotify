@@ -8,7 +8,7 @@ use crate::{
     browser,
     controls::{
         button::{Button, ButtonVariant},
-        card::{Card, CardHeader, CardTitle},
+        card::Card,
         input::Input,
     },
     history::displayed_date,
@@ -157,33 +157,34 @@ pub(crate) fn Login() -> Element {
                     Err(source) => error.set(Some(source.to_string())),
                 }
             },
-            Card {
-            CardHeader {
-                CardTitle { h1 { "Sign in to Shprotify" } }
-            }
-            div { class: "login-fields",
-            if expired {
-                p { role: "status", "Your session ended. Sign in again." }
-            }
-            label { r#for: "account-name", "Account name" }
-            Input {
-                id: "account-name", name: "username", autocomplete: "username",
-                required: true, disabled: busy(), value: name(),
-                oninput: move |event: FormEvent| name.set(event.value()),
-            }
-            label { r#for: "account-password", "Password" }
-            Input {
-                id: "account-password", name: "password", autocomplete: "current-password",
-                r#type: "password", required: true, disabled: busy(), value: password(),
-                oninput: move |event: FormEvent| password.set(event.value()),
-            }
-            if let Some(message) = error() {
-                p { class: "error", role: "alert", "{message}" }
-            }
-            Button { r#type: "submit", disabled: busy(),
-                if busy() { "Signing in…" } else { "Sign in" }
-            }
-            }
+            crate::controls::turntable::Turntable {}
+            div { class: "login-brand", "Shprotify" }
+            div { class: "login-card",
+                h1 { "Sign in" }
+                if expired {
+                    p { role: "status", "Your session ended. Sign in again." }
+                }
+                label { r#for: "account-name", "Account name" }
+                Input {
+                    id: "account-name", name: "username",
+                    autocomplete: "username",
+                    required: true, disabled: busy(), value: name(),
+                    oninput: move |event: FormEvent| name.set(event.value()),
+                }
+                label { r#for: "account-password", "Password" }
+                Input {
+                    id: "account-password", name: "password",
+                    autocomplete: "current-password",
+                    r#type: "password", required: true, disabled: busy(),
+                    value: password(),
+                    oninput: move |event: FormEvent| password.set(event.value()),
+                }
+                if let Some(message) = error() {
+                    p { class: "error", role: "alert", "{message}" }
+                }
+                Button { r#type: "submit", disabled: busy(),
+                    if busy() { "Signing in…" } else { "Sign in" }
+                }
             }
         }
     }

@@ -236,7 +236,7 @@ fn Shell() -> Element {
             .as_ref()
             .is_some_and(|c| c.account().is_some())
     {
-        return rsx! { main { class: "center", Login {} } };
+        return rsx! { main { class: "login-page", Login {} } };
     }
 
     rsx! { Library { key: "{revision}" } }

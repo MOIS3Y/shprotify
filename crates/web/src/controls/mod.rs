@@ -12,3 +12,4 @@ pub(crate) mod sidebar;
 pub(crate) mod skeleton;
 pub(crate) mod switch;
 pub(crate) mod toast;
+pub(crate) mod turntable;
