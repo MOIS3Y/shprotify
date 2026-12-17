@@ -29,6 +29,7 @@ pub(crate) struct Activity {
 }
 
 impl Activity {
+    /// Start measuring inactivity from the beginning of this traversal.
     pub(crate) fn new() -> Self {
         Self {
             start: Instant::now(),
@@ -36,10 +37,12 @@ impl Activity {
         }
     }
 
+    /// Record progress for all observers without writing to SQLite.
     pub(crate) fn touch(&self) {
         self.last_ms.store(self.elapsed_ms(), Ordering::Relaxed);
     }
 
+    /// Return whole seconds since the last update, or since startup.
     pub(crate) fn idle_seconds(&self) -> u64 {
         let last = self.last_ms.load(Ordering::Relaxed);
         self.elapsed_ms().saturating_sub(last) / 1000

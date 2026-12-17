@@ -348,6 +348,7 @@ impl SaveImport {
 }
 
 impl ImportCredit {
+    /// Require a positive catalog ID or normalize and validate a new name.
     pub(crate) fn validate(&mut self) -> Result<()> {
         match self {
             Self::Existing { id, .. } if *id > 0 => Ok(()),

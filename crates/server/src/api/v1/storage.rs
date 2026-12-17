@@ -62,6 +62,7 @@ impl StorageState {
     }
 }
 
+/// Expose volume status and checks to administrators.
 pub(super) fn router(
     pool: SqlitePool,
     service: Option<StorageService>,

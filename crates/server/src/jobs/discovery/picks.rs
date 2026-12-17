@@ -598,6 +598,7 @@ impl DiscoveryService {
         Ok(())
     }
 
+    /// Progress is best effort. A failed status update must not abort a feed.
     async fn picks_progress(&self, id: i64, progress: DiscoveryProgress) {
         if let Err(error) =
             db::discovery::update_progress(&self.pool, id, progress).await
@@ -791,6 +792,7 @@ fn balanced_picks(
     ordered
 }
 
+/// Only transport timeouts qualify for retry with smaller batches.
 fn is_request_timeout(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<reqwest::Error>()

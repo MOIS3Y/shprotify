@@ -14,6 +14,7 @@ const PATCH: usize = FFT + (FRAMES - 1) * HOP;
 pub(super) const SEGMENT_SECONDS: usize = 10;
 const PATCHES: usize = 4;
 
+/// Reusable transform and filter bank for a fixed model input shape.
 pub(super) struct Mel {
     fft: Arc<dyn Fft<f32>>,
     window: [f32; FFT],
@@ -21,6 +22,7 @@ pub(super) struct Mel {
 }
 
 impl Mel {
+    /// Plan the FFT and precompute the window and band weights once.
     pub(super) fn new() -> Self {
         let edges: Vec<_> = (0..BANDS + 2)
             .map(|band| {
@@ -98,6 +100,8 @@ fn mel_log_step() -> f32 {
     6.4_f32.ln() / 27.0
 }
 
+/// Choose up to three windows in seconds. Center a single window for
+/// short recordings and keep its start nonnegative.
 pub(super) fn segment_starts(duration: f64) -> Vec<f64> {
     let length = SEGMENT_SECONDS as f64;
     let available = (duration - length).max(0.0);

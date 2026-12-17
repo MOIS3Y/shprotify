@@ -30,6 +30,7 @@ impl FromRef<AvatarState> for SqlitePool {
     }
 }
 
+/// Apply the instance avatar policy to account settings and image reads.
 pub(super) fn router(pool: SqlitePool, allowed: bool) -> OpenApiRouter {
     let remote = allowed
         .then(|| match Gravatar::new() {

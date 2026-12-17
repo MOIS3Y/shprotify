@@ -47,6 +47,7 @@ impl FromRef<ShareState> for SqlitePool {
     }
 }
 
+/// Mount link management and guest playback under the same sharing policy.
 pub(super) fn router(
     pool: SqlitePool,
     policy: SharingConfig,

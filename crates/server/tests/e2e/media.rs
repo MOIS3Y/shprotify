@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Context, Result};
 
 /// One second of silent PCM with deterministic catalog tags, not real music.
-pub fn wave() -> Vec<u8> {
+pub(super) fn wave() -> Vec<u8> {
     let mut chunks = Vec::new();
     let mut format = Vec::new();
     format.extend(1_u16.to_le_bytes());
@@ -35,7 +35,7 @@ pub fn wave() -> Vec<u8> {
 }
 
 /// Distinct valid content prevents reuse of the external fixture by its hash.
-pub fn acquired_wave() -> Vec<u8> {
+pub(super) fn acquired_wave() -> Vec<u8> {
     let mut bytes = wave();
     *bytes.last_mut().unwrap() = 1;
     bytes
@@ -52,7 +52,7 @@ fn chunk(bytes: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
 }
 
 /// Generate a tiny valid PNG for the public artwork upload/read workflow.
-pub fn cover() -> Result<Vec<u8>> {
+pub(super) fn cover() -> Result<Vec<u8>> {
     let pixels = image::RgbImage::from_pixel(2, 2, image::Rgb([30, 60, 90]));
     let mut output = Cursor::new(Vec::new());
     pixels.write_to(&mut output, image::ImageFormat::Png)?;
@@ -68,7 +68,7 @@ fn executable(name: &str) -> Result<PathBuf> {
 }
 
 /// Simulate source selection and either a provider failure or validated audio.
-pub fn provider(root: &Path) -> Result<PathBuf> {
+pub(super) fn provider(root: &Path) -> Result<PathBuf> {
     let script = root.join("fake-downloader");
     fs::write(root.join("download.wav"), acquired_wave())?;
     fs::write(root.join("provider-mode"), "fail")?;

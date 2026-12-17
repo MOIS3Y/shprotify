@@ -22,6 +22,7 @@ use sqlx::SqlitePool;
 use utoipa::IntoParams;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
+/// Scope calendar summaries and annual editions to the signed-in user.
 pub(super) fn router(pool: SqlitePool) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(listening_insights))

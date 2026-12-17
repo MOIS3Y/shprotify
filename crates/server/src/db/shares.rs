@@ -88,6 +88,7 @@ macro_rules! links {
     };
 }
 
+/// Page through owned links, or all links for an administrator.
 pub(crate) async fn list(
     pool: &SqlitePool,
     user: &User,
@@ -244,6 +245,8 @@ pub(crate) async fn create(
     Ok(saved)
 }
 
+/// Change an active link as its owner. An omitted lifetime keeps the old
+/// expiry, while zero requests a permanent link.
 pub(crate) async fn update(
     pool: &SqlitePool,
     owner: i64,
@@ -273,6 +276,8 @@ pub(crate) async fn update(
     Ok(Some(saved))
 }
 
+/// Delete a link as its owner or an administrator. A missing link and an
+/// inaccessible one both return false.
 pub(crate) async fn revoke(
     pool: &SqlitePool,
     user: &User,
@@ -381,6 +386,8 @@ pub(crate) struct Grant {
     pub(crate) sha256: String,
 }
 
+/// Recheck the ticket, current link policy and playable position together.
+/// The returned digest pins delivery to the authorized file contents.
 pub(crate) async fn resolve(
     pool: &SqlitePool,
     ticket: &str,

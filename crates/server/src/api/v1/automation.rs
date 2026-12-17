@@ -28,6 +28,7 @@ impl axum::extract::FromRef<AutomationState> for SqlitePool {
     }
 }
 
+/// Expose timer status without granting control over the scheduler.
 pub(super) fn router(
     pool: SqlitePool,
     config: AutomationConfig,

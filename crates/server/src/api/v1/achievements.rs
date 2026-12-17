@@ -33,6 +33,7 @@ impl FromRef<AchievementsState> for SqlitePool {
     }
 }
 
+/// Load achievements for the authenticated account.
 pub(super) fn router(
     pool: SqlitePool,
     imports_enabled: bool,

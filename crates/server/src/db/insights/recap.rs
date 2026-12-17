@@ -88,6 +88,8 @@ async fn saved(
     .map(|value| value.map(|doc| doc.0))
 }
 
+/// Prefer an archived edition regardless of the current time zone.
+/// Only a completed year can acquire a permanent snapshot.
 pub(crate) async fn open(
     pool: &SqlitePool,
     user: i64,

@@ -233,6 +233,7 @@ impl AnalysisService {
         Ok(items)
     }
 
+    /// Read model availability, job state and a common time for all moods.
     async fn mood_context(&self) -> Result<Option<MoodContext>, sqlx::Error> {
         let Some(models) = self.models().filter(|keys| keys.mood.is_some())
         else {
@@ -253,6 +254,7 @@ impl AnalysisService {
         }))
     }
 
+    /// Distinguish a hidden mix from one awaiting a model or analysis.
     async fn mood_in(
         &self,
         mood: Mood,
@@ -339,6 +341,8 @@ impl AnalysisService {
         self.start_inner(true).await
     }
 
+    /// Serialize admission with shutdown and check for a running worker
+    /// before reserving a job. Scheduled runs may skip empty batches.
     async fn start_inner(
         &self,
         skip_empty: bool,
@@ -406,6 +410,8 @@ impl AnalysisService {
         Ok(Some(report))
     }
 
+    /// Try copies of the same content until one succeeds. Stop between
+    /// attempts when shutdown is requested.
     async fn run(
         &self,
         id: i64,
@@ -450,6 +456,7 @@ impl AnalysisService {
         Ok(ScanStatus::Completed)
     }
 
+    /// Compute the missing analysis outputs for one indexed copy.
     async fn analyze_source(
         &self,
         source: &db::audio_analysis::Source,

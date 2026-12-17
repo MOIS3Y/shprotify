@@ -241,6 +241,8 @@ async fn require_managed(c: &mut SqliteConnection, id: i64) -> Result<()> {
     .await
 }
 
+/// Translate ownership failures to an import conflict while preserving
+/// the underlying database error for diagnostics.
 async fn require_managed_entity(
     c: &mut SqliteConnection,
     kind: crate::library::enrichment::EntityKind,

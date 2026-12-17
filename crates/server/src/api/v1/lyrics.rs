@@ -29,6 +29,7 @@ impl FromRef<LyricsState> for SqlitePool {
     }
 }
 
+/// Use one lyrics service across requests to share provider limits.
 pub(super) fn router(
     pool: SqlitePool,
     service: LyricsService,

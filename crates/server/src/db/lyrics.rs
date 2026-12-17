@@ -13,6 +13,7 @@ pub(crate) struct Match {
     pub(crate) version: Option<String>,
 }
 
+/// Use the requested release or infer it only when unambiguous.
 pub(crate) async fn matching_metadata(
     pool: &SqlitePool,
     recording: i64,
@@ -45,6 +46,7 @@ pub(crate) async fn matching_metadata(
     .await
 }
 
+/// Return a matching result and its freshness flag, including stale hits.
 pub(crate) async fn cached(
     pool: &SqlitePool,
     file: i64,
@@ -61,6 +63,7 @@ pub(crate) async fn cached(
     Ok(entry.map(|(Json(result), fresh)| (result, fresh)))
 }
 
+/// Cache a lookup only if the file still exists when the request finishes.
 pub(crate) async fn store(
     pool: &SqlitePool,
     file: i64,
@@ -120,6 +123,7 @@ pub(crate) async fn cached_preview(
     Ok(entry.map(|(Json(result), fresh)| (result, fresh)))
 }
 
+/// Cache a staged track by signature without requiring a catalog entry.
 pub(crate) async fn store_preview(
     pool: &SqlitePool,
     signature: &[u8],

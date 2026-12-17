@@ -32,6 +32,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 mod archives;
 mod export;
 
+/// Share ticket state and concurrency limits across media routes.
 pub(super) fn router(state: StreamState) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(stream_audio))
@@ -60,6 +61,7 @@ pub(super) struct StreamState {
 }
 
 impl StreamState {
+    /// Allocate the shared archive and transcode limits once per server.
     pub(super) fn new(
         pool: SqlitePool,
         roots: Arc<Vec<PathBuf>>,
@@ -234,6 +236,7 @@ impl EncodedOutput {
     }
 }
 
+/// Validate format and bitrate as a pair before starting an encoder.
 fn download_options(
     query: DownloadParams,
 ) -> Result<(Option<EncodedOutput>, bool), ApiError> {
@@ -328,6 +331,8 @@ pub(super) async fn shared_file(
     .await
 }
 
+/// Resolve the requested file within its recording. Shared playback also
+/// requires a match against the digest captured by the grant.
 async fn serve_file(
     state: StreamState,
     recording_id: i64,

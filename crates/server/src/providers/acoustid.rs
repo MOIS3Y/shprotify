@@ -110,6 +110,7 @@ pub(crate) enum LookupError {
 }
 
 impl LookupError {
+    /// Describe a lookup failure without exposing provider credentials.
     pub(crate) fn message(&self) -> &'static str {
         match self {
             Self::Credentials => "AcoustID rejected the configured keys.",

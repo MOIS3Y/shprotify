@@ -23,6 +23,7 @@ use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use zeroize::Zeroizing;
 
+/// Group password and personal key operations under session authentication.
 pub(super) fn router(pool: SqlitePool) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(change_password))
@@ -151,6 +152,7 @@ async fn list_keys(
     Ok(Json(db::keys::list(&pool, caller.user.id).await?))
 }
 
+/// Trim first and bound the display name in Unicode scalar values.
 pub(super) fn key_name(value: &str) -> Result<&str, ApiError> {
     let name = value.trim();
     if !(1..=64).contains(&name.chars().count())

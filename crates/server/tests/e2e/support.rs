@@ -16,15 +16,15 @@ use tempfile::TempDir;
 use tokio::{io::AsyncWriteExt, process::Command, time::Instant};
 
 use super::media;
-pub use super::media::{cover, wave};
+pub(super) use super::media::{cover, wave};
 
 /// Deadline for CLI commands, startup, shutdown and background jobs.
 const DEADLINE: Duration = Duration::from_secs(30);
 
 /// Private artifacts and a server killed/reaped even if a scenario panics.
-pub struct Fixture {
+pub(super) struct Fixture {
     /// The first account is explicitly promoted through the local CLI.
-    pub admin: String,
+    pub(super) admin: String,
     /// Retain fixture files until the server has stopped.
     directory: TempDir,
     /// One isolated application process; absent before startup/after shutdown.
@@ -37,7 +37,7 @@ pub struct Fixture {
 
 impl Fixture {
     /// Prepare a private collection and optionally a fake acquisition process.
-    pub async fn new(downloads: bool) -> Result<Self> {
+    pub(super) async fn new(downloads: bool) -> Result<Self> {
         let directory = tempfile::tempdir()?;
         let root = directory.path();
         fs::create_dir(root.join("music"))?;
@@ -103,7 +103,7 @@ deno_path = {provider}
     }
 
     /// Resolve a fixture artifact, never a user's configuration or database.
-    pub fn path(&self, relative: &str) -> PathBuf {
+    pub(super) fn path(&self, relative: &str) -> PathBuf {
         self.directory.path().join(relative)
     }
 
@@ -125,7 +125,7 @@ deno_path = {provider}
     }
 
     /// Bound CLI execution; passwords travel through stdin, not argv or env.
-    pub async fn cli(
+    pub(super) async fn cli(
         &self,
         arguments: &[&str],
         input: Option<&str>,
@@ -157,19 +157,19 @@ deno_path = {provider}
     }
 
     /// Provision a member via the same CLI an operator would use.
-    pub async fn member(&self, name: &str) -> Result<String> {
+    pub(super) async fn member(&self, name: &str) -> Result<String> {
         let account =
             self.cli(&["user", "create", "--name", name], None).await?;
         Ok(string(&account, "token")?.to_owned())
     }
 
     /// Start the real server on port zero and discover its assigned address.
-    pub async fn start(&mut self) -> Result<()> {
+    pub(super) async fn start(&mut self) -> Result<()> {
         self.start_with_env(&[]).await
     }
 
     /// Start with additional environment overrides for this fixture.
-    pub async fn start_with_env(
+    pub(super) async fn start_with_env(
         &mut self,
         env: &[(&str, &OsStr)],
     ) -> Result<()> {
@@ -203,7 +203,7 @@ deno_path = {provider}
     }
 
     /// Gracefully stop the application and wait for a successful exit.
-    pub async fn stop(&mut self) -> Result<()> {
+    pub(super) async fn stop(&mut self) -> Result<()> {
         let child = self.child.as_mut().context("Server not running")?;
         let pid = i32::try_from(child.id())?;
         let pid =
@@ -223,7 +223,7 @@ deno_path = {provider}
     }
 
     /// Build a request confined to this fixture's loopback server.
-    pub fn request(
+    pub(super) fn request(
         &self,
         method: Method,
         path: &str,
@@ -240,7 +240,7 @@ deno_path = {provider}
     }
 
     /// Check status without printing response bodies containing credentials.
-    pub async fn response(
+    pub(super) async fn response(
         &self,
         request: RequestBuilder,
         expected: StatusCode,
@@ -258,7 +258,7 @@ deno_path = {provider}
     }
 
     /// Send JSON and decode a response; 204 responses must have no body.
-    pub async fn json(
+    pub(super) async fn json(
         &self,
         method: Method,
         path: &str,
@@ -280,13 +280,17 @@ deno_path = {provider}
     }
 
     /// Read a public JSON resource using the chosen account's credentials.
-    pub async fn get(&self, path: &str, token: &str) -> Result<Value> {
+    pub(super) async fn get(&self, path: &str, token: &str) -> Result<Value> {
         self.json(Method::GET, path, token, None, StatusCode::OK)
             .await
     }
 
     /// Poll a durable job to a terminal status within a deadline.
-    pub async fn wait_job(&self, path: &str, token: &str) -> Result<Value> {
+    pub(super) async fn wait_job(
+        &self,
+        path: &str,
+        token: &str,
+    ) -> Result<Value> {
         let deadline = Instant::now() + DEADLINE;
         loop {
             let job = self
@@ -326,7 +330,7 @@ deno_path = {provider}
     }
 
     /// Index the generated collection through the public administrative API.
-    pub async fn scan(&self) -> Result<Value> {
+    pub(super) async fn scan(&self) -> Result<Value> {
         let job = self
             .json(
                 Method::POST,
@@ -344,7 +348,7 @@ deno_path = {provider}
     }
 
     /// Prepare one indexed recording as setup for personal workflow tests.
-    pub async fn indexed_recording(&self) -> Result<Value> {
+    pub(super) async fn indexed_recording(&self) -> Result<Value> {
         let scan = self.scan().await?;
         ensure!(scan["status"] == "completed" && scan["errors"] == 0);
         let recordings = self.get("/api/v1/recordings", &self.admin).await?;
@@ -382,14 +386,14 @@ fn listening_address(log: &str) -> Result<Option<SocketAddr>> {
 }
 
 /// Extract an expected string without dumping potentially secret JSON.
-pub fn string<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
+pub(super) fn string<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
     value[field]
         .as_str()
         .with_context(|| format!("Missing string field {field}"))
 }
 
 /// Extract a positive resource ID from a public response.
-pub fn id(value: &Value, field: &str) -> Result<i64> {
+pub(super) fn id(value: &Value, field: &str) -> Result<i64> {
     let id = value[field]
         .as_i64()
         .with_context(|| format!("Missing integer field {field}"))?;

@@ -179,6 +179,8 @@ struct Range {
     until: i64,
 }
 
+/// Aggregate one account in a consistent snapshot using local calendar
+/// boundaries for the requested time zone.
 pub(crate) async fn overview(
     pool: &SqlitePool,
     user: i64,

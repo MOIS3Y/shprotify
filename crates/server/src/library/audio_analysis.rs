@@ -122,6 +122,7 @@ pub(super) async fn decode_pcm(
     Ok(decoded.stdout)
 }
 
+/// Decode little-endian 32-bit floats, rejecting partial samples.
 pub(super) fn pcm_samples(pcm: &[u8]) -> Result<Vec<f32>> {
     let (samples, trailing) = pcm.as_chunks::<4>();
     ensure!(trailing.is_empty(), "Incomplete decoded PCM sample");

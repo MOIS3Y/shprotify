@@ -44,14 +44,16 @@ pub(crate) async fn router(
     Ok(Router::new()
         .nest_service("/assets", ServeDir::new(directory.join("assets")))
         .nest_service("/wasm", ServeDir::new(directory.join("wasm")))
-        .fallback(move |method: Method, uri: Uri, headers: HeaderMap| {
-            serve_page(shell, method, uri, headers)
-        }))
+        .fallback(
+            move |method: Method, uri: Uri, headers: HeaderMap| async move {
+                serve_page(shell, method, uri, headers)
+            },
+        ))
 }
 
 /// Missing API endpoints, disabled docs and non-page requests stay JSON 404s.
 /// The root also serves clients that do not send an explicit HTML preference.
-async fn serve_page(
+fn serve_page(
     shell: Bytes,
     method: Method,
     uri: Uri,

@@ -17,6 +17,7 @@ use super::{
 };
 use crate::{db, library::genres::Genre};
 
+/// Expose the shared genre dictionary for catalog browsing and editing.
 pub(super) fn router(pool: SqlitePool) -> OpenApiRouter {
     OpenApiRouter::new()
         .routes(routes!(list_genres))

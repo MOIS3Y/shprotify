@@ -753,6 +753,7 @@ impl DiscoveryProviders {
         Err(DiscoveryResponseError::InvalidJson(status).into())
     }
 
+    /// Fail fast with the original reason while a shared pause is active.
     async fn check_listenbrainz_pause(&self) -> Result<()> {
         let pause = *self.listenbrainz_pause.lock().await;
         if let Some((until, reason)) = pause
@@ -771,6 +772,7 @@ impl DiscoveryProviders {
         Ok(())
     }
 
+    /// Extend the shared pause without shortening a longer existing one.
     async fn pause_listenbrainz(
         &self,
         seconds: u64,
@@ -794,6 +796,7 @@ fn numeric_header(
     headers.get(name)?.to_str().ok()?.parse().ok()
 }
 
+/// Keep recording identifiers in provider order, skipping invalid IDs.
 fn radio_ids(tracks: Vec<&Value>) -> impl Iterator<Item = String> {
     tracks
         .into_iter()

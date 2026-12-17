@@ -128,6 +128,7 @@ impl FromRequestParts<StreamState> for ArchiveAccess {
     }
 }
 
+/// Use the SQLite clock for both ticket issuance and expiry checks.
 async fn now(pool: &SqlitePool) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT unixepoch()")
         .fetch_one(pool)
@@ -178,6 +179,8 @@ pub(super) async fn issue_artist_ticket(
         .await
 }
 
+/// Bind the requested collection to the parent credential. Only the
+/// digest of the temporary token is retained in the bounded ticket map.
 async fn issue_ticket(
     credential: CurrentCredential,
     state: StreamState,
@@ -311,6 +314,7 @@ pub(super) async fn download_artist(
     .await
 }
 
+/// Check scope and reserve archive capacity before preparing the response.
 async fn download(
     access: ArchiveAccess,
     state: StreamState,
@@ -482,6 +486,7 @@ async fn artist_files(
     Ok((stem, files))
 }
 
+/// Check source availability before committing to a streaming response.
 fn preflight(
     roots: &[std::path::PathBuf],
     files: Vec<CatalogFile>,
@@ -560,6 +565,8 @@ impl Write for BodyWriter<'_> {
     }
 }
 
+/// Write ZIP entries on a blocking worker so compression and file reads
+/// do not occupy an async executor thread.
 fn write_archive(
     roots: &[std::path::PathBuf],
     entries: Vec<ArchiveEntry>,

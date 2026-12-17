@@ -79,6 +79,7 @@ struct RemoteState {
 }
 
 impl LyricsService {
+    /// Share provider pacing and backoff across clones of this service.
     pub(crate) fn new(
         pool: SqlitePool,
         roots: Arc<Vec<PathBuf>>,
@@ -92,6 +93,8 @@ impl LyricsService {
         }
     }
 
+    /// Try the sidecar and embedded text before consulting an enabled remote
+    /// provider. Cache by file version and release context.
     pub(crate) async fn lookup(
         &self,
         file: AudioFile,
@@ -180,6 +183,8 @@ impl LyricsService {
             .await
     }
 
+    /// Serialize provider requests and recheck the cache after waiting.
+    /// A previous match can survive throttling, but a stale miss cannot.
     async fn online(
         &self,
         file: Option<i64>,
@@ -246,6 +251,7 @@ impl LyricsService {
         }
         Ok(result)
     }
+    /// Use a separate cache for previews, which have no catalog file ID.
     async fn cached(
         &self,
         file: Option<i64>,

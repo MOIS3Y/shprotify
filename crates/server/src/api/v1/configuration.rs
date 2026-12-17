@@ -9,6 +9,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use super::error::ErrorResponse;
 use crate::{auth::Admin, config::Configuration};
 
+/// Serve the startup snapshot without rereading configuration files.
 pub(super) fn router(
     pool: SqlitePool,
     snapshot: Configuration,
