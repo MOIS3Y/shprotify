@@ -10,6 +10,27 @@ use serde::Deserialize;
 use thiserror::Error;
 
 /// Failure to initialize a client or complete an API operation.
+///
+/// [`Self::Http`] preserves the HTTP status even when a proxy returned
+/// HTML. [`Self::InvalidResponse`] means the success status or payload
+/// did not match the endpoint contract. This enum is non-exhaustive.
+///
+/// # Examples
+///
+/// ```
+/// use shprotify_sdk::Error;
+///
+/// fn message_key(error: &Error) -> &str {
+///     match error {
+///         Error::Http(api) => api.reason().or_else(|| api.code())
+///             .unwrap_or("http_error"),
+///         Error::Timeout => "timeout",
+///         _ => "request_failed",
+///     }
+/// }
+///
+/// assert_eq!(message_key(&Error::Timeout), "timeout");
+/// ```
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -73,14 +94,18 @@ impl Error {
 
 /// HTTP failure from the API or an intermediary such as a reverse proxy.
 ///
-/// Use [`Self::code`] for program logic when the documented JSON envelope is
-/// present. Formatting this error reports only the HTTP status and, in debug
-/// output, the parsed retry hint.
+/// Match a recognized [`Self::reason`] first, then [`Self::code`] and finally
+/// [`Self::status`]. The human-readable [`Self::message`] can change between
+/// releases. Formatting the error omits response text, including in debug
+/// output.
 #[derive(Error)]
 #[error("API request failed (HTTP {status})")]
 pub struct ApiError {
+    /// HTTP status retained even when the response body cannot be decoded.
     status: StatusCode,
+    /// Optional scheduling hint taken from the response headers.
     retry_after: Option<RetryAfter>,
+    /// Server diagnostics, absent for unrecognized response bodies.
     details: Option<ErrorDetails>,
 }
 
@@ -96,6 +121,8 @@ impl fmt::Debug for ApiError {
 }
 
 impl ApiError {
+    /// Keep the status and retry hint even if the body is missing or
+    /// does not use the server's JSON envelope.
     pub(crate) fn new(
         status: StatusCode,
         retry_after: Option<RetryAfter>,
@@ -143,6 +170,9 @@ impl ApiError {
 }
 
 /// The two HTTP representations of the `Retry-After` header.
+///
+/// The SDK does not retry automatically. Check that the operation can be
+/// repeated safely before scheduling a retry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryAfter {
     /// Wait this long after receiving the response.
@@ -152,6 +182,8 @@ pub enum RetryAfter {
 }
 
 impl RetryAfter {
+    /// Accept an unsigned delay in seconds or an HTTP date. Ignore an invalid
+    /// or overflowing hint without masking the original failure.
     pub(crate) fn parse(value: &str) -> Option<Self> {
         let value = value.trim();
         if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
@@ -166,15 +198,21 @@ impl RetryAfter {
     }
 }
 
+/// JSON wrapper used to distinguish server diagnostics from proxy errors.
 #[derive(Deserialize)]
 struct ErrorEnvelope {
+    /// Structured failure nested under the API's top-level `error` key.
     error: ErrorDetails,
 }
 
+/// Machine-readable classification and optional diagnostic context.
 #[derive(Deserialize)]
 struct ErrorDetails {
+    /// Broad category shared by related failures.
     code: String,
+    /// More specific cause when supplied by the server.
     reason: Option<String>,
+    /// Human-readable explanation excluded from formatted SDK errors.
     message: String,
 }
 

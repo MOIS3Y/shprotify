@@ -8,6 +8,7 @@ use crate::{
     ScanStatus,
 };
 
+/// Base route for analysis runs, their error pages and history cleanup.
 const ANALYSIS: &str = "library/audio-analysis";
 
 /// Configuration and the last request to analyze the local library.
@@ -36,7 +37,7 @@ pub struct AudioAnalysisJob {
     pub status: ScanStatus,
     /// Maximum analyzed duration for this run, or zero for whole files.
     pub max_audio_seconds: u32,
-    /// Number of uncached content hashes at admission.
+    /// Number of uncached content hashes when the job started.
     pub total: i64,
     /// Number of hashes successfully analyzed.
     pub analyzed: i64,
@@ -87,7 +88,7 @@ impl Client {
     /// # Errors
     ///
     /// Returns HTTP 409 when disabled, busy, or shutting down.
-    /// Access, transport and response failures also return [Error].
+    /// Access, transport and response failures also return [`Error`].
     pub async fn start_audio_analysis(
         &self,
         session: &Credential,

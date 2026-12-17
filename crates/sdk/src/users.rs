@@ -33,11 +33,16 @@ pub struct AccountProfile {
     pub email: Option<String>,
 }
 
+/// Account creation payload. Unlike an update, creation requires both a
+/// password and a role.
 #[derive(Serialize)]
 struct CreateAccount<'a> {
+    /// Inline contact fields at the top level of the creation request.
     #[serde(flatten)]
     profile: &'a AccountProfile,
+    /// Initial password borrowed only for request serialization.
     password: &'a str,
+    /// Permissions assigned when the account is created.
     role: AccountRole,
 }
 
@@ -72,7 +77,7 @@ pub struct PersonalKey {
     pub created_at: i64,
 }
 
-/// One-time secret delivery. Deliberately omits Debug and Serialize.
+/// One-time secret delivery. Deliberately omits `Debug` and `Serialize`.
 #[derive(Deserialize)]
 pub struct CreatedKey {
     /// Metadata also available in the key list.
@@ -83,7 +88,10 @@ pub struct CreatedKey {
 }
 
 impl Client {
-    /// Replace the caller's contact fields. None clears the field.
+    /// Replace the caller's contact fields. Pass `None` to clear a field.
+    ///
+    /// Changing the email address resets Gravatar consent. Fetch
+    /// [`Self::avatar_settings`] again before displaying an avatar.
     ///
     /// # Errors
     ///
@@ -126,8 +134,10 @@ impl Client {
         user: i64,
         name: &str,
     ) -> Result<String, Error> {
+        /// The administrator receives the secret only at issuance.
         #[derive(Deserialize)]
         struct IssuedKey {
+            /// Bearer value to hand off to the target account.
             token: String,
         }
         let issued: IssuedKey = self
@@ -185,6 +195,9 @@ impl Client {
 
     /// Change the current password and invalidate all password sessions.
     ///
+    /// This includes the supplied session. Discard its stored credential
+    /// after success. Personal keys remain valid until revoked separately.
+    ///
     /// # Errors
     ///
     /// Returns authentication, password validation or request errors.
@@ -219,7 +232,11 @@ impl Client {
         self.get("me/keys", Some(session)).await?.json()
     }
 
-    /// Issue a named permanent bearer credential.
+    /// Issue a personal API key after verifying the account password.
+    ///
+    /// Store the returned secret immediately. [`Self::personal_keys`]
+    /// returns only metadata. To replace a lost key, revoke it by ID
+    /// with [`Self::revoke_key`] and issue another one.
     ///
     /// # Errors
     ///
@@ -294,6 +311,10 @@ impl Client {
     }
 
     /// Read the current avatar through the authenticated server.
+    ///
+    /// Check [`Self::avatar_settings`] for provider availability, an email
+    /// address and user consent. Even then the provider may have no image.
+    /// Use [`Error::is_not_found`] to select a fallback.
     ///
     /// # Errors
     ///
@@ -501,6 +522,8 @@ impl Client {
         .no_content()
     }
 
+    /// Send an authenticated account operation. Preserve the response so
+    /// callers can distinguish JSON results from empty acknowledgements.
     async fn account_request(
         &self,
         method: Method,

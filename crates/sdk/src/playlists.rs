@@ -6,10 +6,15 @@ use serde_json::json;
 
 use crate::{Client, Credential, Error};
 
+/// Private route for the current owner's playlists and edits.
 const PLAYLISTS: &str = "me/playlists";
+/// Read route for playlists published to signed-in server members.
 const SHARED_PLAYLISTS: &str = "playlists";
 
 /// Metadata for an owned or published playlist.
+///
+/// Publication lets other signed-in members read the playlist. Public
+/// guest links are separate snapshots created by [`Client::create_share`].
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Playlist {
     /// Stable playlist identifier.
@@ -60,6 +65,10 @@ pub struct PlaylistTrack {
 }
 
 /// A page of occurrences from one playlist version.
+///
+/// Keep duplicates and preserve the returned order. If the version
+/// changes while reading later pages, reload from the beginning. Use
+/// the same version for [`Client::replace_playlist_tracks`].
 #[derive(Deserialize)]
 pub struct PlaylistTrackPage {
     /// Version of the read snapshot.
@@ -77,7 +86,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for denied access, invalid paging, or request failures.
+    /// Requires a valid session and page bounds within the server limit.
     pub async fn playlists(
         &self,
         session: &Credential,
@@ -91,7 +100,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for denied access, invalid paging, or request failures.
+    /// Requires a valid session and page bounds within the server limit.
     pub async fn published_playlists(
         &self,
         session: &Credential,
@@ -223,7 +232,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns errors for stale versions, rejected metadata or request failure.
+    /// Fails on a stale version, invalid metadata or a rejected request.
     pub async fn edit_playlist_with_visibility(
         &self,
         session: &Credential,
@@ -242,6 +251,8 @@ impl Client {
         self.put_playlist_details(session, id, body).await
     }
 
+    /// Submit a versioned playlist edit. The caller decides whether to include
+    /// a visibility change alongside the name and description.
     async fn put_playlist_details(
         &self,
         session: &Credential,
@@ -284,7 +295,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for denied access, invalid paging, or request failures.
+    /// Requires a valid session and page bounds within the server limit.
     pub async fn playlist_tracks(
         &self,
         session: &Credential,
@@ -328,6 +339,8 @@ impl Client {
             .json()
     }
 
+    /// Read a page of playlists or track occurrences. The route selects owned
+    /// or published access and the caller selects the matching response type.
     async fn playlist_page<T: DeserializeOwned>(
         &self,
         path: &str,

@@ -25,7 +25,7 @@ pub struct ListeningDay {
     pub date: String,
     /// Monday is zero.
     pub weekday: u32,
-    /// Total heard, including short plays.
+    /// Milliseconds heard, including short plays.
     pub listened_ms: i64,
     /// Counted plays from both sources.
     pub plays: i64,
@@ -42,7 +42,7 @@ pub struct TopTrack {
     pub title: String,
     /// Artist credits at the latest counted play.
     pub artist: Option<String>,
-    /// Known running time, if reported.
+    /// Duration in milliseconds, if reported.
     pub duration_ms: Option<i64>,
     /// Counted plays in this period.
     pub plays: i64,
@@ -55,7 +55,7 @@ pub struct TopArtist {
     pub artist_id: i64,
     /// Current artist name.
     pub name: String,
-    /// Time from counted library plays.
+    /// Milliseconds heard during counted library plays.
     pub listened_ms: i64,
 }
 
@@ -130,7 +130,7 @@ pub struct YearCard {
     /// Presentation hint. The text is sufficient for unknown subjects.
     #[serde(default)]
     pub kind: YearCardKind,
-    /// Optional library excerpt. Skip playback if this recording is unavailable.
+    /// Optional excerpt. Skip playback if the recording is unavailable.
     pub recording_id: Option<i64>,
     /// Short heading.
     pub heading: String,
@@ -140,8 +140,10 @@ pub struct YearCard {
     pub caption: String,
 }
 
-/// The first completed edition wins. Fewer than three facts yield an
-/// empty card list and no archive entry.
+/// A live annual preview or an archived edition.
+///
+/// The first completed edition is preserved. Fewer than three facts
+/// yield an empty card list and no archive entry.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct YearInMusic {
     /// Document format, independent of the current selection rules.
@@ -160,7 +162,7 @@ pub struct YearInMusic {
     pub until: i64,
     /// Local last date included.
     pub through: String,
-    /// Total heard from both sources.
+    /// Milliseconds heard across library and discovery playback.
     pub listened_ms: i64,
     /// Counted plays across both sources.
     pub plays: i64,
@@ -171,8 +173,12 @@ pub struct YearInMusic {
 }
 
 impl Client {
-    /// Open an annual edition in the device's IANA time zone.
-    /// Completed years retain the zone used on first access.
+    /// Open an annual edition using an IANA zone such as `Asia/Chita`.
+    ///
+    /// Supply the time zone explicitly. Live previews can change.
+    /// Completed editions retain the zone used when first saved.
+    /// Resolve soundtrack IDs against the current catalog with
+    /// [`Self::recording_batch`] before playback.
     ///
     /// # Errors
     ///
@@ -192,7 +198,7 @@ impl Client {
             .json()
     }
 
-    /// Get totals and daily activity in the device's IANA time zone.
+    /// Get totals and daily activity in the supplied IANA time zone.
     ///
     /// # Errors
     ///

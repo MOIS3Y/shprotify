@@ -29,6 +29,9 @@ pub struct LyricLine {
 }
 
 /// Text and timing data ready to render in any client.
+///
+/// A successful lookup may return [`Self::NotFound`] for no matching
+/// text or [`Self::Unavailable`] for a temporary provider failure.
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Lyrics {

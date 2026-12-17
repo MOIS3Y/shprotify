@@ -27,7 +27,7 @@ impl AudioDownload {
         self.0.headers()
     }
 
-    /// Read the next network chunk or return None at the end of the body.
+    /// Read the next chunk or return `Ok(None)` at the end of the body.
     ///
     /// # Errors
     ///
@@ -126,6 +126,8 @@ impl Transport {
         Err(Error::Transport)
     }
 
+    /// Buffer an ordinary response. Streaming downloads bypass this step for
+    /// successful transfers.
     async fn response(
         request: reqwest::RequestBuilder,
     ) -> Result<Response, Error> {
@@ -133,6 +135,8 @@ impl Transport {
             .await
     }
 
+    /// Capture headers before consuming the body. A failed body read must not
+    /// erase the server's status or retry hint.
     async fn decode_response(
         response: reqwest::Response,
     ) -> Result<Response, Error> {
@@ -165,6 +169,8 @@ impl Transport {
     }
 }
 
+/// Preserve timeout classification without exposing request URLs or
+/// credentials from the underlying transport error.
 fn transport_error(source: reqwest::Error) -> Error {
     if source.is_timeout() {
         Error::Timeout

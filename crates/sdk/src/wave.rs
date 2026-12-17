@@ -27,8 +27,10 @@ pub struct WaveTrack {
     pub file_id: i64,
 }
 
+/// Response wrapper for one batch of local radio suggestions.
 #[derive(Deserialize)]
 struct WaveBatch {
+    /// Ordered selections paired with compatible audio files.
     items: Vec<WaveTrack>,
 }
 
@@ -60,10 +62,13 @@ impl Client {
         request: &WaveRequest<'_>,
         after_recording_id: Option<i64>,
     ) -> Result<Vec<WaveTrack>, Error> {
+        /// Extend a borrowed wave request for an existing queue.
         #[derive(Serialize)]
         struct Continuation<'a> {
+            /// Keep the original selection criteria at the top level.
             #[serde(flatten)]
             request: &'a WaveRequest<'a>,
+            /// Omit the transition hint when starting a new queue.
             #[serde(skip_serializing_if = "Option::is_none")]
             after_recording_id: Option<i64>,
         }

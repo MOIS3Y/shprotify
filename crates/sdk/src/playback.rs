@@ -48,7 +48,28 @@ pub struct MediaTicket {
 }
 
 impl MediaTicket {
-    /// Request a download copy tagged with the server catalog metadata.
+    /// Add the library metadata option to a download URL.
+    ///
+    /// This changes the URL locally. An existing `metadata` parameter
+    /// takes precedence. The expiry and ticket scope stay unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidResponse`] if the URL cannot be parsed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use shprotify_sdk::MediaTicket;
+    ///
+    /// let ticket = MediaTicket {
+    ///     url: "https://example.org/download?ticket=example".into(),
+    ///     expires_at: 1_800_000_000,
+    /// };
+    /// let ticket = ticket.with_library_metadata()?;
+    /// assert!(ticket.url.ends_with("&metadata=library"));
+    /// # Ok::<(), shprotify_sdk::Error>(())
+    /// ```
     pub fn with_library_metadata(mut self) -> Result<Self, Error> {
         let mut url = url::Url::parse(&self.url).map_err(|_| {
             Error::InvalidResponse {
@@ -63,13 +84,20 @@ impl MediaTicket {
     }
 }
 
+/// Ticket as issued by the server, before validating the media path.
 #[derive(Deserialize)]
 struct TicketResponse {
+    /// Relative API path and ticket query. Never use it as an absolute URL.
     stream_url: String,
+    /// Expiry in Unix seconds, preserved when rebuilding the media URL.
     expires_at: i64,
 }
 
 /// The active user's queue, including its selected occurrence and offset.
+///
+/// Keep the version returned by each write. On HTTP 409, fetch the queue
+/// again before applying another change. A repeated recording has distinct
+/// positions, each with its own optional release context.
 #[derive(Clone, Default, PartialEq, Deserialize)]
 pub struct Queue {
     /// Optimistic concurrency version.
@@ -118,7 +146,11 @@ pub enum PlaybackTarget {
     },
 }
 
-/// A finalized listening event. Reuse its ID and body on retry.
+/// A finalized listening event submitted with [`Client::report_playback`].
+///
+/// Generate one ID per play. After an uncertain response, resend the same
+/// ID and body. A later progress sample with the same ID conflicts with
+/// the stored event.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct PlaybackReport {
     /// Idempotency key for this play.
@@ -178,6 +210,10 @@ impl Client {
     }
 
     /// Replace the order with recording IDs and optional release contexts.
+    ///
+    /// Each tuple is one occurrence. Use a one-based `selection` and an
+    /// offset in milliseconds, or `None` and zero to clear the selection.
+    /// Follow the version rules of [`Self::replace_queue`].
     ///
     /// # Errors
     ///
@@ -310,7 +346,7 @@ impl Client {
             .await
     }
 
-    /// Stream an original catalog file to a native client's chosen destination.
+    /// Stream the original catalog file to a native client.
     ///
     /// Supply `start` to request bytes from that offset. Use the response
     /// status and headers to check the range before appending it to a file.
@@ -362,6 +398,8 @@ impl Client {
             .await
     }
 
+    /// Verify the archive ticket against the requested artist or release, then
+    /// restore the configured server address and mount prefix.
     async fn archive_ticket(
         &self,
         session: &Credential,
@@ -500,6 +538,9 @@ impl Client {
             .await
     }
 
+    /// Both playback and downloads receive a ticket for the stream path.
+    /// Verify that path before reusing its query for the requested file
+    /// action.
     async fn file_ticket(
         &self,
         session: &Credential,
@@ -558,6 +599,8 @@ impl Client {
             .map(drop)
     }
 
+    /// Send an authenticated playback request. Ticket requests omit the JSON
+    /// body, while queue and history writes supply one.
     async fn playback_request(
         &self,
         method: Method,
@@ -576,6 +619,8 @@ impl Client {
     }
 }
 
+/// Add encoding options to an issued ticket without changing its expiry or
+/// requesting another credential.
 fn encode_ticket(
     mut ticket: MediaTicket,
     format: &str,
@@ -590,6 +635,8 @@ fn encode_ticket(
     Ok(ticket)
 }
 
+/// Apply the same format and optional bitrate to native downloads and browser
+/// ticket URLs. An omitted bitrate leaves selection to the server.
 fn set_download_encoding(
     url: &mut url::Url,
     format: &str,
@@ -602,6 +649,12 @@ fn set_download_encoding(
     }
 }
 
+/// Extract only the ticket query for the exact expected API path.
+///
+/// Reject absolute URLs, other resources, empty tickets and additional
+/// parameters. Only ASCII letters, digits and underscores are valid in
+/// the token. Callers rebuild the URL with the configured server address
+/// and mount prefix.
 pub(crate) fn ticket_query<'a>(
     url: &'a str,
     media_path: &str,

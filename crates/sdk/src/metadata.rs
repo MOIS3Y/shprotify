@@ -74,6 +74,10 @@ pub enum GenreEdit {
 }
 
 /// Editable catalog fields and their concurrency precondition.
+///
+/// Fetch the current value with [`Client::catalog_metadata`]. Preserve
+/// its version when submitting a correction. If another edit wins, fetch
+/// the entry again and reconcile the changes before resubmitting.
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct CatalogMetadata {
     /// Optional editorial description.
@@ -86,11 +90,11 @@ pub struct CatalogMetadata {
     /// Ordered local artist credits.
     pub artist_ids: Vec<i64>,
     /// Ordered existing or named recording credits for a correction.
-    /// Supply an empty artist_ids list when using this field.
+    /// Supply an empty `artist_ids` list when using this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artist_credits: Option<Vec<ImportCredit>>,
     /// Replacement recording placements by ID or new release title.
-    /// Supply this field instead of placements.
+    /// Supply this field instead of `placements`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_edits: Option<Vec<ImportPlacement>>,
     /// Catalog classification, present for releases.
@@ -114,7 +118,7 @@ pub struct CatalogMetadata {
     /// Recording placements, omitted for other entity kinds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub placements: Option<Vec<RecordingPlacement>>,
-    /// Confirmed MusicBrainz identity, if known.
+    /// Confirmed `MusicBrainz` identity, if known.
     pub mbid: Option<String>,
     /// Current stored cover identity, when the entity owns a cover.
     #[serde(skip_serializing)]
@@ -137,11 +141,11 @@ pub enum MetadataLookup<'a> {
         /// Artist name or credited name.
         artist: &'a str,
     },
-    /// Look up a specific MusicBrainz UUID.
+    /// Look up a specific `MusicBrainz` UUID.
     MusicBrainzId(&'a str),
     /// Look for a cover embedded in the registered audio file.
     EmbeddedArtwork(i64),
-    /// Fetch front artwork for a linked MusicBrainz release.
+    /// Fetch front artwork for a linked `MusicBrainz` release.
     CoverArt,
     /// Fetch a preview of a public image URL supplied by the administrator.
     ArtworkUrl(String),
@@ -175,7 +179,7 @@ pub struct MetadataJob {
 /// Suggested catalog metadata or artwork from a lookup.
 #[derive(Deserialize)]
 pub struct MetadataProposal {
-    /// MusicBrainz ID when a match has a known identity.
+    /// `MusicBrainz` ID when a match has a known identity.
     pub mbid: Option<String>,
     /// Proposed name or title.
     pub name: Option<String>,
@@ -207,7 +211,7 @@ pub struct RecordingRelease {
     pub title: String,
     /// Year of this release, if known.
     pub year: Option<u16>,
-    /// MusicBrainz country code, if known.
+    /// `MusicBrainz` country code, if known.
     pub country: Option<String>,
 }
 
@@ -294,7 +298,7 @@ impl Client {
     /// # Errors
     ///
     /// Requires administrator access. Returns errors for invalid queries,
-    /// disabled providers, worker admission, and request failures.
+    /// disabled providers, a busy worker or request failures.
     pub async fn start_metadata_lookup(
         &self,
         session: &Credential,
@@ -463,6 +467,8 @@ impl Client {
         Artwork::from_response(response)
     }
 
+    /// Put the observed version in the URL so binary uploads and bodyless
+    /// deletions use the same concurrency check.
     fn artwork_write_url(
         &self,
         kind: EntityKind,
@@ -477,6 +483,8 @@ impl Client {
         url
     }
 
+    /// Send an authenticated JSON edit. Each operation checks its own success
+    /// status and decodes the corresponding response.
     async fn metadata_write(
         &self,
         method: Method,
@@ -495,6 +503,7 @@ impl Client {
     }
 }
 
+/// Build the metadata route from the catalog entity kind and its ID.
 fn entity_path(kind: EntityKind, id: i64) -> String {
     format!("metadata/{}/{id}", kind.path_segment())
 }

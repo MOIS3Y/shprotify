@@ -111,7 +111,10 @@ impl Client {
             .json()
     }
 
-    /// Claim unpublished secret achievement notifications for this account.
+    /// Claim pending secret unlock notifications across all devices.
+    ///
+    /// This consumes the pending notifications. Use
+    /// [`Self::secret_achievements`] to read progress without claiming.
     ///
     /// # Errors
     ///

@@ -1,156 +1,20 @@
-//! Local mixes, external recommendations, and wishlist decisions.
+//! External recommendations, shared collections and wishlist decisions.
 
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 
-use crate::{Client, Credential, Error, Recording};
-
-#[derive(Deserialize)]
-struct LocalMix {
-    items: Vec<Recording>,
-}
-
-/// A live selection based on the authenticated listener's taste.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum PersonalMix {
-    /// Most full plays in the last 90 days.
-    MostPlayed,
-    /// Full plays on multiple days in the last two weeks.
-    OnRepeat,
-    /// Tracks by artists the listener likes.
-    FavoriteArtists,
-}
-
-impl PersonalMix {
-    /// URL segment used by the API and built-in web client.
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::MostPlayed => "most-played",
-            Self::OnRepeat => "on-repeat",
-            Self::FavoriteArtists => "favorite-artists",
-        }
-    }
-
-    /// Parse a supported mix URL segment.
-    pub fn from_slug(slug: &str) -> Option<Self> {
-        [Self::MostPlayed, Self::OnRepeat, Self::FavoriteArtists]
-            .into_iter()
-            .find(|mix| mix.slug() == slug)
-    }
-}
-
-/// A shared library mix from one supported mood label.
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Mood {
-    /// Easygoing tracks from your library.
-    Calm,
-    /// High-energy tracks from your library.
-    Energetic,
-    /// Music for a reflective mood.
-    Melancholic,
-    /// Bright, uplifting tracks.
-    #[serde(rename = "good_mood")]
-    Cheerful,
-    /// Music to take on a journey.
-    OnTheRoad,
-    /// A backdrop for focused work.
-    Focus,
-    /// Relaxed tracks for late hours.
-    NightMix,
-    /// Music to keep moving.
-    Workout,
-    /// Brooding, atmospheric sounds.
-    Dark,
-    /// Tracks for a lively room.
-    Party,
-    /// Music with a soundtrack feel.
-    Cinematic,
-    /// Warm tracks for a romantic mood.
-    Romantic,
-}
-
-impl Mood {
-    /// Supported mood mixes in the server's display order.
-    pub const ALL: [Self; 12] = [
-        Self::Calm,
-        Self::Energetic,
-        Self::Melancholic,
-        Self::Cheerful,
-        Self::OnTheRoad,
-        Self::Focus,
-        Self::NightMix,
-        Self::Workout,
-        Self::Dark,
-        Self::Party,
-        Self::Cinematic,
-        Self::Romantic,
-    ];
-
-    /// Stable URL segment for this mood.
-    #[must_use]
-    pub const fn slug(self) -> &'static str {
-        match self {
-            Self::Calm => "calm",
-            Self::Energetic => "energetic",
-            Self::Melancholic => "melancholic",
-            Self::Cheerful => "good_mood",
-            Self::OnTheRoad => "on_the_road",
-            Self::Focus => "focus",
-            Self::NightMix => "night_mix",
-            Self::Workout => "workout",
-            Self::Dark => "dark",
-            Self::Party => "party",
-            Self::Cinematic => "cinematic",
-            Self::Romantic => "romantic",
-        }
-    }
-}
-
-/// Whether the catalog can provide a mood selection.
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MoodStatus {
-    /// The server administrator hid this specific mix.
-    Hidden,
-    /// The server has no active mood model.
-    Disabled,
-    /// The worker is analyzing tracks.
-    Analyzing,
-    /// No analysis has completed for the current model and catalog.
-    Unanalyzed,
-    /// The model is ready; this mood can still have no matches.
-    Ready,
-}
-
-/// Mood availability and the same bounded track list for every account.
-#[derive(Deserialize)]
-pub struct MoodMix {
-    /// Model and analysis status.
-    pub status: MoodStatus,
-    /// Recordings that passed the selected mood's threshold.
-    pub items: Vec<Recording>,
-}
-
-/// One enabled mix in the shared mood selection.
-#[derive(Deserialize)]
-pub struct MoodShelfItem {
-    /// Stable identifier used to open the mix.
-    pub mood: Mood,
-    /// Availability and ordered tracks.
-    #[serde(flatten)]
-    pub mix: MoodMix,
-}
+use crate::{Client, Credential, Error};
 
 /// One external source for a Personal Picks collection.
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PicksProvider {
-    /// Recommendations built by ListenBrainz artist radio.
+    /// Recommendations built by `ListenBrainz` artist radio.
     ListenBrainz,
 }
 
 impl PicksProvider {
+    /// Provider name used in the query string when reading a saved feed.
     fn query_value(self) -> &'static str {
         match self {
             Self::ListenBrainz => "listenbrainz",
@@ -186,11 +50,11 @@ pub struct SharedCollection {
     pub id: String,
     /// Latest successful revision. Zero means no snapshot is available.
     pub version: i64,
-    /// Unix time of the last successful refresh.
+    /// Last successful refresh in Unix seconds.
     pub updated_at: Option<i64>,
-    /// Unix time of the ongoing refresh, if any.
+    /// Start of the ongoing refresh in Unix seconds, if any.
     pub refresh_started_at: Option<i64>,
-    /// Earliest automatic retry after a failed attempt.
+    /// Earliest retry after a failed attempt, in Unix seconds.
     pub retry_at: Option<i64>,
     /// Stable error code for the most recent attempt.
     pub error_code: Option<String>,
@@ -415,94 +279,6 @@ pub struct RecommendationPage {
 }
 
 impl Client {
-    /// Read up to 40 favorites with audio and no full play in 30 days.
-    ///
-    /// The order is most recently favorited first. No feed is created.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for denied access or request failures.
-    pub async fn rediscover(
-        &self,
-        session: &Credential,
-    ) -> Result<Vec<Recording>, Error> {
-        self.local_mix(session, "me/discovery/rediscover").await
-    }
-
-    /// Read up to 40 recordings with audio, no full play, and no dislike.
-    ///
-    /// Results rotate across main artists and favor artists the account
-    /// has listened to or liked. No feed is created.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for denied access or request failures.
-    pub async fn unheard(
-        &self,
-        session: &Credential,
-    ) -> Result<Vec<Recording>, Error> {
-        self.local_mix(session, "me/discovery/unheard").await
-    }
-
-    /// Read a live account-scoped catalog mix.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for denied access or request failures.
-    pub async fn personal_mix(
-        &self,
-        session: &Credential,
-        mix: PersonalMix,
-    ) -> Result<Vec<Recording>, Error> {
-        self.local_mix(
-            session,
-            &format!("me/discovery/personal-mixes/{}", mix.slug()),
-        )
-        .await
-    }
-
-    /// Read the shared mix for a supported mood.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for denied access or request failures.
-    pub async fn mood_mix(
-        &self,
-        session: &Credential,
-        mood: Mood,
-    ) -> Result<MoodMix, Error> {
-        self.get(
-            &format!("me/discovery/moods/{}", mood.slug()),
-            Some(session),
-        )
-        .await?
-        .json()
-    }
-
-    /// Read all enabled mood mixes and their shared selections.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for denied access or request failures.
-    pub async fn mood_shelf(
-        &self,
-        session: &Credential,
-    ) -> Result<Vec<MoodShelfItem>, Error> {
-        self.get("me/discovery/moods", Some(session)).await?.json()
-    }
-
-    /// Read today's saved selection for the signed-in account.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for denied access or request failures.
-    pub async fn daily_mix(
-        &self,
-        session: &Credential,
-    ) -> Result<Vec<Recording>, Error> {
-        self.local_mix(session, "me/discovery/daily").await
-    }
-
     /// Read personal recommendations availability and saved refresh status.
     ///
     /// # Errors
@@ -536,7 +312,15 @@ impl Client {
             .json()
     }
 
-    /// Read a shared collection and trigger refresh when eligible.
+    /// Read the shared collection state, refreshing it when eligible.
+    ///
+    /// A refresh runs in the background. Version zero means no successful
+    /// snapshot is available yet. An older snapshot can remain available
+    /// during a refresh.
+    ///
+    /// # Errors
+    ///
+    /// Returns HTTP 401 for a rejected session or 404 for an unknown ID.
     pub async fn shared_collection(
         &self,
         session: &Credential,
@@ -546,6 +330,12 @@ impl Client {
     }
 
     /// Request an immediate shared refresh as an administrator.
+    ///
+    /// Use [`Self::shared_collection`] to follow the refresh.
+    ///
+    /// # Errors
+    ///
+    /// Requires administrator access and a known collection ID.
     pub async fn refresh_shared_collection(
         &self,
         session: &Credential,
@@ -556,6 +346,13 @@ impl Client {
     }
 
     /// Read a page of the latest successful shared snapshot.
+    ///
+    /// If [`RecommendationPage::version`] changes between requests,
+    /// restart pagination to avoid mixing revisions.
+    ///
+    /// # Errors
+    ///
+    /// Requires a valid session, collection ID and page bounds.
     pub async fn shared_collection_items(
         &self,
         session: &Credential,
@@ -576,6 +373,11 @@ impl Client {
     }
 
     /// Start a radio session over the current shared snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Fails if radio playback is disabled, the session is rejected or
+    /// the collection is unknown.
     pub async fn shared_collection_radio(
         &self,
         session: &Credential,
@@ -585,6 +387,8 @@ impl Client {
             .await
     }
 
+    /// Encode the collection ID as a single path segment. Only the
+    /// caller-supplied route suffix may introduce additional segments.
     async fn shared_request<T: serde::de::DeserializeOwned>(
         &self,
         session: &Credential,
@@ -607,6 +411,11 @@ impl Client {
     }
 
     /// List country charts available on this server.
+    ///
+    /// # Errors
+    ///
+    /// Returns HTTP 401 for a rejected session. Propagates request and
+    /// response decoding errors.
     pub async fn chart_countries(
         &self,
         session: &Credential,
@@ -616,7 +425,14 @@ impl Client {
             .json()
     }
 
-    /// Read the editorial playlists and start a refresh if eligible.
+    /// Read editorial playlists and start a refresh if eligible.
+    ///
+    /// Check [`TrendingShelf::enabled`] before rendering an empty shelf.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication or request errors. A disabled shelf is
+    /// represented in the response.
     pub async fn trending_playlists(
         &self,
         session: &Credential,
@@ -625,6 +441,13 @@ impl Client {
     }
 
     /// List genres on the server-wide discovery shelf.
+    ///
+    /// Use each [`DiscoveryGenre::id`] with [`Self::shared_collection`].
+    ///
+    /// # Errors
+    ///
+    /// Returns HTTP 401 for a rejected session and propagates transport
+    /// and decoding errors.
     pub async fn external_genres(
         &self,
         session: &Credential,
@@ -632,11 +455,14 @@ impl Client {
         self.get("discovery/genres", Some(session)).await?.json()
     }
 
-    /// Request the initial personal generation or refresh an existing feed.
+    /// Generate personal recommendations or refresh an existing feed.
+    ///
+    /// Pass `None` for the first generation. Follow the returned job
+    /// with [`Self::discovery_job`].
     ///
     /// # Errors
     ///
-    /// Returns an error if admission fails, including on cooldown.
+    /// The server can reject the refresh during the cooldown period.
     pub async fn refresh_picks(
         &self,
         session: &Credential,
@@ -660,6 +486,8 @@ impl Client {
         self.start_picks(session, feed, Some(provider)).await
     }
 
+    /// Select a provider only when creating a feed. Omit the field to let the
+    /// server choose its default.
     async fn start_picks(
         &self,
         session: &Credential,
@@ -676,6 +504,9 @@ impl Client {
         .await
     }
 
+    /// Refresh an existing feed by ID without resending its definition. Build
+    /// the request body only for creation. HTTP 202 acknowledges the job
+    /// before the recommendations are ready.
     async fn start_feed(
         &self,
         session: &Credential,
@@ -697,7 +528,7 @@ impl Client {
             .json_status(StatusCode::ACCEPTED)
     }
 
-    /// Read one admitted job's current status.
+    /// Check the progress of a previously accepted refresh job.
     ///
     /// # Errors
     ///
@@ -716,7 +547,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for denied access, invalid paging, or request failures.
+    /// Requires a valid session and page bounds within the server limit.
     pub async fn discovery_items(
         &self,
         session: &Credential,
@@ -775,7 +606,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for denied access, invalid paging, or request failures.
+    /// Requires a valid session and page bounds within the server limit.
     pub async fn feed_items(
         &self,
         session: &Credential,
@@ -797,7 +628,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for denied access, invalid paging, or request failures.
+    /// Requires a valid session and page bounds within the server limit.
     pub async fn wishlist(
         &self,
         session: &Credential,
@@ -819,7 +650,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns errors for invalid display metadata, denied access or transport.
+    /// Fails for invalid display metadata, denied access or transport errors.
     pub async fn add_wishlist_track(
         &self,
         session: &Credential,
@@ -847,7 +678,8 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for a stale version, denied access, or request failures.
+    /// If feedback is stale, reload [`Self::discovery_candidate`] before
+    /// resubmitting. Also fails if the candidate is inaccessible.
     pub async fn set_wanted(
         &self,
         session: &Credential,
@@ -872,7 +704,8 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for a stale version, denied access, or request failures.
+    /// If feedback is stale, reload [`Self::discovery_candidate`] before
+    /// resubmitting. Also fails if the candidate is inaccessible.
     pub async fn set_discovery_reaction(
         &self,
         session: &Credential,
@@ -897,6 +730,8 @@ impl Client {
             .json()
     }
 
+    /// Discovery suggestions exclude local matches. Saved feeds and
+    /// wishlist pages also include entries already in the library.
     async fn discovery_page(
         &self,
         session: &Credential,
@@ -918,23 +753,5 @@ impl Client {
             .send(Method::GET, url, Some(&session.access_token), None)
             .await?
             .json()
-    }
-
-    async fn local_mix(
-        &self,
-        session: &Credential,
-        path: &str,
-    ) -> Result<Vec<Recording>, Error> {
-        let mix: LocalMix = self
-            .transport
-            .send(
-                Method::GET,
-                self.address.endpoint(path),
-                Some(&session.access_token),
-                None,
-            )
-            .await?
-            .json()?;
-        Ok(mix.items)
     }
 }

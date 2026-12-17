@@ -44,7 +44,7 @@ pub struct ShareSettings {
     pub description: String,
     /// Offer original files as attachments.
     pub downloads: bool,
-    /// Zero means permanent. None uses the default or preserves expiry.
+    /// Zero means permanent. `None` uses the default or preserves expiry.
     pub expires_in_hours: Option<u32>,
 }
 
@@ -75,11 +75,16 @@ pub struct SharedLink {
     pub last_visited_at: Option<i64>,
     /// Remaining snapshot occurrences.
     pub track_count: i64,
+    /// Reusable secret for building an owner's link. Other viewers can receive
+    /// link metadata without this value.
     secret: Option<String>,
 }
 
 impl SharedLink {
-    /// Return the reusable URL only for active links owned by the caller.
+    /// Build the link from the owner secret included in this response.
+    ///
+    /// Returns `None` if the server omitted the secret. This local
+    /// operation does not recheck expiration or revocation.
     #[must_use]
     pub fn url(
         &self,
@@ -136,9 +141,12 @@ pub struct SharedMusic {
     pub ticket_expires_at: i64,
     /// Available tracks in snapshot order.
     pub tracks: Vec<SharedTrack>,
+    /// Short-lived guest ticket used in media paths after opening the link.
     ticket: String,
 }
 
+/// Build the link-management page URL. The authenticated account determines
+/// whether the page includes other owners' links.
 fn page_url(server: &ServerAddress, limit: i64, offset: i64) -> url::Url {
     let mut url = server.endpoint("shares");
     url.query_pairs_mut()
@@ -151,6 +159,7 @@ impl Client {
     /// Page through owned links, or all links for administrators.
     ///
     /// # Errors
+    ///
     /// Returns authentication, paging and transport errors.
     pub async fn shares(
         &self,
@@ -165,9 +174,13 @@ impl Client {
             .json()
     }
 
-    /// Create a link for a snapshot of playable tracks.
+    /// Create a public link for a snapshot of playable tracks.
+    ///
+    /// Subsequent additions to the source stay outside the snapshot.
+    /// Retrieve the guest URL with [`SharedLink::url`].
     ///
     /// # Errors
+    ///
     /// Fails for an unknown, empty or oversized selection or invalid settings.
     pub async fn create_share(
         &self,
@@ -192,6 +205,7 @@ impl Client {
     /// Change settings without changing the selected tracks.
     ///
     /// # Errors
+    ///
     /// Fails on denied access, invalid settings or transport errors.
     pub async fn update_share(
         &self,
@@ -213,6 +227,7 @@ impl Client {
     /// Revoke the link and its active guest tickets.
     ///
     /// # Errors
+    ///
     /// Fails on denied access, missing links or transport errors.
     pub async fn revoke_share(
         &self,
@@ -232,7 +247,28 @@ impl Client {
 
     /// Exchange the URL fragment for a scoped guest session.
     ///
+    /// Pass the secret without the leading `#`. Keep both the secret
+    /// and derived media URLs out of logs. Open the link again after
+    /// [`SharedMusic::ticket_expires_at`] to obtain a new ticket.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use shprotify_sdk::{Client, Error, SharedMedia};
+    ///
+    /// async fn streams(client: &Client, secret: &str)
+    ///     -> Result<Vec<String>, Error>
+    /// {
+    ///     let music = client.open_share(secret).await?;
+    ///     Ok(music.tracks.iter().map(|track| {
+    ///         let position = track.position;
+    ///         client.shared_media(&music, position, SharedMedia::Stream)
+    ///     }).collect())
+    /// }
+    /// ```
+    ///
     /// # Errors
+    ///
     /// Fails for disabled, expired, revoked or unavailable links.
     pub async fn open_share(
         &self,
@@ -260,7 +296,10 @@ impl Client {
         Ok(music)
     }
 
-    /// Build a guest-only media URL. Do not log the resulting URL.
+    /// Build a guest-only media URL without sending a request.
+    ///
+    /// Pass [`SharedTrack::position`] from the snapshot. Positions can
+    /// have gaps when tracks disappear. The URL contains a guest ticket.
     pub fn shared_media(
         &self,
         music: &SharedMusic,
@@ -278,6 +317,7 @@ impl Client {
     /// Look up lyrics for a shared occurrence without an account session.
     ///
     /// # Errors
+    ///
     /// Fails for unavailable tracks, expired tickets or transport errors.
     pub async fn shared_lyrics(
         &self,
@@ -303,6 +343,7 @@ pub enum SharedMedia {
     Artwork,
 }
 impl SharedMedia {
+    /// Select a guest endpoint relative to a track's snapshot position.
     fn path(&self) -> &'static str {
         match self {
             Self::Stream => "stream",

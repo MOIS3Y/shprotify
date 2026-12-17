@@ -40,15 +40,19 @@ pub enum SettingSource {
     Environment,
     /// Computed from installation paths or other settings.
     Derived,
-    /// A source added in a later server version.
+    /// A source introduced by a newer server.
     #[serde(other)]
     Unknown,
 }
 
 impl Client {
-    /// Fetch the running server's configuration.
+    /// Fetch the running server's effective configuration.
+    ///
+    /// Check [`Setting::redacted`] before interpreting a boolean value.
+    /// A redacted value reports only whether the setting is present.
     ///
     /// # Errors
+    ///
     /// Requires administrator credentials and a successful response.
     pub async fn configuration(
         &self,

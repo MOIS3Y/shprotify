@@ -11,9 +11,9 @@ pub struct StorageCheck {
     pub id: i64,
     /// Current outcome.
     pub status: ScanStatus,
-    /// Unix time of admission.
+    /// Start time in Unix seconds.
     pub started_at: i64,
-    /// Unix time of completion.
+    /// Completion time in Unix seconds.
     pub finished_at: Option<i64>,
     /// Files visited so far.
     pub checked: i64,
@@ -70,6 +70,7 @@ impl Client {
     /// Read managed storage status.
     ///
     /// # Errors
+    ///
     /// Requires an administrator and a successful request.
     pub async fn storage_status(
         &self,
@@ -78,9 +79,14 @@ impl Client {
         self.get("library/storage", Some(session)).await?.json()
     }
 
-    /// Check registered objects or initialize the confirmed empty directory.
+    /// Check registered objects or initialize a confirmed empty directory.
+    ///
+    /// Use `None` for routine checks. Only pass `Some(path)` after an
+    /// administrator has confirmed the exact directory to initialize.
+    /// Follow progress with [`Self::storage_check`].
     ///
     /// # Errors
+    ///
     /// A busy worker, wrong directory or rejected request returns an error.
     pub async fn start_storage_check(
         &self,
@@ -108,6 +114,7 @@ impl Client {
     /// Read progress for a recent check.
     ///
     /// # Errors
+    ///
     /// Fails for unknown checks or unsuccessful requests.
     pub async fn storage_check(
         &self,
@@ -122,6 +129,7 @@ impl Client {
     /// List individual object failures, optionally for a single recording.
     ///
     /// # Errors
+    ///
     /// Fails for invalid filters or unsuccessful requests.
     pub async fn missing_objects(
         &self,

@@ -20,6 +20,8 @@ pub struct Engagement {
     pub reaction: Option<Reaction>,
 }
 
+/// Engagement addresses a recording as `track`, while catalog routes use
+/// `recording`. Artist and release names are shared.
 fn path(kind: EntityKind, id: i64) -> String {
     let entity = match kind {
         EntityKind::Recording => "track",
@@ -33,7 +35,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for denied access, missing entities or failed requests.
+    /// Requires access to an existing catalog entry.
     pub async fn engagement(
         &self,
         session: &Credential,
@@ -47,7 +49,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for denied access, missing entities or failed requests.
+    /// Requires access to an existing catalog entry.
     pub async fn set_catalog_reaction(
         &self,
         session: &Credential,

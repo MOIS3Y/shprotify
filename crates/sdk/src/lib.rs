@@ -1,17 +1,41 @@
 //! Native and browser access to the Shprotify HTTP API.
 //!
-//! A [`Client`] uses one [`ServerAddress`] for API requests. Read
-//! [`Client::capabilities`] for server policy and page limits before
-//! browsing. Use [`Client::login`]
-//! to obtain a [`Credential`] for catalog reads and account actions.
+//! Create one [`Client`] per [`ServerAddress`]. The address includes any
+//! reverse proxy prefix. The SDK appends the versioned API path.
+//! Call [`Client::capabilities`] before signing in to check compatibility,
+//! enabled features and request limits.
 //!
-//! Native builds use reqwest and the system trust roots. Browser builds use
-//! Fetch with ambient credentials disabled. Both reject redirects and use
-//! a 15-second request deadline, including the response body. On a different
-//! origin, the server must allow the browser origin through CORS.
+//! # Authentication
 //!
-//! Keep each credential with the address that issued it. For playback in
-//! an HTML audio element, use [`Client::media_ticket`] for a scoped URL.
+//! [`Client::login`] returns a password session. Pass its [`Credential`]
+//! explicitly to each authenticated request. The client neither stores the
+//! session nor refreshes it. Keep saved credentials with the address that
+//! issued them and verify restored sessions with [`Client::account`].
+//!
+//! Public links have a separate flow. Exchange the URL fragment with
+//! [`Client::open_share`] and use the returned [`SharedMusic`] for playback.
+//!
+//! # Browsing and playback
+//!
+//! - [Catalog pages](Page) use zero-based offsets. A [`Recording`] may
+//!   occur on multiple releases. Each [`Track`] describes one occurrence.
+//! - [Queue positions](QueueItem::position) start at one. Use the latest
+//!   [`Queue::version`] when saving a selection or replacing the queue.
+//! - Use [`Client::media_ticket`] for a browser audio element. Native
+//!   clients can stream attachments with `Client::download_audio`.
+//! - [Import jobs](ImportJob) can require review before publication.
+//!   Check [`ImportStatus`] after the initial request.
+//!
+//! # Transport and errors
+//!
+//! Native builds use reqwest. Browser builds use Fetch without ambient
+//! credentials. Cross-origin browser requests require CORS permission.
+//! Neither transport follows redirects. Ordinary requests have a 15-second
+//! timeout, including the body. Binary uploads and native attachment
+//! downloads have a 30-minute timeout.
+//!
+//! See [`Error`] for transport and decoding failures. [`ApiError`] exposes
+//! HTTP status, machine-readable details and retry hints when available.
 //!
 //! # Examples
 //!
@@ -38,56 +62,53 @@
 
 mod achievements;
 mod address;
-pub use automation::{AutomationSchedule, AutomationStatus};
 mod audio_analysis;
 mod automation;
 mod catalog;
 mod configuration;
-pub use configuration::{Configuration, Setting, SettingSource};
 mod discovery;
 mod engagement;
-pub use achievements::{
-    AchievementLevel, AchievementSeries, SecretAchievement, SecretContext,
-    SecretUnlock,
-};
-pub use engagement::Engagement;
 mod error;
 mod favorites;
 mod history;
-mod insights;
-pub use insights::*;
 mod imports;
+mod insights;
 mod lyrics;
 mod metadata;
+mod mixes;
 mod playback;
 mod playlists;
 mod scans;
 mod shares;
-pub use shares::*;
 mod storage;
-pub use storage::{MissingObject, MissingPage, StorageCheck, StorageStatus};
 mod transport;
 mod users;
 mod wave;
 
+pub use achievements::{
+    AchievementLevel, AchievementSeries, SecretAchievement, SecretContext,
+    SecretUnlock,
+};
 pub use address::{InvalidServerAddress, ServerAddress};
 pub use audio_analysis::{
     AudioAnalysisJob, AudioAnalysisStatus, SimilarStatus, SimilarTracks,
 };
+pub use automation::{AutomationSchedule, AutomationStatus};
 pub use catalog::{
     Artist, ArtistSummary, Artwork, AudioTags, BrowseRelease, CatalogSort,
-    CatalogSource, EntityKind, Genre, GenreCollection, GenreCollectionsPage,
-    GenreRecordingsPage, Page, Recording, RecordingBatch, Release,
-    ReleasePage, SearchHit, SearchPage, Track,
+    CatalogSource, EntityKind, ExternalSource, Genre, GenreCollection,
+    GenreCollectionsPage, GenreRecordingsPage, Page, Recording,
+    RecordingBatch, Release, ReleasePage, SearchHit, SearchPage, Track,
 };
+pub use configuration::{Configuration, Setting, SettingSource};
 pub use discovery::{
     CandidateKind, ChartCountry, DiscoveryCandidate, DiscoveryCredit,
     DiscoveryFeed, DiscoveryGenre, DiscoveryJob, DiscoveryProgress,
-    DiscoveryStatus, Mood, MoodMix, MoodShelfItem, MoodStatus, PersonalMix,
-    PersonalPicks, PicksProvider, Recommendation, RecommendationPage,
-    SharedCollection, TrendingPlaylist, TrendingShelf, WishlistDecision,
-    WishlistSave,
+    DiscoveryStatus, PersonalPicks, PicksProvider, Recommendation,
+    RecommendationPage, SharedCollection, TrendingPlaylist, TrendingShelf,
+    WishlistDecision, WishlistSave,
 };
+pub use engagement::Engagement;
 pub use error::{ApiError, Error, RetryAfter};
 pub use favorites::{
     Favorite, FavoriteArtist, FavoriteDirection, FavoriteFilter, FavoritePage,
@@ -104,6 +125,10 @@ pub use imports::{
     ImportSource, ImportStatus, ReplacementAudio, SaveImport, UploadAudio,
     UploadTarget, YoutubeSearch, YoutubeSource,
 };
+pub use insights::{
+    Insights, ListeningDay, ListeningPeriod, TopArtist, TopTrack, YearCard,
+    YearCardKind, YearInMusic,
+};
 pub use lyrics::{LyricLine, Lyrics, LyricsSource};
 pub use metadata::{
     ARTWORK_LIMIT_BYTES, ApplyMetadata, CatalogMetadata, GenreEdit, GenreMode,
@@ -111,6 +136,7 @@ pub use metadata::{
     MetadataJobDetails, MetadataJobStatus, MetadataLookup, MetadataProposal,
     RecordingContext, RecordingPlacement, RecordingRelease, UploadArtwork,
 };
+pub use mixes::{Mood, MoodMix, MoodShelfItem, MoodStatus, PersonalMix};
 pub use playback::{
     AudioFile, MediaTicket, PlaybackReport, PlaybackTarget, Queue, QueueItem,
 };
@@ -118,6 +144,11 @@ pub use playlists::{
     Playlist, PlaylistPage, PlaylistTrack, PlaylistTrackPage,
 };
 pub use scans::{ClearedHistory, ScanIssue, ScanJob, ScanPage, ScanStatus};
+pub use shares::{
+    ShareKind, SharePage, ShareSettings, SharedLink, SharedMedia, SharedMusic,
+    SharedTrack, SharingConfig,
+};
+pub use storage::{MissingObject, MissingPage, StorageCheck, StorageStatus};
 #[cfg(not(target_arch = "wasm32"))]
 pub use transport::AudioDownload;
 pub use users::{
@@ -130,12 +161,18 @@ use http::Method;
 use serde::{Deserialize, Serialize};
 use transport::{Response, Transport};
 
+/// API namespace used for both URL construction and capability checks.
 const API_VERSION: &str = "v1";
 
-/// A connection bound to one server address.
+/// Reusable HTTP transport bound to one server address.
+///
+/// Clones use the same base URL. Each call chooses its own credential,
+/// so a client can serve more than one account on the same server.
 #[derive(Clone)]
 pub struct Client {
+    /// Server base URL including any reverse proxy mount prefix.
     address: ServerAddress,
+    /// Reusable platform transport. The credential is chosen per request.
     transport: Transport,
 }
 
@@ -147,7 +184,7 @@ pub struct Capabilities {
     /// At least one external library folder is configured.
     #[serde(default)]
     pub external_library_enabled: bool,
-    /// Whether administrators can query MusicBrainz and Cover Art Archive.
+    /// Whether administrators can query `MusicBrainz` and Cover Art Archive.
     #[serde(default)]
     pub metadata_enabled: bool,
     /// Whether administrators may identify tracks by audio.
@@ -160,21 +197,21 @@ pub struct Capabilities {
     pub api_version: String,
     /// Server release version.
     pub server_version: String,
-    /// Catalog page limits.
+    /// Default and maximum catalog page sizes.
     pub pagination: PageLimits,
-    /// Maximum IDs in a batch lookup.
+    /// Maximum IDs accepted by [`Client::recording_batch`].
     pub batch_limit: usize,
     /// Maximum items in a persisted queue or playlist.
     pub collection_limit: usize,
     /// Lifetime of a newly issued media URL in seconds.
     pub playback_ticket_ttl_seconds: u32,
-    /// Whether YouTube imports and recommendation playback are enabled.
+    /// Whether `YouTube` imports and recommendation playback are enabled.
     pub youtube_imports_enabled: bool,
     /// Whether direct audio links can be imported.
     pub link_imports_enabled: bool,
     /// Maximum bytes accepted per local audio upload, when enabled.
     pub upload_limit_bytes: Option<u64>,
-    /// Encoding used for downloads without an explicit request.
+    /// Default encoding for imports without an explicit format.
     #[serde(default)]
     pub import_format: ImportFormat,
     /// Whether interval automation is enabled.
@@ -216,10 +253,16 @@ pub struct Account {
     pub last_login_at: Option<i64>,
 }
 
-/// An opaque password session returned by the server.
-/// Its serialized form includes the bearer credential.
+/// A password session issued by [`Client::login`].
+///
+/// The serialized form includes the bearer secret. Keep it out of logs
+/// and remove persisted copies after logout or a password change.
+/// A [`PersonalKey`] is a separate credential and cannot be passed to
+/// methods expecting a password session.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Credential {
+    /// Bearer secret included in serialized sessions and authenticated
+    /// requests. Keep it out of diagnostics.
     access_token: String,
     /// Expiration as seconds since the Unix epoch.
     pub expires_at: i64,
@@ -306,6 +349,9 @@ impl Client {
 
     /// Revoke a password session on the server.
     ///
+    /// The caller still owns the [`Credential`] and any saved copies.
+    /// Discard them after success or [`Error::is_unauthorized`].
+    ///
     /// # Errors
     ///
     /// Returns an HTTP 401 if the credential is already unusable. The caller
@@ -323,6 +369,8 @@ impl Client {
             .no_content()
     }
 
+    /// Fetch an API resource relative to this server. Pass no session for
+    /// public endpoints, including those scoped by a guest ticket.
     async fn get(
         &self,
         path: &str,

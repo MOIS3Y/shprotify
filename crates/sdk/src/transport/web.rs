@@ -63,6 +63,8 @@ impl Transport {
         self.response(request, &signal).await
     }
 
+    /// Keep the same deadline for Fetch and body consumption. Retain the HTTP
+    /// status even when the body cannot be read.
     async fn response(
         &self,
         request: Request,
@@ -102,6 +104,8 @@ impl Transport {
     }
 }
 
+/// Bind the request to its timeout signal and use only explicit credentials.
+/// Never follow redirects or cache authenticated responses.
 fn make_request(
     method: Method,
     url: &Url,
@@ -134,12 +138,15 @@ fn make_request(
     Request::new_with_str_and_init(url.as_str(), &init)
 }
 
+/// Read bytes so Rust decodes integer IDs without rounding them through a
+/// JavaScript number.
 async fn response_bytes(response: &FetchResponse) -> Result<Vec<u8>, JsValue> {
-    // Decode JSON in Rust so int64 IDs never pass through a JS Number.
     let buffer = JsFuture::from(response.array_buffer()?).await?;
     Ok(Uint8Array::new(&buffer).to_vec())
 }
 
+/// Only the deadline can abort this signal. Other Fetch failures remain
+/// indistinguishable to the browser client.
 fn transport_error(signal: &AbortSignal) -> Error {
     if signal.aborted() {
         Error::Timeout

@@ -193,6 +193,9 @@ impl Client {
         .await
     }
 
+    /// Share search and sorting across favorite entity types. An explicit
+    /// direction also requires sending the sort key, even for the default
+    /// order by date added.
     async fn favorite_page<T: serde::de::DeserializeOwned>(
         &self,
         path: &str,

@@ -22,7 +22,7 @@ pub struct PlaybackEvent {
     pub id: i64,
     /// Original client report idempotency key.
     pub event_id: String,
-    /// Catalog recording, or null once it has been removed.
+    /// Catalog recording, or `None` once it has been removed.
     pub recording_id: Option<i64>,
     /// Release attributed by the server, if known.
     pub release_id: Option<i64>,
@@ -32,9 +32,9 @@ pub struct PlaybackEvent {
     pub artist: Option<String>,
     /// Playback start in Unix seconds.
     pub started_at: i64,
-    /// Media time heard, excluding pauses and seeks.
+    /// Milliseconds heard, excluding pauses and seeks.
     pub listened_ms: i64,
-    /// Duration reported by the player, if available.
+    /// Duration reported by the player in milliseconds, if available.
     pub duration_ms: Option<i64>,
     /// Server classification when the report was accepted.
     pub kind: PlaybackKind,
@@ -42,7 +42,7 @@ pub struct PlaybackEvent {
     pub received_at: String,
 }
 
-/// A page of this account's listening history, newest first.
+/// A page in the requested [`HistoryOrder`], newest first by default.
 #[derive(Deserialize)]
 pub struct HistoryPage<T = PlaybackEvent> {
     /// Playback events, including repeated plays of the same recording.
@@ -72,9 +72,9 @@ pub struct DiscoveryPlaybackEvent {
     pub collection_title: String,
     /// Playback start in Unix seconds.
     pub started_at: i64,
-    /// Media time heard, excluding pauses and seeks.
+    /// Milliseconds heard, excluding pauses and seeks.
     pub listened_ms: i64,
-    /// Duration reported by the player, if available.
+    /// Duration reported by the player in milliseconds, if available.
     pub duration_ms: Option<i64>,
     /// Server classification when the report was accepted.
     pub kind: PlaybackKind,
@@ -108,6 +108,7 @@ pub enum HistoryOrder {
 }
 
 impl HistoryOrder {
+    /// Map client ordering choices to the history endpoint's `order` values.
     fn as_str(self) -> &'static str {
         match self {
             Self::Newest => "newest",
@@ -119,6 +120,9 @@ impl HistoryOrder {
 }
 
 /// Filter and sort before selecting a page of history.
+///
+/// Use a half-open interval `from..until` in Unix seconds. Adjacent
+/// windows can share a boundary without counting a play twice.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct HistoryFilter {
     /// Literal search term for track, artist, release or Discovery collection.
@@ -136,7 +140,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for denied access, invalid paging, or request failures.
+    /// Requires a valid session and page bounds within the server limit.
     pub async fn history(
         &self,
         session: &Credential,
@@ -156,7 +160,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for denied access, invalid paging, or request failures.
+    /// Requires a valid session and page bounds within the server limit.
     pub async fn discovery_history(
         &self,
         session: &Credential,
@@ -176,7 +180,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for denied access, invalid paging, or request failures.
+    /// Requires a valid session and page bounds within the server limit.
     pub async fn filtered_history(
         &self,
         session: &Credential,
@@ -192,7 +196,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for denied access, invalid paging, or request failures.
+    /// Requires a valid session and page bounds within the server limit.
     pub async fn filtered_discovery_history(
         &self,
         session: &Credential,
@@ -204,6 +208,8 @@ impl Client {
             .await
     }
 
+    /// Use the same time bounds, search and ordering for both history scopes.
+    /// The caller pairs each scope with its event type.
     async fn history_page<T: serde::de::DeserializeOwned>(
         &self,
         session: &Credential,

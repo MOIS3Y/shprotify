@@ -17,15 +17,23 @@ pub(crate) use native::Transport;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use web::Transport;
 
+/// Deadline in seconds for ordinary API calls including body reads.
 const TIMEOUT_SECONDS: u32 = 15;
+/// Longer deadline in seconds for binary uploads and native downloads.
 const UPLOAD_TIMEOUT_SECONDS: u32 = 1800;
 
 /// Transport metadata with a separately fallible body read.
 /// Keep the HTTP status and retry hint if reading the body fails.
 pub(crate) struct Response {
+    /// Status checked against each endpoint's accepted success codes.
     status: StatusCode,
+    /// Content type used to validate artwork before displaying it.
     pub(crate) media_type: Option<String>,
+    /// Retry hint captured before reading the body, when exposed by the
+    /// transport.
     retry_after: Option<RetryAfter>,
+    /// Keep read failures separate so a non-success status still yields an
+    /// HTTP error.
     body: Result<Vec<u8>, Error>,
 }
 

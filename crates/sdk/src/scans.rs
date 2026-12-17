@@ -5,6 +5,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::{Client, Credential, Error};
 
+/// Base route shared by scan requests, progress and report cleanup.
 const SCANS: &str = "library/scans";
 
 /// Lifecycle of a library scan.
@@ -30,7 +31,7 @@ pub struct ScanJob {
     pub status: ScanStatus,
     /// Seconds since the last observed progress, only for a live scan.
     pub idle_seconds: Option<u64>,
-    /// Library directories captured at admission.
+    /// Library directories captured when the scan was accepted.
     pub roots: Vec<String>,
     /// Whether the scan rereads unchanged files.
     pub force: bool,
@@ -141,6 +142,8 @@ impl Client {
             .await
     }
 
+    /// Delete reports older than the supplied age, in days. Scan and analysis
+    /// history use separate routes but return the same removal count.
     pub(crate) async fn clear_report_history(
         &self,
         session: &Credential,
@@ -194,6 +197,8 @@ impl Client {
         .await
     }
 
+    /// Read scan or analysis reports using their common page format. Omit
+    /// `order` for routes that define their own ordering.
     pub(crate) async fn report_page<T: DeserializeOwned>(
         &self,
         session: &Credential,
