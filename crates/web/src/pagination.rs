@@ -1,5 +1,6 @@
 //! Compact page ranges shared by catalog and search navigation.
 
+/// An actionable page number or an omitted range in the navigation bar.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PageItem {
     Number(i64),

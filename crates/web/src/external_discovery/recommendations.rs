@@ -427,6 +427,7 @@ enum PickAction {
 }
 
 impl PickAction {
+    /// Give icon-only recommendation actions accessible names.
     fn label(self) -> &'static str {
         match self {
             Self::Like => "Like recommendation",
@@ -435,6 +436,7 @@ impl PickAction {
         }
     }
 
+    /// Keep feedback symbols consistent across recommendation layouts.
     fn icon(self) -> Element {
         match self {
             Self::Like => rsx! { Heart { size: "1rem" } },
@@ -443,6 +445,7 @@ impl PickAction {
         }
     }
 
+    /// Only feedback actions have a corresponding server reaction.
     fn reaction(self) -> Option<Reaction> {
         match self {
             Self::Like => Some(Reaction::Like),

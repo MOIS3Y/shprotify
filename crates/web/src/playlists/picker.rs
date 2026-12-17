@@ -22,6 +22,7 @@ use crate::{
 
 use super::{PlaylistTarget, PlaylistUi, error_message, use_playlists};
 
+/// Distinguish a definite rejection from a lost append response.
 enum Outcome {
     Added,
     Rejected(String),
@@ -29,6 +30,7 @@ enum Outcome {
 }
 
 impl Outcome {
+    /// Permit retries only when the request could not have appended a track.
     fn from_error(error: &Error) -> Self {
         let message = error_message(error);
         match error {
@@ -49,6 +51,7 @@ impl Outcome {
         }
     }
 
+    /// Close on uncertain delivery to prevent accidental double appends.
     fn is_finished(&self) -> bool {
         !matches!(self, Self::Rejected(_))
     }

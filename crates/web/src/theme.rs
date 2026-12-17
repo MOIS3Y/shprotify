@@ -8,6 +8,7 @@ use web_sys::{CssStyleDeclaration, Element as HtmlElement, Storage, Window};
 
 const STORAGE_KEY: &str = "shprotify.theme";
 
+/// Browser preference. System follows device changes through the palette.
 #[derive(Clone, Copy, PartialEq)]
 enum Theme {
     System,
@@ -16,6 +17,7 @@ enum Theme {
 }
 
 impl Theme {
+    /// Fall back to the device preference for unknown stored values.
     fn from_value(value: Option<&str>) -> Self {
         match value {
             Some("light") => Self::Light,
@@ -24,6 +26,7 @@ impl Theme {
         }
     }
 
+    /// Use one identifier in storage and the root data attribute.
     fn value(self) -> &'static str {
         match self {
             Self::System => "system",
@@ -32,6 +35,7 @@ impl Theme {
         }
     }
 
+    /// Describe the preference in the theme switcher’s accessible name.
     fn label(self) -> &'static str {
         match self {
             Self::System => "System",
@@ -40,6 +44,7 @@ impl Theme {
         }
     }
 
+    /// Cycle back to the device preference after both explicit themes.
     fn next(self) -> Self {
         match self {
             Self::System => Self::Light,
@@ -106,6 +111,7 @@ pub(crate) fn ThemeToggle() -> Element {
     }
 }
 
+/// Report whether the theme was applied. Persistence is best effort.
 fn apply(theme: Theme) -> bool {
     let Some(window) = web_sys::window() else {
         return false;
@@ -123,10 +129,12 @@ fn apply(theme: Theme) -> bool {
     true
 }
 
+/// Resolve the document element that owns the theme attribute.
 fn root(window: &Window) -> Option<HtmlElement> {
     window.document()?.document_element()
 }
 
+/// Treat blocked storage like an unavailable preference store.
 fn storage(window: &Window) -> Option<Storage> {
     window.local_storage().ok()?
 }
@@ -166,10 +174,12 @@ pub(crate) fn Favicon() -> Element {
     rsx! {}
 }
 
+/// Find the palette or icon when its head element has mounted.
 fn element(id: &str) -> Option<HtmlElement> {
     web_sys::window()?.document()?.get_element_by_id(id)
 }
 
+/// Avoid reloading the icon when computed colors have not changed.
 fn update_favicon() {
     let Some(icon) = element("app-icon") else {
         return;
@@ -184,6 +194,7 @@ fn update_favicon() {
     }
 }
 
+/// Encode the resolved palette into the SVG once the stylesheet loads.
 fn favicon_url(style: CssStyleDeclaration) -> Option<String> {
     // On a cold load, wait for the palette before publishing the icon.
     if style.get_property_value("--color-accent").ok()?.is_empty() {

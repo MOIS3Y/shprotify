@@ -28,6 +28,7 @@ use crate::{
 };
 
 impl Mix {
+    /// Use a consistent heading for the mix and its entry card.
     fn title(self) -> &'static str {
         match self {
             Self::Rediscover => "Rediscover",
@@ -51,6 +52,7 @@ impl Mix {
         }
     }
 
+    /// Explain which recordings are eligible for this mix.
     fn description(self) -> &'static str {
         match self {
             Self::Rediscover => {
@@ -86,6 +88,7 @@ impl Mix {
         }
     }
 
+    /// Link each card to its matching playback collection.
     fn route(self) -> Route {
         match self {
             Self::Rediscover => Route::Rediscover {},
@@ -100,6 +103,7 @@ impl Mix {
         }
     }
 
+    /// Scale the mix symbol for its placement.
     fn icon(self, size: &'static str) -> Element {
         match self {
             Self::Rediscover => rsx! { History { size } },
@@ -416,6 +420,7 @@ pub(crate) fn MixPage(mix: Mix) -> Element {
     }
 }
 
+/// Return from a local mix to the library recommendations.
 #[component]
 fn BackToForYou() -> Element {
     rsx! {

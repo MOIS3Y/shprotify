@@ -276,6 +276,7 @@ enum DownloadSource {
 }
 
 impl DownloadSource {
+    /// Identify the audio source in the download dialog.
     fn label(self) -> &'static str {
         match self {
             Self::Track(_) => "Download audio",

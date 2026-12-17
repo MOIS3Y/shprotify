@@ -496,6 +496,7 @@ fn local_date(now: &js_sys::Date) -> Date {
 
 // Construct each midnight separately so that a DST transition changes the
 // length of the day rather than moving its boundary in the user's time zone.
+/// Resolve each boundary in local time so DST days can vary in length.
 fn unix_midnight(date: Date) -> i64 {
     let time = js_sys::Date::new_with_year_month_day(
         date.year() as u32,

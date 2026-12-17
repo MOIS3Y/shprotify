@@ -62,6 +62,7 @@ pub(crate) fn FavoritesPage(kind: EntityKind) -> Element {
 #[css_module("/src/controls/select/style.css")]
 struct SelectStyles;
 
+/// Pair an API sort and direction with the text shown in the menu.
 type OrderOption = ((FavoriteSort, FavoriteDirection), &'static str);
 
 const FAVORITE_ORDERS: &[OrderOption] = &[
@@ -83,6 +84,7 @@ pub(crate) struct FavoriteBrowse {
 }
 
 impl FavoriteBrowse {
+    /// Reset the page when changing the order of the filtered collection.
     fn set_order(mut self, sort: FavoriteSort, direction: FavoriteDirection) {
         self.offset.set(0);
         let mut filter = self.filter.write();
@@ -246,6 +248,7 @@ struct Results {
 }
 
 impl Results {
+    /// Preserve server paging metadata when wrapping typed results.
     fn from_page<T>(
         page: FavoritePage<T>,
         map: impl FnOnce(Vec<T>) -> FavoriteItems,
@@ -259,6 +262,7 @@ impl Results {
         }
     }
 
+    /// Dispatch to the endpoint for the selected favorites tab.
     async fn load(
         connection: &Connection,
         kind: EntityKind,

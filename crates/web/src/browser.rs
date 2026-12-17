@@ -49,10 +49,12 @@ pub(crate) fn write_clipboard(text: &str) -> Option<js_sys::Promise> {
     (!value.is_null_or_undefined()).then(|| clipboard.write_text(text))
 }
 
+/// Allow an in-memory session when browser storage is blocked.
 fn session_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.session_storage().ok()?
 }
 
+/// Treat a missing or malformed saved credential as signed out.
 fn load_session() -> Option<Credential> {
     let saved = session_storage()?.get_item(SESSION_KEY).ok()??;
     serde_json::from_str(&saved).ok()

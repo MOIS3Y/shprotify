@@ -28,6 +28,7 @@ pub(crate) fn ToastProvider(children: Element) -> Element {
     }
 }
 
+/// Announce errors as alerts and other notifications as status updates.
 #[component]
 fn StyledToast(props: ToastProps) -> Element {
     let role = if props.toast_type == ToastType::Error {

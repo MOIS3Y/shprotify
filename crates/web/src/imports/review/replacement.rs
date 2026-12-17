@@ -78,6 +78,7 @@ pub(crate) fn ReplaceManagedAudio(
     }
 }
 
+/// Select the input used to prepare a replacement preview.
 #[derive(Clone, Copy, PartialEq)]
 enum SourceKind {
     File,

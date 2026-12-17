@@ -383,6 +383,7 @@ enum WishAction {
 }
 
 impl WishAction {
+    /// Name row actions consistently in the toolbar and compact menu.
     fn label(self) -> &'static str {
         match self {
             Self::Import => "Import",
@@ -392,6 +393,7 @@ impl WishAction {
         }
     }
 
+    /// Distinguish starting an import from resuming an existing review.
     fn icon(self) -> Element {
         match self {
             Self::Import => rsx! { CloudUpload { size: "1rem" } },
@@ -614,6 +616,7 @@ impl ImportMethod {
         }
     }
 
+    /// Describe the source to use for this wishlist import.
     fn label(self) -> &'static str {
         match self {
             Self::File(_) => "Upload file",

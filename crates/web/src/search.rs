@@ -83,6 +83,7 @@ pub(crate) fn HeaderSearch() -> Element {
     }
 }
 
+/// Debounce a single phrase and limit the popover to eight matches.
 #[component]
 fn SearchPreview(phrase: String, on_select: EventHandler<()>) -> Element {
     // Replacing the keyed preview drops its debounce and pending response.
@@ -164,6 +165,7 @@ pub(crate) fn SearchResults(phrase: String) -> Element {
     })
 }
 
+/// Route both search views by entity kind and mark external hits.
 #[component]
 fn SearchLink(
     id: i64,

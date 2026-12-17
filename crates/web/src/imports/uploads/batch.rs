@@ -52,6 +52,7 @@ struct Row {
 }
 
 impl Row {
+    /// Include queued items and pending discards in the busy state.
     fn is_active(&self) -> bool {
         matches!(
             self.state,
@@ -62,10 +63,12 @@ impl Row {
         )
     }
 
+    /// Only files ready for review can join a selection.
     fn can_select(&self) -> bool {
         matches!(self.state, State::Ready(..))
     }
 
+    /// Recognize completed jobs that reused a library entry by message.
     fn is_duplicate(&self) -> bool {
         matches!(&self.state, State::Finished(job)
             if job.status == ImportStatus::Completed

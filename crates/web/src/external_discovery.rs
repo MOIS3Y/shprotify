@@ -39,6 +39,7 @@ enum ExternalCollection {
 }
 
 impl ExternalCollection {
+    /// Share the category motif across discovery cards and headings.
     fn icon(self, size: &'static str) -> Element {
         match self {
             Self::Personal => rsx! { Compass { size } },
@@ -48,6 +49,7 @@ impl ExternalCollection {
         }
     }
 
+    /// Label the source independently of the current selection.
     fn title(self) -> &'static str {
         match self {
             Self::Personal => "ListenBrainz picks",
@@ -57,6 +59,7 @@ impl ExternalCollection {
         }
     }
 
+    /// Explain where each external feed gets its recommendations.
     fn description(self) -> &'static str {
         match self {
             Self::Personal => {

@@ -23,6 +23,7 @@ const MOBILE_WIDTH: f64 = 768.0;
 const DESKTOP_SIDEBAR: &str = "desktop-sidebar";
 const MOBILE_SIDEBAR: &str = "mobile-sidebar";
 
+/// Keep desktop collapse independent of the temporary mobile drawer.
 #[derive(Clone, Copy)]
 struct SidebarState {
     mobile: Signal<bool>,
@@ -31,6 +32,7 @@ struct SidebarState {
 }
 
 impl SidebarState {
+    /// Dismiss mobile navigation without changing the desktop preference.
     fn close_drawer(mut self) {
         self.drawer.set(false);
     }

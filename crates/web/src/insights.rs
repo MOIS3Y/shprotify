@@ -52,8 +52,10 @@ export function showRecentWeek() {
 }
 "#)]
 extern "C" {
+    /// Use the browser’s IANA zone with UTC as a fallback.
     #[wasm_bindgen(js_name=deviceZone)]
     fn device_zone() -> String;
+    /// Scroll the heatmap to the latest selectable day after mounting.
     #[wasm_bindgen(js_name=showRecentWeek)]
     fn show_recent_week();
 }

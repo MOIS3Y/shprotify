@@ -20,6 +20,7 @@ pub(crate) enum Choice {
 }
 
 impl Choice {
+    /// Use the same label for a known genre and a pending addition.
     fn name(&self) -> &str {
         match self {
             Self::Existing(genre) => &genre.name,

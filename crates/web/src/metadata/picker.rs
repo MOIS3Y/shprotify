@@ -24,6 +24,7 @@ pub(super) enum ChoiceKind {
 }
 
 impl ChoiceKind {
+    /// Name the entity type in picker prompts.
     fn name(self) -> &'static str {
         match self {
             Self::Artist => "artist",
