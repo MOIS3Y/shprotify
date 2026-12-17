@@ -2,9 +2,8 @@
 
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
-    ArrowLeft, Check, ChevronDown, ChevronRight, ClipboardCheck,
-    CloudDownload, CloudUpload, FileMusic, History, Link2, LoaderCircle,
-    RotateCw, Search, SquarePlay, Trash2,
+    ArrowLeft, Check, ChevronDown, CloudDownload, CloudUpload, FileMusic,
+    Link2, LoaderCircle, Search, SquarePlay,
 };
 use dioxus_primitives::{
     select::{
@@ -17,26 +16,23 @@ use dioxus_primitives::{
 };
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    Error, ImportFormat, ImportHistoryFilter, ImportHistorySort, ImportJob,
-    ImportSource, ImportStatus, YoutubeSearch, YoutubeSource,
+    Error, ImportFormat, ImportSource, ImportStatus, YoutubeSearch,
+    YoutubeSource,
 };
 
 use crate::{
     Route,
-    catalog::{Pagination, query_view, use_catalog},
-    controls::{
-        button::Button, card::Card, empty_state::EmptyState, input::Input,
-    },
-    history::displayed_date,
+    controls::{button::Button, card::Card, input::Input},
     session::AppState,
 };
 
+mod history;
 mod history_filters;
+use self::history::DownloadHistory;
 pub(crate) mod review;
 pub(crate) mod uploads;
 
 const POLL_MS: u32 = 1_500;
-const RECENT_LIMIT: i64 = 10;
 
 #[css_module("/src/controls/select/style.css")]
 struct SelectStyles;
@@ -113,6 +109,7 @@ pub(crate) fn YoutubePage(history_only: bool) -> Element {
     }
 }
 
+/// Wrap the standalone form, leaving embedded wishlist forms unframed.
 #[component]
 fn DownloadCard(children: Element) -> Element {
     rsx! {
@@ -449,6 +446,7 @@ fn FormatSelect(
     }
 }
 
+/// Use the same format labels in acquisition and source replacement.
 fn format_label(format: ImportFormat) -> &'static str {
     match format {
         ImportFormat::Original => "Original",
@@ -457,6 +455,7 @@ fn format_label(format: ImportFormat) -> &'static str {
     }
 }
 
+/// Present a search result with the action chosen by the enclosing form.
 #[component]
 fn SourceRow(
     source: YoutubeSource,
@@ -491,6 +490,7 @@ fn SourceRow(
     }
 }
 
+/// Include a stage label alongside the activity indicator.
 #[component]
 fn DownloadSpinner(label: &'static str) -> Element {
     rsx! {
@@ -499,274 +499,6 @@ fn DownloadSpinner(label: &'static str) -> Element {
                 LoaderCircle { size: "1rem" }
             }
             "{label}"
-        }
-    }
-}
-
-#[component]
-fn DownloadHistory(
-    history_only: bool,
-    refresh: Signal<u64>,
-    youtube_enabled: bool,
-    source: Option<ImportSource>,
-) -> Element {
-    let mut offset = use_signal(|| 0);
-    let filter = use_signal(ImportHistoryFilter::default);
-    let mut query = use_catalog(move |connection, limit| {
-        let start = offset();
-        let _ = refresh();
-        let limit = if history_only {
-            limit
-        } else {
-            limit.min(RECENT_LIMIT)
-        };
-        let filter = filter();
-        async move {
-            connection
-                .import_history_filtered(limit, start, source, &filter)
-                .await
-        }
-    });
-    let mut polling = use_signal(|| false);
-    use_future(move || async move {
-        loop {
-            TimeoutFuture::new(POLL_MS).await;
-            if *polling.peek() && query.finished() {
-                query.restart();
-            }
-        }
-    });
-    use_effect(move || {
-        let response = query.read();
-        let active = response
-            .as_ref()
-            .and_then(Option::as_ref)
-            .and_then(|result| result.as_ref().ok())
-            .is_some_and(|page| {
-                page.items.iter().any(|job| job.status.is_active())
-            });
-        polling.set(active);
-    });
-
-    let response = query.read();
-    let page = response
-        .as_ref()
-        .and_then(Option::as_ref)
-        .and_then(|result| result.as_ref().ok())
-        .filter(|page| page.offset == offset());
-    rsx! {
-        section { class: "scan-history",
-            if history_only {
-                history_filters::HistoryControls { filter, offset }
-            } else {
-                header { class: "scan-history-header",
-                    h2 { if source == Some(ImportSource::Upload) { "Recent uploads" } else { "Recent imports" } }
-                    Link { to: Route::ImportHistory {}, class: "scan-history-link",
-                        "View import history" ChevronRight { size: "1rem" }
-                    }
-                }
-            }
-            if let Some(page) = page {
-                if page.items.is_empty() {
-                    EmptyState {
-                        icon: rsx! { History { size: "1.25rem" } },
-                        title: if !filter.read().query.is_empty() || filter.read().status.is_some() {
-                            "No matching imports"
-                        } else if offset() > 0 { "No imports on this page" }
-                        else if source == Some(ImportSource::Upload) { "No uploads yet" }
-                        else { "No imports yet" },
-                        if offset() == 0 && filter.read().query.is_empty() && filter.read().status.is_none() {
-                            p { "Your activity will appear here when you start an import." }
-                        }
-                    }
-                } else {
-                    div { class: "table-frame download-history-frame", tabindex: "0", role: "region",
-                        aria_label: "Import history",
-                        table { class: "catalog-table download-history-table", role: "table",
-                            thead { role: "rowgroup", tr { role: "row",
-                                if history_only {
-                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Track, label: "Track" }
-                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Started, label: "Started" }
-                                    th { scope: "col", "Status" }
-                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Source, label: "Source" }
-                                    th { scope: "col", "Actions" }
-                                } else {
-                                    for label in ["Track", "Started", "Status", "Source", "Actions"] {
-                                        th { scope: "col", "{label}" }
-                                    }
-                                }
-                            } }
-                            tbody { role: "rowgroup",
-                                for job in &page.items {
-                                    HistoryRow {
-                                        key: "{job.id}", job: job.clone(), youtube_enabled,
-                                        on_changed: move |_| {
-                                            if *offset.peek() == 0 { query.restart(); }
-                                            else { offset.set(0); }
-                                        },
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if history_only {
-                    Pagination {
-                        offset, limit: page.limit,
-                        has_more: page.has_more,
-                    }
-                }
-            } else {
-                {query_view(query, |_| rsx! {})}
-            }
-        }
-    }
-}
-
-#[component]
-fn HistoryRow(
-    job: ImportJob,
-    youtube_enabled: bool,
-    on_changed: EventHandler<()>,
-) -> Element {
-    let app: AppState = use_context();
-    let links_enabled =
-        app.connection.read().as_ref().is_some_and(|connection| {
-            connection.capabilities().link_imports_enabled
-        });
-    let mut review_id = use_signal(|| None::<i64>);
-    let mut discarding = use_signal(|| false);
-    let mut discard_error = use_signal(|| None::<String>);
-    let (local, utc) = displayed_date(job.created_at);
-    let id = job.id;
-    let credits = [job.artist_names.as_deref(), job.release_title.as_deref()]
-        .into_iter()
-        .flatten()
-        .filter(|value| !value.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let title = job.title.as_deref().unwrap_or("Audio import");
-    let href = job
-        .video_id
-        .as_ref()
-        .map(|id| format!("https://www.youtube.com/watch?v={id}"))
-        .or_else(|| job.source_url.clone());
-    let active = job.status.is_active();
-    let review_label = if active {
-        "View progress"
-    } else {
-        "Continue review"
-    };
-    rsx! {
-        tr { role: "row",
-            th { scope: "row", role: "rowheader", class: "download-title-cell",
-                if let Some(id) = job.recording_id {
-                    Link { class: "for-you-link", to: Route::RecordingDetail { id }, "{title}" }
-                } else { "{title}" }
-                if !credits.is_empty() {
-                    span { class: "download-history-credits muted", "{credits}" }
-                }
-            }
-            td { role: "cell", class: "download-date-cell muted", time { datetime: "{utc}", "{local}" } }
-            td { role: "cell", class: "download-status-cell",
-                div { class: "download-history-status",
-                    time { class: "download-mobile-date muted", datetime: "{utc}", "{local}" }
-                    if let Some(message) = &job.message {
-                        Tooltip { class: "history-tooltip-anchor",
-                            TooltipTrigger {
-                                r#as: move |attributes: Vec<Attribute>| rsx! {
-                                    button { r#type: "button", class: "history-status-trigger",
-                                        ..attributes,
-                                        ImportState { status: job.status, source: job.source }
-                                    }
-                                }
-                            }
-                            TooltipContent { class: "history-tooltip history-status-tooltip",
-                                "{message}"
-                            }
-                        }
-                    } else {
-                        ImportState { status: job.status, source: job.source }
-                    }
-                    if let Some(error) = discard_error() {
-                        small { class: "error", role: "alert", "{error}" }
-                    }
-                }
-            }
-            td { role: "cell", class: "download-source-cell",
-                ImportSourceIcon { source: job.source, href }
-            }
-            td { role: "cell", class: "download-actions-cell",
-                if active || job.status == ImportStatus::Ready {
-                    ImportAction { label: review_label, disabled: discarding(), on_press: move |_| review_id.set(Some(id)),
-                        if active {
-                            span { class: "picks-spinner", aria_hidden: "true",
-                                LoaderCircle { size: "1rem" }
-                            }
-                        } else {
-                            ClipboardCheck { size: "1rem" }
-                        }
-                    }
-                } else if (youtube_enabled && job.source == ImportSource::Youtube)
-                    || (links_enabled && job.source == ImportSource::Direct)
-                {
-                    RetryImport { id, source: job.source, completed: job.status == ImportStatus::Completed, on_changed }
-                }
-                if job.status == ImportStatus::Ready && job.source == ImportSource::Upload {
-                    ImportAction {
-                        label: "Discard import", disabled: discarding(),
-                        on_press: move |_| async move {
-                            if *discarding.peek() { return; }
-                            let Some((revision, connection)) = app.snapshot() else { return; };
-                            discarding.set(true);
-                            discard_error.set(None);
-                            let result = app.check(revision, connection.cancel_import(id).await);
-                            if revision != *app.revision.peek() { return; }
-                            discarding.set(false);
-                            match result {
-                                Ok(_) => on_changed.call(()),
-                                Err(error) => discard_error.set(Some(error_message(&error))),
-                            }
-                        },
-                        Trash2 { size: "1rem" }
-                    }
-                }
-                if review_id().is_some() {
-                    review::ReviewFlow { job_id: review_id, on_changed: move |_| {
-                        review_id.set(None);
-                        on_changed.call(());
-                    }}
-                }
-            }
-        }
-    }
-}
-
-/// Requeue the same terminal source and surface any admission failure.
-#[component]
-fn RetryImport(
-    id: i64,
-    source: ImportSource,
-    completed: bool,
-    on_changed: EventHandler<()>,
-) -> Element {
-    let (mut review_id, busy, retry) = use_download_retry();
-    let label = match (completed, source) {
-        (true, ImportSource::Youtube) => "Re-import from YouTube",
-        (true, ImportSource::Direct) => "Re-import from link",
-        _ => "Retry import",
-    };
-    if busy() || review_id().is_some() {
-        return rsx! {
-            review::ReviewFlow { job_id: review_id, on_changed: move |_| {
-                review_id.set(None);
-                on_changed.call(());
-            }}
-        };
-    }
-    rsx! {
-        ImportAction { label, on_press: move |_| retry.call(id),
-            RotateCw { size: "1rem" }
         }
     }
 }
@@ -877,6 +609,7 @@ pub(crate) fn use_download_retry()
     (review_id, busy, retry)
 }
 
+/// Choose status wording for the channel that supplied the audio.
 #[component]
 fn ImportState(status: ImportStatus, source: ImportSource) -> Element {
     let (label, state) = match status {
@@ -897,6 +630,7 @@ fn ImportState(status: ImportStatus, source: ImportSource) -> Element {
     rsx! { span { class: "scan-state", "data-status": state, "{label}" } }
 }
 
+/// Use the server explanation when an import fails with an HTTP error.
 fn error_message(error: &Error) -> String {
     if let Error::Http(response) = error
         && let Some(message) = response.message()

@@ -29,6 +29,7 @@ use super::{
 
 const PARALLEL_UPLOADS: usize = 2;
 
+/// Separate browser upload progress from server job states.
 enum State {
     Queued,
     Uploading,
@@ -39,6 +40,7 @@ enum State {
     Failed,
 }
 
+/// Preserve each selected file’s status independently of its neighbors.
 struct Row {
     name: String,
     file: Option<FileData>,
@@ -71,6 +73,7 @@ impl Row {
     }
 }
 
+/// Track each file through upload and review without losing other rows.
 #[component]
 pub(super) fn BatchUpload(
     limit: u64,
@@ -349,6 +352,7 @@ pub(super) fn BatchUpload(
     }
 }
 
+/// Discard one ready job or the selected set once active work stops.
 async fn discard_ready(
     mut rows: Signal<Vec<Row>>,
     app: AppState,
@@ -401,12 +405,14 @@ async fn discard_ready(
     }
 }
 
+/// Clear selection and transient errors once the job finishes.
 fn finish_row(row: &mut Row, job: ImportJob) {
     row.state = State::Finished(job);
     row.selected = false;
     row.error = None;
 }
 
+/// Send the browser file using the session revision captured at admission.
 async fn upload(
     index: usize,
     mut rows: Signal<Vec<Row>>,
@@ -457,6 +463,7 @@ async fn upload(
     }
 }
 
+/// Follow the server job for one row until it leaves the active state.
 async fn refresh_row(
     index: usize,
     id: i64,
@@ -493,6 +500,7 @@ async fn refresh_row(
     }
 }
 
+/// Keep failures local to the row that initiated the operation.
 fn fail(index: usize, mut rows: Signal<Vec<Row>>, error: String) {
     let mut items = rows.write();
     items[index].state = State::Failed;
@@ -500,6 +508,7 @@ fn fail(index: usize, mut rows: Signal<Vec<Row>>, error: String) {
     items[index].error = Some(error);
 }
 
+/// Use the server title when available, otherwise retain the file name.
 fn row_title(row: &Row) -> Element {
     let job = match &row.state {
         State::Ready(job) | State::Finished(job) => Some(job),
@@ -525,6 +534,7 @@ fn row_title(row: &Row) -> Element {
     }
 }
 
+/// Format the upload start time for narrow and full table layouts.
 fn started_time(started_at: i64, compact: bool) -> Element {
     let (local, utc) = displayed_date(started_at);
     let class = if compact {
@@ -535,6 +545,7 @@ fn started_time(started_at: i64, compact: bool) -> Element {
     rsx! { time { class, datetime: "{utc}", "{local}" } }
 }
 
+/// Distinguish local preparation from the server’s import status.
 fn row_status(row: &Row) -> Element {
     let status = match &row.state {
         State::Queued => ImportStatus::Queued,

@@ -79,6 +79,7 @@ pub(crate) fn UploadPage(
     }
 }
 
+/// Share the acquisition card between file and direct-link pages.
 #[component]
 fn UploadCard(
     #[props(default)] direct: bool,

@@ -40,6 +40,7 @@ const ORDERS: [((ImportHistorySort, ImportHistoryDirection), &str); 6] = [
     ((Source, Desc), "Source Z–A"),
 ];
 
+/// Resolve the active sort direction for a column.
 pub(super) fn direction(
     sort: ImportHistorySort,
     direction: Option<ImportHistoryDirection>,
@@ -47,6 +48,7 @@ pub(super) fn direction(
     direction.unwrap_or(if sort == Started { Desc } else { Asc })
 }
 
+/// Reset paging when search or status changes.
 #[component]
 pub(super) fn HistoryControls(
     mut filter: Signal<ImportHistoryFilter>,
@@ -108,6 +110,7 @@ pub(super) fn HistoryControls(
     }
 }
 
+/// Present a filter choice in the shared history controls.
 #[component]
 fn HistoryChoice(
     label: &'static str,
@@ -144,6 +147,7 @@ fn HistoryChoice(
     }
 }
 
+/// Update sorting and return to the first results page.
 #[component]
 pub(super) fn SortHeader(
     mut filter: Signal<ImportHistoryFilter>,

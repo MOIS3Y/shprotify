@@ -140,11 +140,13 @@ pub(super) fn AudioPreview(
     }
 }
 
+/// Exclude non-finite media durations before enabling seek controls.
 fn media_length(media: &HtmlAudioElement) -> Option<f64> {
     let seconds = media.duration();
     (seconds.is_finite() && seconds > 0.0).then_some(seconds)
 }
 
+/// Format preview seconds for the elapsed and remaining time labels.
 fn stamp(seconds: f64) -> String {
     duration(Some((seconds * 1000.0) as i64)).unwrap_or_default()
 }

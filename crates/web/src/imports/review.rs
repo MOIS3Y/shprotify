@@ -14,7 +14,7 @@ use dioxus_primitives::{
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
     EntityKind, GenreEdit, ImportFormat, ImportJob, ImportPhase, ImportReview,
-    ImportSource, ImportStatus,
+    ImportSource, ImportStatus, SaveImport,
 };
 
 use crate::{
@@ -152,6 +152,7 @@ pub(crate) fn ReviewFlow(
     }
 }
 
+/// Keep the review dialog mounted while a worker prepares the audio.
 #[component]
 fn ImportLoading(
     label: &'static str,
@@ -174,6 +175,7 @@ fn ImportLoading(
     }
 }
 
+/// Poll a single import until it can be reviewed or has finished.
 #[component]
 fn ReviewJob(
     id: i64,
@@ -276,6 +278,7 @@ pub(crate) fn preparation_label(job: &ImportJob) -> &'static str {
     }
 }
 
+/// Load the editable proposal for a prepared job.
 #[component]
 fn ReviewDraft(
     id: i64,
@@ -304,6 +307,7 @@ fn ReviewDraft(
     })
 }
 
+/// Reveal the image only after the browser has loaded the preview.
 #[component]
 fn PreviewArtwork(url: Option<String>) -> Element {
     let mut loaded = use_signal(|| false);
@@ -322,6 +326,8 @@ fn PreviewArtwork(url: Option<String>) -> Element {
     }
 }
 
+/// Keep the baseline and alternative audio separate until confirmation.
+/// Replacing an existing file locks the catalog fields during save.
 #[component]
 fn ReviewForm(
     id: i64,
@@ -444,19 +450,15 @@ fn ReviewForm(
                 (!value.is_empty()).then(|| value.to_owned())
             });
             if !locked {
-                values.artists =
-                    credits.read().iter().map(CatalogChoice::credit).collect();
-                values.releases =
-                    releases.read().iter().map(PlacementDraft::edit).collect();
-                values.genre_edit = (!restore_genres()
-                    && *selected_genres.read() != *file_genres.read())
-                .then(|| GenreEdit::Manual {
-                    genres: selected_genres
-                        .read()
-                        .iter()
-                        .map(GenreChoice::selection)
-                        .collect(),
-                });
+                let genres = selected_genres.read();
+                let manual =
+                    !restore_genres() && *genres != *file_genres.read();
+                apply_catalog_edits(
+                    &mut values,
+                    &credits.read(),
+                    &releases.read(),
+                    manual.then_some(genres.as_slice()),
+                );
             }
             saving.set(true);
             failure.set(None);
@@ -750,6 +752,22 @@ fn ReviewForm(
     }
 }
 
+/// Only new recordings accept draft credits and release placements.
+/// An absent genre override keeps the source tags, while an empty manual
+/// list explicitly clears them.
+fn apply_catalog_edits(
+    values: &mut SaveImport,
+    credits: &[CatalogChoice],
+    releases: &[PlacementDraft],
+    genres: Option<&[GenreChoice]>,
+) {
+    values.artists = credits.iter().map(CatalogChoice::credit).collect();
+    values.releases = releases.iter().map(PlacementDraft::edit).collect();
+    values.genre_edit = genres.map(|items| GenreEdit::Manual {
+        genres: items.iter().map(GenreChoice::selection).collect(),
+    });
+}
+
 /// Release a discarded draft even when closing its dialog unmounts the UI.
 fn discard_staged(app: AppState, id: i64) {
     if let Some((_, connection)) = app.snapshot() {
@@ -759,6 +777,7 @@ fn discard_staged(app: AppState, id: i64) {
     }
 }
 
+/// Use the current source’s suggested genres as the reset point.
 fn suggested_genres(review: &ImportReview) -> Vec<GenreChoice> {
     review
         .file_genres
