@@ -100,7 +100,7 @@ async fn remove_file(
         StatusCode::ACCEPTED,
         [(
             header::LOCATION,
-            format!("/api/v1/library/file-removals/{id}"),
+            crate::api::v1::path(format_args!("/library/file-removals/{id}")),
         )],
         Json(operation),
     )

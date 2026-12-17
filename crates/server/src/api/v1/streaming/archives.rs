@@ -220,9 +220,9 @@ async fn issue_ticket(
     Ok((
         [(header::CACHE_CONTROL, "private, no-store")],
         axum::Json(PlaybackTicket {
-            stream_url: format!(
-                "/api/v1/{catalog}/{id}/download?ticket={token}"
-            ),
+            stream_url: crate::api::v1::path(format_args!(
+                "/{catalog}/{id}/download?ticket={token}"
+            )),
             expires_at,
         }),
     ))

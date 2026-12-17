@@ -457,6 +457,8 @@ async fn private_catalog_requires_bearer_and_capabilities_stay_public() {
     assert_eq!(genres["items"], json!([]));
     let (_, _, cap) =
         request(&f, "GET", "/api/v1/capabilities", None, None).await;
+    assert_eq!(cap["api_version"], "v1");
+    assert_eq!(cap["server_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(cap["pagination"]["maximum"], 100);
     assert!(!cap.to_string().contains("managed"));
     assert_eq!(

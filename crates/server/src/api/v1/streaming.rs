@@ -898,10 +898,16 @@ async fn issue_ticket(
     .ok_or(ApiError::Conflict(
         "Media ticket limit reached or credential/file changed",
     ))?;
-    Ok(([(header::CACHE_CONTROL,"private, no-store")],axum::Json(
-        PlaybackTicket {stream_url:format!(
-            "/api/v1/recordings/{recording}/files/{file}/stream?ticket={token}"
-        ),expires_at})).into_response())
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        axum::Json(PlaybackTicket {
+            stream_url: crate::api::v1::path(format_args!(
+                "/recordings/{recording}/files/{file}/stream?ticket={token}"
+            )),
+            expires_at,
+        }),
+    )
+        .into_response())
 }
 
 #[cfg(test)]

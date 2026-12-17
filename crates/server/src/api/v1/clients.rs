@@ -1,7 +1,7 @@
 //! Client capabilities, catalog access policy and explicit browser origins.
 
 use axum::{
-    Json, Router,
+    Json,
     extract::{FromRequestParts, Request, State},
     http::{Method, header},
     middleware::{self, Next},
@@ -87,7 +87,7 @@ pub(super) fn router(
         .routes(routes!(capabilities))
         .with_state(Capabilities {
             sharing: settings.sharing.clone(),
-            api_version: "v1",
+            api_version: super::VERSION,
             server_version: env!("CARGO_PKG_VERSION"),
             gravatar_enabled: settings.gravatar_enabled,
             pagination: PageLimits {
@@ -173,50 +173,6 @@ async fn catalog_access(
         axum::http::HeaderValue::from_static("Authorization"),
     );
     response
-}
-
-/// Enable browser access only for configured exact origins, without cookies.
-pub(super) fn cors(router: Router, settings: &ClientSettings) -> Router {
-    if settings.cors_origins.is_empty() {
-        return router;
-    }
-    // Configuration validation guarantees valid header values. Invalid
-    // internal fixtures fail closed instead of adding a wildcard.
-    let origins: Vec<_> = settings
-        .cors_origins
-        .iter()
-        .filter_map(|origin| origin.parse().ok())
-        .collect();
-    router.layer(
-        tower_http::cors::CorsLayer::new()
-            .allow_origin(origins)
-            .allow_methods([
-                Method::GET,
-                Method::HEAD,
-                Method::POST,
-                Method::PUT,
-                Method::DELETE,
-                Method::OPTIONS,
-            ])
-            .allow_headers([
-                header::AUTHORIZATION,
-                header::CONTENT_TYPE,
-                header::RANGE,
-                header::IF_RANGE,
-                header::IF_NONE_MATCH,
-            ])
-            .expose_headers([
-                header::CONTENT_LENGTH,
-                header::CONTENT_RANGE,
-                header::ACCEPT_RANGES,
-                header::ETAG,
-                header::LOCATION,
-                header::RETRY_AFTER,
-                header::WWW_AUTHENTICATE,
-                header::ALLOW,
-            ])
-            .max_age(std::time::Duration::from_secs(600)),
-    )
 }
 
 #[cfg(test)]

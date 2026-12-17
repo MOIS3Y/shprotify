@@ -206,7 +206,8 @@ fn private(value: impl IntoResponse) -> Response {
 
 /// Advertise the polling resource after its durable admission and supervision.
 fn accepted(job: ImportJob) -> Response {
-    let location = format!("/api/v1/me/imports/{}", job.id);
+    let location =
+        crate::api::v1::path(format_args!("/me/imports/{}", job.id));
     private((
         StatusCode::ACCEPTED,
         [(header::LOCATION, location)],
@@ -682,7 +683,9 @@ async fn review(
         suggested_mbid,
         source_url,
         format,
-        stream_url: format!("/api/v1/me/imports/{id}/preview?ticket={token}"),
+        stream_url: crate::api::v1::path(format_args!(
+            "/me/imports/{id}/preview?ticket={token}"
+        )),
     })))
 }
 

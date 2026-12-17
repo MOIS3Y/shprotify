@@ -353,7 +353,7 @@ async fn start_job(
         StatusCode::ACCEPTED,
         [(
             header::LOCATION,
-            format!("/api/v1/metadata/jobs/{}", job.id),
+            crate::api::v1::path(format_args!("/metadata/jobs/{}", job.id)),
         )],
         Json(job),
     )))

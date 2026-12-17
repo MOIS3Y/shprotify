@@ -89,7 +89,10 @@ fn accepted(job: StorageCheck) -> Response {
         StatusCode::ACCEPTED,
         [(
             header::LOCATION,
-            format!("/api/v1/library/storage/checks/{}", job.id),
+            crate::api::v1::path(format_args!(
+                "/library/storage/checks/{}",
+                job.id
+            )),
         )],
         Json(job),
     )

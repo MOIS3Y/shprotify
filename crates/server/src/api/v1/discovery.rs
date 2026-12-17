@@ -581,7 +581,10 @@ fn accepted(job: DiscoveryJob) -> Response {
         StatusCode::ACCEPTED,
         [(
             header::LOCATION,
-            format!("/api/v1/me/discovery/jobs/{}", job.id),
+            crate::api::v1::path(format_args!(
+                "/me/discovery/jobs/{}",
+                job.id
+            )),
         )],
         Json(job),
     ))
@@ -1096,7 +1099,8 @@ async fn export_playlist(
         details,
     )
     .await?;
-    let location = format!("/api/v1/me/playlists/{}", playlist.id);
+    let location =
+        crate::api::v1::path(format_args!("/me/playlists/{}", playlist.id));
     Ok(private((
         StatusCode::CREATED,
         [(header::LOCATION, location)],

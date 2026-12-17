@@ -1,60 +1,24 @@
-//! Versioned HTTP routing and process health endpoint.
+//! Mount versioned APIs, documentation and the optional browser client.
 
-mod achievements;
-mod artists;
-mod audio_analysis;
-mod audio_files;
-mod automation;
-mod avatar;
-mod clients;
-mod configuration;
-mod discovery;
 mod docs;
-mod duplicates;
-mod engagement;
 pub(crate) mod error;
-mod genres;
-mod history;
-mod imports;
-mod insights;
-mod job_history;
-mod lyrics;
-mod metadata;
 mod pagination;
 #[cfg(test)]
 mod permissions;
-mod personal;
-mod playlists;
-mod queue;
-mod recordings;
-mod release_tracks;
-mod releases;
-mod removals;
-mod scans;
-mod search;
-mod security;
-mod sessions;
-mod shares;
-mod storage;
-mod streaming;
-mod users;
-mod wave;
+mod v1;
 
-use axum::{Json, Router};
-use serde::Serialize;
-use utoipa::{OpenApi, ToSchema};
-use utoipa_axum::{router::OpenApiRouter, routes};
+use axum::{
+    Router,
+    http::{Method, header},
+};
+use utoipa::OpenApi;
+use utoipa_axum::router::OpenApiRouter;
 
 use crate::{config::DocsConfig, jobs::ScanService};
 
 use self::error::ApiError;
 
-/// Build the HTTP API without binding a network listener.
-///
-/// Register all routes before the method fallback so unsupported methods on
-/// every registered path receive the same JSON error envelope.
-/// Version-local paths are nested once under `/api/v1` for both HTTP routing
-/// and OpenAPI. Documentation routes are attached at the application root.
+/// Build the full router with local services for request-level tests.
 #[cfg(test)]
 pub(crate) fn router(
     auth: &crate::config::AuthConfig,
@@ -129,130 +93,19 @@ pub(crate) struct Services {
     pub(crate) automation: crate::config::AutomationConfig,
 }
 
-/// Build routes using lifecycles supervised and drained by application
-/// startup.
+/// Mount every operation before applying the common JSON 405 fallback.
+/// The Web fallback must leave unknown API paths as JSON 404 responses.
 pub(crate) fn router_with_services(
     auth: &crate::config::AuthConfig,
     config: &DocsConfig,
     pool: &sqlx::SqlitePool,
-    services: Services,
+    mut services: Services,
 ) -> Router {
-    let Services {
-        web,
-        configuration,
-        storage,
-        lyrics: lyrics_config,
-        scans,
-        audio_analysis,
-        metadata: metadata_service,
-        discovery: discovery_service,
-        imports: imports_service,
-        automation: automation_config,
-        clients: client_settings,
-        removals: removal_service,
-    } = services;
-    let imports_enabled = imports_service.youtube_enabled()
-        || imports_service.links_enabled()
-        || imports_service.upload_limit().is_some();
-    let disk = imports_service.disk();
-    let mut media_roots = scans.roots().as_ref().clone();
-    if let Some(root) = imports_service.media_root() {
-        media_roots.push(root);
-    }
-    let catalog = OpenApiRouter::new()
-        .merge(storage::router(pool.clone(), storage))
-        .merge(artists::router(pool.clone()))
-        .merge(releases::router(pool.clone()))
-        .merge(recordings::router(pool.clone()))
-        .merge(audio_analysis::catalog(
-            pool.clone(),
-            audio_analysis.clone(),
-        ))
-        .merge(release_tracks::router(pool.clone()))
-        .merge(audio_files::router(pool.clone(), scans.roots()))
-        .merge(search::router(pool.clone()))
-        .merge(genres::router(pool.clone()))
-        .merge(clients::catalog(pool.clone()));
-    let media_roots = std::sync::Arc::new(media_roots);
-    let catalog = clients::protect(catalog, pool.clone());
-    let lyrics = crate::lyrics::LyricsService::new(
-        pool.clone(),
-        media_roots.clone(),
-        lyrics_config,
-    );
-    let stream = streaming::StreamState::new(
-        pool.clone(),
-        media_roots.clone(),
-        client_settings.ticket_ttl_seconds,
-        disk.clone(),
-    );
-    let v1 = OpenApiRouter::new()
-        .merge(configuration::router(pool.clone(), configuration))
-        .merge(clients::router(
-            &client_settings,
-            imports_service.youtube_enabled(),
-            imports_service.links_enabled(),
-            imports_service.format(),
-            imports_service.upload_limit(),
-            automation_config.enabled(),
-            clients::LibraryFeatures {
-                external: !scans.roots().is_empty(),
-                audio_analysis: audio_analysis.enabled(),
-                metadata: metadata_service.enabled(),
-                acoustid: metadata_service.acoustid_enabled(),
-            },
-        ))
-        .merge(catalog)
-        .merge(lyrics::router(pool.clone(), lyrics.clone()))
-        .merge(audio_analysis::mixes(pool.clone(), audio_analysis.clone()))
-        .merge(audio_analysis::admin(pool.clone(), audio_analysis.clone()))
-        .merge(removals::router(pool.clone(), removal_service))
-        .routes(routes!(health))
-        .merge(automation::router(
-            pool.clone(),
-            automation_config,
-            !scans.roots().is_empty(),
-            audio_analysis.enabled(),
-        ))
-        .merge(achievements::router(
-            pool.clone(),
-            imports_enabled,
-            discovery_service.radio_enabled(),
-        ))
-        .merge(imports::router(pool.clone(), imports_service))
-        .merge(discovery::router(pool.clone(), discovery_service))
-        .merge(metadata::router(pool.clone(), metadata_service))
-        .merge(streaming::router(stream.clone()))
-        .merge(shares::router(
-            pool.clone(),
-            client_settings.sharing.clone(),
-            stream,
-            lyrics,
-        ))
-        .merge(security::router(pool.clone()))
-        .merge(sessions::router(pool.clone(), *auth))
-        .merge(personal::router(pool.clone()))
-        .merge(avatar::router(
-            pool.clone(),
-            client_settings.gravatar_enabled,
-        ))
-        .merge(history::router(pool.clone()))
-        .merge(insights::router(pool.clone()))
-        .merge(engagement::router(pool.clone()))
-        .merge(queue::router(pool.clone()))
-        .merge(wave::router(
-            pool.clone(),
-            media_roots,
-            audio_analysis,
-            disk,
-        ))
-        .merge(playlists::router(pool.clone()))
-        .merge(users::router(pool.clone()))
-        .merge(duplicates::router(pool.clone()))
-        .merge(scans::router(pool.clone(), scans));
+    let web = services.web.take();
+    let origins = std::mem::take(&mut services.clients.cors_origins);
     let (router, mut schema) =
         OpenApiRouter::with_openapi(docs::ApiDoc::openapi())
-            .nest("/api/v1", v1)
+            .nest(v1::PREFIX, v1::router(auth, pool, services))
             .split_for_parts();
 
     docs::catalog_policy(&mut schema);
@@ -262,7 +115,7 @@ pub(crate) fn router_with_services(
         Some(web) => router.fallback_service(web),
         None => router.fallback(not_found),
     };
-    clients::cors(router, &client_settings)
+    cors(router, &origins)
 }
 
 /// Return a JSON 404 for paths that do not match any API route.
@@ -275,26 +128,47 @@ async fn method_not_allowed() -> ApiError {
     ApiError::MethodNotAllowed
 }
 
-/// Process liveness response; storage readiness is not checked here.
-#[derive(Serialize, ToSchema)]
-struct Health {
-    /// Fixed status indicating the HTTP handler is available.
-    #[schema(example = "ok")]
-    status: &'static str,
-}
-
-/// Report that the process can handle HTTP requests.
-///
-/// This liveness check does not query the database or external services.
-#[utoipa::path(
-    get,
-    path = "/health",
-    tag = "System",
-    operation_id = "get_health",
-    responses((status = 200, description = "Process is alive", body = Health))
-)]
-async fn health() -> Json<Health> {
-    Json(Health { status: "ok" })
+/// Enable browser access only for configured exact origins, without cookies.
+fn cors(router: Router, origins: &[String]) -> Router {
+    if origins.is_empty() {
+        return router;
+    }
+    // Configuration validation guarantees valid header values. Invalid
+    // internal fixtures fail closed instead of adding a wildcard.
+    let origins: Vec<_> = origins
+        .iter()
+        .filter_map(|origin| origin.parse().ok())
+        .collect();
+    router.layer(
+        tower_http::cors::CorsLayer::new()
+            .allow_origin(origins)
+            .allow_methods([
+                Method::GET,
+                Method::HEAD,
+                Method::POST,
+                Method::PUT,
+                Method::DELETE,
+                Method::OPTIONS,
+            ])
+            .allow_headers([
+                header::AUTHORIZATION,
+                header::CONTENT_TYPE,
+                header::RANGE,
+                header::IF_RANGE,
+                header::IF_NONE_MATCH,
+            ])
+            .expose_headers([
+                header::CONTENT_LENGTH,
+                header::CONTENT_RANGE,
+                header::ACCEPT_RANGES,
+                header::ETAG,
+                header::LOCATION,
+                header::RETRY_AFTER,
+                header::WWW_AUTHENTICATE,
+                header::ALLOW,
+            ])
+            .max_age(std::time::Duration::from_secs(600)),
+    )
 }
 
 #[cfg(test)]
