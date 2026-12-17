@@ -185,9 +185,6 @@ fn App() -> Element {
         document::Stylesheet {
             id: "app-palette", href: asset!("/assets/palette.css")
         }
-        document::Link {
-            id: "app-icon", rel: "icon", r#type: "image/svg+xml", sizes: "any"
-        }
         theme::Favicon {}
         document::Stylesheet { href: asset!("/assets/dx-components-theme.css") }
         document::Stylesheet { href: asset!("/assets/main.css") }
@@ -251,6 +248,7 @@ fn Library() -> Element {
         History as HistoryIcon, Link2, ListMusic, Music2, Radio, Users,
     };
     let state: AppState = use_context();
+    session::use_account_avatar(state);
     let Some(account) = state
         .connection
         .read()

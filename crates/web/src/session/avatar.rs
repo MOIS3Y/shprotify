@@ -4,9 +4,61 @@ use dioxus::prelude::*;
 use dioxus_icons::lucide::{CircleQuestionMark, UserRound};
 use dioxus_primitives::tooltip::{Tooltip, TooltipContent, TooltipTrigger};
 
+use shprotify_core::{AvatarSettings, Error};
+
 use crate::{browser::ImageUrl, controls::switch::Switch};
 
 use super::AppState;
+
+#[derive(Clone, Copy)]
+struct AccountAvatarState {
+    settings: Resource<Option<(u64, Result<AvatarSettings, Error>)>>,
+    image: Resource<Option<(u64, ImageUrl)>>,
+}
+
+/// The library is remounted for each session. Share one lookup across
+/// the sidebar and profile, invalidating both on email or consent changes.
+pub(crate) fn use_account_avatar(app: AppState) {
+    let settings = use_resource(move || {
+        let version = (app.avatar_revision)();
+        let snapshot = app.snapshot();
+        async move {
+            let (revision, connection) = snapshot?;
+            if !connection.capabilities().gravatar_enabled {
+                return None;
+            }
+            let result = if connection.account()?.email.is_none() {
+                Ok(AvatarSettings {
+                    available: true,
+                    has_email: false,
+                    enabled: false,
+                })
+            } else {
+                app.check(revision, connection.avatar_settings().await)
+            };
+            Some((version, result))
+        }
+    });
+    let image = use_resource(move || {
+        let version = (app.avatar_revision)();
+        let allowed = matches!(
+            settings.read().as_ref(),
+            Some(Some((loaded, Ok(pref))))
+                if *loaded == version && pref.available
+                    && pref.has_email && pref.enabled
+        );
+        async move {
+            if !allowed {
+                return None;
+            }
+            let (revision, connection) = app.snapshot()?;
+            let artwork =
+                app.check(revision, connection.account_avatar().await);
+            Some((version, ImageUrl::new(artwork.ok()?)?))
+        }
+    });
+    use_context_provider(|| AccountAvatarState { settings, image });
+}
 
 /// Display the account's image, with an initial or profile icon as fallback.
 #[component]
@@ -15,29 +67,14 @@ pub(crate) fn AccountAvatar(
     class: &'static str,
 ) -> Element {
     let app: AppState = use_context();
-    let image = use_resource(move || {
-        let version = ((app.revision)(), (app.avatar_revision)());
-        let snapshot = app.snapshot();
-        async move {
-            let url = match snapshot {
-                Some((revision, connection))
-                    if connection.account().is_some()
-                        && connection.capabilities().gravatar_enabled =>
-                {
-                    app.check(revision, connection.account_avatar().await)
-                        .ok()
-                        .and_then(ImageUrl::new)
-                }
-                _ => None,
-            };
-            (version, url)
-        }
-    });
-    let version = ((app.revision)(), (app.avatar_revision)());
+    let AccountAvatarState { image, .. } = use_context();
+    let version = (app.avatar_revision)();
     let image = image.read();
     let url = image
         .as_ref()
-        .and_then(|(loaded, url)| url.as_ref().filter(|_| *loaded == version));
+        .and_then(Option::as_ref)
+        .filter(|(loaded, _)| *loaded == version)
+        .map(|(_, url)| url);
     rsx! {
         if let Some(url) = url {
             span { class, aria_hidden: "true",
@@ -58,24 +95,12 @@ pub(super) fn AvatarPreference() -> Element {
     let mut app: AppState = use_context();
     let mut busy = use_signal(|| false);
     let mut save_failed = use_signal(|| false);
-    let settings = use_resource(move || {
-        let _ = (app.avatar_revision)();
-        let revision = (app.revision)();
-        let snapshot = app.snapshot();
-        async move {
-            let result = if let Some((_, connection)) = snapshot {
-                Some(app.check(revision, connection.avatar_settings().await))
-            } else {
-                None
-            };
-            (revision, result)
-        }
-    });
+    let AccountAvatarState { settings, .. } = use_context();
     let current = settings.read();
-    let Some((revision, Some(result))) = current.as_ref() else {
+    let Some(Some((version, result))) = current.as_ref() else {
         return rsx! {};
     };
-    if *revision != (app.revision)() {
+    if *version != (app.avatar_revision)() {
         return rsx! {};
     }
     let Ok(preference) = result else {

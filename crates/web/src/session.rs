@@ -18,8 +18,8 @@ use crate::{
 mod avatar;
 mod profile;
 mod security;
-pub(crate) use avatar::AccountAvatar;
 use avatar::AvatarPreference;
+pub(crate) use avatar::{AccountAvatar, use_account_avatar};
 pub(crate) use profile::ProfileFields;
 pub(crate) use security::{KeyManager, ManagedKeys};
 

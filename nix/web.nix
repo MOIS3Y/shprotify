@@ -17,6 +17,7 @@ let
         path: type:
         craneLib.filterCargoSources path type
         || path == toString ../crates/web/Dioxus.toml
+        || path == toString ../crates/web/index.html
         || path == toString ../crates/web/src/controls/LICENSE-MIT
         || lib.hasPrefix "${toString ../crates/web/assets}/" path
         || (lib.hasPrefix "${toString ../crates/web/src/controls}/" path && lib.hasSuffix ".css" path);
