@@ -77,6 +77,7 @@ pub(crate) fn PlaylistPicker() -> Element {
     }
 }
 
+/// Keep the chosen target stable while the user browses playlists.
 #[component]
 fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
     let app: AppState = use_context();

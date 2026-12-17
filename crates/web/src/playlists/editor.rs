@@ -79,6 +79,7 @@ pub(super) fn PlaylistEditor(
     }
 }
 
+/// Keep each occurrence addressable while editing the local track order.
 fn draft_track(
     track: &PlaylistTrack,
     recording: Option<&Recording>,
@@ -121,6 +122,7 @@ fn draft_track(
     }
 }
 
+/// Use the draft order until the owner saves the entire playlist.
 #[component]
 fn SortableTracks() -> Element {
     let items = use_drag_and_drop_list_items();
@@ -151,6 +153,7 @@ fn SortableTracks() -> Element {
     }
 }
 
+/// Remove the selected occurrence from the unsaved draft.
 #[component]
 fn RemoveTrack() -> Element {
     let mut list: DragAndDropContext = use_context();
@@ -177,6 +180,7 @@ fn RemoveTrack() -> Element {
     }
 }
 
+/// Provide explicit moves for listeners who cannot drag rows.
 #[component]
 fn OrderActions(
     id: i64,

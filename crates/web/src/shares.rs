@@ -18,6 +18,7 @@ use dioxus_icons::lucide::{Copy, Pencil, Share2, Trash2};
 use dioxus_primitives::toast::{ToastOptions, use_toast};
 use shprotify_core::{Error, ShareKind, ShareSettings, SharedLink};
 
+/// Identify the shared catalog entity in the link editor.
 fn kind_name(kind: ShareKind) -> &'static str {
     match kind {
         ShareKind::Recording => "Track",
@@ -27,6 +28,7 @@ fn kind_name(kind: ShareKind) -> &'static str {
     }
 }
 
+/// Prefer details supplied by the sharing API.
 fn message(err: Error) -> String {
     if let Error::Http(response) = &err
         && let Some(message) = response.message()
@@ -73,6 +75,7 @@ pub(crate) fn ShareButton(
     }
 }
 
+/// Copy the generated public URL from the current browser session.
 #[component]
 fn CopyLink(url: String, #[props(default)] label: bool) -> Element {
     let toast = use_toast();
@@ -107,6 +110,8 @@ fn CopyLink(url: String, #[props(default)] label: bool) -> Element {
     }
 }
 
+/// Apply server policy to expiration and download options, preserving
+/// the current expiration when editing an existing link.
 #[component]
 fn ShareEditor(
     kind: ShareKind,
@@ -281,6 +286,7 @@ fn ShareEditor(
     }
 }
 
+/// Page through published links and refresh the list after an edit or revoke.
 #[component]
 pub(crate) fn SharedLinksPage() -> Element {
     let app: AppState = use_context();
