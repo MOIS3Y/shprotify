@@ -2,8 +2,19 @@
 
 use shprotify_sdk::{PlaybackReport, PlaybackTarget};
 
-/// Excerpt bounds in milliseconds for a Year in Music card. Prefer 35%
-/// into the recording, moving earlier to fit up to twenty seconds.
+/// Choose a Year in Music excerpt as a half-open range in milliseconds.
+///
+/// Start 35% into the track when possible, moving earlier to fit up to
+/// twenty seconds. Nonpositive durations yield an empty range.
+///
+/// # Examples
+///
+/// ```
+/// use shprotify_core::story_excerpt;
+///
+/// assert_eq!(story_excerpt(180_000), 63_000..83_000);
+/// assert_eq!(story_excerpt(12_000), 0..12_000);
+/// ```
 #[must_use]
 pub fn story_excerpt(duration_ms: i64) -> std::ops::Range<i64> {
     let duration = duration_ms.max(0);
@@ -25,6 +36,9 @@ pub enum Repeat {
 }
 
 /// Traversal state for a queue with one-based occurrence numbers.
+///
+/// Pass positions in `1..=size`, even when multiple positions refer to
+/// the same recording. Call [`Self::reset`] after changing the order.
 #[derive(Default)]
 pub struct PlaybackOrder {
     /// Repeat mode.
@@ -103,7 +117,10 @@ impl PlaybackOrder {
     }
 
     /// Skip unavailable occurrences without adding them to shuffle history.
-    /// A wrapped search visits the queue at most once.
+    ///
+    /// Uses the same inputs as [`Self::next`]. The predicate receives
+    /// one-based positions and may be called repeatedly for a position.
+    /// Returns `None` if no playable occurrence remains in this traversal.
     pub fn next_available(
         &mut self,
         current: i64,
@@ -158,7 +175,27 @@ impl PlaybackOrder {
     }
 }
 
-/// Accumulate observed media progress without counting seeks or pauses.
+/// Measure playback for one [`PlaybackReport`].
+///
+/// Record the start in Unix seconds. During playback, supply media
+/// positions and a monotonic clock in milliseconds. Use [`Self::interrupt`]
+/// at a pause or seek so the next sample starts a fresh interval.
+///
+/// # Examples
+///
+/// ```
+/// use shprotify_core::Listening;
+///
+/// let mut play = Listening::new("play-42".into(), 17, 1_700_000_000);
+/// play.observe(0, 0);
+/// play.observe(1_000, 1_000);
+/// play.interrupt(); // Seek to the one-minute mark.
+/// play.observe(60_000, 1_500);
+/// play.observe(62_000, 3_500);
+///
+/// let report = play.finish(Some(180_000)).unwrap();
+/// assert_eq!(report.listened_ms, 3_000);
+/// ```
 #[derive(Clone)]
 pub struct Listening {
     report: PlaybackReport,
@@ -166,7 +203,8 @@ pub struct Listening {
 }
 
 impl Listening {
-    /// Begin one play with a caller-generated idempotency key.
+    /// Begin a library play with a unique event ID and Unix start time
+    /// in seconds. Reuse the ID only for retries of this play.
     pub fn new(id: String, recording: i64, started_at: i64) -> Self {
         Self::for_target(
             id,
@@ -178,7 +216,8 @@ impl Listening {
         )
     }
 
-    /// Begin one play using the queue context supplied by the client.
+    /// Begin a library or discovery play with a unique event ID and
+    /// `started_at` in Unix seconds.
     pub fn for_target(
         id: String,
         target: PlaybackTarget,
@@ -196,7 +235,8 @@ impl Listening {
         }
     }
 
-    /// Attach the optional release context from the selected queue entry.
+    /// Set the release context for a library play. Discovery plays
+    /// are unchanged.
     pub fn with_release(mut self, release: Option<i64>) -> Self {
         if let PlaybackTarget::Library { release_id, .. } =
             &mut self.report.target
@@ -233,7 +273,10 @@ impl Listening {
         }
     }
 
-    /// Save a local recovery point without interrupting playback.
+    /// Build a recovery report without interrupting playback.
+    ///
+    /// The caller persists the report. Duration and the `None` result
+    /// follow [`Self::finish`].
     ///
     /// Submit only the final report or, if interrupted, the last recovery
     /// point. Different snapshots of one event must never be submitted.
@@ -241,7 +284,7 @@ impl Listening {
         self.clone().finish(duration)
     }
 
-    /// Finalize a report with positive listening time.
+    /// Return the final report, or `None` if no play time was observed.
     ///
     /// If `duration` is a positive media length in milliseconds, include it
     /// and cap listening time at that duration. Retain the returned report

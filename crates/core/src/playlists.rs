@@ -18,7 +18,7 @@ impl Connection {
     ///
     /// # Errors
     ///
-    /// Requires sign-in and returns paging or request errors.
+    /// Requires a signed-in account and valid pagination.
     pub async fn playlists(
         &self,
         limit: i64,
@@ -33,7 +33,7 @@ impl Connection {
     ///
     /// # Errors
     ///
-    /// Requires sign-in and returns paging or request errors.
+    /// Requires a signed-in account and valid pagination.
     pub async fn published_playlists(
         &self,
         limit: i64,
@@ -128,7 +128,8 @@ impl Connection {
     ///
     /// # Errors
     ///
-    /// Requires sign-in and returns lookup, conflict, or request errors.
+    /// A stale version returns HTTP 409. Reload [`Self::playlist`] before
+    /// applying another edit.
     pub async fn edit_playlist(
         &self,
         id: i64,
@@ -151,7 +152,8 @@ impl Connection {
     ///
     /// # Errors
     ///
-    /// Requires sign-in and returns validation, conflict or request errors.
+    /// A stale version returns HTTP 409. Reload [`Self::playlist`] before
+    /// applying another edit.
     pub async fn edit_playlist_with_visibility(
         &self,
         id: i64,
@@ -176,7 +178,8 @@ impl Connection {
     ///
     /// # Errors
     ///
-    /// Requires sign-in and returns lookup, conflict, or request errors.
+    /// A stale version returns HTTP 409. Reload [`Self::playlist`] before
+    /// applying another edit.
     pub async fn delete_playlist(
         &self,
         id: i64,
@@ -203,7 +206,11 @@ impl Connection {
             .await
     }
 
-    /// Read all occurrences from the same playlist version.
+    /// Read all occurrences of an owned playlist at a single version.
+    ///
+    /// Use the returned version with [`Self::replace_playlist_tracks`] to
+    /// avoid overwriting concurrent edits. For playback of another account’s
+    /// published playlist, use [`Self::playable_playlist_snapshot`].
     ///
     /// # Errors
     ///
@@ -223,7 +230,25 @@ impl Connection {
     /// # Errors
     ///
     /// Returns access or request errors, including unpublication during
-    /// paging, and [Error::PlaylistChanged] for differing versions.
+    /// paging, and [`Error::PlaylistChanged`] for differing versions.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use shprotify_core::{Connection, Error};
+    ///
+    /// async fn load(server: &Connection, id: i64) -> Result<(), Error> {
+    ///     let list = server.playable_playlist_snapshot(id).await?;
+    ///     let ids: Vec<_> = list.tracks.iter()
+    ///         .map(|track| track.recording_id)
+    ///         .collect();
+    ///     if !ids.is_empty() {
+    ///         let queue = server.queue().await?;
+    ///         server.replace_queue(queue.version, &ids, Some(1), 0).await?;
+    ///     }
+    ///     Ok(())
+    /// }
+    /// ```
     pub async fn playable_playlist_snapshot(
         &self,
         id: i64,
@@ -239,6 +264,8 @@ impl Connection {
         self.collect_playlist_snapshot(id, page, shared).await
     }
 
+    /// Keep the same access route and version across page boundaries.
+    /// A concurrent edit can otherwise reorder tracks across pages.
     async fn collect_playlist_snapshot(
         &self,
         id: i64,
@@ -271,7 +298,8 @@ impl Connection {
     ///
     /// # Errors
     ///
-    /// Requires sign-in. A stale version returns HTTP 409.
+    /// A stale version returns HTTP 409. Reload [`Self::playlist`] before
+    /// applying another edit.
     pub async fn replace_playlist_tracks(
         &self,
         id: i64,
@@ -292,7 +320,8 @@ impl Connection {
     ///
     /// # Errors
     ///
-    /// Returns errors from loading or replacing the current track order.
+    /// Returns [`Error::PlaylistChanged`] if pages disagree or HTTP 409 if the
+    /// write races with another edit. No automatic retry is attempted.
     pub async fn append_playlist_track(
         &self,
         id: i64,
@@ -301,11 +330,15 @@ impl Connection {
         self.append_playlist_tracks(id, &[recording]).await
     }
 
-    /// Append ordered occurrences in one version-checked playlist update.
+    /// Append recording IDs in order, preserving duplicates.
+    ///
+    /// This loads the entire playlist and writes it once. Prefer one batch
+    /// over calling [`Self::append_playlist_track`] for each recording.
     ///
     /// # Errors
     ///
-    /// Returns errors from loading or replacing the current track order.
+    /// Returns [`Error::PlaylistChanged`] if pages disagree or HTTP 409 if the
+    /// write races with another edit. No automatic retry is attempted.
     pub async fn append_playlist_tracks(
         &self,
         id: i64,
