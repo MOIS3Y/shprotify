@@ -16,6 +16,7 @@ use crate::{
     session::AppState,
 };
 
+/// Require confirmation before accepting a replacement volume.
 #[component]
 pub(super) fn ManagedStorage() -> Element {
     let app: AppState = use_context();
@@ -38,7 +39,7 @@ pub(super) fn ManagedStorage() -> Element {
         spawn(async move {
             let result = connection.start_storage_check(path.as_deref()).await;
             if let Err(e) = app.check(revision, result) {
-                error.set(Some(super::scans::error_message(&e)));
+                error.set(Some(super::error_message(&e)));
             }
             query.restart();
             busy.set(false);
@@ -161,6 +162,7 @@ pub(super) fn ManagedStorage() -> Element {
     })
 }
 
+/// Schedule one refresh. The next status determines whether to poll again.
 #[component]
 fn PollCheck(on_refresh: EventHandler<()>) -> Element {
     use_future(move || async move {
@@ -170,6 +172,7 @@ fn PollCheck(on_refresh: EventHandler<()>) -> Element {
     rsx! {}
 }
 
+/// Page through missing objects only after the check has finished.
 #[component]
 fn MissingTracks() -> Element {
     let offset = use_signal(|| 0);

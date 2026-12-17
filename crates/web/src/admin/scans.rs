@@ -3,9 +3,9 @@
 use dioxus::{hooks::UseResourceState, prelude::*};
 use dioxus_icons::lucide::{ChevronRight, RefreshCw, ScanLine, TriangleAlert};
 use dioxus_primitives::toast::{ToastOptions, use_toast};
-use gloo_timers::future::TimeoutFuture;
-use shprotify_core::{Error, ScanJob, ScanStatus};
+use shprotify_core::{ScanJob, ScanStatus};
 
+use super::error_message;
 use crate::{
     Route,
     catalog::{Pagination, query_view, use_catalog},
@@ -19,7 +19,7 @@ use crate::{
 
 const RECENT_SCANS: i64 = 10;
 const HISTORY_PAGE_SIZE: i64 = 25;
-const POLL_INTERVAL_MS: u32 = 1_500;
+
 const STALL_WARNING_SECONDS: u64 = 5 * 60;
 
 /// Run incremental scans and show the latest reports.
@@ -194,40 +194,15 @@ pub(super) fn FullScanHistory() -> Element {
 /// Poll only while this running job is visible on the administration page.
 #[component]
 fn LiveScan(initial: ScanJob, on_finish: EventHandler<()>) -> Element {
-    let app: AppState = use_context();
     let id = initial.id;
-    let mut current = use_signal(|| initial);
-    let mut notice = use_signal(|| None::<String>);
-    use_future(move || async move {
-        loop {
-            TimeoutFuture::new(POLL_INTERVAL_MS).await;
-            let Some((revision, connection)) = app.snapshot() else {
-                return;
-            };
-            let result =
-                app.check(revision, connection.library_scan(id).await);
-            if revision != *app.revision.peek() {
-                return;
-            }
-            match result {
-                Ok(scan) if scan.status == ScanStatus::Running => {
-                    notice.set(None);
-                    current.set(scan);
-                }
-                Ok(_) => {
-                    on_finish.call(());
-                    return;
-                }
-                Err(Error::Http(error))
-                    if error.status().is_client_error() =>
-                {
-                    on_finish.call(());
-                    return;
-                }
-                Err(error) => notice.set(Some(error_message(&error))),
-            }
-        }
-    });
+    let (current, notice) = super::use_live_job(
+        initial,
+        on_finish,
+        move |connection| async move {
+            let scan = connection.library_scan(id).await?;
+            Ok((scan.status == ScanStatus::Running).then_some(scan))
+        },
+    );
 
     let scan = current.read();
     rsx! {
@@ -258,6 +233,7 @@ fn LiveScan(initial: ScanJob, on_finish: EventHandler<()>) -> Element {
     }
 }
 
+/// Share the report layout between recent scans and paginated history.
 fn scan_table<'a>(
     reports: impl Iterator<Item = &'a ScanJob> + Clone,
     mut selected: Signal<Option<i64>>,
@@ -352,6 +328,7 @@ fn scan_table<'a>(
     }
 }
 
+/// Load issue details only for the selected scan.
 #[component]
 fn ScanIssues(id: i64, total: i64) -> Element {
     let offset = use_signal(|| 0);
@@ -378,6 +355,7 @@ fn ScanIssues(id: i64, total: i64) -> Element {
     }
 }
 
+/// Use the same status labels for scans and audio analysis.
 #[component]
 pub(super) fn ScanState(status: ScanStatus) -> Element {
     let (label, state) = match status {
@@ -387,13 +365,4 @@ pub(super) fn ScanState(status: ScanStatus) -> Element {
         ScanStatus::Interrupted => ("Interrupted", "interrupted"),
     };
     rsx! { span { class: "scan-state", "data-status": state, "{label}" } }
-}
-
-pub(super) fn error_message(error: &Error) -> String {
-    if let Error::Http(response) = error
-        && let Some(message) = response.message()
-    {
-        return message.to_owned();
-    }
-    error.to_string()
 }

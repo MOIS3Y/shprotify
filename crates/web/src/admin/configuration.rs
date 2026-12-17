@@ -79,6 +79,7 @@ pub(super) fn Configuration() -> Element {
     })
 }
 
+/// Display a setting alongside its source and environment override.
 #[component]
 fn SettingRow(row: Setting) -> Element {
     let toast = use_toast();
@@ -144,6 +145,7 @@ fn SettingRow(row: Setting) -> Element {
     }
 }
 
+/// Render typed configuration values without changing the source data.
 fn display_value(value: &Value) -> Element {
     let text = match value {
         Value::Bool(true) => return rsx! {strong { "Enabled" }},

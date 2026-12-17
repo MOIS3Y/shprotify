@@ -54,6 +54,7 @@ pub(super) fn use_schedule(
     schedule
 }
 
+/// Update countdowns locally between schedule requests.
 #[component]
 pub(super) fn ScheduleStatus(
     schedule: AutomationSchedule,
@@ -146,6 +147,7 @@ pub(super) fn ScheduleStatus(
     }
 }
 
+/// Omit the date only for events occurring today in local time.
 fn schedule_time(timestamp: i64, today: &str) -> Element {
     let (label, datetime) = displayed_date(timestamp);
     let short = label
@@ -156,6 +158,7 @@ fn schedule_time(timestamp: i64, today: &str) -> Element {
     rsx! { time { datetime, title: "{label}", "{short}" } }
 }
 
+/// Prefer the matching job’s final state while the scheduler catches up.
 fn attempt_status(
     schedule: &AutomationSchedule,
     job: Option<(i64, ScanStatus)>,
@@ -178,10 +181,12 @@ fn attempt_status(
     }
 }
 
+/// Read browser wall time in the units used by the schedule API.
 fn unix_seconds() -> i64 {
     (js_sys::Date::now() / 1_000.0) as i64
 }
 
+/// Format intervals for the compact schedule display.
 pub(super) fn elapsed(seconds: i64) -> String {
     match seconds {
         0..=59 => format!("{seconds} s"),

@@ -11,6 +11,9 @@ use dioxus::prelude::*;
 use dioxus_icons::lucide::ArrowLeft;
 use dioxus_primitives::tabs::{TabContent, TabList, TabTrigger, Tabs};
 
+use gloo_timers::future::TimeoutFuture;
+use shprotify_core::{Connection, Error};
+
 use crate::{Route, session::AppState};
 
 /// Show server operations to the authenticated administrator.
@@ -71,6 +74,7 @@ pub(crate) fn AnalysisHistoryPage() -> Element {
     }
 }
 
+/// Gate direct history links with the same role check as the main tabs.
 #[component]
 fn AdminPage(
     title: &'static str,
@@ -101,4 +105,58 @@ fn AdminPage(
             }
         }
     }
+}
+
+/// Poll only while the live panel is mounted. Each endpoint returns its
+/// running job or None when the parent should reload the persisted history.
+/// Keep the last good progress during transient errors and stop on a 4xx.
+fn use_live_job<T, F>(
+    initial: T,
+    on_finish: EventHandler<()>,
+    fetch: impl Fn(Connection) -> F + Copy + 'static,
+) -> (Signal<T>, Signal<Option<String>>)
+where
+    T: 'static,
+    F: Future<Output = Result<Option<T>, Error>> + 'static,
+{
+    let app: AppState = use_context();
+    let mut current = use_signal(|| initial);
+    let mut notice = use_signal(|| None::<String>);
+    use_future(move || async move {
+        loop {
+            TimeoutFuture::new(1_500).await;
+            let Some((revision, connection)) = app.snapshot() else {
+                return;
+            };
+            let result = app.check(revision, fetch(connection).await);
+            if revision != *app.revision.peek() {
+                return;
+            }
+            match result {
+                Ok(Some(job)) => {
+                    notice.set(None);
+                    current.set(job);
+                }
+                Ok(None) => break,
+                Err(Error::Http(error))
+                    if error.status().is_client_error() =>
+                {
+                    break;
+                }
+                Err(error) => notice.set(Some(error_message(&error))),
+            }
+        }
+        on_finish.call(());
+    });
+    (current, notice)
+}
+
+/// Prefer server explanations when reporting administrative failures.
+fn error_message(error: &Error) -> String {
+    if let Error::Http(response) = error
+        && let Some(message) = response.message()
+    {
+        return message.to_owned();
+    }
+    error.to_string()
 }

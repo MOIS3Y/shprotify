@@ -3,8 +3,7 @@
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{AudioLines, ChevronRight, RefreshCw};
 use dioxus_primitives::toast::{ToastOptions, use_toast};
-use gloo_timers::future::TimeoutFuture;
-use shprotify_core::{AudioAnalysisJob, Error, ScanStatus};
+use shprotify_core::{AudioAnalysisJob, ScanStatus};
 
 use crate::{
     Route,
@@ -17,7 +16,7 @@ use crate::{
     session::AppState,
 };
 
-use super::scans::{ScanState, error_message};
+use super::{error_message, scans::ScanState};
 
 const RECENT_RUNS: i64 = 10;
 const HISTORY_PAGE_SIZE: i64 = 25;
@@ -172,48 +171,23 @@ pub(super) fn FullAnalysisHistory() -> Element {
     }
 }
 
+/// Stop following the latest job if another run takes its place.
 #[component]
 fn LiveAnalysis(
     initial: AudioAnalysisJob,
     on_finish: EventHandler<()>,
 ) -> Element {
-    let app: AppState = use_context();
     let id = initial.id;
-    let mut job = use_signal(|| initial);
-    let mut notice = use_signal(|| None::<String>);
-    use_future(move || async move {
-        loop {
-            TimeoutFuture::new(1_500).await;
-            let Some((revision, connection)) = app.snapshot() else {
-                return;
-            };
-            let result =
-                app.check(revision, connection.audio_analysis().await);
-            if revision != *app.revision.peek() {
-                return;
-            }
-            match result {
-                Ok(status) => {
-                    let Some(current) = status.latest.filter(|current| {
-                        current.id == id
-                            && current.status == ScanStatus::Running
-                    }) else {
-                        on_finish.call(());
-                        return;
-                    };
-                    notice.set(None);
-                    job.set(current);
-                }
-                Err(Error::Http(error))
-                    if error.status().is_client_error() =>
-                {
-                    on_finish.call(());
-                    return;
-                }
-                Err(error) => notice.set(Some(error_message(&error))),
-            }
-        }
-    });
+    let (job, notice) = super::use_live_job(
+        initial,
+        on_finish,
+        move |connection| async move {
+            let status = connection.audio_analysis().await?;
+            Ok(status.latest.filter(|job| {
+                job.id == id && job.status == ScanStatus::Running
+            }))
+        },
+    );
     rsx! {
         {job_report(&job.read())}
         if let Some(message) = notice.read().as_ref() {
@@ -224,6 +198,7 @@ fn LiveAnalysis(
     }
 }
 
+/// Display live counters while the history still holds the initial report.
 fn job_report(job: &AudioAnalysisJob) -> Element {
     let processed = job.analyzed + job.failed;
     rsx! {
@@ -245,6 +220,7 @@ fn job_report(job: &AudioAnalysisJob) -> Element {
     }
 }
 
+/// Use one report layout for recent runs and the full history.
 fn analysis_table(
     jobs: &[AudioAnalysisJob],
     mut selected: Signal<Option<i64>>,
@@ -322,6 +298,7 @@ fn analysis_table(
     }
 }
 
+/// Fetch errors on demand for the expanded run.
 #[component]
 fn AnalysisErrors(id: i64) -> Element {
     let offset = use_signal(|| 0);
@@ -353,6 +330,7 @@ fn AnalysisErrors(id: i64) -> Element {
     }
 }
 
+/// A zero analysis window means the entire track.
 fn analysis_mode(seconds: u32) -> String {
     if seconds == 0 {
         "Whole tracks".into()

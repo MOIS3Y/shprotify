@@ -17,7 +17,7 @@ use crate::{
     session::AppState,
 };
 
-use super::scans::error_message;
+use super::error_message;
 
 const RETENTION_DAYS: [u32; 3] = [7, 30, 90];
 
@@ -34,6 +34,7 @@ pub(super) fn started_at(timestamp: &str) -> Element {
     rsx! { time { datetime: "{utc}", title: "{utc}", "{local}" } }
 }
 
+/// Confirm the retention window before removing completed job records.
 #[component]
 pub(super) fn ClearOldRuns(
     audio_analysis: bool,
