@@ -187,7 +187,26 @@ fn App() -> Element {
         }
         theme::Favicon {}
         document::Stylesheet { href: asset!("/assets/dx-components-theme.css") }
-        document::Stylesheet { href: asset!("/assets/main.css") }
+        // Source order breaks ties between global rules. Keep shared
+        // table overrides last, after all feature-specific columns.
+        for href in [
+            asset!("/assets/main.css"),
+            asset!("/assets/styles/catalog.css"),
+            asset!("/assets/styles/insights.css"),
+            asset!("/assets/styles/tracks.css"),
+            asset!("/assets/styles/player.css"),
+            asset!("/assets/styles/account.css"),
+            asset!("/assets/styles/server.css"),
+            asset!("/assets/styles/metadata.css"),
+            asset!("/assets/styles/playlists.css"),
+            asset!("/assets/styles/discovery.css"),
+            asset!("/assets/styles/imports.css"),
+            asset!("/assets/styles/states.css"),
+            asset!("/assets/styles/review.css"),
+            asset!("/assets/styles/compact-tables.css"),
+        ] {
+            document::Stylesheet { href }
+        }
         if guest { player::guest::GuestPage {} }
         else { AccountApp {} }
     }

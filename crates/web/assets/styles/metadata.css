@@ -1,0 +1,429 @@
+/* Dialog layout and metadata editor */
+
+.playlist-overlay, .metadata-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: color-mix(in srgb, var(--color-scrim) 55%, transparent);
+}
+.metadata-dialog {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: .75rem;
+  box-sizing: border-box;
+  width: min(100%, 34rem);
+  max-height: 85dvh;
+  padding: clamp(.85rem, 3vw, 1.25rem);
+  border: 1px solid var(--color-border);
+  border-radius: .75rem;
+  background: var(--color-surface);
+  overflow: hidden;
+}
+.catalog-metadata-dialog { width: min(100%, 42rem); }
+.metadata-dialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.metadata-dialog h2 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+.metadata-dialog p { margin: 0; }
+.metadata-dialog-body {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+}
+.metadata-tabs {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+.metadata-tabs[hidden] { display: none; }
+.metadata-dialog .for-you-tabs { margin: 0 3px; }
+.metadata-panel:not([hidden]) {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+}
+.metadata-panel-body {
+  min-width: 0;
+  min-height: 0;
+  align-content: start;
+  overflow: auto;
+  padding: .8rem 3px 3px;
+  padding-inline-end: .65rem;
+  scrollbar-gutter: stable;
+}
+.metadata-dialog .for-you-tabs :is([role="tab"], a):focus-visible,
+.metadata-panel:focus-visible {
+  outline: 2px solid var(--color-accent-focus);
+  outline-offset: -2px;
+}
+.metadata-fields, .metadata-credits, .metadata-apply {
+  display: grid;
+  gap: .55rem;
+  min-width: 0;
+}
+.catalog-metadata-dialog .metadata-fields,
+.import-review-form .metadata-fields {
+  grid-template-columns: minmax(0, 1fr);
+}
+.catalog-metadata-dialog :is(
+  .metadata-artist-results button, .placement-entry strong
+) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Manual fields, credits, releases, and genres. */
+
+.metadata-fields > label { margin-block-start: .2rem; }
+.metadata-title-row {
+  display: grid;
+  gap: .55rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 35rem) {
+  .metadata-title-row:has(.metadata-title-year) {
+    grid-template-columns: minmax(0, 3fr) minmax(8.5rem, 1fr);
+    align-items: end;
+    gap: .75rem;
+  }
+}
+#catalog-description {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  padding: .5rem .75rem;
+  border: 1px solid var(--color-border);
+  border-radius: .5rem;
+  background: var(--color-control-surface);
+  color: inherit;
+  font: inherit;
+}
+#catalog-description:focus-visible {
+  outline: 2px solid var(--color-accent-focus);
+  outline-offset: 2px;
+}
+
+.metadata-input-action {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .5rem;
+}
+.metadata-input-action input { min-width: 0; }
+.metadata-choice-options {
+  border: 1px solid var(--color-border);
+  border-radius: .5rem;
+  background: var(--color-control-surface);
+}
+.metadata-choice-picker .metadata-artist-results {
+  max-height: 15rem;
+  overflow-y: auto;
+  padding: .2rem;
+}
+.metadata-choice-create { padding: .2rem; }
+.metadata-artist-results + .metadata-choice-create {
+  border-block-start: 1px solid var(--color-border);
+}
+.metadata-choice-picker .metadata-choice-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: .15rem;
+  width: 100%;
+  padding: .45rem .65rem;
+  line-height: 1.3;
+  min-height: 2rem;
+  text-align: start;
+}
+.metadata-choice-result span { display: flex; align-items: center; gap: .45rem; }
+.metadata-choice-empty { margin: 0; font-size: .875rem; }
+.metadata-placement-header,
+.metadata-review-status,
+.metadata-musicbrainz-link {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+}
+.metadata-placement-header { min-width: 0; gap: .3rem; }
+.metadata-placement-header strong { min-width: 0; }
+.metadata-review-status {
+  justify-content: space-between;
+  padding: .65rem .75rem;
+  border: 1px solid var(--color-border);
+  border-radius: .5rem;
+}
+.metadata-review-status div { display: grid; gap: .15rem; }
+.metadata-review-status .muted { font-size: .875rem; }
+.metadata-musicbrainz-link { flex-wrap: wrap; }
+.metadata-lookup-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: .5rem;
+}
+.metadata-release-type-trigger { inline-size: 100%; }
+.metadata-release-type-options {
+  max-block-size: min(13rem, 27dvh);
+  overflow: auto;
+}
+.metadata-credit-list, .metadata-artist-results, .metadata-candidates {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.metadata-new-label {
+  flex: none;
+  color: var(--color-success);
+  font-size: .75rem;
+  font-weight: 650;
+}
+.metadata-credit-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+.metadata-credit-list li {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+  min-width: 0;
+  padding-inline-start: .5rem;
+  border: 1px solid var(--color-border);
+  border-radius: .5rem;
+  overflow-wrap: anywhere;
+}
+
+.placement-editor {
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: .5rem;
+}
+.metadata-release-placements { container: metadata-placements / inline-size; }
+.metadata-release-placements .placement-entry {
+  padding: .35rem 0 .6rem;
+  border-block-end: 1px solid var(--color-border);
+}
+.metadata-placement-row {
+  --placement-control-height: 2rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "release numbers remove";
+  align-items: end;
+  gap: .55rem;
+}
+.metadata-placement-row .metadata-placement-header { grid-area: release; }
+.metadata-placement-remove {
+  display: flex;
+  align-items: center;
+  grid-area: remove;
+}
+.metadata-placement-row :is(.metadata-placement-header, .metadata-placement-remove) {
+  min-block-size: var(--placement-control-height);
+}
+.metadata-placement-row .placement-numbers {
+  grid-area: numbers;
+  grid-template-columns: repeat(2, 4rem);
+  gap: .4rem;
+  font-size: .75rem;
+  color: var(--color-muted-text);
+}
+.metadata-placement-row .placement-numbers input {
+  block-size: var(--placement-control-height);
+  padding-block: 0;
+  color: var(--color-text);
+}
+@container metadata-placements (max-width: 26rem) {
+  .metadata-placement-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "release remove" "numbers numbers";
+    row-gap: .35rem;
+  }
+}
+.placement-numbers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 6.75rem));
+  gap: .65rem;
+}
+.placement-numbers input {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.genre-mode-action { justify-self: start; }
+
+/* External matches and confirmation. */
+
+.metadata-candidates {
+  display: grid;
+  gap: .35rem;
+}
+.metadata-candidate-row { position: relative; }
+.metadata-candidates .metadata-candidate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  gap: .2rem;
+  padding: .65rem .75rem;
+  border: 1px solid var(--color-border);
+  cursor: pointer;
+  line-height: 1.4;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.metadata-candidate[aria-pressed="true"] { border-color: var(--color-accent); }
+.metadata-candidate-row:has(.metadata-candidate-link) .metadata-candidate {
+  padding-inline-end: 3.25rem;
+}
+.metadata-candidate-link {
+  position: absolute;
+  inset-block-start: .4rem;
+  inset-inline-end: .4rem;
+  display: grid;
+  place-items: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  border-radius: .5rem;
+  color: var(--color-muted-text);
+}
+.metadata-candidate-link:hover {
+  background: var(--color-hover-surface);
+  color: var(--color-text);
+}
+.metadata-candidate-link:focus-visible { outline-offset: -2px; }
+.metadata-candidate-link svg { display: block; }
+.metadata-candidate-releases {
+  display: grid;
+  gap: .15rem;
+  margin-block: .2rem;
+  padding-inline-start: .5rem;
+  border-inline-start: 2px solid var(--color-border);
+  color: var(--color-muted-text);
+  font-size: .8125rem;
+}
+.metadata-candidate small {
+  color: var(--color-muted-text);
+  font-variant-numeric: tabular-nums;
+}
+.metadata-apply {
+  border-top: 1px solid var(--color-border);
+  padding-block-start: .65rem;
+}
+.metadata-apply > label {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+}
+.metadata-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .65rem 1rem;
+  padding-block-start: .75rem;
+  margin-block-start: .55rem;
+  border-block-start: 1px solid var(--color-border);
+}
+.metadata-footer > :last-child { margin-inline-start: auto; }
+.metadata-delete-footer { justify-content: flex-end; }
+.metadata-delete-footer > :last-child { margin-inline-start: 0; }
+.metadata-footer .metadata-delete-trigger[data-style="outline"] {
+  border-color: color-mix(in srgb, var(--color-danger) 65%, var(--color-border));
+  background: color-mix(in srgb, var(--color-danger) 8%, var(--color-surface));
+  color: var(--color-danger);
+}
+.metadata-footer .metadata-delete-trigger[data-style="outline"]:hover:not(:disabled) {
+  border-color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger) 16%, var(--color-surface));
+  color: var(--color-danger);
+}
+.metadata-footer .metadata-delete-trigger[data-style="outline"]:focus-visible {
+  outline-color: var(--color-danger);
+}
+.metadata-danger-zone {
+  background: color-mix(in srgb, var(--color-danger) 10%, var(--color-surface));
+  display: grid;
+  gap: .65rem;
+  padding: .85rem;
+  border: 1px solid color-mix(
+    in srgb, var(--color-danger) 45%, var(--color-border)
+  );
+  border-radius: .65rem;
+  overflow-wrap: anywhere;
+}
+.metadata-danger-zone h3 {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: 1rem;
+}
+
+/* Artwork sources and previews. */
+
+.artwork-editor, .artwork-source {
+  display: grid;
+  min-width: 0;
+  gap: .55rem;
+}
+.artwork-editor { gap: .9rem; }
+.artwork-current, .artwork-review {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: .8rem;
+  padding: .8rem;
+  border: 1px solid var(--color-border);
+  border-radius: .65rem;
+  background: var(--color-control-surface);
+}
+.artwork-review:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+.artwork-current .cover { width: clamp(3.75rem, 19vw, 5rem); }
+.artwork-review .artwork-preview { width: clamp(3.75rem, 19vw, 6.5rem); }
+.artwork-preview img { object-fit: contain; }
+.artwork-current h3, .artwork-review h3 {
+  margin: 0 0 .2rem;
+  font-size: .9rem;
+}
+.artwork-current p, .artwork-review p { font-size: .8125rem; }
+.artwork-current button { margin-block-start: .35rem; }
+.artwork-source label {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+}
+.artwork-source input[type="file"] {
+  display: block;
+  width: 100%;
+}
+.artwork-source input[type="file"]::file-selector-button {
+  margin-inline-end: .5rem;
+  padding: .45rem .65rem;
+  border: 1px solid var(--color-border);
+  border-radius: .5rem;
+  background: var(--color-control-surface);
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+.artwork-source input[type="file"]:focus-visible {
+  outline: 2px solid var(--color-accent-focus);
+  outline-offset: 2px;
+}
+.artwork-review-copy { overflow-wrap: anywhere; }
+.artwork-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  margin-block-start: .55rem;
+}

@@ -1,0 +1,163 @@
+/* Empty states shared by catalog, collections, and activity pages. */
+.empty-state[data-slot="card"] {
+  display: flex;
+  align-items: flex-start;
+  gap: .9rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid var(--color-border);
+  border-radius: .75rem;
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: none;
+}
+.empty-state-icon {
+  display: grid;
+  flex: 0 0 2.75rem;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: .65rem;
+  background: color-mix(in srgb, var(--color-accent) 12%,
+      var(--color-surface));
+  color: var(--color-accent);
+}
+.empty-state-content { min-width: 0; }
+.empty-state h3 {
+  margin: 0;
+  font-size: .95rem;
+}
+.empty-state p {
+  margin: .25rem 0 0;
+  color: var(--color-muted-text);
+}
+.empty-state :is(.for-you-link, button) { margin-block-start: .55rem; }
+
+/* Turntable */
+
+.turntable {
+  --groove: color-mix(in srgb, var(--color-accent) 30%, var(--color-black));
+  --grooves: repeating-radial-gradient(circle 4px,
+      transparent 0 52%, var(--groove) 68% 80%, transparent 100%);
+  --reflections: repeating-conic-gradient(from 25deg,
+    var(--color-black) 0deg 60deg, var(--groove) 99deg,
+    var(--color-black) 136deg 180deg);
+  --record-shadow: inset 0 0 0 1px var(--groove),
+    0 .4rem 1rem color-mix(in srgb, var(--color-shadow) 24%, transparent);
+  position: relative;
+  aspect-ratio: 1;
+}
+.turntable > .tonearm {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.turntable-arm {
+  transform-origin: 212px 28px;
+  color: light-dark(
+    color-mix(in srgb, var(--color-white) 68%, var(--color-black)),
+    var(--color-text)
+  );
+  filter: drop-shadow(1px 3px 2px var(--color-shadow));
+}
+.turntable-record {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 96%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--grooves), var(--reflections);
+  box-shadow: var(--record-shadow);
+}
+.turntable-record > :is(.app-logo, .cover) {
+  width: 38%;
+  height: auto;
+  box-sizing: border-box;
+  border-radius: 50%;
+}
+.turntable-record .app-logo {
+  padding: 8%;
+  color: var(--color-accent-text);
+  fill: var(--color-accent);
+  background: var(--color-accent);
+  outline: 1px solid var(--groove);
+  outline-offset: -4px;
+}
+
+/* The record is the zero in 404. Keep it small for inline query failures. */
+.not-found {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  text-align: center;
+  padding-block: 1.5rem;
+  box-sizing: border-box;
+}
+.not-found[data-page="true"] { min-height: 100%; }
+.not-found-art {
+  width: min(80%, 12rem);
+  position: relative;
+  margin-bottom: 1.25rem;
+}
+.not-found[data-page="true"] .not-found-art {
+  width: min(100%, 34rem, 76dvh);
+  margin-bottom: clamp(1.5rem, 4dvh, 2.75rem);
+}
+.not-found-art > svg {
+  display: block;
+  width: 100%;
+  position: relative;
+}
+.not-found-art .turntable {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: calc(100% * 212 / 550);
+}
+.not-found h1 {
+  margin: 0;
+  font-size: clamp(1.8rem, 4vw, 2.6rem);
+}
+.not-found h2 { margin: 0; }
+.not-found p {
+  margin: .55rem 0 0;
+  max-width: 39ch;
+  text-wrap: balance;
+  color: var(--color-muted-text);
+}
+.not-found-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  padding: .65rem 1rem;
+  margin-top: 1.5rem;
+  border-radius: .5rem;
+  background: var(--color-action);
+  color: var(--color-action-text);
+  text-decoration: none;
+  font-size: .9rem;
+  font-weight: 600;
+}
+.not-found-link:hover { opacity: .9; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .not-found .turntable-record { animation: record-stop 1.6s ease-out; }
+  .not-found .turntable-arm {
+    transition: transform .35s ease-in-out;
+  }
+  .not-found:has(.not-found-link:is(:hover, :focus-visible)) .turntable-arm {
+    transform: rotate(-24deg);
+  }
+  @keyframes record-stop {
+    from { transform: rotate(-1turn); }
+  }
+}
+
+.download-row-progress {
+  display: inline-flex;
+  align-items: center;
+  height: 2.25rem;
+  padding-inline: .75rem;
+}

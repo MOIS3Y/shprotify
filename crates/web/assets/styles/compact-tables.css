@@ -1,0 +1,313 @@
+/* Compact tables */
+
+/* Keep these overrides after the desktop table styles. */
+
+@container table-frame (max-width: 46rem) {
+  .catalog-table {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  .import-history-mobile-sort { display: block; }
+  .catalog-table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .catalog-table thead .catalog-sort { display: none; }
+  .catalog-table tbody :is(th, td) { padding-inline: .55rem; }
+  .compact-table-sort {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    padding: .5rem .65rem;
+    border-block-end: 1px solid var(--color-border);
+  }
+  .compact-table-sort-label {
+    color: var(--color-muted-text);
+    font-size: .8125rem;
+  }
+  .compact-table-sort [aria-haspopup="listbox"] {
+    min-inline-size: 8rem;
+    font-size: .8125rem;
+  }
+  .history-toolbar .history-search { inline-size: 100%; }
+  .history-toolbar .history-compact-sort { padding: 0; }
+  .compact-table-sort [role="option"] { gap: .5rem; }
+
+  /* Catalog rows retain the title and playback controls. */
+  .collection-table .collection-detail-cell { display: none; }
+  .collection-table-summary {
+    display: block;
+    margin-block-start: .2rem;
+    font-size: .75rem;
+  }
+  .tracks-table :is(
+    .track-artist-cell, .track-quality-cell, .track-release-cell,
+    .track-year-cell, .track-duration-cell, .track-status-cell
+  ),
+  .history-table :is(.history-date-cell, .history-listened-cell) {
+    display: none;
+  }
+  .catalog-table .track-controls-cell { padding-inline-start: .15rem; }
+  .track-title-line .track-status-inline {
+    display: inline-flex;
+    flex: none;
+    align-self: flex-start;
+    margin-block-start: .15em;
+  }
+  .track-artist-inline, .track-release-inline, .history-inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .2rem .4rem;
+    margin-block-start: .25rem;
+    font-size: .75rem;
+  }
+  .track-artist-inline:empty { display: none; }
+  .track-artist-inline .audio-quality, .track-duration-inline {
+    white-space: nowrap;
+  }
+  .track-duration-inline { font-variant-numeric: tabular-nums; }
+
+  /* Wishlist rows bring album and artist metadata under the track title. */
+  .wishlist-table,
+  .wishlist-table tbody { display: block; }
+  .wishlist-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .35rem .7rem;
+    padding: .65rem .75rem;
+  }
+  .wishlist-table tbody tr + tr {
+    border-block-start: 1px solid var(--color-border);
+  }
+  .wishlist-table tbody td {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+  .wishlist-table .wishlist-source-cell {
+    grid-area: 2 / 1;
+    font-size: .75rem;
+  }
+  .wishlist-source-cell .for-you-link { font-size: inherit; }
+  .wishlist-table .wishlist-actions-cell {
+    grid-area: 1 / 2 / span 2;
+    width: auto;
+  }
+  .wishlist-table :is(.wishlist-detail-cell, .wishlist-desktop-actions) {
+    display: none;
+  }
+  .wishlist-table .wishlist-menu { display: block; }
+  .wishlist-menu .track-menu-trigger {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+  .wishlist-table .wishlist-summary-inline {
+    display: grid;
+    gap: .2rem;
+    margin-block-start: .2rem;
+    font-size: .8125rem;
+  }
+  .wishlist-track-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .2rem .55rem;
+    font-size: .75rem;
+  }
+  .wishlist-track-meta:empty { display: none; }
+
+  /* Recommendations share the catalog's compact row layout. */
+  .recommendation-table,
+  .recommendation-table tbody { display: block; }
+
+  .recommendation-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .25rem;
+    padding: .55rem .65rem;
+    border-block-end: 1px solid var(--color-border);
+  }
+
+  .recommendation-table tbody tr:last-child { border-block-end: 0; }
+
+  .recommendation-table tbody :is(.recommendation-track,
+    .recommendation-actions) {
+    padding: 0;
+    border: 0;
+    inline-size: auto;
+  }
+
+  .recommendation-track { position: relative; }
+  .recommendation-table .recommendation-detail { display: none; }
+  .recommendation-summary {
+    display: grid;
+    gap: .1rem;
+    margin-block-start: .15rem;
+    font-size: .75rem;
+    font-weight: 400;
+  }
+
+  .recommendation-reason-hint {
+    display: inline-flex;
+    margin-inline-start: .2rem;
+    vertical-align: middle;
+  }
+
+  .recommendation-reason-trigger {
+    display: inline-grid;
+    min-inline-size: 1.5rem;
+    min-block-size: 1.5rem;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: .35rem;
+    background: transparent;
+    color: var(--color-accent);
+    cursor: pointer;
+  }
+
+  .recommendation-reason-trigger:focus-visible {
+    outline: 2px solid var(--color-accent-focus);
+  }
+
+  .recommendation-reason-tooltip {
+    inset-block: calc(100% + .25rem) auto;
+    inset-inline: 0 auto;
+    inline-size: min(14rem, 100%);
+    white-space: normal;
+    text-align: start;
+  }
+
+  .external-row-secondary { display: none; }
+  .external-row-menu { display: block; }
+  .history-mobile-reaction { display: inline-flex; }
+  .external-row-actions :is(button, .track-menu-trigger) {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+
+  /* Administrative and import rows put labels beside their data. */
+  :is(.scan-history-table, .download-history-table, .user-table),
+  :is(.scan-history-table, .download-history-table, .user-table) tbody {
+    display: block;
+  }
+  :is(.scan-history-table, .download-history-table, .user-table) tbody tr {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    align-items: start;
+    gap: .5rem .75rem;
+    padding: .75rem;
+    border-block-end: 1px solid var(--color-border);
+  }
+  :is(.scan-history-table, .download-history-table, .user-table)
+    tbody tr:last-child {
+    border-block-end: 0;
+  }
+  :is(.scan-history-table, .download-history-table, .user-table)
+    tbody :is(th, td) {
+    grid-column: span 6;
+    box-sizing: border-box;
+    inline-size: auto;
+    min-inline-size: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: start;
+    white-space: normal;
+  }
+  .compact-cell-label {
+    display: block;
+    color: var(--color-muted-text);
+    font-size: .75rem;
+  }
+  .scan-history-table tbody .scan-run-cell { grid-column: span 2; }
+  .scan-history-table tbody .scan-start-cell {
+    grid-column: span 4;
+    text-align: end;
+    color: var(--color-muted-text);
+    font-size: .75rem;
+  }
+  .scan-history-table tbody .scan-profile-cell { font-size: .8125rem; }
+  .scan-history-table tbody .scan-count-cell {
+    grid-column: span 2;
+    width: auto;
+    text-align: start;
+  }
+  .download-history-table tbody tr {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: .25rem .35rem;
+  }
+  .download-history-table tbody .download-title-cell {
+    grid-area: 1 / 1;
+    color: var(--color-text);
+    font-size: .875rem;
+    overflow-wrap: anywhere;
+  }
+  .download-history-table .download-history-credits {
+    line-height: 1.35;
+  }
+  .batch-upload-table tbody tr {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+  .batch-upload-table tbody .batch-upload-selection { grid-area: 1 / 1; }
+  .batch-upload-table tbody .download-title-cell { grid-area: 1 / 2; }
+  .download-history-table.batch-upload-table tbody .download-status-cell {
+    grid-area: 2 / 2;
+  }
+  .download-history-table tbody .download-date-cell { display: none; }
+  .download-history-table tbody .download-source-cell {
+    grid-area: 1 / 2 / span 2;
+    inline-size: auto;
+  }
+  .download-history-table tbody .download-actions-cell {
+    grid-area: 1 / 3 / span 2;
+    inline-size: auto;
+  }
+  .download-history-table tbody .download-status-cell {
+    grid-area: 2 / 1;
+  }
+  .batch-upload-table tbody .download-source-cell {
+    grid-area: 1 / 3 / span 2;
+  }
+  .batch-upload-table tbody .download-actions-cell {
+    grid-area: 1 / 4 / span 2;
+  }
+  .download-history-status {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .4rem;
+  }
+  .download-mobile-date {
+    display: inline;
+    font-size: .75rem;
+  }
+  .download-history-status .history-tooltip-anchor {
+    position: static;
+  }
+  .download-history-table :is(.history-action,
+    .history-source-link, .history-source-icon) {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+  .user-table tbody .user-name-cell { grid-column: 1 / span 3; }
+  .user-table tbody .user-actions-col {
+    grid-area: 1 / 4 / auto / span 3;
+    width: auto;
+  }
+  .user-table tbody .user-role { color: var(--color-muted-text); }
+  .user-table tbody .user-date-col {
+    display: block;
+    grid-column: span 2;
+    width: auto;
+    font-size: .75rem;
+  }
+}
