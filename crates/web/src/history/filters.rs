@@ -29,6 +29,7 @@ use crate::controls::{
 #[css_module("/src/controls/select/style.css")]
 struct SelectStyles;
 
+/// Evaluate relative ranges in the browser’s local calendar.
 #[derive(Clone, Copy, PartialEq)]
 enum Period {
     All,
@@ -37,6 +38,7 @@ enum Period {
     Custom(DateRange),
 }
 
+/// Each tab retains its own search, date range, ordering and offset.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct HistoryBrowse {
     pub(super) offset: Signal<i64>,
@@ -47,6 +49,7 @@ pub(super) struct HistoryBrowse {
 }
 
 impl HistoryBrowse {
+    /// Convert inclusive local dates to a half-open interval of Unix seconds.
     pub(super) fn query(self) -> HistoryFilter {
         let now = js_sys::Date::new_0();
         let today = local_date(&now);
@@ -66,14 +69,17 @@ impl HistoryBrowse {
         }
     }
 
+    /// Sorting alone should not trigger the filtered empty state.
     pub(super) fn filtered(self) -> bool {
         !self.search.read().is_empty() || (self.period)() != Period::All
     }
 
+    /// Keep the draft search term separate from the applied query.
     fn set_term(mut self, term: String) {
         self.term.set(term);
     }
 
+    /// Return to the first page when the applied search changes.
     fn set_search(mut self, search: String) {
         if *self.search.peek() != search {
             self.offset.set(0);
@@ -81,16 +87,19 @@ impl HistoryBrowse {
         }
     }
 
+    /// Reset paging when selecting a different date range.
     fn set_period(mut self, period: Period) {
         self.offset.set(0);
         self.period.set(period);
     }
 
+    /// Apply the new order starting from the first page.
     fn set_order(mut self, order: HistoryOrder) {
         self.offset.set(0);
         self.order.set(order);
     }
 
+    /// Clear both the visible controls and the applied query.
     pub(super) fn clear(self) {
         self.set_term(String::new());
         self.set_search(String::new());
@@ -98,6 +107,7 @@ impl HistoryBrowse {
     }
 }
 
+/// Allocate independent filter state for one history tab.
 pub(super) fn use_history_browse() -> HistoryBrowse {
     HistoryBrowse {
         offset: use_signal(|| 0),
@@ -308,6 +318,7 @@ fn HistoryRangeDialog(
     }
 }
 
+/// Place navigation controls at the outer edges of the visible months.
 #[component]
 fn HistoryCalendarMonth(
     offset: u8,
@@ -345,6 +356,7 @@ fn HistoryCalendarMonth(
     }
 }
 
+/// Decide whether the date picker has room for a second month.
 fn wide_calendar() -> bool {
     web_sys::window()
         .and_then(|window| {
@@ -354,6 +366,7 @@ fn wide_calendar() -> bool {
 }
 
 // Keep the right-hand month within the available dates.
+/// Keep the current month visible when opening a wide calendar.
 fn calendar_view(date: Date, today: Date, wide: bool) -> Date {
     let current = today.replace_day(1).unwrap_or(today);
     let last = if wide {
@@ -374,6 +387,7 @@ const PERIOD_OPTIONS: &[(&str, &str)] = &[
 const SORT_OPTIONS: &[(&str, &str)] =
     &[("date", "Played at"), ("listened", "Listened")];
 
+/// Expose the active filter choice through a controlled select.
 #[component]
 fn HistorySelect(
     label: &'static str,
@@ -439,6 +453,7 @@ pub(super) fn HistorySortHeader(
     }
 }
 
+/// Map either direction to the column’s descending sort key.
 fn descending_order(order: HistoryOrder) -> HistoryOrder {
     match order {
         HistoryOrder::Newest | HistoryOrder::Oldest => HistoryOrder::Newest,
@@ -448,6 +463,7 @@ fn descending_order(order: HistoryOrder) -> HistoryOrder {
     }
 }
 
+/// Toggle direction without changing the sort field.
 fn reverse(order: HistoryOrder) -> HistoryOrder {
     match order {
         HistoryOrder::Newest => HistoryOrder::Oldest,
@@ -457,11 +473,13 @@ fn reverse(order: HistoryOrder) -> HistoryOrder {
     }
 }
 
+/// Count today as the last day of the inclusive range.
 fn trailing_days(today: Date, days: i64) -> Option<DateRange> {
     let first = today.checked_sub(Duration::days(days - 1))?;
     Some(DateRange::new(first, today))
 }
 
+/// Read the device calendar date without converting through UTC.
 fn local_date(now: &js_sys::Date) -> Date {
     Month::try_from((now.get_month() + 1) as u8)
         .ok()

@@ -22,6 +22,7 @@ use crate::{
     session::AppState,
 };
 
+/// Offer the current preview alongside saved annual editions.
 #[component]
 pub(super) fn Archive() -> Element {
     let mut selected = use_signal(|| None::<i32>);
@@ -106,6 +107,7 @@ pub(super) fn Archive() -> Element {
     })
 }
 
+/// Keep navigation and audio scoped to the currently open story.
 #[component]
 fn Edition(year: i32, close: EventHandler<()>) -> Element {
     let query = use_catalog(move |c, _| async move {
@@ -212,6 +214,7 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
     }
 }
 
+/// Choose a motif by card kind and tolerate unfamiliar kinds.
 fn record_label(kind: YearCardKind) -> Element {
     match kind {
         YearCardKind::ListeningTime => rsx! { Headphones {} },
@@ -229,6 +232,7 @@ fn record_label(kind: YearCardKind) -> Element {
     }
 }
 
+/// Filter unavailable recordings without changing the archived order.
 async fn playable(
     c: &Connection,
     tracks: &[TopTrack],
@@ -241,6 +245,7 @@ async fn playable(
         .collect())
 }
 
+/// Select how the resolved soundtrack will be used.
 #[derive(Clone, Copy)]
 enum Action {
     Play,
@@ -357,6 +362,7 @@ fn Soundtrack(
     }
 }
 
+/// Explain missing tracks when starting or saving the soundtrack.
 fn skip_text(skipped: usize) -> String {
     match skipped {
         0 => String::new(),

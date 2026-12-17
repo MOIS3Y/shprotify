@@ -91,6 +91,7 @@ pub(crate) fn use_achievement_notifications(player: Player) {
     });
 }
 
+/// Reveal the description and unlock context only after earning the badge.
 #[component]
 fn SecretCard(card: SecretAchievement) -> Element {
     let earned = card.unlocked.as_ref();
@@ -129,6 +130,7 @@ fn SecretCard(card: SecretAchievement) -> Element {
     }
 }
 
+/// Provide a fallback for icons introduced by newer servers.
 fn secret_icon(icon: &str) -> Element {
     match icon {
         "hourglass" => rsx! { Hourglass { size: "1.25rem" } },
@@ -141,6 +143,7 @@ fn secret_icon(icon: &str) -> Element {
     }
 }
 
+/// Keep the unlock context readable if its recording has been removed.
 fn secret_details(unlock: &shprotify_core::SecretUnlock) -> Element {
     let (local, utc) = displayed_date(unlock.unlocked_at);
     rsx! {
@@ -174,6 +177,7 @@ fn secret_details(unlock: &shprotify_core::SecretUnlock) -> Element {
     }
 }
 
+/// Render a milestone series and progress toward its next goal.
 #[component]
 fn AchievementCard(series: AchievementSeries) -> Element {
     let unlocked = series
@@ -261,6 +265,7 @@ fn AchievementCard(series: AchievementSeries) -> Element {
     }
 }
 
+/// Format progress and goal values in the same unit.
 fn amount(value: i64, unit: &str) -> String {
     match unit {
         "milliseconds" if value >= 3_600_000 => {

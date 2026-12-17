@@ -98,6 +98,7 @@ pub(super) fn StoryAudio(
     }
 }
 
+/// Pair a temporary stream URL with the playback window in seconds.
 struct Excerpt {
     url: String,
     label: String,
@@ -141,6 +142,7 @@ async fn excerpt(app: AppState, id: i64) -> Option<Excerpt> {
     })
 }
 
+/// Identify browser policy failures separately from unavailable media.
 fn autoplay_blocked(error: &wasm_bindgen::JsValue) -> bool {
     js_sys::Reflect::get(error, &"name".into())
         .ok()
@@ -168,6 +170,7 @@ async fn play_excerpt(
     }
 }
 
+/// Lower the preview volume before releasing the audio element.
 async fn fade_out(audio: &HtmlAudioElement) {
     let volume = audio.volume();
     let steps = (FADE_SECONDS * 1000.0 / 25.0) as u32;
@@ -177,6 +180,7 @@ async fn fade_out(audio: &HtmlAudioElement) {
     }
 }
 
+/// Stop the previous clip before installing another stream.
 fn reset(audio: &HtmlAudioElement) {
     audio.set_volume(0.0);
     if audio.has_attribute("src") {
