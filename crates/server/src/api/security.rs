@@ -36,7 +36,7 @@ pub(super) fn router(pool: SqlitePool) -> OpenApiRouter {
 pub(super) async fn password_hash(
     password: Zeroizing<String>,
 ) -> Result<String, ApiError> {
-    auth::password::validate_new(&password).map_err(ApiError::Validation)?;
+    auth::password::validate_new(&password)?;
     let permit = auth::password::admit()?;
     Ok(auth::password::hash_admitted(password, permit).await?)
 }
@@ -47,9 +47,8 @@ async fn verify_current(
     caller: &auth::CurrentCredential,
     password: Zeroizing<String>,
 ) -> Result<(), ApiError> {
-    let invalid = || ApiError::Validation("Current password is incorrect");
     if !auth::password::valid_existing(&password) {
-        return Err(invalid());
+        return Err(ApiError::IncorrectPassword);
     }
     let credential = db::sessions::credential(pool, &caller.user.name)
         .await?
@@ -62,7 +61,7 @@ async fn verify_current(
     )
     .await?
     {
-        return Err(invalid());
+        return Err(ApiError::IncorrectPassword);
     }
     Ok(())
 }
@@ -113,9 +112,7 @@ impl From<IssueError> for ApiError {
     fn from(error: IssueError) -> Self {
         match error {
             IssueError::Expired => Self::Unauthorized,
-            IssueError::Limit => {
-                Self::Conflict("An account can have at most 10 API keys")
-            }
+            IssueError::Limit => Self::KeyLimit,
             IssueError::Database(sqlx::Error::RowNotFound) => Self::NotFound,
             IssueError::Database(source) => source.into(),
         }
@@ -159,9 +156,7 @@ pub(super) fn key_name(value: &str) -> Result<&str, ApiError> {
     if !(1..=64).contains(&name.chars().count())
         || name.chars().any(char::is_control)
     {
-        return Err(ApiError::Validation(
-            "Enter a key name of 1–64 characters without control characters",
-        ));
+        return Err(ApiError::InvalidKeyName);
     }
     Ok(name)
 }

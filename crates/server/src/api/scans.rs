@@ -150,12 +150,8 @@ async fn start_scan(
     let job =
         state.service.start(options.force).await.map_err(
             |error| match error {
-                StartError::Busy => {
-                    ApiError::Conflict("A library scan is running")
-                }
-                StartError::Stopping => {
-                    ApiError::Conflict("Scanner is shutting down")
-                }
+                StartError::Busy => ApiError::ScanRunning,
+                StartError::Stopping => ApiError::ScanStopping,
                 StartError::Storage(error) => ApiError::from(error),
             },
         )?;
@@ -469,6 +465,7 @@ mod tests {
         let (status, _, error) = request(&app, "POST", path).await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(error["error"]["code"], "conflict");
+        assert_eq!(error["error"]["reason"], "scan.already_running");
         let location = format!("{path}/{}", active.id);
         for query in ["limit=0", "limit=101", "offset=-1", "unknown=1"] {
             for target in [

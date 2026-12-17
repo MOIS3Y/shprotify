@@ -406,7 +406,7 @@ pub(crate) mod tests {
             assert_eq!(
                 body.as_ref(),
                 concat!(
-                    r#"{"error":{"code":"not_found","#,
+                    r#"{"error":{"code":"not_found","reason":null,"#,
                     r#""message":"Resource not found"}}"#
                 )
                 .as_bytes()
@@ -439,7 +439,7 @@ pub(crate) mod tests {
             assert_eq!(
                 body.as_ref(),
                 concat!(
-                    r#"{"error":{"code":"method_not_allowed","#,
+                    r#"{"error":{"code":"method_not_allowed","reason":null,"#,
                     r#""message":"Method not allowed"}}"#
                 )
                 .as_bytes()
@@ -484,7 +484,7 @@ pub(crate) mod tests {
         assert_eq!(
             body.as_ref(),
             concat!(
-                r#"{"error":{"code":"internal_error","#,
+                r#"{"error":{"code":"internal_error","reason":null,"#,
                 r#""message":"Internal server error"}}"#
             )
             .as_bytes()

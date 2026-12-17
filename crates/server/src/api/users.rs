@@ -367,15 +367,9 @@ async fn delete_user(
             DeleteError::Unauthorized => ApiError::Unauthorized,
             DeleteError::Forbidden => ApiError::Forbidden,
             DeleteError::NotFound => ApiError::NotFound,
-            DeleteError::Protected => {
-                ApiError::Conflict("Administrator accounts cannot be deleted")
-            }
-            DeleteError::NameMismatch => {
-                ApiError::Conflict("Enter the current username exactly")
-            }
-            DeleteError::ActiveImports => ApiError::Conflict(
-                "Wait for this user's active imports to finish or be cancelled",
-            ),
+            DeleteError::Protected => ApiError::AdminDeletion,
+            DeleteError::NameMismatch => ApiError::NameMismatch,
+            DeleteError::ActiveImports => ApiError::ActiveImports,
             DeleteError::Storage(error) => error.into(),
         })?;
     Ok(StatusCode::NO_CONTENT)
@@ -602,9 +596,7 @@ where
 /// Route personal credential changes through password verification.
 fn require_other_account(caller: i64, target: i64) -> Result<(), ApiError> {
     if caller == target {
-        return Err(ApiError::Conflict(
-            "Use /me/password or /me/keys for your own credentials",
-        ));
+        return Err(ApiError::OwnCredentials);
     }
     Ok(())
 }
@@ -632,18 +624,15 @@ fn profile_error(error: sqlx::Error) -> ApiError {
         .as_database_error()
         .is_some_and(|e| e.is_unique_violation())
     {
-        ApiError::Conflict("Account name already exists")
+        ApiError::UsernameTaken
     } else {
         account_error(error)
     }
 }
 
 fn validate_profile(input: ProfileInput) -> Result<Profile, ApiError> {
-    let name = auth::name(&input.name).map_err(|_| {
-        ApiError::Validation(
-            "Username must be 1–64 ASCII letters, digits, '.', '_' or '-'",
-        )
-    })?;
+    let name =
+        auth::name(&input.name).map_err(|_| ApiError::InvalidUsername)?;
     let first_name = profile_name(input.first_name)?;
     let last_name = profile_name(input.last_name)?;
     let email = contact_email(input.email)?;
@@ -666,7 +655,7 @@ fn contact_email(value: Option<String>) -> Result<Option<String>, ApiError> {
                     && !domain.contains('@')
             }))
     {
-        return Err(ApiError::Validation("Enter a valid contact email"));
+        return Err(ApiError::InvalidEmail);
     }
     Ok(email)
 }
@@ -676,9 +665,7 @@ fn profile_name(value: Option<String>) -> Result<Option<String>, ApiError> {
     if value.as_ref().is_some_and(|name| {
         name.chars().count() > 100 || name.chars().any(char::is_control)
     }) {
-        return Err(ApiError::Validation(
-            "First and last names must be at most 100 characters without control characters",
-        ));
+        return Err(ApiError::InvalidProfileName);
     }
     Ok(value)
 }
@@ -1194,11 +1181,12 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         let token = session["access_token"].as_str().unwrap();
         let endpoint = "/api/v1/users/2";
-        let (status, _, _) = fixture.admin("PUT", endpoint, Some(json!({
+        let (status, _, error) = fixture.admin("PUT", endpoint, Some(json!({
             "profile": {"name": "OPERATOR", "email": "new@example.org"},
             "role": "admin", "password": "other strong password"
         }))).await;
         assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(error["error"]["reason"], "account.username_taken");
         assert_eq!(
             fixture.admin("GET", endpoint, None).await.2["role"],
             "member"

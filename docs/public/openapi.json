@@ -2086,13 +2086,22 @@
             "type": "string"
           },
           "message": {
-            "description": "Safe explanation intended for end users.",
+            "description": "Safe English explanation. Wording may change independently of codes.",
             "example": "Resource not found",
             "type": "string"
+          },
+          "reason": {
+            "description": "Stable domain.reason identifier or null for a generic error.\nClients must accept unknown values and fall back to code.",
+            "example": "account.username_taken",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "code",
+          "reason",
           "message"
         ],
         "type": "object"
@@ -8171,7 +8180,7 @@
     }
   },
   "info": {
-    "description": "Self-hosted music server HTTP API, version 1.\nAll API operations are served under `/api/v1`.\n\nSections follow the client workflow: sign in, browse the catalog, play music,\nmanage personal collections, discover music and acquire selected tracks.\nSections prefixed `Admin:` require the administrator role. Catalog reads,\nsearch, artwork, playback and personal data require an active Bearer\ncredential. Use a password session from /auth/login for /me/password,\n/me/profile, /me/keys, all writes under /users and all /users/{id}/keys\noperations. Personal keys cannot manage credentials.\n\nLibrary scans and shared catalog maintenance are under `Admin: Library`\nand `Admin: Catalog`. Metadata corrections and external proposal review are\nseparate workflows. Library timer status is under `Admin: Automation`.\n\nErrors use a JSON envelope with `error.code` and `error.message`:\n- 400: `bad_request` — Malformed request or invalid parameters.\n- 401: `unauthorized` — Invalid/expired credential; Bearer challenge.\n- 403: `forbidden` — Insufficient role or password session required.\n- 413: `payload_too_large` — Request body exceeds the size limit.\n- 415: `unsupported_media_type` — JSON content type is required.\n- 416: `range_not_satisfiable` — Requested file bytes are unavailable.\n- 422: `validation_error` — Invalid JSON fields or domain input.\n- 429: `too_many_requests` — Password workers busy; includes `Retry-After`.\n- 404: `not_found` — Resource not found.\n- 405: `method_not_allowed` — Method not allowed; includes `Allow`.\n- 409: `conflict` — Catalog state conflicts with the requested change.\n- 500: `internal_error` — Internal server error.\n\nInternal failure details are logged on the server and never returned.\nHEAD responses have no body, including error responses.",
+    "description": "Self-hosted music server HTTP API, version 1.\nAll API operations are served under `/api/v1`.\n\nSections follow the client workflow: sign in, browse the catalog, play music,\nmanage personal collections, discover music and acquire selected tracks.\nSections prefixed `Admin:` require the administrator role. Catalog reads,\nsearch, artwork, playback and personal data require an active Bearer\ncredential. Use a password session from /auth/login for /me/password,\n/me/profile, /me/keys, all writes under /users and all /users/{id}/keys\noperations. Personal keys cannot manage credentials.\n\nLibrary scans and shared catalog maintenance are under `Admin: Library`\nand `Admin: Catalog`. Metadata corrections and external proposal review are\nseparate workflows. Library timer status is under `Admin: Automation`.\n\nJSON errors always contain `error.code`, `error.reason` and `error.message`.\nUse the stable category in `code` and, when available, the more specific\n`domain.reason` string in `reason` (for example `account.username_taken`).\nTreat null and unknown reasons as the general category. The safe English\nmessage may change and should never drive client logic.\n\nHTTP status and error code:\n- 400: `bad_request` — Malformed request or invalid parameters.\n- 401: `unauthorized` — Invalid/expired credential; Bearer challenge.\n- 403: `forbidden` — Insufficient role or password session required.\n- 413: `payload_too_large` — Request body exceeds the size limit.\n- 415: `unsupported_media_type` — JSON content type is required.\n- 416: `range_not_satisfiable` — Requested file bytes are unavailable.\n- 422: `validation_error` — Invalid JSON fields or domain input.\n- 429: `too_many_requests` — Password workers busy; includes `Retry-After`.\n- 404: `not_found` — Resource not found.\n- 405: `method_not_allowed` — Method not allowed; includes `Allow`.\n- 409: `conflict` — Catalog state conflicts with the requested change.\n- 500: `internal_error` — Internal server error.\n\nInternal failure details are logged on the server and never returned.\nHEAD responses have no body, including error responses.",
     "license": {
       "identifier": "GPL-3.0-only",
       "name": "GPL-3.0-only"

@@ -4,8 +4,8 @@
 //! from `anyhow::Error` with `?`. Internal causes are logged only when the
 //! error becomes an HTTP response; they never enter the serialized envelope.
 //!
-//! Responses use `application/json` and an `error` object containing `code`
-//! and `message`. Codes are stable identifiers for clients:
+//! Every JSON error has a stable code, a nullable reason and an English
+//! message. Clients should fall back to the code for unknown reasons.
 //!
 //! - 400: `bad_request`, malformed JSON or invalid query/path parameters.
 //! - 401: `unauthorized`, absent/invalid key; includes `WWW-Authenticate`.
@@ -20,6 +20,7 @@
 //! - 409: `conflict`, catalog state conflicts with the requested change.
 //! - 500: `internal_error`, "Internal server error".
 
+use crate::auth::password::PasswordError;
 use axum::{
     Json,
     extract::rejection::JsonRejection,
@@ -47,6 +48,55 @@ pub(crate) enum ApiError {
     /// Missing, malformed, expired, or revoked bearer credential.
     #[error("Authentication required")]
     Unauthorized,
+    /// All rejected logins share one response.
+    #[error("Authentication required")]
+    InvalidCredentials,
+    #[error(transparent)]
+    Password(#[from] PasswordError),
+    #[error("Account name already exists")]
+    UsernameTaken,
+    #[error("Administrator accounts cannot be deleted")]
+    AdminDeletion,
+    #[error("Enter the current username exactly")]
+    NameMismatch,
+    #[error("Wait for this user's active imports to finish or be cancelled")]
+    ActiveImports,
+    #[error("Use /me/password or /me/keys for your own credentials")]
+    OwnCredentials,
+    #[error("An account can have at most 10 API keys")]
+    KeyLimit,
+    #[error("Current password is incorrect")]
+    IncorrectPassword,
+    #[error("Playlist version changed; reload before retrying")]
+    PlaylistChanged,
+    #[error("Queue version changed; reload before retrying")]
+    QueueChanged,
+    #[error("A library scan is running")]
+    ScanRunning,
+    #[error("Scanner is shutting down")]
+    ScanStopping,
+    #[error("Remove an old link before creating another")]
+    ShareLimit,
+    #[error("No playable indexed files to share")]
+    NothingToShare,
+    #[error("Metadata worker is busy")]
+    MetadataBusy,
+    #[error("Artwork decoder is busy")]
+    ArtworkBusy,
+    #[error("event_id already identifies a different playback report")]
+    EventConflict,
+    #[error("Username must be 1–64 ASCII letters, digits, '.', '_' or '-'")]
+    InvalidUsername,
+    #[error("Enter a valid contact email")]
+    InvalidEmail,
+    #[error(
+        "First and last names must be at most 100 characters without control characters"
+    )]
+    InvalidProfileName,
+    #[error("Enter a key name of 1–64 characters without control characters")]
+    InvalidKeyName,
+    #[error("One or more recordings do not exist")]
+    MissingRecordings,
     /// The requested state conflicts with an existing catalog resource.
     #[error("{0}")]
     Conflict(&'static str),
@@ -120,51 +170,136 @@ struct ErrorBody {
         "internal_error"
     ))]
     code: &'static str,
-    /// Safe explanation intended for end users.
+    /// Stable domain.reason identifier or null for a generic error.
+    /// Clients must accept unknown values and fall back to code.
+    #[schema(
+        required = true,
+        nullable = true,
+        example = "account.username_taken"
+    )]
+    reason: Option<&'static str>,
+    /// Safe English explanation. Wording may change independently of codes.
     #[schema(example = "Resource not found")]
     message: String,
+}
+
+impl ApiError {
+    /// Public identifiers must remain independent of English wording.
+    fn classification(
+        &self,
+    ) -> (StatusCode, &'static str, Option<&'static str>) {
+        let conflict =
+            |reason| (StatusCode::CONFLICT, "conflict", Some(reason));
+        let validation = |reason| {
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "validation_error",
+                Some(reason),
+            )
+        };
+        match self {
+            Self::RangeNotSatisfiable => (
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                "range_not_satisfiable",
+                None,
+            ),
+            Self::TooManyRequests => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_requests",
+                Some("auth.password_busy"),
+            ),
+            Self::Unauthorized => {
+                (StatusCode::UNAUTHORIZED, "unauthorized", None)
+            }
+            Self::InvalidCredentials => (
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                Some("auth.invalid_credentials"),
+            ),
+            Self::Forbidden => (
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                Some("auth.admin_required"),
+            ),
+            Self::SessionRequired => (
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                Some("auth.password_required"),
+            ),
+            Self::Password(error) => validation(match error {
+                PasswordError::TooShort => "account.password_too_short",
+                PasswordError::TooLong => "account.password_too_long",
+                PasswordError::ControlCharacters => {
+                    "account.password_control_characters"
+                }
+            }),
+            Self::UsernameTaken => conflict("account.username_taken"),
+            Self::AdminDeletion => conflict("account.admin_protected"),
+            Self::NameMismatch => conflict("account.username_mismatch"),
+            Self::ActiveImports => conflict("account.active_imports"),
+            Self::OwnCredentials => conflict("account.use_self_service"),
+            Self::KeyLimit => conflict("account.key_limit"),
+            Self::IncorrectPassword => {
+                validation("account.incorrect_password")
+            }
+            Self::PlaylistChanged => conflict("playlist.version_conflict"),
+            Self::QueueChanged => conflict("queue.version_conflict"),
+            Self::ScanRunning => conflict("scan.already_running"),
+            Self::ScanStopping => conflict("scan.shutting_down"),
+            Self::ShareLimit => conflict("share.limit_reached"),
+            Self::NothingToShare => conflict("share.no_playable_tracks"),
+            Self::MetadataBusy => conflict("metadata.worker_busy"),
+            Self::ArtworkBusy => conflict("metadata.artwork_busy"),
+            Self::EventConflict => conflict("history.event_id_conflict"),
+            Self::InvalidUsername => validation("account.invalid_username"),
+            Self::InvalidEmail => validation("account.invalid_email"),
+            Self::InvalidProfileName => {
+                validation("account.invalid_profile_name")
+            }
+            Self::InvalidKeyName => validation("account.invalid_key_name"),
+            Self::MissingRecordings => {
+                validation("library.missing_recordings")
+            }
+            Self::Conflict(_) => (StatusCode::CONFLICT, "conflict", None),
+            Self::BadRequest(_) => {
+                (StatusCode::BAD_REQUEST, "bad_request", None)
+            }
+            Self::Validation(_) => {
+                (StatusCode::UNPROCESSABLE_ENTITY, "validation_error", None)
+            }
+            Self::PayloadTooLarge => {
+                (StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large", None)
+            }
+            Self::UnsupportedMediaType => (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported_media_type",
+                None,
+            ),
+            Self::NotFound => (StatusCode::NOT_FOUND, "not_found", None),
+            Self::MethodNotAllowed => {
+                (StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", None)
+            }
+            Self::Internal(_) => {
+                (StatusCode::INTERNAL_SERVER_ERROR, "internal_error", None)
+            }
+        }
+    }
 }
 
 impl IntoResponse for ApiError {
     /// Render the JSON envelope and log unexpected failures once at ERROR.
     fn into_response(self) -> Response {
-        let (status, code) = match &self {
-            Self::RangeNotSatisfiable => {
-                (StatusCode::RANGE_NOT_SATISFIABLE, "range_not_satisfiable")
-            }
-            Self::TooManyRequests => {
-                (StatusCode::TOO_MANY_REQUESTS, "too_many_requests")
-            }
-            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
-            Self::Forbidden | Self::SessionRequired => {
-                (StatusCode::FORBIDDEN, "forbidden")
-            }
-            Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
-            Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
-            Self::Validation(_) => {
-                (StatusCode::UNPROCESSABLE_ENTITY, "validation_error")
-            }
-            Self::PayloadTooLarge => {
-                (StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large")
-            }
-            Self::UnsupportedMediaType => {
-                (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type")
-            }
-            Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),
-            Self::MethodNotAllowed => {
-                (StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
-            }
-            Self::Internal(error) => {
-                tracing::error!(
-                    error = %format!("{error:#}"),
-                    "HTTP request failed"
-                );
-                (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
-            }
-        };
+        if let Self::Internal(error) = &self {
+            tracing::error!(
+                error = %format!("{error:#}"),
+                "HTTP request failed"
+            );
+        }
+        let (status, code, reason) = self.classification();
         let body = ErrorResponse {
             error: ErrorBody {
                 code,
+                reason,
                 message: self.to_string(),
             },
         };
@@ -195,6 +330,25 @@ mod tests {
 
     use super::*;
 
+    #[tokio::test]
+    async fn password_errors_keep_the_category_and_explain_the_policy() {
+        for (input, reason) in [
+            ("short", "account.password_too_short"),
+            (&"🎵".repeat(257), "account.password_too_long"),
+            ("contains\nnewline", "account.password_control_characters"),
+        ] {
+            let error =
+                crate::auth::password::validate_new(input).unwrap_err();
+            let response = ApiError::from(error).into_response();
+            assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+            let body = to_bytes(response.into_body(), 1024).await.unwrap();
+            let value: serde_json::Value =
+                serde_json::from_slice(&body).unwrap();
+            assert_eq!(value["error"]["code"], "validation_error");
+            assert_eq!(value["error"]["reason"], reason);
+        }
+    }
+
     /// Logs include the full cause chain while JSON reveals no internal data.
     #[tokio::test]
     async fn internal_details_are_logged_but_not_returned() {
@@ -215,7 +369,7 @@ mod tests {
         assert_eq!(
             body.as_ref(),
             concat!(
-                r#"{"error":{"code":"internal_error","#,
+                r#"{"error":{"code":"internal_error","reason":null,"#,
                 r#""message":"Internal server error"}}"#
             )
             .as_bytes()

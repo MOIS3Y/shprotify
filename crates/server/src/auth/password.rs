@@ -17,21 +17,32 @@ pub(crate) fn valid_existing(password: &str) -> bool {
     password.len() >= 12 && validate_input(password).is_ok()
 }
 
+/// Shared CLI and account password policy failures.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum PasswordError {
+    #[error("Use at least 12 characters for your password.")]
+    TooShort,
+    #[error("This password is too long. Try a shorter one.")]
+    TooLong,
+    #[error("Remove tabs, line breaks and other control characters.")]
+    ControlCharacters,
+}
+
 /// Check new passwords without trimming or normalizing their contents.
-pub(crate) fn validate_new(password: &str) -> Result<(), &'static str> {
+pub(crate) fn validate_new(password: &str) -> Result<(), PasswordError> {
     validate_input(password)?;
     if password.chars().count() < 12 {
-        return Err("Use at least 12 characters for your password.");
+        return Err(PasswordError::TooShort);
     }
     Ok(())
 }
 
-fn validate_input(password: &str) -> Result<(), &'static str> {
+fn validate_input(password: &str) -> Result<(), PasswordError> {
     if password.len() > MAX_BYTES {
-        return Err("This password is too long. Try a shorter one.");
+        return Err(PasswordError::TooLong);
     }
     if password.chars().any(char::is_control) {
-        return Err("Remove tabs, line breaks and other control characters.");
+        return Err(PasswordError::ControlCharacters);
     }
     Ok(())
 }
@@ -53,7 +64,7 @@ fn encode(password: &str) -> anyhow::Result<String> {
 pub(crate) async fn hash(
     password: Zeroizing<String>,
 ) -> anyhow::Result<String> {
-    validate_new(&password).map_err(anyhow::Error::msg)?;
+    validate_new(&password)?;
     let permit = WORKERS.acquire().await?;
     hash_admitted(password, permit).await
 }

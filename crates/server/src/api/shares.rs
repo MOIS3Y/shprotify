@@ -214,12 +214,8 @@ async fn create_link(
     .await
     .map_err(|err| match err {
         CreateError::Missing => ApiError::NotFound,
-        CreateError::Limit => {
-            ApiError::Conflict("Remove an old link before creating another")
-        }
-        CreateError::Empty => {
-            ApiError::Conflict("No playable indexed files to share")
-        }
+        CreateError::Limit => ApiError::ShareLimit,
+        CreateError::Empty => ApiError::NothingToShare,
         CreateError::TooLarge => {
             ApiError::Validation("Share up to 1000 tracks")
         }

@@ -178,12 +178,8 @@ async fn save(
     )
     .await
     .map_err(|error| match error {
-        db::queue::QueueError::StaleVersion => {
-            ApiError::Conflict("Queue version changed; reload before retrying")
-        }
-        db::queue::QueueError::MissingRecording => {
-            ApiError::Validation("One or more recordings do not exist")
-        }
+        db::queue::QueueError::StaleVersion => ApiError::QueueChanged,
+        db::queue::QueueError::MissingRecording => ApiError::MissingRecordings,
         db::queue::QueueError::InvalidPosition(message) => {
             ApiError::Validation(message)
         }

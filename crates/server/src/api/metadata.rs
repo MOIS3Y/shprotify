@@ -345,9 +345,7 @@ async fn start_job(
             .await
             .map_err(|e| match e {
                 StartError::Invalid(message) => ApiError::Validation(message),
-                StartError::Busy => {
-                    ApiError::Conflict("Metadata worker is busy")
-                }
+                StartError::Busy => ApiError::MetadataBusy,
                 StartError::Metadata(error) => error.into(),
                 StartError::Storage(error) => error.into(),
             })?;
@@ -496,7 +494,7 @@ async fn put_artwork(
     })?;
     let permit = ARTWORK_WORKERS
         .try_acquire()
-        .map_err(|_| ApiError::Conflict("Artwork decoder is busy"))?;
+        .map_err(|_| ApiError::ArtworkBusy)?;
     let art = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         artwork::validate(bytes.to_vec())

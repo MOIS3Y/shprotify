@@ -33,7 +33,13 @@ Library scans and shared catalog maintenance are under `Admin: Library`
 and `Admin: Catalog`. Metadata corrections and external proposal review are
 separate workflows. Library timer status is under `Admin: Automation`.
 
-Errors use a JSON envelope with `error.code` and `error.message`:
+JSON errors always contain `error.code`, `error.reason` and `error.message`.
+Use the stable category in `code` and, when available, the more specific
+`domain.reason` string in `reason` (for example `account.username_taken`).
+Treat null and unknown reasons as the general category. The safe English
+message may change and should never drive client logic.
+
+HTTP status and error code:
 - 400: `bad_request` — Malformed request or invalid parameters.
 - 401: `unauthorized` — Invalid/expired credential; Bearer challenge.
 - 403: `forbidden` — Insufficient role or password session required.
@@ -305,6 +311,21 @@ mod tests {
             "#/components/schemas/ErrorBody"
         );
         assert!(schemas["ErrorBody"]["properties"]["code"].is_object());
+        let error = &schemas["ErrorBody"];
+        for field in ["code", "reason", "message"] {
+            assert!(
+                error["required"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v == field)
+            );
+        }
+        let reason = &error["properties"]["reason"];
+        let types = reason["type"].as_array().unwrap();
+        assert!(types.iter().any(|v| v == "string"));
+        assert!(types.iter().any(|v| v == "null"));
+        assert!(reason.get("enum").is_none());
         assert!(schemas["ErrorBody"]["properties"]["message"].is_object());
         let response = &schema["components"]["responses"]["ErrorResponse"];
         assert!(response["description"].is_string());

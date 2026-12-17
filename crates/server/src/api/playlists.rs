@@ -500,11 +500,11 @@ fn pagination(
 fn playlist_error(error: db::playlists::PlaylistError) -> ApiError {
     match error {
         db::playlists::PlaylistError::NotFound => ApiError::NotFound,
-        db::playlists::PlaylistError::StaleVersion => ApiError::Conflict(
-            "Playlist version changed; reload before retrying",
-        ),
+        db::playlists::PlaylistError::StaleVersion => {
+            ApiError::PlaylistChanged
+        }
         db::playlists::PlaylistError::MissingRecording => {
-            ApiError::Validation("One or more recordings do not exist")
+            ApiError::MissingRecordings
         }
         db::playlists::PlaylistError::Storage(error) => error.into(),
     }

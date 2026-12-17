@@ -233,9 +233,7 @@ fn history_error(error: db::history::HistoryError) -> ApiError {
         HistoryError::FutureTimestamp => ApiError::Validation(
             "started_at must not be more than five minutes in the future",
         ),
-        HistoryError::Conflict => ApiError::Conflict(
-            "event_id already identifies a different playback report",
-        ),
+        HistoryError::Conflict => ApiError::EventConflict,
         HistoryError::Storage(error) => error.into(),
     }
 }

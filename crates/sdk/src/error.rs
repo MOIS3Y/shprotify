@@ -123,6 +123,12 @@ impl ApiError {
         self.details.as_ref().map(|error| error.code.as_str())
     }
 
+    /// Specific domain reason, if supplied. Fall back to the general code
+    /// for unrecognized reasons and responses from older servers.
+    pub fn reason(&self) -> Option<&str> {
+        self.details.as_ref()?.reason.as_deref()
+    }
+
     /// Returns the explanation from the API error envelope, if present.
     pub fn message(&self) -> Option<&str> {
         self.details.as_ref().map(|error| error.message.as_str())
@@ -168,6 +174,7 @@ struct ErrorEnvelope {
 #[derive(Deserialize)]
 struct ErrorDetails {
     code: String,
+    reason: Option<String>,
     message: String,
 }
 
@@ -189,6 +196,23 @@ mod tests {
     }
 
     #[test]
+    fn reason_is_optional_and_accepts_future_values() {
+        for reason in [None, Some("account.future_reason")] {
+            let body = serde_json::json!({"error": {
+                "code": "conflict", "reason": reason, "message": "Conflict"
+            }});
+            let error = ApiError::new(
+                StatusCode::CONFLICT,
+                None,
+                Some(body.to_string().as_bytes()),
+            );
+            assert_eq!(error.code(), Some("conflict"));
+            assert_eq!(error.reason(), reason);
+            assert_eq!(error.message(), Some("Conflict"));
+        }
+    }
+
+    #[test]
     fn api_error_formats_omit_response_strings() {
         let error = ApiError::new(
             StatusCode::UNAUTHORIZED,
@@ -196,6 +220,7 @@ mod tests {
             Some(br#"{"error":{"code":"unauthorized","message":"private"}}"#),
         );
         assert_eq!(error.code(), Some("unauthorized"));
+        assert_eq!(error.reason(), None);
         assert_eq!(error.message(), Some("private"));
         assert!(!format!("{error:?} {error}").contains("private"));
     }

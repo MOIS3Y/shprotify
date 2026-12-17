@@ -81,7 +81,7 @@ async fn login(
     let Json(input) = input?;
     let password = Zeroizing::new(input.password);
     if !auth::password::valid_existing(&password) {
-        return Err(ApiError::Unauthorized);
+        return Err(ApiError::InvalidCredentials);
     }
     let permit = auth::password::admit()?;
     let pool = &state.pool;
@@ -89,9 +89,9 @@ async fn login(
     let credential = db::sessions::credential(pool, &name).await?;
     let hash = credential.as_ref().map(|value| value.hash.clone());
     if !auth::password::verify(password, hash, permit).await? {
-        return Err(ApiError::Unauthorized);
+        return Err(ApiError::InvalidCredentials);
     }
-    let credential = credential.ok_or(ApiError::Unauthorized)?;
+    let credential = credential.ok_or(ApiError::InvalidCredentials)?;
     let token = auth::session_token()?;
     let expires_at = db::sessions::create(
         pool,
@@ -100,7 +100,7 @@ async fn login(
         state.auth.session_ttl_seconds,
     )
     .await?
-    .ok_or(ApiError::Unauthorized)?;
+    .ok_or(ApiError::InvalidCredentials)?;
     Ok((
         [
             (header::CACHE_CONTROL, "no-store"),
@@ -235,6 +235,7 @@ mod tests {
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
             assert_eq!(response.headers()[header::WWW_AUTHENTICATE], "Bearer");
             let body = json_body(response).await;
+            assert_eq!(body["error"]["reason"], "auth.invalid_credentials");
             assert_eq!(expected.get_or_insert(body.clone()), &body);
         }
         let mut tokens = Vec::new();

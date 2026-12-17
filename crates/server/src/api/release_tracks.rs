@@ -489,7 +489,8 @@ mod tests {
         assert_eq!(
             error,
             json!({"error": {
-                "code": "internal_error", "message": "Internal server error",
+                "code": "internal_error", "reason": null,
+                "message": "Internal server error",
             }})
         );
     }
