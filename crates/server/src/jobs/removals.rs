@@ -5,6 +5,30 @@ use sqlx::SqlitePool;
 use std::sync::Arc;
 use tokio::{sync::Mutex, task::JoinSet};
 
+/// Reasons why a requested operation could not be admitted.
+/// Only the HTTP adapter decides which details can reach a client.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum RemovalError {
+    #[error("removal already running")]
+    Busy,
+    #[error("storage disabled")]
+    Disabled,
+    #[error("storage offline")]
+    Offline,
+    #[error("missing managed content hash")]
+    Unverified,
+    #[error("unverified managed object path")]
+    InvalidPath,
+    #[error("database rejected removal intent")]
+    Rejected,
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+    #[error("file registration is missing")]
+    NotFound,
+    #[error(transparent)]
+    Worker(#[from] tokio::sync::oneshot::error::RecvError),
+}
+
 /// Shared admission gate and owned task set, drained before SQLite closes.
 #[derive(Clone)]
 pub(crate) struct RemovalService(Arc<Inner>);
@@ -21,6 +45,7 @@ struct Inner {
 
 impl RemovalService {
     /// Create an idle executor; startup calls recovery before accepting HTTP.
+    /// Use the same storage boundary as the import service.
     pub(crate) fn new(pool: SqlitePool, storage: Option<Storage>) -> Self {
         Self(Arc::new(Inner {
             pool,
@@ -45,34 +70,28 @@ impl RemovalService {
         file: i64,
         user: i64,
         remove_file: bool,
-    ) -> Result<i64, crate::api::error::ApiError> {
-        use crate::api::error::ApiError;
+    ) -> Result<i64, RemovalError> {
         let mut tasks = self.0.tasks.lock().await;
         while tasks.try_join_next().is_some() {}
         if !tasks.is_empty() {
-            return Err(ApiError::Conflict("Another removal is running"));
+            return Err(RemovalError::Busy);
         }
         let (path, hash) =
             db::audio_files::registered(&self.0.pool, recording, file)
                 .await?
-                .ok_or(ApiError::NotFound)?;
+                .ok_or(RemovalError::NotFound)?;
         if remove_file {
-            let storage = self.0.storage.as_ref().ok_or(
-                ApiError::Conflict("Managed storage is not configured"),
-            )?;
+            let storage =
+                self.0.storage.as_ref().ok_or(RemovalError::Disabled)?;
             if !storage.refresh(&self.0.pool).await?
                 || !db::storage::is_online(&self.0.pool).await?
             {
-                return Err(ApiError::Conflict("Managed storage unavailable"));
+                return Err(RemovalError::Offline);
             }
-            let hash = hash.ok_or(ApiError::Conflict(
-                "Physical removal requires a verified managed import",
-            ))?;
-            storage.checked_object(&path, &hash).map_err(|_| {
-                ApiError::Conflict(
-                    "External collection files cannot be removed",
-                )
-            })?;
+            let hash = hash.ok_or(RemovalError::Unverified)?;
+            storage
+                .checked_object(&path, &hash)
+                .map_err(|_| RemovalError::InvalidPath)?;
         }
         // Own admission as well as execution: client disconnects cannot leave
         // a committed intent without a registered worker in this process.
@@ -95,9 +114,7 @@ impl RemovalService {
                     }
                 }
                 Ok(None) => {
-                    let _ = send.send(Err(ApiError::Conflict(
-                        "Removal is pending or file is not a managed import",
-                    )));
+                    let _ = send.send(Err(RemovalError::Rejected));
                 }
                 Err(error) => {
                     let _ = send.send(Err(error.into()));
@@ -105,9 +122,7 @@ impl RemovalService {
             }
         });
         drop(tasks);
-        receive
-            .await
-            .map_err(|error| ApiError::Internal(error.into()))?
+        receive.await?
     }
 
     /// Failed physical checks preserve registration; SQL failures keep the

@@ -1,9 +1,7 @@
 //! Private account calendar, listening totals and annual editions.
 
-use super::{
-    error::{ApiError, ErrorResponse},
-    history::private_response,
-};
+use super::error::{ApiError, ErrorResponse};
+use crate::api::response::private;
 use crate::{
     auth::CurrentUser,
     db::insights::{
@@ -68,7 +66,7 @@ async fn listening_insights(
     let data = insights::overview(&pool, user.id, period, q.year, zone)
         .await?
         .ok_or(ApiError::Validation("Invalid calendar year"))?;
-    Ok(private_response(Json(data)))
+    Ok(private(Json(data)))
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -109,5 +107,5 @@ async fn open_year_in_music(
     let edition = recap::open(&pool, user.id, year, zone)
         .await?
         .ok_or(ApiError::Validation("This edition is not available yet"))?;
-    Ok(private_response(Json(edition)))
+    Ok(private(Json(edition)))
 }

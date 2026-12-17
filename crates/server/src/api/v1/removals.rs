@@ -7,7 +7,7 @@ use super::{
 use crate::{
     auth::{Admin, CurrentUser},
     db,
-    jobs::removals::RemovalService,
+    jobs::removals::{RemovalError, RemovalService},
 };
 use axum::{
     Json,
@@ -33,6 +33,33 @@ pub(super) fn router(
         .routes(routes!(get_removal))
         .routes(routes!(list_removals))
         .with_state(RemovalState { pool, service })
+}
+
+impl From<RemovalError> for ApiError {
+    /// Preserve the v1 error envelope and keep diagnostics server-side.
+    fn from(error: RemovalError) -> Self {
+        match error {
+            RemovalError::Busy => Self::Conflict("Another removal is running"),
+            RemovalError::Disabled => {
+                Self::Conflict("Managed storage is not configured")
+            }
+            RemovalError::Offline => {
+                Self::Conflict("Managed storage unavailable")
+            }
+            RemovalError::Unverified => Self::Conflict(
+                "Physical removal requires a verified managed import",
+            ),
+            RemovalError::InvalidPath => {
+                Self::Conflict("External collection files cannot be removed")
+            }
+            RemovalError::Rejected => Self::Conflict(
+                "Removal is pending or file is not a managed import",
+            ),
+            RemovalError::Database(error) => error.into(),
+            RemovalError::NotFound => Self::NotFound,
+            RemovalError::Worker(error) => Self::Internal(error.into()),
+        }
+    }
 }
 
 /// HTTP state, separate from the worker's task ownership.
@@ -169,4 +196,28 @@ async fn list_removals(
         limit: page.limit,
         offset: page.offset,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Missing registrations, protected files and worker failures have
+    /// distinct outcomes even though none of them admits a deletion.
+    #[test]
+    fn removal_refusals_keep_their_http_status() {
+        for (error, expected) in [
+            (RemovalError::NotFound, StatusCode::NOT_FOUND),
+            (RemovalError::Offline, StatusCode::CONFLICT),
+            (RemovalError::InvalidPath, StatusCode::CONFLICT),
+            (RemovalError::Busy, StatusCode::CONFLICT),
+            (
+                RemovalError::Database(sqlx::Error::RowNotFound),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+        ] {
+            let response = ApiError::from(error).into_response();
+            assert_eq!(response.status(), expected);
+        }
+    }
 }

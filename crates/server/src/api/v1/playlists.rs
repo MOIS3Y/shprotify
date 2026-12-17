@@ -4,6 +4,7 @@ use super::{
     error::{ApiError, ErrorResponse},
     pagination::Pagination,
 };
+use crate::api::response::private;
 use crate::{
     auth::CurrentUser,
     db,
@@ -16,7 +17,7 @@ use axum::{
         rejection::{JsonRejection, PathRejection, QueryRejection},
     },
     http::{StatusCode, header},
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -508,16 +509,6 @@ fn playlist_error(error: db::playlists::PlaylistError) -> ApiError {
         }
         db::playlists::PlaylistError::Storage(error) => error.into(),
     }
-}
-
-/// Authenticated playlist responses must not enter browser or shared caches.
-fn private(value: impl IntoResponse) -> Response {
-    let mut response = value.into_response();
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        axum::http::HeaderValue::from_static("private, no-store"),
-    );
-    response
 }
 
 #[cfg(test)]

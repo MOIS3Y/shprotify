@@ -4,6 +4,7 @@ use super::{
     error::{ApiError, ErrorResponse},
     pagination::Pagination,
 };
+use crate::api::response::private;
 use crate::db::discovery::collections::{self, CollectionStatus};
 use crate::{
     auth::CurrentUser,
@@ -24,8 +25,8 @@ use axum::{
         DefaultBodyLimit, Path, Query, State,
         rejection::{JsonRejection, PathRejection, QueryRejection},
     },
-    http::{HeaderValue, StatusCode, header},
-    response::{IntoResponse, Response},
+    http::{StatusCode, header},
+    response::Response,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -563,16 +564,6 @@ fn page(
         .map_err(|_| ApiError::BadRequest("Invalid pagination parameters"))?;
     page.validate()?;
     Ok(page)
-}
-
-/// Prevent taste profiles, queries and private feedback from entering caches.
-fn private(value: impl IntoResponse) -> Response {
-    let mut response = value.into_response();
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, no-store"),
-    );
-    response
 }
 
 /// Accepted refreshes are queried through the returned account-scoped URL.

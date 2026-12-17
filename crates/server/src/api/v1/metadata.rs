@@ -4,6 +4,7 @@ use super::{
     error::{ApiError, ErrorResponse},
     pagination::Pagination,
 };
+use crate::api::response::private;
 use crate::{
     auth::{Admin, CurrentUser},
     db::metadata::{self, Candidate, MetadataError, MetadataJob},
@@ -154,16 +155,6 @@ impl From<MetadataError> for ApiError {
             MetadataError::Storage(error) => error.into(),
         }
     }
-}
-
-/// Administrative representations may contain provenance and search history.
-fn private(value: impl IntoResponse) -> Response {
-    let mut response = value.into_response();
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, no-store"),
-    );
-    response
 }
 
 /// Return a binary cover with content-derived type, validators and no

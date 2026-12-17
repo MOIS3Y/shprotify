@@ -5,6 +5,7 @@ pub(crate) mod error;
 mod pagination;
 #[cfg(test)]
 mod permissions;
+mod response;
 mod v1;
 
 use axum::{

@@ -21,8 +21,26 @@ use super::{
 use crate::{
     auth::Admin,
     db::storage::{self, MissingObject, StorageCheck, StorageStatus},
-    jobs::storage::StorageService,
+    jobs::storage::{CheckError, StorageService},
 };
+
+impl From<CheckError> for ApiError {
+    /// Preserve the v1 error envelope and keep diagnostics server-side.
+    fn from(error: CheckError) -> Self {
+        match error {
+            CheckError::Busy => {
+                Self::Conflict("Another storage check is running")
+            }
+            CheckError::InvalidDirectory => {
+                Self::Conflict("Check the configured storage directory")
+            }
+            CheckError::BindFailed => Self::Conflict(
+                "Choose an empty private directory for the new storage",
+            ),
+            CheckError::Database(error) => error.into(),
+        }
+    }
+}
 
 #[derive(Clone)]
 struct StorageState {
@@ -222,4 +240,26 @@ async fn missing(
         offset,
         has_more,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An operator can resolve admission conflicts. Database failures
+    /// must keep the generic internal error response.
+    #[test]
+    fn storage_check_refusals_keep_their_http_status() {
+        for error in [
+            CheckError::Busy,
+            CheckError::InvalidDirectory,
+            CheckError::BindFailed,
+        ] {
+            let response = ApiError::from(error).into_response();
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+        }
+        let failure = CheckError::Database(sqlx::Error::RowNotFound);
+        let response = ApiError::from(failure).into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
 }

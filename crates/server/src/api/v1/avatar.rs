@@ -1,10 +1,11 @@
 //! Account-scoped avatar settings and private image delivery.
 
+use crate::api::response::private;
 use axum::{
     Json,
     extract::{DefaultBodyLimit, FromRef, State, rejection::JsonRejection},
     http::header,
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -138,10 +139,6 @@ async fn image(
         ],
         data,
     )))
-}
-
-fn private(body: impl IntoResponse) -> Response {
-    ([(header::CACHE_CONTROL, "private, no-store")], body).into_response()
 }
 
 #[cfg(test)]

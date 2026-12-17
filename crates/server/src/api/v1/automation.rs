@@ -1,18 +1,14 @@
 //! Read-only status of the configured library timers.
 
 use super::error::{ApiError, ErrorResponse};
+use crate::api::response::private;
 use crate::{
     auth::Admin,
     automation::{Schedule, Target},
     config::AutomationConfig,
     db,
 };
-use axum::{
-    Json,
-    extract::State,
-    http::{HeaderValue, header},
-    response::{IntoResponse, Response},
-};
+use axum::{Json, extract::State, response::Response};
 use serde::Serialize;
 use sqlx::SqlitePool;
 use utoipa::ToSchema;
@@ -53,15 +49,6 @@ pub(super) fn router(
 struct AutomationStatus {
     library: Schedule,
     audio_analysis: Schedule,
-}
-
-fn private(value: impl IntoResponse) -> Response {
-    let mut response = value.into_response();
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, no-store"),
-    );
-    response
 }
 
 /// Read automatic scan and analysis status.

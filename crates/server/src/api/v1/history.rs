@@ -4,6 +4,7 @@ use super::{
     error::{ApiError, ErrorResponse},
     pagination::Pagination,
 };
+use crate::api::response::private;
 use crate::{
     audio::history::{NewPlayback, PlaybackEvent, PlaybackKind},
     auth::CurrentUser,
@@ -21,7 +22,7 @@ use axum::{
         rejection::{JsonRejection, PathRejection, QueryRejection},
     },
     http::{StatusCode, header},
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -157,7 +158,7 @@ async fn report_playback(
     } else {
         StatusCode::OK
     };
-    Ok(private_response((
+    Ok(private((
         status,
         [(
             header::LOCATION,
@@ -211,7 +212,7 @@ async fn report_discovery(
     } else {
         StatusCode::OK
     };
-    Ok(private_response((
+    Ok(private((
         status,
         [(
             header::LOCATION,
@@ -302,7 +303,7 @@ async fn list_history(
         let (items, total) =
             discovery::list(&pool, user.id, page.limit, page.offset, filter)
                 .await?;
-        return Ok(private_response(Json(HistoryPage {
+        return Ok(private(Json(HistoryPage {
             items,
             limit: page.limit,
             offset: page.offset,
@@ -312,7 +313,7 @@ async fn list_history(
     let (items, total) =
         db::history::list(&pool, user.id, page.limit, page.offset, filter)
             .await?;
-    Ok(private_response(Json(HistoryPage {
+    Ok(private(Json(HistoryPage {
         items,
         limit: page.limit,
         offset: page.offset,
@@ -356,22 +357,12 @@ async fn get_history_item(
         let event = discovery::find(&pool, user.id, id)
             .await?
             .ok_or(ApiError::NotFound)?;
-        return Ok(private_response(Json(event)));
+        return Ok(private(Json(event)));
     }
     let event = db::history::find(&pool, user.id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    Ok(private_response(Json(event)))
-}
-
-/// Prevent history representations from entering browser or shared caches.
-pub(super) fn private_response(value: impl IntoResponse) -> Response {
-    let mut response = value.into_response();
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        axum::http::HeaderValue::from_static("private, no-store"),
-    );
-    response
+    Ok(private(Json(event)))
 }
 
 #[cfg(test)]

@@ -14,15 +14,30 @@ use tokio::{sync::Mutex, task::JoinSet};
 
 use super::{imports::ImportService, removals::RemovalService};
 use crate::{
-    api::error::ApiError,
     db::storage::{self, Object, StorageCheck, StorageStatus},
     imports::storage::Storage,
     library::file_state::FileState,
 };
 
+/// Reasons why a requested operation could not be admitted.
+/// Only the HTTP adapter decides which details can reach a client.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum CheckError {
+    #[error("storage check already running")]
+    Busy,
+    #[error("replacement path mismatch or volume already online")]
+    InvalidDirectory,
+    #[error("cannot bind replacement volume")]
+    BindFailed,
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// A single supervisor for the configured managed volume.
 #[derive(Clone)]
 pub(crate) struct StorageService(Arc<Inner>);
 
+/// Recovery state and active workers shared by all service clones.
 struct Inner {
     pool: SqlitePool,
     disk: Storage,
@@ -54,6 +69,7 @@ fn verify(disk: &Storage, object: &Object) -> Result<String> {
 }
 
 impl StorageService {
+    /// Share the same admission gate across startup, HTTP and timers.
     pub(crate) fn new(
         pool: SqlitePool,
         disk: Storage,
@@ -82,6 +98,7 @@ impl StorageService {
         Ok(())
     }
 
+    /// Recover interrupted operations once, after verifying the volume.
     async fn mount(&self) -> Result<()> {
         if storage::identity(&self.0.pool).await?.is_none() {
             self.bind().await?;
@@ -119,14 +136,15 @@ impl StorageService {
         Ok(())
     }
 
-    pub(crate) async fn status(&self) -> Result<StorageStatus, ApiError> {
+    /// Refresh the volume marker before reading the latest check.
+    pub(crate) async fn status(&self) -> sqlx::Result<StorageStatus> {
         self.0.disk.refresh(&self.0.pool).await?;
-        Ok(storage::status(
+        storage::status(
             &self.0.pool,
             self.0.disk.root.display().to_string(),
             self.0.interval,
         )
-        .await?)
+        .await
     }
 
     /// Only an explicit administrator action can replace a bound volume.
@@ -134,27 +152,19 @@ impl StorageService {
     pub(crate) async fn start(
         &self,
         initialize: Option<String>,
-    ) -> Result<StorageCheck, ApiError> {
+    ) -> Result<StorageCheck, CheckError> {
         let mut workers = self.0.workers.lock().await;
         while workers.try_join_next().is_some() {}
         if !workers.is_empty() {
-            return Err(ApiError::Conflict(
-                "Another storage check is running",
-            ));
+            return Err(CheckError::Busy);
         }
         if let Some(path) = initialize {
             if Path::new(&path) != self.0.disk.root
                 || self.0.disk.refresh(&self.0.pool).await?
             {
-                return Err(ApiError::Conflict(
-                    "Check the configured storage directory",
-                ));
+                return Err(CheckError::InvalidDirectory);
             }
-            self.bind().await.map_err(|_| {
-                ApiError::Conflict(
-                    "Choose an empty private directory for the new storage",
-                )
-            })?;
+            self.bind().await.map_err(|_| CheckError::BindFailed)?;
         }
         let job = storage::begin(&self.0.pool).await?;
         let id = job.id;
@@ -176,6 +186,7 @@ impl StorageService {
         Ok(job)
     }
 
+    /// Check registered objects in batches, outside database transactions.
     async fn run(&self, id: i64) -> Result<()> {
         self.mount().await?;
         let mut after = 0;
@@ -221,13 +232,14 @@ impl StorageService {
         }
         if storage::due(&self.0.pool, self.0.interval).await? {
             match self.start(None).await {
-                Err(ApiError::Conflict(_)) | Ok(_) => {}
+                Err(CheckError::Busy) | Ok(_) => {}
                 Err(e) => return Err(e).context("Cannot start storage check"),
             }
         }
         Ok(())
     }
 
+    /// Drain the active check before the database closes.
     pub(crate) async fn close(&self) {
         let mut workers = self.0.workers.lock().await;
         while let Some(done) = workers.join_next().await {
