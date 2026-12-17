@@ -64,6 +64,7 @@ pub(crate) fn GenreIndex() -> Element {
     }
 }
 
+/// Reuse genre links and collection controls on the shelf and index.
 #[component]
 fn GenreCards(items: Vec<GenreCollection>) -> Element {
     rsx! {

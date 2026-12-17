@@ -126,6 +126,7 @@ impl Mix {
     }
 }
 
+/// Use the entry route to select the initial shelf of recommendations.
 #[component]
 pub(crate) fn ForYouPage(#[props(default)] beyond: bool) -> Element {
     rsx! {
@@ -164,6 +165,7 @@ pub(crate) fn ForYouPage(#[props(default)] beyond: bool) -> Element {
     }
 }
 
+/// Control the continuous queue independently of fixed mix snapshots.
 #[component]
 fn WaveCard() -> Element {
     let app: AppState = use_context();
@@ -200,11 +202,13 @@ pub(crate) fn mood_by_slug(slug: &str) -> Option<Mood> {
     Mood::ALL.into_iter().find(|mood| mood.slug() == slug)
 }
 
+/// Keep mood analysis status distinct from a genuinely empty track list.
 struct MixContent {
     items: Vec<Recording>,
     mood_status: Option<MoodStatus>,
 }
 
+/// Explain what can populate this mix when no tracks are available.
 fn mix_message(mix: Mix, status: Option<MoodStatus>) -> &'static str {
     match status {
         Some(MoodStatus::Hidden) => "This mix is disabled on this server.",
@@ -227,10 +231,12 @@ fn mix_message(mix: Mix, status: Option<MoodStatus>) -> &'static str {
     }
 }
 
+/// Subscribe to favorites and play history only for mixes that use them.
+/// Daily picks keep their snapshot while the view stays mounted.
 fn use_mix(mix: Mix) -> Resource<Option<Result<MixContent, Error>>> {
     let favorites: Favorites = use_context();
     let player: Player = use_context();
-    let mut query = use_catalog(move |connection, _| {
+    let query = use_catalog(move |connection, _| {
         if matches!(mix, Mix::Rediscover | Mix::Unheard | Mix::Personal(_)) {
             favorites.revision();
         }
@@ -257,53 +263,49 @@ fn use_mix(mix: Mix) -> Resource<Option<Result<MixContent, Error>>> {
             })
         }
     });
+    use_mood_refresh(query, matches!(mix, Mix::Mood(_)), |content| {
+        content.mood_status == Some(MoodStatus::Analyzing)
+    });
+    query
+}
+
+/// Poll both the shelf and individual mood pages at the same cadence.
+/// Read without subscribing and release the signal borrow before restarting.
+fn use_mood_refresh<T: 'static>(
+    mut query: Resource<Option<Result<T, Error>>>,
+    enabled: bool,
+    analyzing: fn(&T) -> bool,
+) {
     use_future(move || async move {
-        if !matches!(mix, Mix::Mood(_)) {
+        if !enabled {
             return;
         }
         loop {
             TimeoutFuture::new(4_000).await;
-            let analyzing = query
+            let refresh = query
                 .peek()
                 .as_ref()
                 .and_then(Option::as_ref)
                 .and_then(|result| result.as_ref().ok())
-                .is_some_and(|mix| {
-                    mix.mood_status == Some(MoodStatus::Analyzing)
-                });
-            if analyzing {
+                .is_some_and(analyzing);
+            if refresh {
                 query.restart();
             }
         }
     });
-    query
 }
 
 /// Load the shelf as one collection, including tracks for quick play.
 #[component]
 fn MoodShelf() -> Element {
-    let mut query =
+    let query =
         use_catalog(
             |connection, _| async move { connection.mood_shelf().await },
         );
-    use_future(move || async move {
-        loop {
-            TimeoutFuture::new(4_000).await;
-            let response = query.peek();
-            let analyzing = response
-                .as_ref()
-                .and_then(Option::as_ref)
-                .and_then(|result| result.as_ref().ok())
-                .is_some_and(|mixes| {
-                    mixes
-                        .iter()
-                        .any(|entry| entry.mix.status == MoodStatus::Analyzing)
-                });
-            drop(response);
-            if analyzing {
-                query.restart();
-            }
-        }
+    use_mood_refresh(query, true, |mixes| {
+        mixes
+            .iter()
+            .any(|entry| entry.mix.status == MoodStatus::Analyzing)
     });
     query_view(query, |mixes| {
         if mixes.is_empty() {
@@ -339,6 +341,7 @@ fn MoodShelf() -> Element {
     })
 }
 
+/// Display a single explanation shared by all cards in a mood shelf.
 #[component]
 fn MixStatus(message: &'static str) -> Element {
     rsx! {
@@ -349,6 +352,7 @@ fn MixStatus(message: &'static str) -> Element {
     }
 }
 
+/// Use the same loaded tracks for the preview and quick playback.
 #[component]
 fn MixPreview(mix: Mix) -> Element {
     let query = use_mix(mix);
@@ -357,6 +361,7 @@ fn MixPreview(mix: Mix) -> Element {
     })
 }
 
+/// Keep unavailable mood cards visible while explaining their status.
 fn mix_card(
     mix: Mix,
     items: &[Recording],
@@ -401,6 +406,7 @@ fn mix_card(
     }
 }
 
+/// Open the selected mix using the shared track layout preference.
 #[component]
 pub(crate) fn MixPage(mix: Mix) -> Element {
     rsx! {
@@ -420,6 +426,7 @@ fn BackToForYou() -> Element {
     }
 }
 
+/// Keep the visible favorite controls in sync with the loaded tracks.
 #[component]
 fn MixTracks(mix: Mix) -> Element {
     let grid = LayoutSection::Mixes.is_grid();
