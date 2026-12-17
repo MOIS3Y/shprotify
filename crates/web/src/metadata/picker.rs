@@ -15,6 +15,7 @@ use crate::{
 
 use super::CatalogChoice;
 
+/// Select the search endpoint for a credit, placement or genre.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum ChoiceKind {
     Artist,
@@ -32,6 +33,7 @@ impl ChoiceKind {
     }
 }
 
+/// Normalize names before checking unsaved selections for duplicates.
 fn name_key(name: &str) -> String {
     name.split_whitespace()
         .collect::<Vec<_>>()
@@ -47,6 +49,7 @@ pub(super) fn same_choice(a: &CatalogChoice, b: &CatalogChoice) -> bool {
     }
 }
 
+/// Remove a draft entry without submitting its enclosing form.
 #[component]
 pub(super) fn RemoveChoice(
     name: String,
@@ -64,6 +67,7 @@ pub(super) fn RemoveChoice(
     }
 }
 
+/// Offer existing catalog matches and allow a new name in the draft.
 #[component]
 pub(super) fn ChoicePicker(
     kind: ChoiceKind,

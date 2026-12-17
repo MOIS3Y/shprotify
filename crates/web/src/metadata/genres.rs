@@ -28,6 +28,7 @@ impl Choice {
     }
 
     /// Convert a draft entry to its correction payload.
+    /// Preserve existing IDs when serializing draft genres.
     pub(crate) fn selection(&self) -> GenreSelection {
         match self {
             Self::Existing(genre) => GenreSelection::Existing { id: genre.id },
@@ -36,6 +37,7 @@ impl Choice {
     }
 }
 
+/// Keep edits in the draft until the parent form commits its changes.
 #[component]
 pub(crate) fn GenreEditor(
     mut selected: Signal<Vec<Choice>>,

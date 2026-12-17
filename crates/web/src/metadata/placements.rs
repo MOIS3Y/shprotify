@@ -55,6 +55,7 @@ impl PlacementDraft {
     }
 }
 
+/// Edit disc and track positions without committing release changes yet.
 #[component]
 pub(crate) fn PlacementEditor(
     mut placements: Signal<Vec<PlacementDraft>>,

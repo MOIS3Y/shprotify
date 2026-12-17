@@ -20,18 +20,21 @@ use crate::{
 
 use super::{MetadataFooter, message};
 
+/// Keep uploads and provider candidates distinct until the user saves.
 enum Change {
     Upload(web_sys::Blob),
     Candidate(i64),
     Remove,
 }
 
+/// Keep the preview URL alive alongside the candidate it represents.
 struct Draft {
     change: Change,
     preview: Option<ImageUrl>,
     label: String,
 }
 
+/// Track whether retrying requires a new metadata version.
 struct Failure {
     message: String,
     stale: bool,
@@ -352,6 +355,7 @@ pub(super) fn ArtworkEditor(
     }
 }
 
+/// Wait for the preparation job and fetch its preview before saving.
 async fn prepare_candidate(
     app: AppState,
     revision: u64,
@@ -397,6 +401,7 @@ async fn prepare_candidate(
     Ok((candidate.id, preview))
 }
 
+/// Commit the selected artwork change against the loaded entity version.
 async fn save(
     connection: &Connection,
     kind: EntityKind,
