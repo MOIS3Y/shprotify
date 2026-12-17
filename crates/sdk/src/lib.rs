@@ -47,7 +47,8 @@ pub use configuration::{Configuration, Setting, SettingSource};
 mod discovery;
 mod engagement;
 pub use achievements::{
-    AchievementLevel, AchievementSeries, SecretAchievement, SecretUnlock,
+    AchievementLevel, AchievementSeries, SecretAchievement, SecretContext,
+    SecretUnlock,
 };
 pub use engagement::Engagement;
 mod error;

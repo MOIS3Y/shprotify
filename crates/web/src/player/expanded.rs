@@ -90,6 +90,11 @@ pub(super) fn ExpandedPlayer(
     let mut toggle = move |selected| {
         panel.set((active_panel != Some(selected)).then_some(selected));
     };
+    // Only the artwork subscribes to progress, not the whole dialog.
+    let expanded_progress = use_memo(move || {
+        let position = scrub().unwrap_or_else(|| (player.position)());
+        super::playback_progress(position, (player.duration)())
+    });
     let playing = (player.playing)();
     let radio = player.radio_item();
     let file =
@@ -159,7 +164,7 @@ pub(super) fn ExpandedPlayer(
                 div { class: "expanded-playback",
                     if let Some(item) = radio.clone() {
                         super::panel::RadioNowPlaying {
-                            item, playing, expanded: true,
+                            item, playing, expanded_progress,
                             artwork_controls: rsx! {
                                 div { class: "expanded-artwork-controls",
                                     Transport { id: None, reactions: false }
@@ -168,8 +173,7 @@ pub(super) fn ExpandedPlayer(
                         }
                     } else if let Some(id) = id {
                         NowPlaying {
-                            key: "{id}-{release_id:?}",
-                            id, title, release_id, playing, expanded: true,
+                            id, title, release_id, playing, expanded_progress,
                             artwork_controls: rsx! {
                                 div { class: "expanded-artwork-controls",
                                     Transport { id: Some(id), reactions: false }

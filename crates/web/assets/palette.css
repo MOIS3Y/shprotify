@@ -133,7 +133,7 @@
 
   /* Status colors. */
   --color-success: light-dark(
-    var(--palette-light-success, #10b981),
+    var(--palette-light-success, #047857),
     var(--palette-dark-success, #b6fae3)
   );
   --color-success-surface: light-dark(

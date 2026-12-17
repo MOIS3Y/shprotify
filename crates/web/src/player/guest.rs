@@ -336,17 +336,16 @@ fn GuestPlayer() -> Element {
         div { class: "expanded-layout", "data-panel": panel().is_some(),
             div { class: "expanded-playback",
                 div { class: "expanded-track",
-                    div { class: "expanded-artwork",
-                        if track.artwork {
-                            img {
-                                class: "cover",
-                                src: session.url(current, SharedMedia::Artwork),
-                                alt: "",
-                            }
-                        } else {
-                            div { class: "player-mark guest-disc",
-                                Disc3 { size: "30%" }
-                            }
+                    div { class: "expanded-artwork", "data-playing": playing(),
+                        crate::controls::turntable::Turntable {
+                            progress: super::playback_progress(position(), end),
+                            cover: track.artwork.then(|| rsx! {
+                                img {
+                                    class: "cover",
+                                    src: session.url(current, SharedMedia::Artwork),
+                                    alt: "",
+                                }
+                            }),
                         }
                         div {
                             class: "expanded-artwork-controls",
@@ -455,8 +454,7 @@ fn GuestPlayer() -> Element {
                             }
                         } else {
                             GuestLyrics {
-                                key: "{current}",
-                                occurrence: track.position,
+                                    occurrence: track.position,
                                 position,
                             }
                         }

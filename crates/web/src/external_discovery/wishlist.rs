@@ -13,7 +13,6 @@ use dioxus_primitives::{
     },
     tabs::{TabContent, TabList, TabTrigger, Tabs},
     toast::{ToastOptions, use_toast},
-    tooltip::{Tooltip, TooltipContent, TooltipTrigger},
 };
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
@@ -248,7 +247,6 @@ fn WishlistItems() -> Element {
                                     th { scope: "col", "Artist" }
                                     th { scope: "col", "Album" }
                                     th { scope: "col", class: "table-number", "Duration" }
-                                    th { scope: "col", "Library" }
                                     th { scope: "col", "Source" }
                                     th { scope: "col", class: "wishlist-actions-cell", "Actions" }
                                 }
@@ -306,7 +304,18 @@ fn WishlistRow(
                 }
             },
             td { class: "wishlist-title-cell",
-                strong { "{candidate.title}" }
+                strong {
+                    if let Some(route) = in_library {
+                        Link { class: "wishlist-track-link", to: route,
+                            aria_label: "{candidate.title} · In your library",
+                            title: "In your library",
+                            span { "{candidate.title}" }
+                            Library { size: ".9rem" }
+                        }
+                    } else {
+                        "{candidate.title}"
+                    }
+                }
                 div { class: "wishlist-summary-inline muted",
                     if !artist_label.is_empty() { span { "{artist_label}" } }
                     div { class: "wishlist-track-meta",
@@ -327,7 +336,6 @@ fn WishlistRow(
                 }
             }
             td { class: "wishlist-detail-cell table-number muted", {length.as_deref().unwrap_or("–")} }
-            td { class: "wishlist-library-cell", WishlistAvailability { route: in_library } }
             td { class: "wishlist-source-cell",
                 if let Some(url) = source {
                     a { class: "for-you-link", href: url, target: "_blank",
@@ -355,29 +363,6 @@ fn WishlistRow(
 
 fn value_or_dash(value: &str) -> &str {
     if value.is_empty() { "–" } else { value }
-}
-
-#[component]
-fn WishlistAvailability(route: Option<Route>) -> Element {
-    rsx! {
-        if let Some(route) = route {
-            Link { class: "for-you-link wishlist-library", to: route,
-                Library { size: ".9rem" }
-                "In your library"
-            }
-        } else {
-            Tooltip { class: "wishlist-library-tooltip",
-                TooltipTrigger { class: "wishlist-library muted",
-                    aria_label: "Not in your library",
-                    Library { size: ".9rem" }
-                    "In your library"
-                }
-                TooltipContent { class: "wishlist-tooltip-content",
-                    "This item isn’t in your library yet."
-                }
-            }
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq)]

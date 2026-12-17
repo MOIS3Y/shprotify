@@ -611,6 +611,9 @@ mod tests {
         )
         .await;
         assert_eq!(secrets[4]["unlocked"]["title"], "Let me write that down");
+        let context = &secrets[4]["unlocked"]["context"];
+        assert_eq!(context["title"], "Внешний трек");
+        assert!(context["recording_id"].is_null());
         assert!(secrets[3]["unlocked"].is_null());
         let path_with_scope = "/api/v1/me/history?scope=discovery&q=Pop";
         let (_, _, page) =
@@ -836,6 +839,8 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0]["title"], "Made it through");
+        assert_eq!(notices[0]["id"], "secret.long-track");
+        assert_eq!(notices[0]["context"]["duration_ms"], 900_001);
         assert_eq!(
             notices[0]["requirement"],
             "Log a counted play of a library track over 15 minutes long.",
@@ -896,6 +901,27 @@ mod tests {
         let (_, _, earned) = request(&f.app, "GET", cards, alice, None).await;
         assert_eq!(earned[1]["unlocked"]["title"], "Still no heart");
         assert_eq!(earned[2]["unlocked"]["title"], "Where were we?");
+        assert_eq!(earned[2]["unlocked"]["context"]["gap_days"], 90);
+        let context = &earned[1]["unlocked"]["context"];
+        assert_eq!(context["recording_id"], 1);
+        assert_eq!(context["title"], "Track");
+
+        sqlx::query("UPDATE recordings SET title='Renamed' WHERE id=1")
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        let later = report("later");
+        request(&f.app, "POST", history, alice, Some(later)).await;
+        let (_, _, renamed) = request(&f.app, "GET", cards, alice, None).await;
+        assert_eq!(&renamed[1]["unlocked"]["context"], context);
+        sqlx::query("DELETE FROM recordings WHERE id=1")
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        let (_, _, removed) = request(&f.app, "GET", cards, alice, None).await;
+        let saved = &removed[1]["unlocked"]["context"];
+        assert_eq!(saved["title"], "Track");
+        assert!(saved["recording_id"].is_null());
     }
 
     #[tokio::test]
@@ -932,6 +958,9 @@ mod tests {
             );
             let (_, _, secrets) =
                 request(&f.app, "GET", cards, alice, None).await;
+            if key == "first-counted-play" {
+                assert_eq!(secrets[5]["unlocked"]["context"]["gap_days"], 30);
+            }
             assert_eq!(
                 secrets[5]["unlocked"].is_object(),
                 key == "first-counted-play",

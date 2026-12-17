@@ -6771,12 +6771,68 @@
         ],
         "type": "object"
       },
+      "SecretContext": {
+        "description": "Facts captured once, even if the recording is renamed or removed.",
+        "properties": {
+          "artist": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "description": "Length of the long track, in milliseconds.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "gap_days": {
+            "description": "Whole days between plays or from the like to the first play.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "recording_id": {
+            "description": "Link target when the recording is still visible in the library.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
       "SecretUnlock": {
         "properties": {
+          "context": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SecretContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "type": "string"
           },
           "icon": {
+            "type": "string"
+          },
+          "id": {
+            "description": "Stable identifier revealed only after earning the achievement.",
             "type": "string"
           },
           "requirement": {
@@ -6793,6 +6849,7 @@
           }
         },
         "required": [
+          "id",
           "title",
           "description",
           "requirement",

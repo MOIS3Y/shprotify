@@ -771,6 +771,8 @@ CREATE TABLE achievement_unlocks (
     achievement_id TEXT NOT NULL,
     unlocked_at INTEGER NOT NULL DEFAULT (unixepoch()),
     notified_at INTEGER,
+    -- Immutable track snapshot. Resolve its optional ID against the live catalog.
+    context TEXT CHECK (context IS NULL OR json_valid(context)),
     PRIMARY KEY (user_id, achievement_id)
 ) STRICT;
 

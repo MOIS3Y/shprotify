@@ -1,6 +1,6 @@
 //! Secret milestones earned through listening, discovery, and imports.
 
-use sqlx::{SqliteConnection, SqlitePool};
+use sqlx::{SqliteConnection, SqlitePool, types::Json};
 
 use crate::audio::history::PlaybackEvent;
 
@@ -84,29 +84,68 @@ pub(crate) const SECRETS: &[Secret] = &[
     PATIENCE,
 ];
 
+/// Facts captured once, even if the recording is renamed or removed.
+#[derive(Clone, serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct SecretContext {
+    /// Link target when the recording is still visible in the library.
+    pub(crate) recording_id: Option<i64>,
+    pub(crate) title: String,
+    pub(crate) artist: Option<String>,
+    /// Length of the long track, in milliseconds.
+    pub(crate) duration_ms: Option<i64>,
+    /// Whole days between plays or from the like to the first play.
+    pub(crate) gap_days: Option<i64>,
+}
+
+impl SecretContext {
+    fn playback(event: &PlaybackEvent, gap_days: Option<i64>) -> Self {
+        Self {
+            recording_id: event.recording_id,
+            title: event.title.clone(),
+            artist: event.artist.clone(),
+            duration_ms: None,
+            gap_days,
+        }
+    }
+}
+
 /// Check the still-locked secrets affected by a newly counted playback.
 pub(crate) async fn record(
     conn: &mut SqliteConnection,
     user: i64,
     event: &PlaybackEvent,
 ) -> Result<(), sqlx::Error> {
-    let earned = unlocks(&mut *conn, user).await?;
-    let locked =
-        |secret: &Secret| !earned.iter().any(|(id, _)| id == secret.id);
+    let earned: Vec<String> = sqlx::query_scalar(
+        "SELECT achievement_id FROM achievement_unlocks
+         WHERE user_id = ? AND achievement_id GLOB 'secret.*'",
+    )
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await?;
+    let locked = |secret: &Secret| !earned.iter().any(|id| id == secret.id);
 
     if locked(&LONG_TRACK)
         && event.duration_ms.is_some_and(|ms| ms > LONG_TRACK_MS)
     {
-        grant(conn, user, LONG_TRACK.id).await?;
+        let mut context = SecretContext::playback(event, None);
+        context.duration_ms = event.duration_ms;
+        grant(conn, user, LONG_TRACK.id, Some(&context)).await?;
     }
     if locked(&WITHOUT_HEART) && without_heart(conn, user, event).await? {
-        grant(conn, user, WITHOUT_HEART.id).await?;
+        let context = SecretContext::playback(event, None);
+        grant(conn, user, WITHOUT_HEART.id, Some(&context)).await?;
     }
-    if locked(&COMEBACK) && long_gap(conn, user, event).await? {
-        grant(conn, user, COMEBACK.id).await?;
+    if locked(&COMEBACK)
+        && let Some(days) = long_gap(conn, user, event).await?
+    {
+        let context = SecretContext::playback(event, Some(days));
+        grant(conn, user, COMEBACK.id, Some(&context)).await?;
     }
-    if locked(&PATIENCE) && patient_listener(conn, user, event).await? {
-        grant(conn, user, PATIENCE.id).await?;
+    if locked(&PATIENCE)
+        && let Some(days) = patient_listener(conn, user, event).await?
+    {
+        let context = SecretContext::playback(event, Some(days));
+        grant(conn, user, PATIENCE.id, Some(&context)).await?;
     }
     Ok(())
 }
@@ -115,11 +154,11 @@ async fn patient_listener(
     conn: &mut SqliteConnection,
     user: i64,
     event: &PlaybackEvent,
-) -> Result<bool, sqlx::Error> {
+) -> Result<Option<i64>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM recording_reactions
+        "SELECT (?4 - changed_at_ms / 1000) / 86400 FROM recording_reactions
              WHERE user_id = ?1 AND recording_id = ?2 AND reaction = 'like'
-               AND changed_at_ms / 1000 <= ?3)
+               AND changed_at_ms / 1000 <= ?3
          AND NOT EXISTS(SELECT 1 FROM playback_events
              WHERE user_id = ?1 AND recording_id = ?2 AND kind = 'full'
                AND (started_at, id) < (?4, ?5))",
@@ -129,48 +168,63 @@ async fn patient_listener(
     .bind(event.started_at - PATIENCE_SECONDS)
     .bind(event.started_at)
     .bind(event.id)
-    .fetch_one(conn)
+    .fetch_optional(conn)
     .await
 }
 
-/// Consider an owned candidate after a new library publication.
-pub(crate) async fn imported(
+/// Preserve the reviewed library credits for imports, and the original
+/// radio credits for wishlist entries that may never reach the catalog.
+pub(crate) async fn after_radio(
     conn: &mut SqliteConnection,
     user: i64,
     candidate: i64,
+    recording: Option<i64>,
 ) -> Result<(), sqlx::Error> {
-    after_radio(conn, user, candidate, &DISCOVERY_IMPORT).await
-}
-
-/// Consider a candidate when its wishlist flag changes to saved.
-pub(crate) async fn wishlisted(
-    conn: &mut SqliteConnection,
-    user: i64,
-    candidate: i64,
-) -> Result<(), sqlx::Error> {
-    after_radio(conn, user, candidate, &DISCOVERY_WISHLIST).await
-}
-
-async fn after_radio(
-    conn: &mut SqliteConnection,
-    user: i64,
-    candidate: i64,
-    secret: &Secret,
-) -> Result<(), sqlx::Error> {
-    let eligible: bool = sqlx::query_scalar(
-        "SELECT NOT EXISTS(SELECT 1 FROM achievement_unlocks
-            WHERE user_id = ?1 AND achievement_id = ?3)
-          AND EXISTS(SELECT 1 FROM discovery_playback_events
-            WHERE user_id = ?1 AND candidate_id = ?2 AND kind = 'full')",
+    let secret = if recording.is_some() {
+        DISCOVERY_IMPORT
+    } else {
+        DISCOVERY_WISHLIST
+    };
+    let heard: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT json_extract(document,'$.title'),
+            (SELECT group_concat(json_extract(value,'$.name'), ', ')
+             FROM json_each(document,'$.artists'))
+         FROM discovery_playback_events
+         WHERE user_id=?1 AND candidate_id=?2 AND kind='full'
+           AND NOT EXISTS(SELECT 1 FROM achievement_unlocks
+             WHERE user_id=?1 AND achievement_id=?3)
+         ORDER BY started_at DESC, id DESC LIMIT 1",
     )
     .bind(user)
     .bind(candidate)
     .bind(secret.id)
-    .fetch_one(&mut *conn)
+    .fetch_optional(&mut *conn)
     .await?;
-    if eligible {
-        grant(conn, user, secret.id).await?;
-    }
+    let Some(heard) = heard else {
+        return Ok(());
+    };
+    let (title, artist) = if let Some(id) = recording {
+        sqlx::query_as(
+            "SELECT title,
+              (SELECT group_concat(a.name, ', ' ORDER BY ra.position)
+               FROM recording_artists ra JOIN artists a ON a.id=ra.artist_id
+               WHERE ra.recording_id=recordings.id)
+             FROM recordings WHERE id=?",
+        )
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?
+    } else {
+        heard
+    };
+    let context = SecretContext {
+        recording_id: recording,
+        title,
+        artist,
+        duration_ms: None,
+        gap_days: None,
+    };
+    grant(conn, user, secret.id, Some(&context)).await?;
     Ok(())
 }
 
@@ -196,7 +250,7 @@ async fn long_gap(
     conn: &mut SqliteConnection,
     user: i64,
     event: &PlaybackEvent,
-) -> Result<bool, sqlx::Error> {
+) -> Result<Option<i64>, sqlx::Error> {
     // Check both chronological neighbors because offline reports may arrive
     // out of order. An event with the same timestamp is an adjacent play.
     let (previous, next): (Option<i64>, Option<i64>) = sqlx::query_as(
@@ -215,19 +269,32 @@ async fn long_gap(
     .fetch_one(conn)
     .await?;
     Ok(previous
-        .is_some_and(|at| event.started_at - at >= RETURN_AFTER_SECONDS)
-        || next
-            .is_some_and(|at| at - event.started_at >= RETURN_AFTER_SECONDS))
+        .map(|at| event.started_at - at)
+        .into_iter()
+        .chain(next.map(|at| at - event.started_at))
+        .filter(|gap| *gap >= RETURN_AFTER_SECONDS)
+        .map(|gap| gap / 86400)
+        .next())
 }
 
-/// Read only the account's earned secret IDs and unlock dates.
+#[derive(sqlx::FromRow)]
+pub(crate) struct Earned {
+    pub(crate) achievement_id: String,
+    pub(crate) unlocked_at: i64,
+    pub(crate) context: Option<Json<SecretContext>>,
+}
+
+/// Keep the historical label even when there is no longer a link target.
 pub(crate) async fn unlocks<'e>(
     executor: impl sqlx::SqliteExecutor<'e>,
     user: i64,
-) -> Result<Vec<(String, i64)>, sqlx::Error> {
+) -> Result<Vec<Earned>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT achievement_id, unlocked_at FROM achievement_unlocks
-         WHERE user_id = ? AND achievement_id GLOB 'secret.*'",
+        "SELECT u.achievement_id, u.unlocked_at,
+            json_set(u.context,'$.recording_id',r.id) AS context
+         FROM achievement_unlocks u LEFT JOIN visible_recordings r
+           ON r.id=json_extract(u.context,'$.recording_id')
+         WHERE u.user_id = ? AND u.achievement_id GLOB 'secret.*'",
     )
     .bind(user)
     .fetch_all(executor)
@@ -238,7 +305,7 @@ pub(crate) async fn unlocks<'e>(
 pub(crate) async fn claim(
     pool: &SqlitePool,
     user: i64,
-) -> Result<Vec<(String, i64)>, sqlx::Error> {
+) -> Result<Vec<Earned>, sqlx::Error> {
     let pending: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM achievement_unlocks
           WHERE user_id = ? AND achievement_id GLOB 'secret.*'
@@ -250,13 +317,18 @@ pub(crate) async fn claim(
     if !pending {
         return Ok(Vec::new());
     }
-    sqlx::query_as(
+    let mut tx = pool.begin().await?;
+    let ids: Vec<String> = sqlx::query_scalar(
         "UPDATE achievement_unlocks SET notified_at = unixepoch()
          WHERE user_id = ? AND achievement_id GLOB 'secret.*'
            AND notified_at IS NULL
-         RETURNING achievement_id, unlocked_at",
+         RETURNING achievement_id",
     )
     .bind(user)
-    .fetch_all(pool)
-    .await
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut claimed = unlocks(&mut *tx, user).await?;
+    claimed.retain(|award| ids.contains(&award.achievement_id));
+    tx.commit().await?;
+    Ok(claimed)
 }

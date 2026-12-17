@@ -46,8 +46,11 @@ export function mountArtworkMotion(audio, host) {
             for (let bin = start; bin < end; bin++) sum += bins[bin];
             return end > start ? sum / (255 * (end - start)) : 0;
         };
-        bass += (energy(35, 185) - bass) * 0.38;
-        body += (energy(185, 720) - body) * 0.24;
+        // Catch short beats quickly and let the glow fade between them.
+        const bassDelta = energy(35, 185) - bass;
+        const bodyDelta = energy(185, 720) - body;
+        bass += bassDelta * (bassDelta > 0 ? 0.65 : 0.26);
+        body += bodyDelta * (bodyDelta > 0 ? 0.35 : 0.18);
         host.style.setProperty("--artwork-bass", bass.toFixed(3));
         host.style.setProperty("--artwork-body", body.toFixed(3));
         orbit += elapsed * (0.016 + 0.008 * bass);
@@ -73,7 +76,7 @@ export function mountArtworkMotion(audio, host) {
             context = new AudioContext();
             const analyser = context.createAnalyser();
             analyser.fftSize = 1024;
-            analyser.smoothingTimeConstant = 0.55;
+            analyser.smoothingTimeConstant = 0.35;
             const source = context.createMediaStreamSource(stream);
             source.connect(analyser);
             session = {

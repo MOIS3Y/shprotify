@@ -526,7 +526,13 @@ pub(crate) async fn commit(
         use super::achievements::{COLLECTING, advance, secrets};
         advance(&mut tx, work.user_id, &COLLECTING, 1).await?;
         if let Some(candidate) = work.target.candidate_id {
-            secrets::imported(&mut tx, work.user_id, candidate).await?;
+            secrets::after_radio(
+                &mut tx,
+                work.user_id,
+                candidate,
+                Some(recording),
+            )
+            .await?;
         }
     }
     tx.commit().await?;

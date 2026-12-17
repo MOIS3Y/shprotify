@@ -50,9 +50,28 @@ pub struct SecretAchievement {
     pub unlocked: Option<SecretUnlock>,
 }
 
+/// Track information preserved at the time an achievement was earned.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct SecretContext {
+    /// Link target when the recording is still visible in the library.
+    pub recording_id: Option<i64>,
+    /// Original title.
+    pub title: String,
+    /// Original artist credits, if known.
+    pub artist: Option<String>,
+    /// Length of the long track, in milliseconds.
+    pub duration_ms: Option<i64>,
+    /// Whole days between plays or from the like to the first play.
+    pub gap_days: Option<i64>,
+}
+
 /// An earned secret and its reveal metadata.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct SecretUnlock {
+    /// Stable identifier for this secret.
+    pub id: String,
+    /// Original track details when available.
+    pub context: Option<SecretContext>,
     /// User-facing achievement title.
     pub title: String,
     /// Short caption.

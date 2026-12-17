@@ -50,7 +50,8 @@ pub use shprotify_sdk::{
     SearchPage, ServerAddress, Track,
 };
 pub use shprotify_sdk::{
-    AchievementLevel, AchievementSeries, SecretAchievement, SecretUnlock,
+    AchievementLevel, AchievementSeries, SecretAchievement, SecretContext,
+    SecretUnlock,
 };
 pub use shprotify_sdk::{
     AudioAnalysisJob, AudioAnalysisStatus, SimilarStatus, SimilarTracks,

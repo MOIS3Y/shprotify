@@ -1687,6 +1687,9 @@ mod tests {
             after[3]["unlocked"]["title"],
             "Came to listen, stayed for good"
         );
+        let context = &after[3]["unlocked"]["context"];
+        assert_eq!(context["title"], "Edited title");
+        assert_eq!(context["recording_id"], associated);
 
         assert_eq!(
             db::imports::job(&f.pool, 1, original.id)

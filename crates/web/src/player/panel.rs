@@ -565,13 +565,41 @@ pub(super) fn PlaybackPosition(mut scrub: Signal<Option<i64>>) -> Element {
     }
 }
 
-/// Display the selected recording and its known release context.
+/// Keep transport controls outside the rotating disc.
+#[component]
+fn PlayerArtwork(
+    playing: bool,
+    expanded_progress: Option<Memo<f64>>,
+    cover: Option<Element>,
+    controls: Option<Element>,
+) -> Element {
+    let expanded = expanded_progress.is_some();
+    rsx! {
+        div {
+            class: if expanded { "expanded-artwork" } else { "player-artwork" },
+            "data-playing": playing,
+            if let Some(progress) = expanded_progress {
+                crate::controls::turntable::Turntable {
+                    cover, progress: progress(),
+                }
+            } else if let Some(cover) = cover {
+                {cover}
+            } else {
+                span { class: "player-mark", aria_hidden: "true",
+                    AudioLines { size: "1.1rem" }
+                }
+            }
+            {controls}
+        }
+    }
+}
+
 /// Render metadata for external audio without querying the catalog.
 #[component]
 pub(super) fn RadioNowPlaying(
     item: shprotify_core::Recommendation,
     playing: bool,
-    #[props(default)] expanded: bool,
+    #[props(default)] expanded_progress: Option<Memo<f64>>,
     #[props(default)] artwork_controls: Option<Element>,
 ) -> Element {
     let title = item.candidate.title;
@@ -583,18 +611,15 @@ pub(super) fn RadioNowPlaying(
         .collect::<Vec<_>>()
         .join(", ");
     let album = item.candidate.release_title.unwrap_or_default();
+    let expanded = expanded_progress.is_some();
     rsx! {
         if !expanded {
             PublishMediaSession { title: title.clone(), artist: artist.clone(), album }
         }
         div { class: if expanded { "expanded-track" } else { "player-track" },
-            div {
-                class: if expanded { "expanded-artwork" } else { "player-artwork" },
-                "data-playing": playing,
-                span { class: "player-mark", aria_hidden: "true",
-                    AudioLines { size: if expanded { "28%" } else { "1.1rem" } }
-                }
-                if let Some(controls) = artwork_controls { {controls} }
+            PlayerArtwork {
+                playing, expanded_progress,
+                controls: artwork_controls,
             }
             div { class: if expanded { "expanded-track-copy" } else { "player-track-copy" },
                 if expanded { h2 { "{title}" } } else { strong { "{title}" } }
@@ -604,56 +629,64 @@ pub(super) fn RadioNowPlaying(
     }
 }
 
+/// Display the selected recording and its known release context.
 #[component]
 pub(super) fn NowPlaying(
     id: i64,
     title: String,
     release_id: Option<i64>,
     playing: bool,
-    #[props(default)] expanded: bool,
+    #[props(default)] expanded_progress: Option<Memo<f64>>,
     #[props(default)] artwork_controls: Option<Element>,
 ) -> Element {
     let app: AppState = use_context();
     let artwork_revision = (app.artwork_revision)();
-    let recording = use_resource(move || {
+    // Refresh metadata without remounting the spinning record and tonearm.
+    let recording = use_resource(use_reactive!(|id| {
         (app.artwork_revision)();
         async move {
             let (revision, connection) = app.snapshot()?;
             app.check(revision, connection.recording(id).await).ok()
         }
-    });
-    let release = use_resource(move || {
+    }));
+    let release = use_resource(use_reactive!(|id, release_id| {
         (app.artwork_revision)();
         async move {
             let (revision, connection) = app.snapshot()?;
-            if let Some(source) = release_id {
-                return app
-                    .check(revision, connection.release(source).await)
-                    .ok();
-            }
-            // Restored queues carry recording IDs. A unique match is unambiguous.
-            let page = app
-                .check(revision, connection.recording_releases(id, 1, 0).await)
-                .ok()?;
-            if page.total == 1 {
-                page.items.into_iter().next()
+            let release = if let Some(source) = release_id {
+                app.check(revision, connection.release(source).await).ok()?
             } else {
-                None
-            }
+                // A restored queue only knows the recording ID.
+                let page = app
+                    .check(
+                        revision,
+                        connection.recording_releases(id, 1, 0).await,
+                    )
+                    .ok()?;
+                if page.total != 1 {
+                    return None;
+                }
+                page.items.into_iter().next()?
+            };
+            Some(((id, release_id), release))
         }
-    });
+    }));
     let recording = recording.read();
     let release = release.read();
+    // Resources retain the previous result while the next request runs.
+    let recording = recording
+        .as_ref()
+        .and_then(Option::as_ref)
+        .filter(|track| track.id == id);
+    let release = release
+        .as_ref()
+        .and_then(Option::as_ref)
+        .filter(|(source, _)| *source == (id, release_id))
+        .map(|(_, release)| release);
     let artists = recording
-        .as_ref()
-        .and_then(Option::as_ref)
-        .map(|recording| recording.artists.as_slice())
+        .map(|track| track.artists.as_slice())
         .filter(|artists| !artists.is_empty());
-    let release = release.as_ref().and_then(Option::as_ref);
-    let artwork = recording
-        .as_ref()
-        .and_then(Option::as_ref)
-        .and_then(|recording| recording.artwork_url.as_deref());
+    let artwork = recording.and_then(|track| track.artwork_url.as_deref());
     let own_cover = artwork
         .is_some_and(|url| url.starts_with("/api/v1/artwork/recording/"));
     let fallback = if own_cover {
@@ -674,6 +707,7 @@ pub(super) fn NowPlaying(
     });
     let album_label = release.map(|release| release.title.clone());
 
+    let expanded = expanded_progress.is_some();
     rsx! {
         if !expanded {
             PublishMediaSession {
@@ -683,21 +717,16 @@ pub(super) fn NowPlaying(
             }
         }
         div { class: if expanded { "expanded-track" } else { "player-track" },
-            div {
-                class: if expanded { "expanded-artwork" } else { "player-artwork" },
-                "data-playing": playing,
-                if has_cover {
+            PlayerArtwork {
+                playing, expanded_progress,
+                controls: artwork_controls,
+                cover: has_cover.then(|| rsx! {
                     Cover {
                         key: "{id}-{fallback:?}-{artwork_revision}",
                         kind: EntityKind::Recording, id, available: true,
                         release_artwork_id: fallback,
                     }
-                } else {
-                    span { class: "player-mark", aria_hidden: "true",
-                        AudioLines { size: if expanded { "28%" } else { "1.1rem" } }
-                    }
-                }
-                {artwork_controls}
+                }),
             }
             if expanded {
                 div { class: "expanded-track-copy",

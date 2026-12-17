@@ -141,6 +141,9 @@ struct SecretCard {
 
 #[derive(Serialize, ToSchema)]
 struct SecretUnlock {
+    /// Stable identifier revealed only after earning the achievement.
+    id: &'static str,
+    context: Option<secrets::SecretContext>,
     title: &'static str,
     description: &'static str,
     /// User-facing criterion, revealed only after the award is earned.
@@ -150,13 +153,15 @@ struct SecretUnlock {
     unlocked_at: i64,
 }
 
-fn reveal(secret: &Secret, date: i64) -> SecretUnlock {
+fn reveal(secret: &Secret, award: &secrets::Earned) -> SecretUnlock {
     SecretUnlock {
         title: secret.title,
         description: secret.description,
         requirement: secret.requirement,
         icon: secret.icon,
-        unlocked_at: date,
+        id: secret.id,
+        context: award.context.as_ref().map(|value| value.0.clone()),
+        unlocked_at: award.unlocked_at,
     }
 }
 
@@ -181,8 +186,9 @@ async fn secret_cards(
         .map(|(slot, secret)| SecretCard {
             slot,
             available: state.radio_enabled || !secret.requires_radio,
-            unlocked: earned.iter().find_map(|(id, date)| {
-                (id == secret.id).then(|| reveal(secret, *date))
+            unlocked: earned.iter().find_map(|award| {
+                (award.achievement_id == secret.id)
+                    .then(|| reveal(secret, award))
             }),
         })
         .collect::<Vec<_>>();
@@ -208,8 +214,9 @@ async fn claim_notifications(
     let notifications = SECRETS
         .iter()
         .filter_map(|secret| {
-            claimed.iter().find_map(|(id, date)| {
-                (id == secret.id).then(|| reveal(secret, *date))
+            claimed.iter().find_map(|award| {
+                (award.achievement_id == secret.id)
+                    .then(|| reveal(secret, award))
             })
         })
         .collect::<Vec<_>>();

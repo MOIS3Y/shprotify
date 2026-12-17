@@ -3,15 +3,17 @@
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     Award, Bookmark, Check, CircleQuestionMark, Clock, Compass, Headphones,
-    Heart, HeartOff, History, Hourglass, LibraryBig,
+    Heart, HeartOff, History, Hourglass, LibraryBig, Music,
 };
 use dioxus_primitives::toast::{ToastOptions, use_toast};
 use shprotify_core::{AchievementSeries, SecretAchievement};
 
 use crate::{
-    catalog::{query_view, use_catalog},
+    Route,
+    catalog::{duration, query_view, use_catalog},
     controls::card::Card,
     favorites::Favorites,
+    history::displayed_date,
     player::Player,
     session::AppState,
 };
@@ -95,17 +97,17 @@ fn SecretCard(card: SecretAchievement) -> Element {
     rsx! {
         Card { class: "achievement-panel secret-achievement-card",
             "data-unlocked": earned.is_some().to_string(),
+            if let Some(unlock) = earned {
+                span { class: "secret-mark", aria_hidden: "true",
+                    {secret_icon(&unlock.icon)}
+                }
+            }
             header { class: "achievement-card-header",
                 span { class: "achievement-icon", aria_hidden: "true",
-                    match earned.map(|unlock| unlock.icon.as_str()) {
-                        Some("hourglass") => rsx! { Hourglass { size: "1.25rem" } },
-                        Some("heart-off") => rsx! { HeartOff { size: "1.25rem" } },
-                        Some("history") => rsx! { History { size: "1.25rem" } },
-                        Some("library") => rsx! { LibraryBig { size: "1.25rem" } },
-                        Some("bookmark") => rsx! { Bookmark { size: "1.25rem" } },
-                        Some("clock") => rsx! { Clock { size: "1.25rem" } },
-                        Some(_) => rsx! { Award { size: "1.25rem" } },
-                        None => rsx! { CircleQuestionMark { size: "1.25rem" } },
+                    if let Some(unlock) = earned {
+                        {secret_icon(&unlock.icon)}
+                    } else {
+                        CircleQuestionMark { size: "1.25rem" }
                     }
                 }
                 if let Some(unlock) = earned {
@@ -121,7 +123,53 @@ fn SecretCard(card: SecretAchievement) -> Element {
                     p { "{unlock.description}" }
                     p { class: "secret-achievement-requirement", "{unlock.requirement}" }
                 }
+                {secret_details(unlock)}
             }
+        }
+    }
+}
+
+fn secret_icon(icon: &str) -> Element {
+    match icon {
+        "hourglass" => rsx! { Hourglass { size: "1.25rem" } },
+        "heart-off" => rsx! { HeartOff { size: "1.25rem" } },
+        "history" => rsx! { History { size: "1.25rem" } },
+        "library" => rsx! { LibraryBig { size: "1.25rem" } },
+        "bookmark" => rsx! { Bookmark { size: "1.25rem" } },
+        "clock" => rsx! { Clock { size: "1.25rem" } },
+        _ => rsx! { Award { size: "1.25rem" } },
+    }
+}
+
+fn secret_details(unlock: &shprotify_core::SecretUnlock) -> Element {
+    let (local, utc) = displayed_date(unlock.unlocked_at);
+    rsx! {
+        footer { class: "secret-details",
+            if let Some(track) = &unlock.context {
+                div { class: "secret-recording",
+                    Music {size: "1rem"}
+                    div {
+                        if let Some(id) = track.recording_id {
+                            Link { to: Route::RecordingDetail { id }, "{track.title}" }
+                        } else {
+                            strong { "{track.title}" }
+                        }
+                        if let Some(artist) = &track.artist {
+                            span { " · {artist}" }
+                        }
+                    }
+                }
+                if let Some(days) = track.gap_days {
+                    if unlock.id == "secret.patience" {
+                        span { "{days} days after adding to Favorites" }
+                    } else {
+                        span { "{days} days between plays" }
+                    }
+                } else if let Some(length) = duration(track.duration_ms) {
+                    span { "Track length · {length}" }
+                }
+            }
+            time { datetime: "{utc}", title: "{utc}", "Unlocked {local}" }
         }
     }
 }

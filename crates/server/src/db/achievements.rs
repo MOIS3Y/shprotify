@@ -152,7 +152,7 @@ pub(crate) async fn favorite_added(
     let count = favorite_count(conn, user, last.threshold + 1).await?;
     if let Some(level) = FAVORITES.levels.iter().find(|l| l.threshold == count)
     {
-        grant(conn, user, level.id).await?;
+        grant(conn, user, level.id, None).await?;
     }
     Ok(())
 }
@@ -178,7 +178,7 @@ pub(crate) async fn advance(
     .await?;
     for level in series.levels {
         if value - amount < level.threshold && value >= level.threshold {
-            grant(conn, user, level.id).await?;
+            grant(conn, user, level.id, None).await?;
         }
     }
     Ok(())
@@ -188,14 +188,17 @@ async fn grant(
     conn: &mut SqliteConnection,
     user: i64,
     id: &str,
+    context: Option<&secrets::SecretContext>,
 ) -> Result<i64, sqlx::Error> {
     if let Some(date) = sqlx::query_scalar(
-        "INSERT INTO achievement_unlocks (user_id, achievement_id) VALUES (?, ?)
+        "INSERT INTO achievement_unlocks (user_id, achievement_id, context)
+         VALUES (?, ?, ?)
          ON CONFLICT (user_id, achievement_id) DO NOTHING
          RETURNING unlocked_at",
     )
     .bind(user)
     .bind(id)
+    .bind(context.map(sqlx::types::Json))
     .fetch_optional(&mut *conn)
     .await?
     {
@@ -246,7 +249,7 @@ pub(crate) async fn progress(
             .find_map(|(id, date)| (id == level.id).then_some(*date));
         dates.push(match saved {
             None if value >= level.threshold => {
-                Some(grant(&mut conn, user, level.id).await?)
+                Some(grant(&mut conn, user, level.id, None).await?)
             }
             _ => saved,
         });

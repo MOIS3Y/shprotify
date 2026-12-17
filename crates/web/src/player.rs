@@ -32,6 +32,14 @@ use wave::Wave;
 
 const AUDIO_ID: &str = "shprotify-audio";
 
+/// Keep the stylus on the outer groove until the duration is known.
+fn playback_progress(position: i64, duration: Option<i64>) -> f64 {
+    match duration {
+        Some(ms) if ms > 0 => position.clamp(0, ms) as f64 / ms as f64,
+        _ => 0.0,
+    }
+}
+
 /// Account-scoped playback state shared by library actions and the audio bar.
 ///
 /// Persistent queue state comes from the server. Media tickets are

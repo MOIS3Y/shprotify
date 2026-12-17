@@ -149,8 +149,8 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
                 if let Some(card)=edition.cards.get(index) {
                     article {class:"year-stage",aria_live:"polite",
                         div {class:"year-vinyl",aria_hidden:"true",
-                            style:"--turn:{index*61}deg",
-                            {record_label(card.kind)}
+                            div { class: "year-label", {record_label(card.kind)} }
+                            crate::controls::turntable::Tonearm {}
                         }
                         // Remount only the copy so the record keeps turning.
                         {rsx! {
@@ -165,7 +165,7 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
                         }
                     }
                 } else {
-                    Soundtrack {year,tracks:edition.tracks.clone(),saved}
+                    Soundtrack {year,tracks:edition.tracks.clone(),saved,close}
                 }
                 footer {
                     Button {variant:ButtonVariant::Outline,
@@ -254,6 +254,7 @@ fn Soundtrack(
     year: i32,
     tracks: Vec<TopTrack>,
     mut saved: Signal<Option<i64>>,
+    close: EventHandler<()>,
 ) -> Element {
     let app: AppState = use_context();
     let player: Player = use_context();
@@ -289,7 +290,12 @@ fn Soundtrack(
                     }
                     match action {
                         Action::Play => {
-                            player.play_soundtrack(app, &ids).await
+                            // The main player owns playback and retry controls.
+                            if !player.busy() {
+                                player.play_soundtrack(app, &ids).await;
+                                close.call(());
+                                return;
+                            }
                         }
                         Action::Save => {
                             let name = format!("My {year}");

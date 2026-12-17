@@ -328,7 +328,8 @@ pub(crate) async fn set_wanted(
         version
     };
     if wanted && !saved {
-        super::achievements::secrets::wishlisted(&mut tx, user, id).await?;
+        super::achievements::secrets::after_radio(&mut tx, user, id, None)
+            .await?;
     }
     tx.commit().await?;
     Ok(Feedback {
@@ -1237,7 +1238,8 @@ pub(crate) async fn feedback(
         }
     }
     if input.wanted && !wanted {
-        super::achievements::secrets::wishlisted(&mut tx, user, id).await?;
+        super::achievements::secrets::after_radio(&mut tx, user, id, None)
+            .await?;
     }
     tx.commit().await?;
     Ok(Feedback {

@@ -1245,7 +1245,6 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  transform: rotate(var(--turn, 0deg));
 }
 
 .year-vinyl::before, .account-record {
@@ -1262,23 +1261,30 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
         100deg, var(--color-background) 125deg 180deg);
 }
 
-.year-vinyl svg {
-  position: relative;
-  box-sizing: border-box;
-  width: 27%;
-  height: auto;
-  padding: 7.5%;
+.year-label {
+  position: absolute;
+  inset: 36.5%;
+  display: grid;
+  place-items: center;
   border-radius: 50%;
-  overflow: visible;
-  background: var(--color-accent);
+  background-color: var(--color-accent);
   color: var(--color-accent-text);
+}
+.year-label > svg {
+  width: 45%;
+  height: auto;
+  overflow: visible;
   stroke-width: 1.6;
 }
-.year-vinyl .sky {
-  background: color-mix(in srgb, var(--color-accent) 65%, var(--color-focus));
+.year-label:has(.sky) {
+  background-color: color-mix(in srgb,
+    var(--color-focus) 35%, var(--color-success));
 }
-.year-vinyl .gold {
-  background: color-mix(in srgb, var(--color-accent) 60%, var(--color-warning));
+.year-label:has(.gold) {
+  background-color: light-dark(
+    color-mix(in srgb, var(--color-text) 35%, var(--color-warning)),
+    color-mix(in srgb, var(--color-accent) 20%, var(--color-warning))
+  );
 }
 
 .year-vinyl::after {
@@ -1380,14 +1386,33 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.year-stage .year-vinyl { width: 60%; right: -17%; }
+/* Keep the pivot in frame on short, wide screens. */
+.year-stage { container-type: size; }
+.year-stage .year-vinyl {
+  width: min(60%, 150cqh);
+  left: max(58%, 80% - 75cqh);
+  right: auto;
+}
+
+/* Mirror the arm onto the visible edge of the cropped record. */
+.year-vinyl > .tonearm {
+  position: absolute;
+  width: 70%;
+  left: -2%;
+  top: 18%;
+  transform: scaleX(-1);
+  overflow: visible;
+}
+.year-vinyl .turntable-arm { transform: rotate(-29deg); }
+.year-stage:has(.year-playing) .turntable-arm { transform: rotate(0deg); }
+
 .year-copy, .year-songs {
   padding: clamp(1.25rem, 5vw, 5rem);
   overflow: auto;
   overflow-wrap: anywhere;
 }
 
-.year-copy { max-width: 46%; }
+.year-copy { max-width: 44%; }
 .year-copy h3 {
   font-size: clamp(2.25rem, 6vw, 5.5rem);
   margin: .25em 0;
@@ -1407,9 +1432,17 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
     animation: year-fill .35s ease-out;
   }
   .year-stage .year-vinyl::before {
-    transition: transform .6s cubic-bezier(.2, .7, .3, 1);
+    animation: record-spin 8s linear infinite paused;
+    /* Ease into and out of the constant spin without resetting its angle. */
+    transition: rotate .6s cubic-bezier(.33, .67, .67, 1);
   }
-  .year-stage .year-vinyl svg > * { animation: year-reveal .3s ease-out; }
+  .year-stage:has(.year-playing) .year-vinyl::before {
+    animation-play-state: running;
+    rotate: -13.5deg;
+  }
+  .year-vinyl .turntable-arm { transition: transform .5s ease-in-out; }
+  .year-label { transition: background-color .3s ease; }
+  .year-label > svg > * { animation: year-reveal .3s ease-out; }
   .year-stage .year-copy small {
     animation: year-reveal .25s ease-out .05s backwards;
   }
@@ -1437,8 +1470,14 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 @media (max-width: 42rem) {
   .year-jacket .year-vinyl { width: 48%; right: -17%; }
   .year-jacket-meta, .year-jacket p { max-width: 72%; }
-  .year-stage .year-vinyl { width: 92%; right: -20%; top: -25vw; }
-  .year-stage { justify-content: center; padding-top: min(52vw, 36dvh); }
+  .year-stage .year-vinyl {
+    width: min(92%, 55dvh);
+    left: auto;
+    right: max(-20%, -10dvh);
+    top: max(-25vw, -15dvh);
+  }
+  .year-vinyl > .tonearm { top: 31%; left: -4%; }
+  .year-stage { justify-content: center; padding-top: min(56vw, 40dvh); }
   .year-copy { max-width: 100%; }
   .year-copy small { font-size: 1.2rem; }
   .year-copy h3 { font-size: clamp(2rem, 10vw, 3.5rem); }
@@ -2057,9 +2096,14 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   width: 100%;
   height: 100%;
   color: var(--color-accent);
+}
+
+/* The full-size player and track page share the same cover fallback. */
+.recording-cover-placeholder,
+.expanded-artwork > .player-mark {
   background: radial-gradient(circle,
     color-mix(in srgb, var(--color-accent) 15%, var(--color-surface)),
-        var(--color-surface) 75%);
+    var(--color-surface) 75%);
 }
 
 .recording-detail h2 { margin: 0; }
@@ -2596,7 +2640,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   box-shadow: 0 1rem 2.5rem color-mix(in srgb, var(--color-shadow) 24%,
       transparent);
 }
-.expanded-artwork > :is(.cover, .player-mark) {
+.expanded-artwork > .player-mark {
   box-sizing: border-box;
   width: 100%;
   height: 100%;
@@ -2609,7 +2653,63 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .expanded-player[data-has-track="true"] .expanded-artwork {
   overflow: visible;
+  background: none;
+  box-shadow: none;
+  border-radius: 50%;
 }
+
+/* Leave room on the right for the parked tonearm. */
+.expanded-artwork .turntable::before,
+.expanded-artwork .turntable-record,
+.expanded-artwork-controls {
+  inset: 5% 8% 5% 2%;
+  width: auto;
+}
+
+/* Keep reflections fixed while the grooves and label spin together. */
+.expanded-artwork .turntable::before {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  background: var(--reflections);
+  box-shadow: var(--record-shadow);
+}
+.expanded-artwork .turntable-record {
+  grid-template: 100% / 100%;
+  background: var(--grooves);
+  box-shadow: none;
+}
+.expanded-artwork .turntable-record > .cover {
+  object-fit: cover;
+  border-color: var(--groove);
+}
+.expanded-artwork .turntable > .tonearm {
+  position: absolute;
+  width: 70%;
+  top: 7%;
+  right: 8%;
+}
+/* Sweep from the first groove to just outside the label. */
+.expanded-artwork .turntable-arm {
+  transform: rotate(calc(-14deg + 38deg * var(--track-progress, 0)));
+}
+.expanded-artwork[data-playing="false"] .turntable-arm {
+  transform: rotate(-33deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .expanded-artwork .turntable-record {
+    animation: player-artwork-rotation 20s linear infinite paused;
+  }
+  .expanded-artwork[data-playing="true"] .turntable-record {
+    animation-play-state: running;
+  }
+  .expanded-artwork .turntable-arm { transition: transform .32s linear; }
+  /* A source change briefly pauses audio before the next track starts. */
+  .expanded-artwork[data-playing="false"] .turntable-arm {
+    transition: transform .5s .1s ease-in-out;
+  }
+}
+
 .expanded-player[data-has-track="true"] .expanded-artwork::before,
 .expanded-player[data-has-track="true"] .expanded-artwork::after {
   content: "";
@@ -2629,8 +2729,8 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   opacity: calc(.30 + .55 * var(--artwork-bass, 0));
   transform:
     rotate(var(--artwork-orbit, 0deg))
-    scale(calc(1 + .19 * var(--artwork-bass, 0)),
-      calc(1 + .13 * var(--artwork-bass, 0)));
+    scale(calc(1 + .27 * var(--artwork-bass, 0)),
+      calc(1 + .18 * var(--artwork-bass, 0)));
 }
 .expanded-player[data-has-track="true"] .expanded-artwork::after {
   inset: -33%;
@@ -2646,17 +2746,28 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 @media (prefers-reduced-motion: no-preference) {
   .expanded-player[data-has-track="true"] .expanded-artwork::before,
   .expanded-player[data-has-track="true"] .expanded-artwork::after {
-    transition: opacity .16s ease-out, transform .16s ease-out;
+    transition: opacity .09s ease-out, transform .09s ease-out;
   }
 }
 
-.expanded-artwork-controls {
+/* Dim only the vinyl, below the moving tonearm and transport. */
+.expanded-artwork .turntable-record::after {
+  content: "";
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
   border-radius: inherit;
   background: color-mix(in srgb, var(--color-scrim) 32%, transparent);
+  pointer-events: none;
+}
+.expanded-artwork .turntable-record::after,
+.expanded-artwork-controls {
+  opacity: var(--transport-opacity, 1);
+}
+.expanded-artwork-controls {
+  position: absolute;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
 }
 .expanded-artwork-controls .transport {
   gap: clamp(.125rem, 1vw, .45rem);
@@ -2688,19 +2799,26 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   color: var(--color-artwork-hover-text);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .expanded-artwork-controls {
-    opacity: 0;
-    pointer-events: none;
+@media (width > 720px) and (hover: hover) and (pointer: fine) {
+  .expanded-artwork {
+    --transport-opacity: 0;
+    --transport-pointer: none;
   }
-  .expanded-artwork:is(:hover, :focus-within) .expanded-artwork-controls,
-  .expanded-artwork-controls[data-paused="true"] {
-    opacity: 1;
-    pointer-events: auto;
+  .expanded-artwork:hover,
+  .expanded-artwork:has(:focus-visible, [data-paused="true"]) {
+    --transport-opacity: 1;
+    --transport-pointer: auto;
+  }
+  .expanded-artwork-controls {
+    pointer-events: var(--transport-pointer);
   }
 }
 
 .expanded-track-copy {
+  /* Reserve the artist row while the next track metadata loads. */
+  display: grid;
+  grid-template-rows: auto minmax(1lh, auto);
+  row-gap: .2rem;
   text-align: center;
   min-width: 0;
 }
@@ -2712,7 +2830,6 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .expanded-track-copy h2 { font-size: clamp(1rem, 2.8vw, 1.65rem); }
 .expanded-track-copy p {
-  margin-block-start: .2rem;
   color: var(--color-muted-text);
 }
 .expanded-actions {
@@ -2873,6 +2990,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   .expanded-layout {
     transition: grid-template-columns .24s ease, column-gap .24s ease;
   }
+  .expanded-artwork .turntable-record::after,
   .expanded-artwork-controls { transition: opacity .16s ease; }
   .lyrics-loading svg {
     animation: player-artwork-rotation .9s linear infinite;
@@ -2899,8 +3017,6 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   }
   .expanded-artwork-controls {
     --artwork-control-size: 1.75rem;
-    opacity: 1;
-    pointer-events: auto;
   }
   .expanded-details { padding-block: .6rem 0; }
 }
@@ -2951,18 +3067,6 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   margin-inline-start: auto;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-
-.guest-player .expanded-artwork img { object-fit: cover; }
-
-.guest-player .guest-disc {
-  display: grid;
-  place-items: center;
-  color: var(--color-accent);
-  background:
-    repeating-radial-gradient(circle, transparent 0 6px,
-      color-mix(in srgb, currentColor 12%, transparent) 6px 7px),
-    var(--color-recessed-surface);
 }
 
 .guest-queue {
@@ -3034,12 +3138,11 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
     background: none;
     box-shadow: none;
   }
-  .guest-player .expanded-artwork > :is(.cover, .player-mark),
+  .guest-player .expanded-artwork > .turntable,
   .guest-player .expanded-artwork::before,
   .guest-player .expanded-artwork::after { display: none; }
   .guest-player .expanded-artwork-controls {
     position: static;
-    background: none;
     opacity: 1;
     pointer-events: auto;
   }
@@ -3328,6 +3431,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 /* Insights achievements */
 
 .achievements {
+  container-type: inline-size;
   display: grid;
   gap: .75rem;
 }
@@ -3438,6 +3542,39 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   min-height: 6rem;
   gap: .75rem;
 }
+/* Two 15rem cards and the gap fit. Keep single-column locks compact. */
+@container (min-width: 31rem) {
+  .secret-achievement-grid { grid-auto-rows: 1fr; }
+  .secret-achievement-card[data-slot="card"] {
+    box-sizing: border-box;
+    min-height: 15rem;
+  }
+}
+.secret-achievement-card[data-slot="card"][data-unlocked="true"] {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--color-accent) 24%, var(--color-border));
+  background: radial-gradient(ellipse at top right,
+    color-mix(in srgb, var(--color-accent) 13%, transparent),
+    transparent 70%), var(--color-surface);
+}
+.secret-mark {
+  position: absolute;
+  z-index: -1;
+  top: -1.6rem;
+  right: -1.5rem;
+  width: min(45%, 10rem);
+  color: var(--color-accent);
+  opacity: .06;
+  pointer-events: none;
+}
+.secret-mark svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  stroke-width: 1.4;
+}
 .secret-achievement-copy {
   display: grid;
   gap: .35rem;
@@ -3446,8 +3583,37 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .secret-achievement-copy p { margin: 0; }
 .secret-achievement-requirement { color: var(--color-muted-text); }
+.secret-details {
+  align-self: stretch;
+  display: grid;
+  gap: .3rem;
+  margin-top: auto;
+  border-top: 1px solid var(--color-border);
+  padding-top: .8rem;
+  color: var(--color-muted-text);
+  font-size: .8rem;
+}
+.secret-recording {
+  display: flex;
+  align-items: baseline;
+  gap: .55rem;
+  overflow-wrap: anywhere;
+  font-size: .9rem;
+}
+.secret-recording svg {
+  flex: none;
+  align-self: flex-start;
+  margin-top: .15rem;
+  color: var(--color-accent);
+}
+.secret-recording strong { color: var(--color-text); }
+.secret-recording a { font-weight: 650; }
 .secret-achievement-card[data-slot="card"][data-unlocked="false"] {
   justify-content: center;
+}
+.secret-achievement-card[data-unlocked="false"] .achievement-icon {
+  box-shadow: 0 0 2rem .4rem
+    color-mix(in srgb, var(--color-accent) 7%, transparent);
 }
 .secret-achievement-card[data-unlocked="false"] .achievement-card-header {
   justify-content: center;
@@ -3804,10 +3970,6 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 
 .server-schedule-result > span { display: flex; }
-.server-schedule-result[data-status="completed"] {
-  color: var(--color-success);
-  background: var(--color-success-surface);
-}
 
 .scan-actions, .scan-live-heading, .scan-totals {
   display: flex;
@@ -3874,8 +4036,19 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   font-weight: 600;
 }
 
-.scan-state[data-status="running"] { color: var(--color-accent); }
-.scan-state[data-status="failed"] { color: var(--color-danger); }
+.scan-state[data-status="running"] {
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+}
+.scan-state[data-status="completed"] {
+  background: var(--color-success-surface);
+  color: var(--color-success);
+}
+.scan-state[data-status="failed"], .for-you-wave .external-mix-error {
+  background: var(--color-danger-surface);
+  color: var(--color-danger-text);
+}
+
 .scan-history-table th[scope="row"] {
   background: transparent;
   color: inherit;
@@ -5147,8 +5320,6 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   min-inline-size: 0;
   padding: .3rem .6rem;
   border-radius: .5rem;
-  background: var(--color-danger-surface);
-  color: var(--color-danger);
   font-size: .8125rem;
   overflow-wrap: anywhere;
 }
@@ -5361,34 +5532,18 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 }
 .wishlist-title-cell p { margin: .25rem 0 0; }
 
-.wishlist-library {
+.wishlist-track-link {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
+  max-width: 100%;
   gap: .375rem;
-  width: fit-content;
-  white-space: nowrap;
+  text-decoration: none;
 }
-
-.wishlist-library-tooltip {
-  position: relative;
-  width: fit-content;
-}
-
-.wishlist-tooltip-content {
-  position: absolute;
-  z-index: 3;
-  inset-block-end: calc(100% + .4rem);
-  inset-inline-start: 0;
-  width: max-content;
-  max-width: 13rem;
-  padding: .45rem .65rem;
-  border: 1px solid var(--color-border);
-  border-radius: .45rem;
-  background: var(--color-surface);
-  box-shadow: 0 .25rem .75rem color-mix(in srgb, var(--color-shadow) 15%,
-      transparent);
-  color: var(--color-text);
-  font-size: .8rem;
+.wishlist-track-link:hover span { text-decoration: underline; }
+.wishlist-track-link svg {
+  flex: none;
+  align-self: flex-start;
+  margin-top: .18em;
 }
 
 .wishlist-frame:has([role="tooltip"]) { overflow: visible; }
@@ -5684,10 +5839,6 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   white-space: nowrap;
 }
 
-.download-history-table .scan-state[data-status="completed"] {
-  color: var(--color-success);
-}
-
 .download-history-credits {
   display: block;
   margin-block-start: .2rem;
@@ -5826,10 +5977,18 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 /* Turntable */
 
 .turntable {
+  --groove: color-mix(in srgb, var(--color-accent) 30%, var(--color-black));
+  --grooves: repeating-radial-gradient(circle 4px,
+      transparent 0 52%, var(--groove) 68% 80%, transparent 100%);
+  --reflections: repeating-conic-gradient(from 25deg,
+    var(--color-black) 0deg 60deg, var(--groove) 99deg,
+    var(--color-black) 136deg 180deg);
+  --record-shadow: inset 0 0 0 1px var(--groove),
+    0 .4rem 1rem color-mix(in srgb, var(--color-shadow) 24%, transparent);
   position: relative;
   aspect-ratio: 1;
 }
-.turntable > svg {
+.turntable > .tonearm {
   position: relative;
   display: block;
   width: 100%;
@@ -5852,23 +6011,19 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   border-radius: 50%;
   display: grid;
   place-items: center;
-  --groove: color-mix(in srgb, var(--color-accent) 30%, var(--color-black));
-  background:
-    repeating-radial-gradient(circle 4px,
-      transparent 0 52%, var(--groove) 68% 80%, transparent 100%),
-    repeating-conic-gradient(from 25deg, var(--color-black) 0deg 60deg,
-      var(--groove) 99deg, var(--color-black) 136deg 180deg);
-  box-shadow: inset 0 0 0 1px var(--groove),
-    0 .4rem 1rem color-mix(in srgb, var(--color-shadow) 24%, transparent);
+  background: var(--grooves), var(--reflections);
+  box-shadow: var(--record-shadow);
 }
-.turntable-record .app-logo {
+.turntable-record > :is(.app-logo, .cover) {
   width: 38%;
   height: auto;
-  padding: 8%;
   box-sizing: border-box;
+  border-radius: 50%;
+}
+.turntable-record .app-logo {
+  padding: 8%;
   color: var(--color-accent-text);
   fill: var(--color-accent);
-  border-radius: 50%;
   background: var(--color-accent);
   outline: 1px solid var(--groove);
   outline-offset: -4px;
@@ -6220,7 +6375,7 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
   .wishlist-table tbody { display: block; }
   .wishlist-table tbody tr {
     display: grid;
-    grid-template-columns: max-content minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: .35rem .7rem;
     padding: .65rem .75rem;
@@ -6233,18 +6388,13 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
     padding: 0;
     border: 0;
   }
-  .wishlist-table .wishlist-title-cell { grid-column: 1 / 3; }
-  .wishlist-table .wishlist-library-cell {
-    grid-area: 2 / 1;
-    font-size: .75rem;
-  }
   .wishlist-table .wishlist-source-cell {
-    grid-area: 2 / 2;
+    grid-area: 2 / 1;
     font-size: .75rem;
   }
   .wishlist-source-cell .for-you-link { font-size: inherit; }
   .wishlist-table .wishlist-actions-cell {
-    grid-area: 1 / 3 / span 2;
+    grid-area: 1 / 2 / span 2;
     width: auto;
   }
   .wishlist-table :is(.wishlist-detail-cell, .wishlist-desktop-actions) {

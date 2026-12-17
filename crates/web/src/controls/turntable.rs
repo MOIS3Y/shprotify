@@ -1,32 +1,49 @@
-//! Decorative record player shared by sign-in and missing pages.
+//! Shared vinyl artwork and tonearm.
 
 use dioxus::prelude::*;
 
-/// Render the same disc and tonearm at either size. The page controls motion.
+/// Show the supplied artwork or the app logo. The parent controls motion.
 #[component]
-pub(crate) fn Turntable() -> Element {
+pub(crate) fn Turntable(
+    #[props(default)] cover: Option<Element>,
+    #[props(default)] progress: Option<f64>,
+) -> Element {
     rsx! {
         div { class: "turntable", aria_hidden: "true",
             div { class: "turntable-record",
-                crate::theme::Logo { size: 40 }
+                if let Some(cover) = cover {
+                    {cover}
+                } else {
+                    crate::theme::Logo { size: 40 }
+                }
             }
-            svg { view_box: "0 0 212 212", fill: "currentColor",
-                g { class: "turntable-arm",
-                    circle { cx: "212", cy: "28", r: "15" }
-                    circle {
-                        cx: "212", cy: "28", r: "11",
-                        fill: "var(--color-black)",
-                    }
-                    path {
-                        d: "M212 28L196 90L169 117", fill: "none",
-                        stroke: "currentColor", stroke_width: "6",
-                    }
-                    circle { cx: "212", cy: "28", r: "6" }
-                    rect {
-                        x: "158", y: "109", width: "28", height: "14",
-                        rx: "2", transform: "rotate(-45 172 116)",
-                        fill: "var(--color-accent)",
-                    }
+            Tonearm { progress }
+        }
+    }
+}
+
+/// The surrounding record positions the arm and controls its motion.
+#[component]
+pub(crate) fn Tonearm(#[props(default)] progress: Option<f64>) -> Element {
+    rsx! {
+        svg { class: "tonearm", view_box: "0 0 212 212", fill: "currentColor",
+            g {
+                class: "turntable-arm",
+                style: progress.map(|p| format!("--track-progress:{p:.6}")),
+                circle { cx: "212", cy: "28", r: "15" }
+                circle {
+                    cx: "212", cy: "28", r: "11",
+                    fill: "var(--color-black)",
+                }
+                path {
+                    d: "M212 28L196 90L169 117", fill: "none",
+                    stroke: "currentColor", stroke_width: "6",
+                }
+                circle { cx: "212", cy: "28", r: "6" }
+                rect {
+                    x: "158", y: "109", width: "28", height: "14",
+                    rx: "2", transform: "rotate(-45 172 116)",
+                    fill: "var(--color-accent)",
                 }
             }
         }
