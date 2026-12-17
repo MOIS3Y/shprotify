@@ -190,6 +190,7 @@ impl Storage {
         Ok(dir)
     }
 
+    /// Verify the mounted root without updating catalog availability.
     pub(crate) fn verify(&self) -> Result<()> {
         self.verified_root().map(drop)
     }

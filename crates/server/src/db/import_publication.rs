@@ -316,6 +316,68 @@ pub(crate) async fn reuse(
     Ok(())
 }
 
+/// Recheck the file binding inside the publication transaction. Return
+/// whether the matching object had previously been marked missing.
+async fn verify_duplicate(
+    connection: &mut SqliteConnection,
+    target: &Target,
+    source: &ScannedFile,
+    (recording, file): (i64, i64),
+) -> Result<bool> {
+    let (path, missing): (String, bool) = sqlx::query_as(
+        "SELECT path, EXISTS(SELECT 1 FROM missing_objects WHERE file_id=?1)
+         FROM audio_files WHERE id=?1",
+    )
+    .bind(file)
+    .fetch_one(&mut *connection)
+    .await?;
+    if path != source.path {
+        return Err(ImportError::Conflict(
+            "The source is already associated with a different audio file",
+        ));
+    }
+    compatible(target, recording)?;
+    if let Some(state) = source.state.as_ref() {
+        super::storage::restored(
+            connection,
+            file,
+            &serde_json::to_string(state)?,
+        )
+        .await?;
+    }
+    Ok(missing)
+}
+
+/// An explicit replacement has already passed the ownership check.
+/// Any later publication failure rolls back removal of the old row.
+async fn reserve_file_slot(
+    connection: &mut SqliteConnection,
+    recording: i64,
+    replaced: Option<i64>,
+) -> Result<()> {
+    if replaced.is_none() {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM audio_files \
+                WHERE recording_id=?)",
+        )
+        .bind(recording)
+        .fetch_one(&mut *connection)
+        .await?;
+        if exists {
+            return Err(ImportError::Conflict(
+                "Import policy rejects alternative files for this track",
+            ));
+        }
+    }
+    if let Some(old) = replaced {
+        sqlx::query("DELETE FROM audio_files WHERE id=?")
+            .bind(old)
+            .execute(&mut *connection)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Finalize a journaled, validated object and all its catalog references.
 pub(crate) async fn commit(
     pool: &SqlitePool,
@@ -353,52 +415,12 @@ pub(crate) async fn commit(
     }
     let mut restoring = false;
     let (recording, file) = if let Some(pair) = duplicate {
-        let (path, missing): (String, bool) = sqlx::query_as(
-            "SELECT path, EXISTS(SELECT 1 FROM missing_objects WHERE file_id=?1)
-             FROM audio_files WHERE id=?1",
-        )
-        .bind(pair.1)
-        .fetch_one(&mut *tx)
-        .await?;
-        if path != source.path {
-            return Err(ImportError::Conflict(
-                "The source is already associated with a different audio file",
-            ));
-        }
-        restoring = missing;
-        compatible(&work.target, pair.0)?;
-        if let Some(state) = source.state.as_ref() {
-            super::storage::restored(
-                &mut tx,
-                pair.1,
-                &serde_json::to_string(state)?,
-            )
-            .await?;
-        }
+        restoring =
+            verify_duplicate(&mut tx, &work.target, &source, pair).await?;
         pair
     } else {
         let recording = resolve(&mut tx, &work.target, &source.tags).await?;
-        if replaced.is_none() {
-            let exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM audio_files \
-                    WHERE recording_id=?)",
-            )
-            .bind(recording)
-            .fetch_one(&mut *tx)
-            .await?;
-            if exists {
-                return Err(ImportError::Conflict(
-                    "Import policy rejects alternative files for this track",
-                ));
-            }
-        }
-        if let Some(old) = replaced {
-            // Reserve the only file slot. Any publication error rolls back.
-            sqlx::query("DELETE FROM audio_files WHERE id=?")
-                .bind(old)
-                .execute(&mut *tx)
-                .await?;
-        }
+        reserve_file_slot(&mut tx, recording, replaced).await?;
         let p = &source.properties;
         let file: i64 = sqlx::query_scalar(
             "INSERT INTO audio_files \

@@ -103,6 +103,7 @@ pub(crate) struct IndexedIdentity {
     pub(crate) managed: bool,
 }
 
+/// Read the stored digest and last observation for a tracked file.
 pub(crate) async fn indexed_identity(
     pool: &SqlitePool,
     file: i64,

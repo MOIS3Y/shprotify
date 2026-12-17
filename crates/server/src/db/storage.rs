@@ -35,6 +35,7 @@ pub(crate) struct MissingObject {
     pub(crate) since: i64,
 }
 
+/// List known missing objects in file ID order, optionally for one track.
 pub(crate) async fn missing(
     pool: &SqlitePool,
     limit: i64,
@@ -56,6 +57,7 @@ pub(crate) async fn missing(
     .await
 }
 
+/// Report the last observed state without accessing the filesystem.
 pub(crate) async fn status(
     pool: &SqlitePool,
     directory: String,
@@ -83,6 +85,7 @@ pub(crate) async fn status(
     })
 }
 
+/// Read the expected volume UUID, if the catalog has been bound.
 pub(crate) async fn identity(
     pool: &SqlitePool,
 ) -> sqlx::Result<Option<String>> {
@@ -91,6 +94,7 @@ pub(crate) async fn identity(
         .await
 }
 
+/// Record the volume UUID and require recovery before enabling writes.
 pub(crate) async fn bind(pool: &SqlitePool, id: &str) -> sqlx::Result<()> {
     sqlx::query("UPDATE managed_storage SET uuid=?,online=0")
         .bind(id)
@@ -99,12 +103,14 @@ pub(crate) async fn bind(pool: &SqlitePool, id: &str) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// Return the stored readiness flag without probing the volume.
 pub(crate) async fn is_online(pool: &SqlitePool) -> sqlx::Result<bool> {
     sqlx::query_scalar("SELECT online FROM managed_storage")
         .fetch_one(pool)
         .await
 }
 
+/// Update volume readiness without changing individual file observations.
 pub(crate) async fn online(
     pool: &SqlitePool,
     online: bool,
@@ -116,6 +122,7 @@ pub(crate) async fn online(
     Ok(())
 }
 
+/// Mark unfinished checks as interrupted after a restart.
 pub(crate) async fn recover(pool: &SqlitePool) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE storage_checks SET status='interrupted',
@@ -126,6 +133,7 @@ pub(crate) async fn recover(pool: &SqlitePool) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// Start a check and keep at most twenty runs including the new one.
 pub(crate) async fn begin(pool: &SqlitePool) -> sqlx::Result<StorageCheck> {
     let mut tx = pool.begin().await?;
     sqlx::query(
@@ -143,6 +151,7 @@ pub(crate) async fn begin(pool: &SqlitePool) -> sqlx::Result<StorageCheck> {
     Ok(job)
 }
 
+/// Read progress by ID. Expired runs are absent from the bounded history.
 pub(crate) async fn check(
     pool: &SqlitePool,
     id: i64,
@@ -153,6 +162,7 @@ pub(crate) async fn check(
         .await
 }
 
+/// Record the outcome without discarding progress from earlier batches.
 pub(crate) async fn finish(
     pool: &SqlitePool,
     id: i64,
@@ -179,6 +189,7 @@ pub(crate) struct Object {
     pub(crate) missing: bool,
 }
 
+/// Page through managed files by ID, skipping pending removals.
 pub(crate) async fn batch(
     pool: &SqlitePool,
     after: i64,
@@ -239,6 +250,8 @@ pub(crate) async fn mark_missing(
     Ok(())
 }
 
+/// Commit batch progress and observations together. Compare prior state
+/// before restoring a file so a stale check cannot undo a concurrent edit.
 pub(crate) async fn apply(
     pool: &SqlitePool,
     job: i64,
@@ -287,6 +300,7 @@ pub(crate) async fn apply(
     tx.commit().await
 }
 
+/// Offline storage needs a probe even when periodic checks are disabled.
 pub(crate) async fn due(
     pool: &SqlitePool,
     interval: u32,

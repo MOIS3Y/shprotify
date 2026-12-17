@@ -39,6 +39,7 @@ pub(crate) struct Source {
 }
 
 impl Source {
+    /// Resolve the active library identity for a configured root.
     pub(crate) async fn load(
         pool: &SqlitePool,
         root: &Path,
@@ -187,6 +188,47 @@ pub(crate) async fn store(
     apply(pool, scan_id, file, source.as_ref(), None).await
 }
 
+/// Only the owning library can displace an old path. Retain the old
+/// file identity so a later observation can restore it at another path.
+async fn displace_occupant(
+    connection: &mut sqlx::SqliteConnection,
+    library: Option<&Source>,
+    occupant: Option<i64>,
+    existing: Option<i64>,
+) -> Result<(), IndexError> {
+    if let Some(old) = occupant
+        && let Some(library) = library
+    {
+        let owned: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM external_audio_sources
+             WHERE file_id=? AND library_id=?)",
+        )
+        .bind(old)
+        .bind(library.id)
+        .fetch_one(&mut *connection)
+        .await?;
+        if !owned {
+            return Err(IndexError::Invalid(
+                "Path is already registered outside this library",
+            ));
+        }
+        if Some(old) != existing {
+            sqlx::query("UPDATE audio_files SET path=NULL WHERE id=?")
+                .bind(old)
+                .execute(&mut *connection)
+                .await?;
+            sqlx::query(
+                "UPDATE external_audio_sources SET available=0
+                         WHERE file_id=?",
+            )
+            .bind(old)
+            .execute(&mut *connection)
+            .await?;
+        }
+    }
+    Ok(())
+}
+
 /// Atomically bind one planned identity, its tags and the progress counter.
 /// A displaced file stays addressable by ID even when its old path is reused.
 pub(crate) async fn apply(
@@ -222,36 +264,7 @@ pub(crate) async fn apply(
         Some(Match::New | Match::Copy) => (None, false),
         None => (occupant, false),
     };
-    if let Some(old) = occupant
-        && let Some(library) = library
-    {
-        let owned: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM external_audio_sources
-             WHERE file_id=? AND library_id=?)",
-        )
-        .bind(old)
-        .bind(library.id)
-        .fetch_one(&mut *transaction)
-        .await?;
-        if !owned {
-            return Err(IndexError::Invalid(
-                "Path is already registered outside this library",
-            ));
-        }
-        if Some(old) != existing {
-            sqlx::query("UPDATE audio_files SET path=NULL WHERE id=?")
-                .bind(old)
-                .execute(&mut *transaction)
-                .await?;
-            sqlx::query(
-                "UPDATE external_audio_sources SET available=0
-                         WHERE file_id=?",
-            )
-            .bind(old)
-            .execute(&mut *transaction)
-            .await?;
-        }
-    }
+    displace_occupant(&mut transaction, library, occupant, existing).await?;
     if matches!(identity, Some(Match::Copy)) {
         sqlx::query(
             "INSERT OR REPLACE INTO external_copy_cache

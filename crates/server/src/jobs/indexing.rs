@@ -59,6 +59,8 @@ impl Covers {
     }
 }
 
+/// Scan each root independently on a blocking worker. Matches stay local to
+/// the configured source.
 pub(super) fn run(
     pool: &SqlitePool,
     roots: &[PathBuf],
