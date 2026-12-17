@@ -28,6 +28,7 @@ impl Drop for Reports {
 }
 
 impl Reports {
+    /// Scope local recovery keys to the signed-in account.
     pub(super) fn new(account: i64) -> Self {
         let Some(window) = web_sys::window() else {
             return Self::default();
@@ -45,6 +46,7 @@ impl Reports {
         }
     }
 
+    /// Merge saved events and the previous draft without repeating event IDs.
     fn restore(&mut self, draft: Option<String>) {
         if let Some((session, key)) = &self.draft
             && let Some(report) = read(session, key)
@@ -91,10 +93,12 @@ impl Reports {
         }
     }
 
+    /// Keep each finalized event in its own storage entry.
     fn key_for(&self, report: &PlaybackReport) -> String {
         format!("{}.{}", self.key, report.event_id)
     }
 
+    /// Queue an event in memory even if persistent storage is unavailable.
     fn store(&mut self, report: PlaybackReport) -> bool {
         if self.pending.iter().any(|r| r.event_id == report.event_id) {
             return true;
@@ -106,6 +110,7 @@ impl Reports {
         stored
     }
 
+    /// Finalize the draft and clear its recovery slot.
     pub(super) fn push(&mut self, report: PlaybackReport) {
         if !self.store(report) {
             // Keep the in-memory queue usable when localStorage is full.
@@ -116,6 +121,7 @@ impl Reports {
         }
     }
 
+    /// Remove the processed head from memory and persistent storage.
     fn remove_first(&mut self) {
         if let Some(report) = self.pending.pop_front()
             && let Some(storage) = &self.storage
@@ -125,16 +131,19 @@ impl Reports {
     }
 }
 
+/// Treat unavailable or malformed browser data as missing.
 fn read(storage: &Storage, key: &str) -> Option<PlaybackReport> {
     serde_json::from_str(&storage.get_item(key).ok()??).ok()
 }
 
+/// Report whether both serialization and persistence succeeded.
 fn write(storage: &Storage, key: &str, report: &PlaybackReport) -> bool {
     serde_json::to_string(report)
         .is_ok_and(|value| storage.set_item(key, &value).is_ok())
 }
 
 impl Player {
+    /// Recover abandoned events before sending pending reports.
     pub(super) async fn recover_listening(mut self) {
         let key = self.reports.peek().key.clone();
         if key.is_empty() {
@@ -144,6 +153,7 @@ impl Player {
         self.reports.write().restore(draft);
     }
 
+    /// Checkpoint the current event without ending playback.
     pub(super) fn save_listening(self) {
         let reports = self.reports.peek();
         if let Some((storage, key)) = &reports.draft
@@ -233,12 +243,15 @@ export function watchPlayback(save) {
 }
 "#)]
 extern "C" {
+    /// Recover abandoned drafts and allocate this tab’s storage key.
     #[wasm_bindgen(catch, js_name = recoverDrafts)]
     async fn recover_drafts(key: &str) -> Result<Option<String>, JsValue>;
 
+    /// Release ownership when the tab no longer needs its draft.
     #[wasm_bindgen(js_name = releaseDraft)]
     fn release_draft(key: &str);
 
+    /// Register lifecycle listeners and return their cleanup callback.
     #[wasm_bindgen(js_name = watchPlayback)]
     fn watch_playback(save: &Closure<dyn Fn(bool)>) -> js_sys::Function;
 }

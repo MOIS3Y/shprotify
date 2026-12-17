@@ -1,17 +1,13 @@
 //! Browser audio lifecycle and the versioned playback queue.
 
-use std::collections::HashSet;
-
 use dioxus::{
     core::{Runtime, ScopeId, current_scope_id},
     prelude::*,
 };
 use shprotify_core::{
-    Connection, Error, Listening, MediaTicket, PlaybackOrder, PlaybackTarget,
-    Queue, Recording, Repeat,
+    Connection, Error, Listening, PlaybackOrder, Queue, Recording, Repeat,
 };
 use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::JsFuture;
 use web_sys::HtmlAudioElement;
 
 use crate::{catalog::CatalogGroup, session::AppState};
@@ -19,8 +15,10 @@ use crate::{catalog::CatalogGroup, session::AppState};
 mod artwork_motion;
 mod expanded;
 pub(crate) mod guest;
+mod media;
 mod media_session;
 mod panel;
+mod queue;
 mod radio;
 mod reports;
 mod volume;
@@ -80,6 +78,7 @@ pub(crate) enum Mix {
     Mood(shprotify_core::Mood),
 }
 
+/// Remember which collection controls the queue in this tab.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum QueueSource {
     Mix(Mix),
@@ -88,12 +87,14 @@ enum QueueSource {
     Catalog(CatalogGroup),
 }
 
+/// Identifiers needed to request another ticket for the loaded audio.
 #[derive(Clone, Copy)]
 enum MediaSource {
     Library { recording: i64, file: i64 },
     Preview { job: i64 },
 }
 
+/// Carry seek and play intent across asynchronous media loading.
 struct Loaded {
     source: MediaSource,
     expires_at: i64,
@@ -112,6 +113,7 @@ pub(crate) struct PlaylistPosition {
     pub(crate) position: i64,
 }
 
+/// Keep direct playback, shuffling and appending distinct.
 #[derive(Clone, Copy)]
 enum PlaylistAction {
     Play(Option<PlaylistPosition>),
@@ -119,6 +121,7 @@ enum PlaylistAction {
     Enqueue,
 }
 
+/// Commands serialized by the account-scoped player.
 #[derive(Clone, Copy)]
 enum Action<'a> {
     Load,
@@ -403,6 +406,7 @@ impl Player {
         }
     }
 
+    /// Route commands to the active playback mode under the action lock.
     async fn execute(
         mut self,
         connection: &Connection,
@@ -575,359 +579,7 @@ impl Player {
         }
     }
 
-    async fn add_or_play(
-        mut self,
-        connection: &Connection,
-        queue: &Queue,
-        id: i64,
-        release: Option<i64>,
-        play: bool,
-    ) -> Result<(), Error> {
-        if play
-            && let Some(position) = queue
-                .current_position
-                .filter(|position| {
-                    queue.items.iter().any(|item| {
-                        item.position == *position && item.recording_id == id
-                    })
-                })
-                .or_else(|| {
-                    queue
-                        .items
-                        .iter()
-                        .find(|item| item.recording_id == id)
-                        .map(|item| item.position)
-                })
-        {
-            let item = &queue.items[position as usize - 1];
-            if release.is_some() && item.release_id != release {
-                let mut entries: Vec<_> = queue
-                    .items
-                    .iter()
-                    .map(|i| (i.recording_id, i.release_id))
-                    .collect();
-                entries[position as usize - 1].1 = release;
-                let updated = connection
-                    .replace_queue_entries(
-                        queue.version,
-                        &entries,
-                        Some(position),
-                        0,
-                    )
-                    .await?;
-                self.queue.set(Some(updated.clone()));
-                self.select(connection, &updated, position, 0).await?;
-            } else {
-                self.select(connection, queue, position, 0).await?;
-            }
-            self.source.set(None);
-            return Ok(());
-        }
-        if queue.items.len() >= connection.capabilities().collection_limit {
-            self.notice.set(Some("The playback queue is full.".into()));
-            return Ok(());
-        }
-        let mut ids: Vec<_> = queue
-            .items
-            .iter()
-            .map(|i| (i.recording_id, i.release_id))
-            .collect();
-        ids.push((id, release));
-        let offset = self.current_offset(queue);
-        let updated = connection
-            .replace_queue_entries(
-                queue.version,
-                &ids,
-                queue.current_position,
-                offset,
-            )
-            .await?;
-        self.source.set(None);
-        self.queue.set(Some(updated.clone()));
-        if play {
-            self.select(connection, &updated, ids.len() as i64, 0).await
-        } else {
-            self.notice.set(Some("Added to queue.".into()));
-            Ok(())
-        }
-    }
-
-    async fn remove(
-        mut self,
-        connection: &Connection,
-        queue: &Queue,
-        remove: Option<i64>,
-    ) -> Result<(), Error> {
-        let ids: Vec<_> = queue
-            .items
-            .iter()
-            .filter(|item| {
-                remove.is_some_and(|position| item.position != position)
-            })
-            .map(|item| (item.recording_id, item.release_id))
-            .collect();
-        let selected = queue.current_position.zip(remove).and_then(
-            |(selected, removed)| {
-                if selected == removed {
-                    None
-                } else {
-                    Some(selected - i64::from(removed < selected))
-                }
-            },
-        );
-        let offset = if selected.is_some() {
-            self.current_offset(queue)
-        } else {
-            0
-        };
-        let updated = connection
-            .replace_queue_entries(queue.version, &ids, selected, offset)
-            .await?;
-        self.source.set(None);
-        if selected.is_none() {
-            self.wave.set(None);
-            self.stop();
-        }
-        self.order.write().reset();
-        self.queue.set(Some(updated));
-        if selected.is_none() {
-            self.position.set(0);
-        }
-        Ok(())
-    }
-
-    async fn catalog_collection(
-        mut self,
-        connection: &Connection,
-        queue: &Queue,
-        group: CatalogGroup,
-        play: bool,
-    ) -> Result<(), Error> {
-        let maximum = connection.capabilities().collection_limit;
-        let existing = if play { 0 } else { queue.items.len() };
-        let available = maximum.saturating_sub(existing);
-        let ids = match group {
-            CatalogGroup::Genre(id) if play && available > 0 => Some(
-                connection
-                    .genre_queue_ids(id, &supported_formats(), available)
-                    .await?,
-            ),
-            _ => {
-                group
-                    .recording_ids(connection, available, |recording| {
-                        compatible(recording).is_some()
-                    })
-                    .await?
-            }
-        };
-        let Some(ids) = ids else {
-            self.notice.set(Some(
-                "This collection exceeds the available queue space.".into(),
-            ));
-            return Ok(());
-        };
-        if ids.is_empty() {
-            self.notice.set(Some(
-                "No tracks in this collection can play in this browser."
-                    .into(),
-            ));
-            return Ok(());
-        }
-        let release = group.release_id();
-        if play {
-            self.start_collection(connection, queue, &ids, release, 1)
-                .await?;
-            self.source.set(Some(QueueSource::Catalog(group)));
-        } else {
-            self.append_collection(connection, queue, &ids, release)
-                .await?;
-        }
-        Ok(())
-    }
-
-    async fn append_collection(
-        mut self,
-        connection: &Connection,
-        queue: &Queue,
-        ids: &[i64],
-        release: Option<i64>,
-    ) -> Result<(), Error> {
-        let existing = queue.items.len();
-        if existing + ids.len() > connection.capabilities().collection_limit {
-            self.notice.set(Some(
-                "This collection exceeds the available queue space.".into(),
-            ));
-            return Ok(());
-        }
-        let recordings: Vec<_> = queue
-            .items
-            .iter()
-            .map(|item| (item.recording_id, item.release_id))
-            .chain(ids.iter().map(|&id| (id, release)))
-            .collect();
-        let updated = connection
-            .replace_queue_entries(
-                queue.version,
-                &recordings,
-                queue.current_position,
-                self.current_offset(queue),
-            )
-            .await?;
-        self.source.set(None);
-        self.queue.set(Some(updated));
-        self.notice
-            .set(Some(format!("Added {} tracks to queue.", ids.len())));
-        Ok(())
-    }
-
-    async fn play_favorites(
-        mut self,
-        connection: &Connection,
-        queue: &Queue,
-    ) -> Result<(), Error> {
-        let capabilities = connection.capabilities();
-        let limit = capabilities
-            .pagination
-            .maximum
-            .min(capabilities.batch_limit.clamp(1, 100) as i64)
-            .max(1);
-        let mut offset = 0;
-        let mut ids = Vec::new();
-        let mut seen = HashSet::new();
-        loop {
-            let page = connection.favorites(limit, offset).await?;
-            let count = page.items.len() as i64;
-            let batch: Vec<_> = page
-                .items
-                .into_iter()
-                .map(|item| item.recording_id)
-                .filter(|id| seen.insert(*id))
-                .collect();
-            if !batch.is_empty() {
-                let recordings = connection.recording_batch(&batch).await?;
-                ids.extend(Self::mix_ids(&recordings.items));
-            }
-            if ids.len() > capabilities.collection_limit {
-                self.notice.set(Some(
-                    "Favorites exceed the playback queue limit.".into(),
-                ));
-                return Ok(());
-            }
-            offset = page.offset + count;
-            if count < page.limit.max(1)
-                || page.total.is_some_and(|total| offset >= total)
-            {
-                break;
-            }
-        }
-        if ids.is_empty() {
-            self.notice
-                .set(Some("No favorites can play in this browser.".into()));
-            return Ok(());
-        }
-        self.start_collection(connection, queue, &ids, None, 1)
-            .await?;
-        self.source.set(Some(QueueSource::Favorites));
-        Ok(())
-    }
-
-    async fn playlist_collection(
-        mut self,
-        connection: &Connection,
-        queue: &Queue,
-        id: i64,
-        action: PlaylistAction,
-    ) -> Result<(), Error> {
-        let selected = match action {
-            PlaylistAction::Play(selected) => selected,
-            PlaylistAction::Shuffle | PlaylistAction::Enqueue => None,
-        };
-        let playlist = connection.playable_playlist_snapshot(id).await?;
-        if selected.is_some_and(|start| start.version != playlist.version) {
-            return Err(Error::PlaylistChanged);
-        }
-        let position = selected.map(|start| start.position);
-        let mut seen = HashSet::new();
-        let unique: Vec<_> = playlist
-            .tracks
-            .iter()
-            .map(|track| track.recording_id)
-            .filter(|id| seen.insert(*id))
-            .collect();
-        let mut playable = HashSet::new();
-        let batch_size = connection.capabilities().batch_limit.clamp(1, 100);
-        for batch in unique.chunks(batch_size) {
-            let recordings = connection.recording_batch(batch).await?;
-            playable.extend(
-                recordings
-                    .items
-                    .iter()
-                    .filter(|recording| compatible(recording).is_some())
-                    .map(|recording| recording.id),
-            );
-        }
-        let mut start = position.is_none().then_some(1);
-        let mut ids = Vec::new();
-        for track in playlist.tracks {
-            if playable.contains(&track.recording_id) {
-                ids.push(track.recording_id);
-                if position == Some(track.position) {
-                    start = Some(ids.len() as i64);
-                }
-            }
-        }
-        let Some(start) = start.filter(|_| !ids.is_empty()) else {
-            self.notice.set(Some(
-                if position.is_some() {
-                    "The selected playlist track cannot play in this browser."
-                } else {
-                    "No tracks in this playlist can play in this browser."
-                }
-                .into(),
-            ));
-            return Ok(());
-        };
-        match action {
-            PlaylistAction::Enqueue => {
-                return self
-                    .append_collection(connection, queue, &ids, None)
-                    .await;
-            }
-            PlaylistAction::Shuffle => {
-                for index in (1..ids.len()).rev() {
-                    let other =
-                        (js_sys::Math::random() * (index + 1) as f64) as usize;
-                    ids.swap(index, other);
-                }
-            }
-            PlaylistAction::Play(_) => {}
-        }
-        self.start_collection(connection, queue, &ids, None, start)
-            .await?;
-        self.source.set(Some(QueueSource::Playlist(id)));
-        Ok(())
-    }
-
-    async fn start_collection(
-        mut self,
-        connection: &Connection,
-        queue: &Queue,
-        ids: &[i64],
-        release: Option<i64>,
-        position: i64,
-    ) -> Result<(), Error> {
-        let entries: Vec<_> = ids.iter().map(|&id| (id, release)).collect();
-        let updated = connection
-            .replace_queue_entries(queue.version, &entries, Some(position), 0)
-            .await?;
-        self.stop();
-        self.wave.set(None);
-        self.source.set(None);
-        self.adopt(updated.clone());
-        self.order.write().reset();
-        self.select(connection, &updated, position, 0).await
-    }
-
+    /// Resolve a playable file before stopping the previous track.
     async fn select(
         mut self,
         connection: &Connection,
@@ -982,6 +634,7 @@ impl Player {
         Ok(())
     }
 
+    /// Resume the current source or acquire a fresh ticket when required.
     async fn toggle(
         self,
         connection: &Connection,
@@ -1027,6 +680,7 @@ impl Player {
         }
     }
 
+    /// Distinguish manual skips from the end of a track for repeat mode.
     async fn advance(
         mut self,
         connection: &Connection,
@@ -1109,6 +763,7 @@ impl Player {
         Ok(())
     }
 
+    /// Preserve pause state and persist the bounded playback offset.
     async fn seek(
         mut self,
         connection: &Connection,
@@ -1133,245 +788,6 @@ impl Player {
         self.checkpoint(connection, queue).await
     }
 
-    async fn retry_loaded(self, connection: &Connection) -> Result<(), Error> {
-        // Release the signal read before the new source writes its offset.
-        let offset = *self.position.peek();
-        self.renew(connection, offset, true).await
-    }
-
-    async fn renew(
-        mut self,
-        connection: &Connection,
-        offset: i64,
-        play: bool,
-    ) -> Result<(), Error> {
-        let source = self.loaded.peek().as_ref().map(|loaded| loaded.source);
-        let (recording, file) = match source {
-            Some(MediaSource::Library { recording, file }) => {
-                (recording, file)
-            }
-            Some(MediaSource::Preview { job }) => {
-                match connection.import_review(job).await {
-                    Ok(review) => {
-                        self.install_preview(job, review, offset, play)
-                    }
-                    Err(Error::Http(error))
-                        if error.status().as_u16() == 404 =>
-                    {
-                        // This draft may have been replaced, expired, or saved.
-                        let index = self
-                            .radio
-                            .peek()
-                            .as_ref()
-                            .map(|radio| radio.index);
-                        if let Some(index) = index {
-                            if play {
-                                return self
-                                    .play_radio_at(connection, index, 1)
-                                    .await;
-                            }
-                            self.stop();
-                        }
-                    }
-                    Err(error) => return Err(error),
-                }
-                return Ok(());
-            }
-            None => return Ok(()),
-        };
-        let (file, ticket) =
-            match connection.media_ticket(recording, file).await {
-                Ok(ticket) => (file, ticket),
-                Err(Error::Http(error)) if error.status().as_u16() == 404 => {
-                    // A managed replacement publishes a fresh file ID.
-                    let current = connection.recording(recording).await?;
-                    let Some(replacement) =
-                        compatible(&current).filter(|id| *id != file)
-                    else {
-                        self.media_error.set(true);
-                        self.notice.set(Some(
-                        "Audio unavailable. Restore the file and scan again."
-                            .into(),
-                    ));
-                        return Ok(());
-                    };
-                    let ticket = connection
-                        .media_ticket(recording, replacement)
-                        .await?;
-                    self.duration.set(current.duration_ms);
-                    (replacement, ticket)
-                }
-                Err(error) => return Err(error),
-            };
-        self.interrupt();
-        self.install(
-            MediaSource::Library { recording, file },
-            ticket,
-            offset,
-            play,
-        );
-        Ok(())
-    }
-
-    fn install(
-        mut self,
-        source: MediaSource,
-        ticket: MediaTicket,
-        offset: i64,
-        play: bool,
-    ) {
-        let Some(audio) = audio() else { return };
-        self.position.set(offset);
-        self.media_error.set(false);
-        self.loaded.set(Some(Loaded {
-            source,
-            expires_at: ticket.expires_at,
-            seek_on_load: Some(offset),
-            play_on_load: play,
-        }));
-        audio.set_src(&ticket.url);
-        audio.load();
-    }
-
-    /// Restore the pending seek after the browser has parsed the new source.
-    async fn metadata(mut self) {
-        let Some(audio) = audio() else { return };
-        let pending = self.loaded.write().as_mut().and_then(|loaded| {
-            loaded
-                .seek_on_load
-                .take()
-                .map(|offset| (offset, loaded.play_on_load))
-        });
-        if let Some((offset, play)) = pending {
-            if audio.duration().is_finite() && audio.duration() > 0.0 {
-                self.duration.set(Some(milliseconds(audio.duration())));
-            }
-            audio.set_current_time(offset as f64 / 1000.0);
-            if play {
-                self.play_audio(audio);
-            }
-        }
-    }
-
-    /// Browser playback can remain pending indefinitely after a failed
-    /// range request. Never hold the queue action lock on that promise.
-    fn play_audio(mut self, audio: HtmlAudioElement) {
-        let src = audio.src();
-        let result = audio.play();
-        Runtime::current().spawn(self.owner, async move {
-            let failed = match result {
-                Ok(promise) => JsFuture::from(promise).await.is_err(),
-                Err(_) => true,
-            };
-            if failed
-                && audio.paused()
-                && audio.src() == src
-                && !*self.media_error.peek()
-            {
-                self.notice.set(Some(
-                    "Playback could not start. Press Play to retry.".into(),
-                ));
-            }
-        });
-    }
-
-    fn playing(mut self) {
-        self.playing.set(self.loaded.peek().is_some());
-        if self.listening.peek().is_none() {
-            let Some(source) =
-                self.loaded.peek().as_ref().map(|loaded| loaded.source)
-            else {
-                return;
-            };
-            let target = if self.radio.peek().is_some() {
-                let Some(target) = self.radio_playback_target() else {
-                    return;
-                };
-                target
-            } else if let MediaSource::Library { recording, .. } = source {
-                let release_id =
-                    self.queue.peek().as_ref().and_then(|queue| {
-                        let position = queue.current_position?;
-                        queue.items.get(position as usize - 1)?.release_id
-                    });
-                PlaybackTarget::Library {
-                    recording_id: recording,
-                    release_id,
-                }
-            } else {
-                return;
-            };
-            let id = format!(
-                "web-{}-{}",
-                js_sys::Date::now() as u64,
-                (js_sys::Math::random() * (1_u64 << 52) as f64) as u64
-            );
-            self.listening.set(Some(Listening::for_target(
-                id,
-                target,
-                unix_seconds(),
-            )));
-        }
-        self.sample();
-    }
-
-    fn paused(mut self) {
-        self.playing.set(false);
-        self.interrupt();
-        self.save_listening();
-    }
-
-    fn sample(mut self) {
-        let Some(audio) = audio() else { return };
-        let value = milliseconds(audio.current_time());
-        if self
-            .loaded
-            .peek()
-            .as_ref()
-            .is_some_and(|loaded| loaded.seek_on_load.is_some())
-        {
-            return;
-        }
-        self.position.set(value);
-        if !audio.paused()
-            && !audio.seeking()
-            && let Some(listening) = self.listening.write().as_mut()
-        {
-            let clock = web_sys::window()
-                .and_then(|window| window.performance())
-                .map_or_else(js_sys::Date::now, |clock| clock.now());
-            listening.observe(value, clock as i64);
-        }
-    }
-
-    fn interrupt(mut self) {
-        if let Some(listening) = self.listening.write().as_mut() {
-            listening.interrupt();
-        }
-    }
-
-    fn finish(mut self) {
-        let listening = self.listening.write().take();
-        if let Some(report) =
-            listening.and_then(|event| event.finish(*self.duration.peek()))
-        {
-            self.reports.write().push(report);
-        }
-    }
-
-    fn stop(mut self) {
-        self.finish();
-        self.media_error.set(false);
-        self.loaded.set(None);
-        self.playing.set(false);
-        self.duration.set(None);
-        if let Some(audio) = audio() {
-            let _ = audio.pause();
-            let _ = audio.remove_attribute("src");
-            audio.load();
-        }
-    }
-
     /// Scans can change availability without changing the queue version.
     /// Keep the browser offset when refreshing the same selection.
     fn sync_queue(mut self, queue: Queue) {
@@ -1391,11 +807,13 @@ impl Player {
         }
     }
 
+    /// Replace both the queue snapshot and its local clock.
     fn adopt(mut self, queue: Queue) {
         self.position.set(queue.position_ms);
         self.queue.set(Some(queue));
     }
 
+    /// Keep the library offset independent of the radio clock.
     fn current_offset(self, queue: &Queue) -> i64 {
         if self.radio.peek().is_some() {
             return queue.position_ms;
@@ -1407,6 +825,7 @@ impl Player {
         }
     }
 
+    /// Write the current position only when the offset has changed.
     async fn checkpoint(
         mut self,
         connection: &Connection,
@@ -1425,6 +844,7 @@ impl Player {
     }
 }
 
+/// Locate the account audio element while the player bar is mounted.
 fn audio() -> Option<HtmlAudioElement> {
     web_sys::window()?
         .document()?
@@ -1449,6 +869,7 @@ const AUDIO_FORMATS: &[(&str, &str)] = &[
     ("vorbis", "audio/ogg; codecs=vorbis"),
 ];
 
+/// Accept formats for which the browser reports possible playback.
 fn supported_formats() -> Vec<&'static str> {
     let Some(audio) = audio() else {
         return Vec::new();
@@ -1461,6 +882,7 @@ fn supported_formats() -> Vec<&'static str> {
         .collect()
 }
 
+/// Pick the first file supported by the current browser.
 pub(crate) fn compatible(recording: &Recording) -> Option<i64> {
     let formats = supported_formats();
     recording
@@ -1470,19 +892,23 @@ pub(crate) fn compatible(recording: &Recording) -> Option<i64> {
         .map(|file| file.id)
 }
 
+/// Compare ticket expiry against browser wall time.
 fn unix_seconds() -> i64 {
     (js_sys::Date::now() / 1000.0) as i64
 }
 
+/// Convert browser seconds to nonnegative queue offsets.
 fn milliseconds(value: f64) -> i64 {
     (value.max(0.0) * 1000.0) as i64
 }
 
+/// Format millisecond positions as minutes and zero-padded seconds.
 fn stamp(value: i64) -> String {
     let seconds = value / 1000;
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+/// Prefer a server explanation for a rejected playback action.
 fn message(error: &Error) -> String {
     match error {
         Error::Http(response) => response.message().map(str::to_owned),

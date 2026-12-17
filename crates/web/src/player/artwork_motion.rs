@@ -113,6 +113,7 @@ export function mountArtworkMotion(audio, host) {
 }
 "#)]
 extern "C" {
+    /// Return a cleanup callback when the browser supports audio capture.
     #[wasm_bindgen(catch, js_name = mountArtworkMotion)]
     fn mount_motion(
         audio: &HtmlAudioElement,
@@ -131,6 +132,7 @@ pub(super) fn use_artwork_motion() -> impl FnMut(&HtmlAudioElement, &DomElement)
     }
 }
 
+/// Own the cleanup callback until the host is replaced or unmounted.
 struct ArtworkMotion(js_sys::Function);
 
 impl Drop for ArtworkMotion {

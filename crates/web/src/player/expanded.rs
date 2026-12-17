@@ -25,12 +25,14 @@ use super::{
 
 const DIALOG_ID: &str = "expanded-player";
 
+/// Only one side panel can occupy the expanded view.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Panel {
     Lyrics,
     Queue,
 }
 
+/// Resolve the native modal after the view has mounted.
 fn dialog_element() -> Option<HtmlDialogElement> {
     web_sys::window()?
         .document()?
@@ -39,6 +41,7 @@ fn dialog_element() -> Option<HtmlDialogElement> {
         .ok()
 }
 
+/// Respect the device preference when moving between lyric lines.
 fn reduced_motion() -> bool {
     web_sys::window()
         .and_then(|window| {
@@ -50,6 +53,7 @@ fn reduced_motion() -> bool {
         .is_some_and(|query| query.matches())
 }
 
+/// Reuse the player bar’s audio and transport inside a modal view.
 #[component]
 pub(super) fn ExpandedPlayer(
     id: Option<i64>,
@@ -251,6 +255,7 @@ pub(super) fn ExpandedPlayer(
     }
 }
 
+/// Identify lyrics for a library track or a temporary preview.
 #[derive(Clone, Copy, PartialEq)]
 enum LyricsTarget {
     Library {
@@ -261,6 +266,7 @@ enum LyricsTarget {
     Preview(i64),
 }
 
+/// Fetch lyrics for the active source and seek on the player clock.
 #[component]
 fn LyricsPanel(source: LyricsTarget) -> Element {
     let app: AppState = use_context();
@@ -328,6 +334,7 @@ pub(super) fn LyricsView(
     }
 }
 
+/// Attribute the provider when the lyrics include a source.
 #[component]
 fn LyricsCredit(source: LyricsSource) -> Element {
     rsx! {
@@ -341,6 +348,7 @@ fn LyricsCredit(source: LyricsSource) -> Element {
     }
 }
 
+/// Follow playback through timestamped lines, including the intro.
 #[component]
 fn TimedLyrics(
     lines: ReadSignal<Vec<LyricLine>>,
@@ -378,6 +386,7 @@ fn TimedLyrics(
     }
 }
 
+/// Show the wait until the first timed line.
 #[component]
 fn IntroProgress(end_ms: i64, position: Signal<i64>) -> Element {
     let position = position().max(0);
@@ -391,6 +400,7 @@ fn IntroProgress(end_ms: i64, position: Signal<i64>) -> Element {
     }
 }
 
+/// Expose a line as a seek target at its start time.
 #[component]
 fn TimedLine(
     line: LyricLine,

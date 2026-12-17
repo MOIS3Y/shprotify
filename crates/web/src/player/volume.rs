@@ -51,10 +51,12 @@ impl Volume {
         audio.set_volume(f64::from(self.level) / 100.0);
     }
 
+    /// Show zero while muted without losing the previous level.
     fn value(self) -> u8 {
         if self.muted { 0 } else { self.level }
     }
 
+    /// Treat zero as mute and remember the last positive setting.
     fn set_level(&mut self, value: u8) {
         if value > 0 {
             self.level = value.min(100);
@@ -62,6 +64,7 @@ impl Volume {
         self.muted = value == 0;
     }
 
+    /// Apply immediately even if the browser blocks storage.
     fn save(self) {
         if let Some(audio) = audio() {
             self.apply(&audio);
@@ -191,6 +194,7 @@ pub(super) fn VolumeControl(mut volume: Signal<Volume>) -> Element {
     }
 }
 
+/// Allow playback when local storage is unavailable.
 fn storage() -> Option<Storage> {
     web_sys::window()?.local_storage().ok()?
 }

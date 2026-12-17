@@ -128,6 +128,7 @@ pub(crate) fn TrackMoreActions(
     }
 }
 
+/// Offer secondary actions without starting playback from the row.
 #[component]
 fn PlaybackMoreActions(
     label: &'static str,
@@ -194,6 +195,7 @@ pub(crate) fn PlayCollection(
     rsx! { PlayCatalog { group, show_label: !compact, table: compact } }
 }
 
+/// Toggle playback for the group that owns the current queue.
 #[component]
 fn PlayCatalog(
     group: CatalogGroup,
@@ -453,6 +455,7 @@ pub(crate) fn PlayerBar() -> Element {
     }
 }
 
+/// Share transport controls between the player bar and expanded view.
 #[component]
 pub(super) fn Transport(id: Option<i64>, reactions: bool) -> Element {
     let mut player: Player = use_context();
@@ -538,6 +541,7 @@ pub(super) fn Transport(id: Option<i64>, reactions: bool) -> Element {
     }
 }
 
+/// Preview a scrub independently of incoming playback updates.
 #[component]
 pub(super) fn PlaybackPosition(mut scrub: Signal<Option<i64>>) -> Element {
     let player: Player = use_context();
@@ -757,6 +761,7 @@ pub(super) fn NowPlaying(
     }
 }
 
+/// Address repeated tracks by queue position when selecting or removing.
 #[component]
 pub(super) fn QueuePanel(
     #[props(default)] expanded: bool,

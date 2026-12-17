@@ -34,6 +34,7 @@ impl Wave {
         self.files.get(&recording).copied()
     }
 
+    /// Associate the rolling queue with its server-selected audio files.
     fn remember(&mut self, ids: &[i64], tracks: Vec<WaveTrack>) {
         self.files.retain(|id, _| ids.contains(id));
         self.files.extend(
@@ -55,6 +56,7 @@ impl Player {
         self.run(app, Action::ToggleWave).await;
     }
 
+    /// Begin a rolling queue with the first playable wave selection.
     pub(super) async fn start_wave(
         mut self,
         connection: &Connection,
@@ -92,6 +94,7 @@ impl Player {
         self.select(connection, &updated, 1, 0).await
     }
 
+    /// Leave wave mode and close its active listen.
     pub(super) async fn stop_wave(
         mut self,
         connection: &Connection,
@@ -209,6 +212,7 @@ impl Player {
         Ok(())
     }
 
+    /// Request more tracks while retaining context from the current wave.
     async fn refill_wave(
         mut self,
         connection: &Connection,

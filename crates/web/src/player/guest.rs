@@ -21,12 +21,14 @@ use std::rc::Rc;
 use wasm_bindgen::{JsCast, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 
+/// Keep the resolved share and its guest client independent of login.
 struct Session {
     client: GuestClient,
     music: SharedMusic,
 }
 
 impl Session {
+    /// Translate a local index to the occurrence exposed by the share.
     fn url(&self, index: usize, media: SharedMedia) -> String {
         self.client.shared_media(
             &self.music,
@@ -36,6 +38,7 @@ impl Session {
     }
 }
 
+/// Read the link secret from the fragment and resolve it on this origin.
 async fn open() -> Result<Rc<Session>, &'static str> {
     const MISSING: &str =
         "This link has expired, was revoked or has no available audio.";
@@ -106,14 +109,17 @@ pub(crate) fn GuestPage() -> Element {
     }
 }
 
+/// Share one link resolution across playback and lyrics.
 type GuestResource = Resource<Result<Rc<Session>, &'static str>>;
 
+/// Choose between the shared queue and the current lyrics.
 #[derive(Clone, Copy, PartialEq)]
 enum Panel {
     Queue,
     Lyrics,
 }
 
+/// Convert lyric timestamps to seconds on the guest audio element.
 fn seek(ms: i64) {
     if let Some(element) = audio() {
         element.set_current_time(ms as f64 / 1000.);
@@ -138,6 +144,7 @@ fn play(mut failed: Signal<bool>) {
     });
 }
 
+/// Manage playback within this share without writing an account queue.
 #[component]
 fn GuestPlayer() -> Element {
     let query: GuestResource = use_context();
@@ -465,6 +472,7 @@ fn GuestPlayer() -> Element {
     }
 }
 
+/// Load lyrics by occurrence through the guest client.
 #[component]
 fn GuestLyrics(occurrence: i64, position: Signal<i64>) -> Element {
     let query: GuestResource = use_context();

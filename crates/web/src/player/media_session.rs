@@ -16,6 +16,7 @@ export function updateMediaMetadata(title, artist, album) {
 }
 "#)]
 extern "C" {
+    /// Clear metadata when the player drops its current title.
     #[wasm_bindgen(catch, js_name = updateMediaMetadata)]
     fn update(
         title: Option<&str>,

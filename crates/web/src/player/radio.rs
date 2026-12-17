@@ -75,12 +75,14 @@ impl Player {
         }
     }
 
+    /// Resolve the selected recommendation in this tab’s edition.
     pub(super) fn radio_item(self) -> Option<Recommendation> {
         let radio = self.radio.read();
         let radio = radio.as_ref()?;
         radio.items.get(radio.index).cloned()
     }
 
+    /// Attribute a listen to its recommendation and discovery source.
     pub(super) fn radio_playback_target(
         self,
     ) -> Option<shprotify_core::PlaybackTarget> {
@@ -96,6 +98,7 @@ impl Player {
         })
     }
 
+    /// Toggle the current feed or resolve a new edition before switching.
     pub(super) async fn toggle_discovery(
         mut self,
         connection: &Connection,
@@ -134,6 +137,7 @@ impl Player {
         self.play_radio_at(connection, 0, 1).await
     }
 
+    /// Release preview state before returning to library playback.
     pub(super) fn leave_radio(mut self) {
         self.stop();
         self.radio.set(None);
@@ -145,6 +149,7 @@ impl Player {
         self.position.set(position);
     }
 
+    /// Resume the preview with a fresh ticket when required.
     pub(super) async fn toggle_radio_audio(
         self,
         connection: &Connection,
@@ -167,6 +172,7 @@ impl Player {
         Ok(())
     }
 
+    /// Seek within the preview without checkpointing the library queue.
     pub(super) async fn seek_radio(
         mut self,
         connection: &Connection,
@@ -189,6 +195,7 @@ impl Player {
         Ok(())
     }
 
+    /// Navigate the fixed recommendation list independently of the queue.
     pub(super) async fn move_radio(
         mut self,
         connection: &Connection,
@@ -285,6 +292,7 @@ impl Player {
         Ok(())
     }
 
+    /// Bind the preview to the import job used for ticket renewal.
     pub(super) fn install_preview(
         mut self,
         job: i64,
@@ -307,6 +315,7 @@ impl Player {
     }
 }
 
+/// Wait for the candidate import to finish before fetching its review.
 async fn prepare(
     connection: &Connection,
     id: i64,
