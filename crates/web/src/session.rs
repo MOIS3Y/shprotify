@@ -312,6 +312,7 @@ pub(crate) fn AccountPage() -> Element {
     }
 }
 
+/// Display account timestamps in local time with the UTC value available.
 #[component]
 fn AccountTime(timestamp: i64) -> Element {
     let (local, utc) = displayed_date(timestamp);

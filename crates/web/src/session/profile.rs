@@ -9,6 +9,7 @@ use crate::controls::{
 use dioxus::prelude::*;
 use shprotify_core::{Account, AccountProfile};
 
+/// Edit a local draft and publish the saved profile to the session.
 #[component]
 pub(super) fn EditProfile(
     account: Account,
@@ -80,6 +81,7 @@ pub(super) fn EditProfile(
     }
 }
 
+/// Share profile inputs between personal and administrative forms.
 #[component]
 pub(crate) fn ProfileFields(
     #[props(default)] personal: bool,
@@ -128,6 +130,7 @@ pub(crate) fn ProfileFields(
     }
 }
 
+/// Represent a cleared optional field as absent.
 fn optional_text(value: String) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }

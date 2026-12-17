@@ -10,6 +10,7 @@ use crate::{browser::ImageUrl, controls::switch::Switch};
 
 use super::AppState;
 
+/// Tag settings and image results with the avatar revision that owns them.
 #[derive(Clone, Copy)]
 struct AccountAvatarState {
     settings: Resource<Option<(u64, Result<AvatarSettings, Error>)>>,
@@ -90,6 +91,7 @@ pub(crate) fn AccountAvatar(
     }
 }
 
+/// Allow Gravatar opt-in only for an account with an email address.
 #[component]
 pub(super) fn AvatarPreference() -> Element {
     let mut app: AppState = use_context();

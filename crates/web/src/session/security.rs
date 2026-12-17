@@ -18,6 +18,7 @@ use dioxus_primitives::toast::{ToastOptions, use_toast};
 use shprotify_core::{Error, PersonalKey};
 use wasm_bindgen_futures::JsFuture;
 
+/// Prefer the server’s explanation for rejected account changes.
 pub(super) fn message(error: Error) -> String {
     if let Error::Http(response) = &error
         && let Some(message) = response.message()
@@ -27,6 +28,7 @@ pub(super) fn message(error: Error) -> String {
     error.to_string()
 }
 
+/// Mount password fields only while the dialog is open.
 #[component]
 pub(super) fn ChangePassword() -> Element {
     let mut open = use_signal(|| false);
@@ -42,6 +44,7 @@ pub(super) fn ChangePassword() -> Element {
     }
 }
 
+/// Handle the session change caused by a successful password update.
 #[component]
 fn PasswordDialog(on_close: EventHandler<()>) -> Element {
     let app: AppState = use_context();
@@ -103,6 +106,7 @@ fn PasswordDialog(on_close: EventHandler<()>) -> Element {
     }
 }
 
+/// Distinguish current and new credentials for password managers.
 #[component]
 fn PasswordInput(
     label: &'static str,
@@ -130,6 +134,7 @@ fn PasswordInput(
     }
 }
 
+/// Keep dialog actions disabled during submission.
 #[component]
 fn FormActions(
     action: &'static str,
@@ -161,6 +166,7 @@ pub(crate) struct ManagedKeys {
     pub(crate) on_close: EventHandler<()>,
 }
 
+/// Keep the affected key or account stable during confirmation.
 #[derive(Clone)]
 enum Revocation {
     One(PersonalKey),
@@ -168,6 +174,7 @@ enum Revocation {
 }
 
 impl Revocation {
+    /// Describe the scope and consequences before revoking access.
     fn confirmation(&self) -> (&'static str, String, &'static str) {
         match self {
             Self::One(key) => (
@@ -189,6 +196,7 @@ impl Revocation {
         }
     }
 
+    /// Select personal or administrative endpoints from the target account.
     async fn apply(
         &self,
         connection: &shprotify_core::Connection,
@@ -328,6 +336,7 @@ pub(crate) fn KeyManager(managed: Option<ManagedKeys>) -> Element {
     }
 }
 
+/// Show the new secret once, within the dialog that requested it.
 #[component]
 fn CreateKeyDialog(
     managed: Option<ManagedKeys>,
