@@ -1,0 +1,458 @@
+//! Track grids, tables, and actions shared across catalog and personal views.
+
+use dioxus::prelude::*;
+use dioxus_icons::lucide::{AudioLines, BadgeCheck, Heart, TriangleAlert};
+use dioxus_primitives::tooltip::{Tooltip, TooltipContent, TooltipTrigger};
+use shprotify_core::{CatalogSort, EntityKind, Recording};
+
+use super::browse::{
+    BrowsePagination, CatalogSourceTabs, CompactSort, SortHeader,
+    TRACK_COLUMNS, TRACK_STATUS, track_sort_columns,
+};
+use super::{
+    BrowseQuery, CatalogCard, Cover, LayoutPicker, LayoutSection,
+    artwork_release, credits, duration, query_view, use_catalog,
+};
+use crate::audio_details::quality_badge;
+use crate::controls::{
+    button::{Button, ButtonVariant},
+    card::CardDescription,
+    empty_state::EmptyState,
+};
+use crate::favorites::{FavoriteButton, use_page_favorites};
+use crate::metadata::can_edit;
+use crate::player::{PlayActions, Player, PlaylistPosition, TrackMoreActions};
+use crate::{Route, playlists::AddToPlaylist, session::AppState};
+
+/// Browse the library's recordings with server-side sorting and paging.
+#[component]
+pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
+    let app: AppState = use_context();
+    let show_status = !browse.external && can_edit(app);
+    let grid = LayoutSection::Tracks.is_grid();
+    let browse = browse.validated(
+        CatalogSort::Title,
+        track_sort_columns(show_status).map(|(key, _, _)| key),
+    );
+    let mut read_browse = use_reactive!(|browse| browse);
+    let query = use_catalog(move |connection, limit| {
+        let browse = read_browse();
+        async move {
+            connection
+                .sorted_recordings(
+                    limit,
+                    browse.offset(limit),
+                    browse.source(),
+                    browse.sort.unwrap_or(CatalogSort::Title),
+                    browse.descending,
+                )
+                .await
+        }
+    });
+    use_page_favorites(query, |recording| recording.id);
+
+    rsx! {
+        section { class: "tracks-page",
+            header { class: "catalog-toolbar",
+                h1 { "Tracks" }
+                LayoutPicker { section: LayoutSection::Tracks }
+            }
+            CatalogSourceTabs { browse }
+            {query_view(query, |page| rsx! {
+                if page.items.is_empty() {
+                    EmptyState {
+                    title: if browse.page.is_some() { "No tracks on this page" } else { "No tracks yet" },
+                    icon: rsx! { AudioLines { size: "1.25rem" } },
+                    if !browse.page.is_some() {
+                        p { if browse.external {
+                            "Scan your connected folders to update this library."
+                        } else {
+                            "Import music to start building your library."
+                        } }
+                    }
+                }
+                } else if grid {
+                    {recording_grid(&page.items, show_status)}
+                } else {
+                    {render_recordings(
+                        page.items.iter().map(|r| (r.id, r)),
+                        "Tracks", None, Some(browse), true, None,
+                    )}
+                }
+                BrowsePagination { browse, limit: page.limit, total: page.total }
+            })}
+        }
+    }
+}
+
+/// Render track cards with shared playback and favorites actions.
+pub(crate) fn recording_grid(
+    tracks: &[Recording],
+    show_status: bool,
+) -> Element {
+    recording_cards(
+        tracks.iter().map(|track| (track.id, track)),
+        show_status,
+        None,
+    )
+}
+
+/// Key cards by occurrence so repeated playlist entries remain independent.
+fn recording_cards<'a>(
+    tracks: impl Iterator<Item = (i64, &'a Recording)>,
+    show_status: bool,
+    playlist: Option<(i64, i64)>,
+) -> Element {
+    let current_id = consume_context::<Player>().current_recording();
+    rsx! {
+        div { class: "release-grid track-grid",
+            for (position, track) in tracks {
+                TrackCard {
+                    key: "{position}", track: track.clone(),
+                    current: playlist.is_none() && current_id == Some(track.id),
+                    show_status,
+                    playlist: playlist.map(|(id, version)| PlaylistPosition {
+                        id, version, position,
+                    }),
+                }
+            }
+        }
+    }
+}
+
+/// Show playback controls for one recording or a specific playlist entry.
+#[component]
+fn TrackCard(
+    track: Recording,
+    current: bool,
+    show_status: bool,
+    playlist: Option<PlaylistPosition>,
+) -> Element {
+    let id = track.id;
+    let release_id = track
+        .release
+        .as_ref()
+        .filter(|_| playlist.is_none())
+        .map(|release| release.id);
+    let release_artwork_id =
+        track.artwork_url.as_deref().and_then(artwork_release);
+    rsx! {
+        CatalogCard {
+            title: track.title.clone(), route: Route::RecordingDetail { id }, current,
+            artwork: rsx! {
+                Cover {
+                    kind: EntityKind::Recording, id, release_artwork_id,
+                    available: track.artwork_url.is_some(),
+                }
+            },
+            actions: rsx! {
+                div { class: "catalog-card-actions",
+                    PlayActions { recording_id: Some(id), release_id, available: track.has_audio, current, card: true, playlist }
+                    AddToPlaylist { id: track.has_audio.then_some(id) }
+                }
+            },
+            CardDescription { {credits(&track.artists)} }
+            if let Some(release) = track.release.as_ref() {
+                p { class: "track-card-release muted",
+                    Link { to: Route::ReleaseDetail { id: release.id }, title: "{release.title}", "{release.title}" }
+                }
+            }
+            div { class: "track-card-details",
+                div { class: "track-card-specs",
+                    if let Some(length) = duration(track.duration_ms) {
+                        span { class: "muted", "{length}" }
+                    }
+                    {quality_badge(&track.files)}
+                    if show_status && track.confirmed { {confirmed_icon()} }
+                    if !track.has_audio {
+                        span { class: "track-availability-note muted", "Audio unavailable" }
+                    }
+                }
+                FavoriteButton { id, load: false, disabled: !track.has_audio }
+            }
+        }
+    }
+}
+
+/// Render recordings with the shared playback and favorites controls.
+pub(crate) fn recording_table(
+    recordings: &[Recording],
+    label: &str,
+    show_release: bool,
+) -> Element {
+    render_recordings(
+        recordings.iter().map(|recording| (recording.id, recording)),
+        label,
+        None,
+        None,
+        show_release,
+        None,
+    )
+}
+
+/// Preserve playlist occurrence positions in either layout.
+///
+/// Each key is a position in the supplied playlist ID and version. Two
+/// entries for the same recording must remain independently playable.
+pub(crate) fn playlist_recordings<'a>(
+    recordings: impl Iterator<Item = (i64, &'a Recording)>,
+    playlist: (i64, i64),
+    grid: bool,
+) -> Element {
+    if grid {
+        recording_cards(recordings, false, Some(playlist))
+    } else {
+        render_recordings(
+            recordings,
+            "Playlist tracks",
+            Some(playlist),
+            None,
+            true,
+            None,
+        )
+    }
+}
+
+/// Render the favorites table using the common recording rows.
+pub(crate) fn favorite_recording_table(
+    recordings: &[Recording],
+    browse: crate::favorites::FavoriteBrowse,
+) -> Element {
+    render_recordings(
+        recordings.iter().map(|recording| (recording.id, recording)),
+        "Favorites",
+        None,
+        None,
+        true,
+        Some(browse),
+    )
+}
+
+/// Share rows across the library, favorites, playlists, and embedded lists.
+/// Only library and favorite routes supply sortable column headers.
+fn render_recordings<'a>(
+    recordings: impl Iterator<Item = (i64, &'a Recording)>,
+    label: &str,
+    playlist: Option<(i64, i64)>,
+    browse: Option<BrowseQuery>,
+    show_release: bool,
+    favorites: Option<crate::favorites::FavoriteBrowse>,
+) -> Element {
+    let app: AppState = consume_context();
+    let show_status =
+        browse.is_some_and(|query| !query.external) && can_edit(app);
+    let player: Player = consume_context();
+    let current_id = player.current_recording();
+    rsx! {
+        div { class: "table-frame",
+            if let Some(browse) = browse {
+                CompactSort {
+                    browse,
+                    options: track_sort_columns(show_status)
+                        .map(|(field, label, _)| (field, label)).collect::<Vec<_>>(),
+                }
+            }
+            table {
+                class: if browse.is_some() { "catalog-table tracks-table library-tracks-table" }
+                    else { "catalog-table tracks-table" },
+                aria_label: label,
+                thead { tr {
+                    if browse.is_some() {
+                        for &(field, label, class) in TRACK_COLUMNS {
+                            SortHeader { label, field, browse, class }
+                        }
+                    } else if let Some(browse) = favorites {
+                        for (sort, label, class) in [
+                            (shprotify_core::FavoriteSort::Title, "Title", ""),
+                            (shprotify_core::FavoriteSort::Artist, "Artist", "track-artist-cell"),
+                            (shprotify_core::FavoriteSort::Release, "Release", "track-release-cell"),
+                        ] {
+                            crate::favorites::FavoriteSortHeader { browse, sort, label, class }
+                        }
+                        th { scope: "col", class: "table-number track-duration-cell", "Duration" }
+                    } else {
+                        th { scope: "col", "Title" }
+                        th { scope: "col", class: "track-artist-cell", "Artist" }
+                        if show_release {
+                            th { scope: "col", class: "track-release-cell", "Release" }
+                        }
+                        th { scope: "col", class: "table-number track-duration-cell", "Duration" }
+                    }
+                    th { scope: "col", class: "track-quality-cell", "Quality" }
+                    if show_status {
+                        SortHeader {
+                            label: TRACK_STATUS.1, field: TRACK_STATUS.0,
+                            class: TRACK_STATUS.2, browse,
+                        }
+                    }
+                    th { scope: "col", class: "track-controls-cell",
+                        "Playback"
+                    }
+                } }
+                tbody {
+                    for (key, recording) in recordings {
+                        {recording_table_row(key, recording, current_id, playlist, show_release, browse.is_some(), show_status)}
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Mark confirmed metadata in both full and compact track layouts.
+pub(super) fn confirmed_icon() -> Element {
+    rsx! {
+        span { class: "track-confirmed", role: "img",
+            aria_label: "Confirmed", title: "Confirmed",
+            BadgeCheck { size: "1.1em" }
+        }
+    }
+}
+
+/// Use the row key as the position for playlist actions, even for duplicates.
+fn recording_table_row(
+    key: i64,
+    recording: &Recording,
+    current_id: Option<i64>,
+    playlist: Option<(i64, i64)>,
+    show_release: bool,
+    show_year: bool,
+    show_status: bool,
+) -> Element {
+    let id = recording.id;
+    let current = playlist.is_none() && current_id == Some(id);
+    let length = duration(recording.duration_ms);
+    rsx! {
+        tr { key: "{key}", aria_current: current.then_some("true"),
+            td {
+                {recording_title_with_metadata(recording, show_status && recording.confirmed, length.as_deref())}
+                if (show_release && recording.release.is_some()) || (show_year && recording.year.is_some()) {
+                    div { class: "track-release-inline muted",
+                        if show_release && recording.release.is_some() {
+                            {recording_release(recording)}
+                        }
+                        if show_year && let Some(year) = recording.year {
+                            span { "{year}" }
+                        }
+                    }
+                }
+            }
+            td { class: "track-artist-cell", {credits(&recording.artists)} }
+            if show_release {
+                td { class: "track-release-cell muted", {recording_release(recording)} }
+            }
+            if show_year {
+                td { class: "track-year-cell table-number muted",
+                    {recording.year.map_or_else(|| "–".to_owned(), |year| year.to_string())}
+                }
+            }
+            td { class: "table-number muted track-duration-cell",
+                {length.as_deref().unwrap_or("–")}
+            }
+            td { class: "track-quality-cell", {quality_badge(&recording.files)} }
+            if show_status {
+                td { class: "track-status-cell",
+                    if recording.confirmed { {confirmed_icon()} }
+                }
+            }
+            td { class: "track-controls-cell",
+                {recording_actions(
+                    Some(id), None, recording.has_audio, current,
+                    playlist.map(|(id, version)| PlaylistPosition {
+                        id, version, position: key,
+                    }),
+                )}
+            }
+        }
+    }
+}
+
+/// Link the credited release when present and show a dash otherwise.
+fn recording_release(recording: &Recording) -> Element {
+    if let Some(release) = &recording.release {
+        rsx! {
+            Link { to: Route::ReleaseDetail { id: release.id },
+                "{release.title}"
+            }
+        }
+    } else {
+        rsx! { "–" }
+    }
+}
+
+/// Explain an unavailable or removed track without adding a table row line.
+pub(crate) fn availability_warning(label: &'static str) -> Element {
+    rsx! {
+        Tooltip { class: "history-tooltip-anchor track-availability",
+            TooltipTrigger {
+                class: "track-availability-trigger", role: "img", aria_label: label,
+                TriangleAlert { size: "1rem", "aria-hidden": "true" }
+            }
+            TooltipContent { class: "history-tooltip history-status-tooltip",
+                "{label}"
+            }
+        }
+    }
+}
+
+/// Render the track link and the narrow layout's artist and quality labels.
+pub(crate) fn recording_title(recording: &Recording) -> Element {
+    recording_title_with_metadata(recording, false, None)
+}
+
+/// Include compact metadata in the title cell when separate columns collapse.
+fn recording_title_with_metadata(
+    recording: &Recording,
+    confirmed: bool,
+    length: Option<&str>,
+) -> Element {
+    rsx! {
+        div { class: "track-title-line",
+            Link { to: Route::RecordingDetail { id: recording.id },
+                class: "table-title", "{recording.title}"
+            }
+            if !recording.has_audio {
+                {availability_warning("Audio unavailable")}
+            }
+            if confirmed {
+                span { class: "track-status-inline", {confirmed_icon()} }
+            }
+        }
+        div { class: "track-artist-inline muted",
+            if !recording.artists.is_empty() {
+                span { {credits(&recording.artists)} }
+            }
+            {quality_badge(&recording.files)}
+            if let Some(length) = length {
+                span { class: "track-duration-inline", "{length}" }
+            }
+        }
+    }
+}
+
+/// Render the shared actions for a recording table row.
+pub(crate) fn recording_actions(
+    id: Option<i64>,
+    release_id: Option<i64>,
+    available: bool,
+    current: bool,
+    playlist: Option<PlaylistPosition>,
+) -> Element {
+    let playable = id.filter(|_| available);
+    rsx! {
+        div { class: "recording-actions recording-row-actions",
+            if let Some(id) = id {
+                FavoriteButton { id, load: false, disabled: !available }
+            } else {
+                Button {
+                    class: "favorite-toggle", variant: ButtonVariant::Ghost,
+                    "data-size": "icon-sm", aria_label: "Favorite", disabled: true,
+                    Heart { size: "1rem" }
+                }
+            }
+            PlayActions { recording_id: id, release_id, available, current, playlist }
+            AddToPlaylist { id: playable }
+            TrackMoreActions { recording_id: id, release_id, available }
+        }
+    }
+}

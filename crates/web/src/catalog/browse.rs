@@ -1,0 +1,339 @@
+//! Catalog route parameters, source tabs, sort controls, and pagination.
+
+use dioxus::{prelude::*, router::Navigator};
+use dioxus_icons::lucide::{ArrowDown, ArrowUp, Check, ChevronDown};
+use dioxus_primitives::select::{
+    Select, SelectItemIndicator, SelectList, SelectOption, SelectTrigger,
+    SelectValue,
+};
+use shprotify_core::{CatalogSort, CatalogSource};
+
+use super::PageNavigation;
+use crate::controls::button::{Button, ButtonVariant};
+use crate::{Route, session::AppState};
+
+#[css_module("/src/controls/select/style.css")]
+struct SelectStyles;
+
+pub(super) const RELEASE_SORTS: &[CatalogSort] = &[
+    CatalogSort::Title,
+    CatalogSort::Artist,
+    CatalogSort::Kind,
+    CatalogSort::TrackCount,
+    CatalogSort::Duration,
+];
+pub(super) const ARTIST_SORTS: &[CatalogSort] = &[
+    CatalogSort::Name,
+    CatalogSort::ReleaseCount,
+    CatalogSort::RecordingCount,
+];
+pub(super) const TRACK_COLUMNS: &[(CatalogSort, &str, &str)] = &[
+    (CatalogSort::Title, "Title", ""),
+    (CatalogSort::Artist, "Artist", "track-artist-cell"),
+    (CatalogSort::Release, "Release", "track-release-cell"),
+    (CatalogSort::Year, "Year", "track-year-cell table-number"),
+    (
+        CatalogSort::Duration,
+        "Duration",
+        "table-number track-duration-cell",
+    ),
+];
+pub(super) const TRACK_STATUS: (CatalogSort, &str, &str) =
+    (CatalogSort::Confirmed, "Status", "track-status-cell");
+
+/// Include the confirmation field only when its column is visible.
+pub(super) fn track_sort_columns(
+    show_status: bool,
+) -> impl Iterator<Item = (CatalogSort, &'static str, &'static str)> {
+    TRACK_COLUMNS
+        .iter()
+        .copied()
+        .chain(show_status.then_some(TRACK_STATUS))
+}
+
+/// Sorting and one-based page encoded in a library URL.
+///
+/// The path selects the source. Parsing accepts known fields across all
+/// collections. Each list validates the field against its visible columns.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct BrowseQuery {
+    pub(super) external: bool,
+    pub(super) sort: Option<CatalogSort>,
+    pub(super) descending: bool,
+    pub(super) page: Option<i64>,
+}
+
+impl From<&str> for BrowseQuery {
+    fn from(query: &str) -> Self {
+        let mut browse = Self::default();
+        for (key, value) in query.split('&').filter_map(|s| s.split_once('='))
+        {
+            match key {
+                "sort" => {
+                    browse.sort = RELEASE_SORTS
+                        .iter()
+                        .copied()
+                        .chain(ARTIST_SORTS.iter().copied())
+                        .chain(
+                            track_sort_columns(true)
+                                .map(|(field, _, _)| field),
+                        )
+                        .find(|sort| sort.as_str() == value)
+                }
+                "order" => browse.descending = value == "desc",
+                "page" => browse.page = value.parse().ok().filter(|n| *n > 1),
+                _ => {}
+            }
+        }
+        browse
+    }
+}
+
+impl std::fmt::Display for BrowseQuery {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(sort) = self.sort {
+            let order = if self.descending { "desc" } else { "asc" };
+            write!(out, "sort={}&order={order}", sort.as_str())?;
+        }
+        if let Some(page) = self.page {
+            if self.sort.is_some() {
+                out.write_str("&")?;
+            }
+            write!(out, "page={page}")?;
+        }
+        Ok(())
+    }
+}
+
+impl BrowseQuery {
+    /// Select the external library from the route, outside the query string.
+    pub(crate) fn external(mut self) -> Self {
+        self.external = true;
+        self
+    }
+
+    /// Restrict library queries to the source selected by the route.
+    pub(super) fn source(self) -> Option<CatalogSource> {
+        Some(if self.external {
+            CatalogSource::External
+        } else {
+            CatalogSource::Managed
+        })
+    }
+
+    /// Discard unsupported fields and their direction before querying.
+    pub(super) fn validated(
+        mut self,
+        default: CatalogSort,
+        columns: impl IntoIterator<Item = CatalogSort>,
+    ) -> Self {
+        let selected = self
+            .sort
+            .filter(|sort| columns.into_iter().any(|key| key == *sort));
+        self.descending = selected.is_some() && self.descending;
+        self.sort = Some(selected.unwrap_or(default));
+        self
+    }
+
+    /// Reset paging and reverse the order only for the active field.
+    fn sorted_by(self, sort: CatalogSort) -> Self {
+        Self {
+            sort: Some(sort),
+            descending: self.sort == Some(sort) && !self.descending,
+            page: None,
+            ..self
+        }
+    }
+
+    /// Convert a one-based URL page to a zero-based API offset.
+    pub(super) fn offset(self, limit: i64) -> i64 {
+        (self.page.unwrap_or(1) - 1).saturating_mul(limit)
+    }
+}
+
+/// Switch between the two sources for the current catalog collection.
+#[component]
+pub(super) fn CatalogSourceTabs(browse: BrowseQuery) -> Element {
+    let app: AppState = use_context();
+    let enabled = app.connection.read().as_ref().is_some_and(|connection| {
+        connection.capabilities().external_library_enabled
+    });
+    let route = use_route::<Route>();
+    let target = BrowseQuery {
+        external: false,
+        page: None,
+        ..browse
+    };
+    let (managed, external) = match route {
+        Route::Home { .. }
+        | Route::Releases { .. }
+        | Route::ExternalReleases { .. } => (
+            Route::Releases { browse: target },
+            Route::ExternalReleases { browse: target },
+        ),
+        Route::Artists { .. } | Route::ExternalArtists { .. } => (
+            Route::Artists { browse: target },
+            Route::ExternalArtists { browse: target },
+        ),
+        Route::Tracks { .. } | Route::ExternalTracks { .. } => (
+            Route::Tracks { browse: target },
+            Route::ExternalTracks { browse: target },
+        ),
+        _ => return rsx! {},
+    };
+    rsx! {
+        if enabled {
+            nav { class: "for-you-tabs catalog-source-tabs", aria_label: "Library source",
+                Link { to: managed, aria_current: (!browse.external).then_some("page"), "Library" }
+                Link { to: external, aria_current: browse.external.then_some("page"), "External Library" }
+            }
+        }
+    }
+}
+
+/// Keep the current collection and library source when changing the query.
+fn navigate_browse(navigator: Navigator, route: &Route, browse: BrowseQuery) {
+    let target = match route {
+        Route::Home { .. } => Route::Home { browse },
+        Route::Releases { .. } => Route::Releases { browse },
+        Route::ExternalReleases { .. } => Route::ExternalReleases { browse },
+        Route::Artists { .. } => Route::Artists { browse },
+        Route::ExternalArtists { .. } => Route::ExternalArtists { browse },
+        Route::Tracks { .. } => Route::Tracks { browse },
+        Route::ExternalTracks { .. } => Route::ExternalTracks { browse },
+        _ => return,
+    };
+    navigator.push(target);
+}
+
+/// Render a plain heading when the enclosing list has no browse route.
+#[component]
+pub(super) fn SortHeader(
+    label: &'static str,
+    field: CatalogSort,
+    browse: Option<BrowseQuery>,
+    #[props(default)] class: &'static str,
+) -> Element {
+    let navigator = use_navigator();
+    let route = use_route::<Route>();
+    let selected = browse.filter(|query| query.sort == Some(field));
+    let order = selected.map(|query| {
+        if query.descending {
+            "descending"
+        } else {
+            "ascending"
+        }
+    });
+    rsx! {
+        th { scope: "col", class, aria_sort: order, aria_label: label,
+            if let Some(browse) = browse {
+                button { r#type: "button", class: "catalog-sort",
+                    onclick: move |_| navigate_browse(
+                        navigator, &route, browse.sorted_by(field)
+                    ),
+                    "{label}"
+                    span { class: "catalog-sort-arrow", aria_hidden: "true",
+                        if selected.is_some_and(|query| query.descending) {
+                            ArrowDown { size: ".85rem" }
+                        } else {
+                            ArrowUp { size: ".85rem" }
+                        }
+                    }
+                }
+            } else {
+                "{label}"
+            }
+        }
+    }
+}
+
+/// Offer the same sort fields when the table headings are hidden.
+/// Library order is a server default and cannot be reversed here.
+#[component]
+pub(super) fn CompactSort(
+    browse: BrowseQuery,
+    options: Vec<(CatalogSort, &'static str)>,
+) -> Element {
+    let navigator = use_navigator();
+    let route = use_route::<Route>();
+    let direction = if browse.descending {
+        "Sort ascending"
+    } else {
+        "Sort descending"
+    };
+    let route_for_field = route.clone();
+    let sort = browse.sort;
+    let selected = use_memo(use_reactive!(|sort| sort));
+    let library_order = (sort == Some(CatalogSort::Id))
+        .then_some((CatalogSort::Id, "Library order"));
+    rsx! {
+        div { class: "compact-table-sort",
+            span { class: "compact-table-sort-label", aria_hidden: "true", "Sort by" }
+            Select::<CatalogSort> {
+                class: SelectStyles::dx_select,
+                value: Some(ReadSignal::from(selected)),
+                on_value_change: move |field| {
+                    if let Some(field) = field && Some(field) != sort {
+                        navigate_browse(navigator, &route_for_field, browse.sorted_by(field));
+                    }
+                },
+                SelectTrigger {
+                    class: SelectStyles::dx_select_trigger,
+                    aria_label: "Sort by",
+                    SelectValue {}
+                    span { aria_hidden: "true", ChevronDown { size: "1rem" } }
+                }
+                SelectList { class: SelectStyles::dx_select_list, aria_label: "Sort by",
+                    for (index, (field, label)) in library_order.into_iter().chain(options).enumerate() {
+                        SelectOption::<CatalogSort> {
+                            key: "{field.as_str()}",
+                            class: SelectStyles::dx_select_option,
+                            index, value: field, text_value: label,
+                            disabled: field == CatalogSort::Id,
+                            "{label}"
+                            SelectItemIndicator {
+                                span { aria_hidden: "true", Check { size: "1rem" } }
+                            }
+                        }
+                    }
+                }
+            }
+            Button { variant: ButtonVariant::Outline, "data-size": "icon-sm",
+                aria_label: direction, title: direction,
+                disabled: browse.sort == Some(CatalogSort::Id),
+                onclick: move |_| {
+                    if let Some(field) = browse.sort {
+                        navigate_browse(navigator, &route, browse.sorted_by(field));
+                    }
+                },
+                if browse.descending {
+                    ArrowDown { size: "1rem" }
+                } else {
+                    ArrowUp { size: "1rem" }
+                }
+            }
+        }
+    }
+}
+
+/// Write page changes to the URL, omitting page one and library order.
+#[component]
+pub(super) fn BrowsePagination(
+    browse: BrowseQuery,
+    limit: i64,
+    total: Option<i64>,
+) -> Element {
+    let navigator = use_navigator();
+    let route = use_route::<Route>();
+    rsx! {
+        PageNavigation {
+            page: browse.page.unwrap_or(1),
+            last: total.unwrap_or(0).saturating_sub(1).max(0) / limit.max(1) + 1,
+            on_page: move |page| navigate_browse(navigator, &route, BrowseQuery {
+                page: (page > 1).then_some(page),
+                sort: browse.sort.filter(|key| *key != CatalogSort::Id),
+                ..browse
+            })
+        }
+    }
+}

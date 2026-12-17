@@ -12,6 +12,8 @@ use crate::{
     session::AppState,
 };
 
+/// Refresh counters after playback or reactions. Recording reactions pass
+/// through the shared favorites state so list and detail controls agree.
 #[component]
 pub(super) fn CatalogEngagement(kind: EntityKind, id: i64) -> Element {
     let app: AppState = use_context();
@@ -101,11 +103,13 @@ pub(super) fn CatalogEngagement(kind: EntityKind, id: i64) -> Element {
     }
 }
 
+/// Emphasize the play count while keeping its scope in the same label.
 #[component]
 fn CountLabel(count: i64, label: &'static str) -> Element {
     rsx! { strong { "{count}" } " {label}" }
 }
 
+/// The parent button supplies the accessible name for this icon and count.
 #[component]
 fn ReactionCount(count: i64, disliked: bool) -> Element {
     rsx! {

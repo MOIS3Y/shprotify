@@ -19,8 +19,14 @@ impl CatalogGroup {
         }
     }
 
-    /// Collect every matching recording. Return None if the destination
-    /// cannot hold the full collection.
+    /// Keep matching IDs in server order, including repeated occurrences.
+    ///
+    /// Return `Ok(None)` if the selection exceeds `maximum` so callers
+    /// never enqueue a truncated collection.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a failed page request without returning partial results.
     pub(crate) async fn recording_ids(
         self,
         connection: &Connection,
