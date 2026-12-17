@@ -72,6 +72,7 @@ impl AutomationService {
         }
     }
 
+    /// Attach the managed store before starting the scheduler.
     pub(crate) fn with_storage(
         mut self,
         storage: super::storage::StorageService,

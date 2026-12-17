@@ -17,7 +17,7 @@ use tokio::{
 use crate::{
     api,
     cli::{Cli, Command},
-    config::Config,
+    config::{Config, Configuration},
     db,
     jobs::ScanService,
     library::{directories, scan},
@@ -89,6 +89,30 @@ pub(crate) async fn run() -> Result<()> {
     if scan_only {
         return scan_library(roots).await;
     }
+    run_server(config, configuration, roots).await
+}
+
+/// Clear stale job state before constructing workers. Discovery recovery
+/// follows source reconciliation and import recovery needs a verified mount.
+async fn recover_catalog_jobs(database: &sqlx::SqlitePool) -> Result<()> {
+    db::scans::recover(database)
+        .await
+        .context("Failed to recover library scan jobs")?;
+    db::metadata::recover(database)
+        .await
+        .context("Failed to recover metadata jobs")?;
+    db::audio_analysis::recover(database)
+        .await
+        .context("Failed to recover audio analysis jobs")
+}
+
+/// Start services only after validating the external roots. Stop scheduling
+/// before draining workers and keep SQLite available until they finish.
+async fn run_server(
+    config: Config,
+    configuration: Configuration,
+    roots: Vec<PathBuf>,
+) -> Result<()> {
     let web = web_router(&config).await?;
     let shutdown = shutdown_signal()?;
     let managed = std::path::absolute(config.managed_directory())?;
@@ -97,17 +121,9 @@ pub(crate) async fn run() -> Result<()> {
             .await?;
 
     tracing::info!("SQLite database initialized; migrations applied");
-    if let Err(error) = db::scans::recover(&database).await {
+    if let Err(error) = recover_catalog_jobs(&database).await {
         database.close().await;
-        return Err(error).context("Failed to recover library scan jobs");
-    }
-    if let Err(error) = db::metadata::recover(&database).await {
-        database.close().await;
-        return Err(error).context("Failed to recover metadata jobs");
-    }
-    if let Err(error) = db::audio_analysis::recover(&database).await {
-        database.close().await;
-        return Err(error).context("Failed to recover audio analysis jobs");
+        return Err(error);
     }
     let storage = crate::imports::storage::Storage::locate(
         &managed,

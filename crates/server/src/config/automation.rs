@@ -26,6 +26,7 @@ impl AutomationConfig {
             || self.storage_check_interval_seconds != 0
     }
 
+    /// Allow zero to disable a timer. Bound each active interval at startup.
     pub(super) fn validate(&self) -> Result<()> {
         for (setting, interval) in [
             ("scan_interval_seconds", self.scan_interval_seconds),
