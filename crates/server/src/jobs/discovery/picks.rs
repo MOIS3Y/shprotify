@@ -206,6 +206,41 @@ fn metadata_ids(radio: &[Vec<String>]) -> Vec<String> {
     ids
 }
 
+/// Prefer a familiar source over an exploratory one, then the best
+/// position. Ignore metadata that no requested radio source returned.
+fn rank_candidate(
+    candidate: crate::discovery::CandidateData,
+    origins: &HashMap<String, Vec<(usize, usize)>>,
+    seeds: &[Seed],
+    seen: &HashSet<String>,
+) -> Option<(usize, Suggestion)> {
+    let matches = origins.get(candidate.mbid.as_ref()?)?;
+    let (source, position) = matches
+        .iter()
+        .copied()
+        .min_by_key(|&(index, position)| {
+            (seeds[index].explore, position, index)
+        })
+        .unwrap_or_default();
+    let weight = 2.0
+        + (matches.len().saturating_sub(1) as f64 * 0.6)
+        + seeds[source].weight.sqrt().min(8.0) * 0.1
+        + 0.45 / (1.0 + position as f64 / 8.0)
+        - if seen.contains(&candidate.identity()) {
+            1.5
+        } else {
+            0.0
+        };
+    Some((
+        source,
+        Suggestion {
+            candidate,
+            weight,
+            reasons: vec![seeds[source].reason.clone()],
+        },
+    ))
+}
+
 impl DiscoveryService {
     /// Build a new feed without replacing the saved one on a provider failure.
     pub(super) async fn generate_picks(
@@ -341,37 +376,11 @@ impl DiscoveryService {
             match response {
                 Ok(items) => {
                     for candidate in items {
-                        let Some(matches) = candidate
-                            .mbid
-                            .as_ref()
-                            .and_then(|id| origins.get(id))
-                        else {
-                            continue;
-                        };
-                        let (source, position) = matches
-                            .iter()
-                            .copied()
-                            .min_by_key(|&(index, position)| {
-                                (seeds[index].explore, position, index)
-                            })
-                            .unwrap_or_default();
-                        let weight = 2.0
-                            + (matches.len().saturating_sub(1) as f64 * 0.6)
-                            + seeds[source].weight.sqrt().min(8.0) * 0.1
-                            + 0.45 / (1.0 + position as f64 / 8.0)
-                            - if seen.contains(&candidate.identity()) {
-                                1.5
-                            } else {
-                                0.0
-                            };
-                        ranked.push((
-                            source,
-                            Suggestion {
-                                candidate,
-                                weight,
-                                reasons: vec![seeds[source].reason.clone()],
-                            },
-                        ));
+                        if let Some(item) =
+                            rank_candidate(candidate, &origins, &seeds, &seen)
+                        {
+                            ranked.push(item);
+                        }
                     }
                 }
                 Err(error)
