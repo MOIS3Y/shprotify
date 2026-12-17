@@ -39,10 +39,11 @@ use crate::{
 };
 
 use super::{
-    is_source_link, library_route, message, provider_label, use_copy_track,
-    use_wanted,
+    feedback::use_wanted, is_source_link, library_route, message,
+    provider_label, use_copy_track,
 };
 
+/// Show the current listener’s saved external tracks.
 #[component]
 pub(crate) fn WishlistPage() -> Element {
     rsx! {
@@ -53,6 +54,7 @@ pub(crate) fn WishlistPage() -> Element {
     }
 }
 
+/// Show matched and total counts only when both are available.
 #[component]
 fn WishlistSummary(
     progress: Option<(i64, i64)>,
@@ -87,6 +89,8 @@ fn WishlistSummary(
     }
 }
 
+/// Let the listener jump to an existing entry when the server detects
+/// a duplicate manual submission.
 #[component]
 fn ManualWishDialog(
     on_close: EventHandler<()>,
@@ -195,6 +199,8 @@ fn ManualWishDialog(
     }
 }
 
+/// After a save, locate the entry using its server position and the
+/// effective page size rather than assuming it is on the first page.
 #[component]
 fn WishlistItems() -> Element {
     let mut offset = use_signal(|| 0);
@@ -272,6 +278,7 @@ fn WishlistItems() -> Element {
     }
 }
 
+/// Link matched items to the catalog and keep the provider link separate.
 #[component]
 fn WishlistRow(
     item: Recommendation,
@@ -361,10 +368,12 @@ fn WishlistRow(
     }
 }
 
+/// Keep empty metadata cells visible in the table.
 fn value_or_dash(value: &str) -> &str {
     if value.is_empty() { "–" } else { value }
 }
 
+/// Actions shared by inline controls and the compact menu.
 #[derive(Clone, Copy, PartialEq)]
 enum WishAction {
     Import,
@@ -587,6 +596,7 @@ fn WishlistActions(
     }
 }
 
+/// Available acquisition methods, including the upload size limit.
 #[derive(Clone, Copy, PartialEq)]
 enum ImportMethod {
     File(u64),
@@ -595,6 +605,7 @@ enum ImportMethod {
 }
 
 impl ImportMethod {
+    /// Stable tab key, independent of the upload limit and visible label.
     fn value(self) -> &'static str {
         match self {
             Self::File(_) => "file",
@@ -612,6 +623,7 @@ impl ImportMethod {
     }
 }
 
+/// Offer only enabled import methods and bind each to the saved entry.
 #[component]
 fn WishlistImportDialog(
     item: WishlistTarget,
