@@ -1,5 +1,6 @@
 //! Shared source chooser for an import draft and a managed library file.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{Download, Search, X};
 use dioxus_primitives::dialog::{DialogContent, DialogRoot, DialogTitle};
@@ -52,10 +53,10 @@ pub(crate) fn ReplaceManagedAudio(
             DialogContent { class: "metadata-dialog import-review-dialog",
                 tabindex: "-1",
                 header {
-                    DialogTitle { "Replace audio" }
+                    DialogTitle { {tr("player-replace-audio")} }
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        aria_label: "Close", disabled: busy() || saving(),
+                        aria_label: tr("library-close"), disabled: busy() || saving(),
                         onclick: move |_| close.call(()),
                         X { size: "1rem" }
                     }
@@ -119,7 +120,7 @@ pub(super) fn SourceChooser(
     let mut file = use_signal(|| None::<dioxus::html::FileData>);
     let mut failure = use_signal(|| None::<String>);
     let mut progress = use_signal(|| None::<ImportJob>);
-    let mut pending = use_signal(|| "Preparing audio…");
+    let mut pending = use_signal(|| tr("imports-preparing-audio"));
     let mut sources = use_signal(|| None::<Vec<YoutubeSource>>);
     let stage = use_callback(move |audio: ReplacementAudio| {
         if *busy.peek() {
@@ -128,7 +129,7 @@ pub(super) fn SourceChooser(
         let Some((revision, connection)) = app.snapshot() else {
             return;
         };
-        pending.set("Preparing audio…");
+        pending.set(tr("imports-preparing-audio"));
         busy.set(true);
         failure.set(None);
         let format = format();
@@ -152,7 +153,7 @@ pub(super) fn SourceChooser(
                 }
                 if job.status != ImportStatus::Ready {
                     return Err(job.message.unwrap_or_else(|| {
-                        "Audio could not be prepared.".into()
+                        tr("imports-audio-could-not-be-prepared").into()
                     }));
                 }
                 let review = app
@@ -187,7 +188,7 @@ pub(super) fn SourceChooser(
                 .into_iter()
                 .collect(),
         };
-        pending.set("Searching YouTube…");
+        pending.set(tr("imports-searching-youtube"));
         busy.set(true);
         failure.set(None);
         sources.set(None);
@@ -206,9 +207,9 @@ pub(super) fn SourceChooser(
                         .map_err(|error| error_message(&error))?;
                 }
                 if job.status != ImportStatus::Completed {
-                    return Err(job
-                        .message
-                        .unwrap_or_else(|| "YouTube search failed.".into()));
+                    return Err(job.message.unwrap_or_else(|| {
+                        tr("imports-youtube-search-failed").into()
+                    }));
                 }
                 app.check(revision, connection.youtube_sources(job.id).await)
                     .map_err(|error| error_message(&error))
@@ -238,17 +239,17 @@ pub(super) fn SourceChooser(
             div { class: "import-replacement-progress",
                 DownloadSpinner { label: loading }
                 if let Some(size) = downloaded {
-                    span { class: "muted", "{size} downloaded" }
+                    span { class: "muted", {crate::i18n::msg!("imports-downloaded","size"=>size.to_string())} }
                 }
             }
         }
         fieldset { class: "import-review-group import-replacement-options", disabled: busy(),
-            legend { "Choose audio" }
+            legend { {tr("imports-choose-audio")} }
             div { class: "download-tab-list import-source-methods", role: "group",
-                aria_label: "Audio source",
+                aria_label: tr("imports-audio-source"),
                 for (choice, label, available) in [
-                    (SourceKind::File, "File", limit.is_some()),
-                    (SourceKind::Link, "Direct link", links),
+                    (SourceKind::File, tr("imports-file"), limit.is_some()),
+                    (SourceKind::Link, tr("nav-direct-link"), links),
                     (SourceKind::Youtube, "YouTube", youtube),
                 ] {
                     if available {
@@ -268,7 +269,7 @@ pub(super) fn SourceChooser(
                 }
             }
             if kind() == SourceKind::File {
-                label { class: "import-field", "Audio file"
+                label { class: "import-field", {tr("player-audio-file")}
                     input {
                         class: "import-file-picker", r#type: "file",
                         accept: "audio/*,.flac,.mp3,.m4a,.aac,.wav,.ogg,.opus",
@@ -276,11 +277,11 @@ pub(super) fn SourceChooser(
                     }
                 }
                 if let Some(limit) = limit {
-                    small { class: "muted", "Up to {crate::audio_details::file_size(limit as i64)} per file" }
+                    small { class: "muted", {crate::i18n::msg!("imports-limit","size"=>crate::audio_details::file_size(limit as i64))} }
                 }
             } else {
                 label { class: "import-field",
-                    if kind() == SourceKind::Youtube { "Video link" } else { "Audio URL" }
+                    if kind() == SourceKind::Youtube { {tr("imports-video-link")} } else { {tr("imports-audio-url")} }
                     Input {
                         r#type: "url", maxlength: "2048",
                         placeholder: if kind() == SourceKind::Youtube { "https://www.youtube.com/watch?v=…" } else { "https://…" },
@@ -296,7 +297,7 @@ pub(super) fn SourceChooser(
                         SourceKind::File => {
                             if let Some(file) = file() {
                                 if file.size() == 0 || limit.is_some_and(|limit| file.size() > limit) {
-                                    failure.set(Some("Choose a nonempty audio file within the upload limit.".into()));
+                                    failure.set(Some(tr("imports-choose-a-nonempty-audio-file-within").into()));
                                 } else if let Some(blob) = file.inner().downcast_ref::<web_sys::File>() {
                                     stage.call(ReplacementAudio::Upload { filename: file.name(), audio: blob.clone().into() });
                                 }
@@ -307,31 +308,31 @@ pub(super) fn SourceChooser(
                     },
                     if kind() == SourceKind::File {
                         dioxus_icons::lucide::Upload { size: "1rem" }
-                        "Upload file"
+                        {tr("discovery-upload-file")}
                     } else {
                         Download { size: "1rem" }
-                        "Download"
+                        {tr("player-download")}
                     }
                 }
                 FormatSelect { format, disabled: busy }
                 if kind() == SourceKind::Youtube && can_search {
                     Button { r#type: "button", variant: ButtonVariant::Ghost, onclick: search,
                         Search { size: "1rem" }
-                        "Search by track"
+                        {tr("imports-search-by-track")}
                     }
                 }
             }
             if kind() == SourceKind::Youtube {
                 if let Some(results) = sources() {
                     if results.is_empty() {
-                        p { class: "muted", "No videos found." }
+                        p { class: "muted", {tr("imports-no-videos-found")} }
                     } else {
                         section { class: "import-source-results",
-                            h3 { "Search results" }
+                            h3 { {tr("library-search-results")} }
                             ul { class: "external-list download-results",
                                 for source in results {
                                     super::super::SourceRow { key: "{source.id}",
-                                        source, busy: busy(), action_label: "Use audio",
+                                        source, busy: busy(), action_label: tr("imports-use-audio"),
                                         on_download: move |id| stage.call(ReplacementAudio::YoutubeSource(id)),
                                     }
                                 }

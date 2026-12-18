@@ -24,6 +24,8 @@ macro_rules! resources {
             "\n",
             include_str!(concat!("../locales/", $lang, "/discovery.ftl")),
             "\n",
+            include_str!(concat!("../locales/", $lang, "/imports.ftl")),
+            "\n",
         )
     };
 }

@@ -5,6 +5,7 @@ mod replacement;
 
 pub(crate) use replacement::ReplaceManagedAudio;
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{ExternalLink, Headphones, RotateCcw, X};
 use dioxus_primitives::{
@@ -40,8 +41,9 @@ use super::{DownloadSpinner, FormatSelect, POLL_MS, error_message};
 #[component]
 pub(crate) fn ReviewFlow(
     job_id: ReadSignal<Option<i64>>,
-    #[props(default = "Review import")] title: &'static str,
-    #[props(default = "Starting import…")] pending_label: &'static str,
+    #[props(default = tr("imports-review-import"))] title: &'static str,
+    #[props(default = tr("imports-starting-import"))]
+    pending_label: &'static str,
     #[props(default)] preserve_preview: bool,
     on_changed: EventHandler<()>,
 ) -> Element {
@@ -118,7 +120,7 @@ pub(crate) fn ReviewFlow(
                     Button {
                         variant: ButtonVariant::Ghost,
                         "data-size": "icon-sm",
-                        aria_label: "Close import",
+                        aria_label: tr("discovery-close-import"),
                         disabled: locked,
                         onclick: move |_| close.call(()),
                         X { size: "1rem" }
@@ -126,7 +128,7 @@ pub(crate) fn ReviewFlow(
                 }
                 div { class: "import-review-content",
                     if cancelling() {
-                        ImportLoading { label: "Cancelling import…" }
+                        ImportLoading { label: tr("imports-cancelling-import") }
                     }
                     div { hidden: cancelling(),
                         div { class: "import-review-body",
@@ -162,7 +164,7 @@ fn ImportLoading(
         div { class: "import-loading",
             DownloadSpinner { label }
             if let Some(size) = downloaded {
-                span { class: "muted", "{size} downloaded" }
+                span { class: "muted", {crate::i18n::msg!("imports-downloaded","size"=>size.to_string())} }
             }
             div { class: "import-placeholder", aria_hidden: "true",
                 Skeleton { class: "import-placeholder-preview" }
@@ -200,7 +202,7 @@ fn ReviewJob(
         let current = progress.read();
         let label = current
             .as_ref()
-            .map_or("Preparing audio…", preparation_label);
+            .map_or(tr("imports-preparing-audio"), preparation_label);
         let downloaded = current
             .as_ref()
             .filter(|job| {
@@ -213,7 +215,7 @@ fn ReviewJob(
             Button {
                 variant: ButtonVariant::Ghost,
                 onclick: move |_| on_cancel.call(id),
-                "Discard import"
+                {tr("imports-discard-import")}
             }
         };
     }
@@ -232,20 +234,20 @@ fn ReviewJob(
                         if let Some(message) = &job.message {
                             "{message}"
                         } else if job.status == ImportStatus::Completed {
-                            "Saved to library."
+                            {tr("imports-saved-to-library")}
                         } else {
-                            "The import did not complete."
+                            {tr("imports-the-import-did-not-complete")}
                         }
                     }
                     if let Some(id) = job.recording_id {
                         Link {
                             class: "for-you-link",
                             to: Route::RecordingDetail { id },
-                            "Open track"
+                            {tr("imports-open-track")}
                         }
                     }
                     div { class: "import-review-actions",
-                        Button { onclick: move |_| on_changed.call(()), "Done" }
+                        Button { onclick: move |_| on_changed.call(()), {tr("account-done")} }
                     }
                 }
             }
@@ -256,25 +258,25 @@ fn ReviewJob(
 /// Translate actual worker phases into labels shared by import and previews.
 pub(crate) fn preparation_label(job: &ImportJob) -> &'static str {
     match (job.status, job.phase) {
-        (ImportStatus::Queued, _) => "Waiting for a download slot…",
-        (ImportStatus::Importing, _) => "Saving to library…",
+        (ImportStatus::Queued, _) => tr("imports-waiting-for-a-download-slot"),
+        (ImportStatus::Importing, _) => tr("imports-saving-to-library"),
         (_, Some(ImportPhase::FindingSource)) => {
-            "Looking for audio on YouTube…"
+            tr("imports-looking-for-audio-on-youtube")
         }
         (_, Some(ImportPhase::Downloading)) => match job.source {
-            ImportSource::Upload => "Uploading audio…",
-            _ => "Fetching audio…",
+            ImportSource::Upload => tr("imports-uploading-audio"),
+            _ => tr("imports-fetching-audio"),
         },
         (_, Some(ImportPhase::Converting)) => match job.format {
-            ImportFormat::Mp3 => "Converting to MP3…",
-            ImportFormat::Flac => "Converting to FLAC…",
-            ImportFormat::Original => "Converting audio…",
+            ImportFormat::Mp3 => tr("imports-converting-to-mp3"),
+            ImportFormat::Flac => tr("imports-converting-to-flac"),
+            ImportFormat::Original => tr("imports-converting-audio"),
         },
         (ImportStatus::Running, _) if job.source == ImportSource::Upload => {
-            "Uploading audio…"
+            tr("imports-uploading-audio")
         }
-        (ImportStatus::Verifying, _) => "Checking audio…",
-        _ => "Preparing audio…",
+        (ImportStatus::Verifying, _) => tr("imports-checking-audio"),
+        _ => tr("imports-preparing-audio"),
     }
 }
 
@@ -291,7 +293,7 @@ fn ReviewDraft(
     });
     if query.state()() != dioxus::hooks::UseResourceState::Ready {
         return rsx! {
-            ImportLoading { label: "Loading track details…" }
+            ImportLoading { label: tr("imports-loading-track-details") }
         };
     }
     query_view(query, |review| {
@@ -351,7 +353,9 @@ fn ReviewForm(
             .metadata
             .artists
             .iter()
-            .map(|credit| CatalogChoice::from_import(credit, "Artist"))
+            .map(|credit| {
+                CatalogChoice::from_import(credit, tr("library-artist"))
+            })
             .collect::<Vec<_>>()
     });
     let releases = use_signal(|| {
@@ -436,7 +440,7 @@ fn ReviewForm(
                             baseline.set(selected);
                         }
                         toast.success(
-                            "Preview audio replaced".into(),
+                            tr("imports-preview-audio-replaced").into(),
                             dioxus_primitives::toast::ToastOptions::new(),
                         );
                     }
@@ -486,9 +490,9 @@ fn ReviewForm(
                     }
                     toast.success(
                         if replace_file.is_some() {
-                            "Audio replaced"
+                            tr("imports-audio-replaced")
                         } else {
-                            "Saved to library"
+                            tr("imports-saved-to-library-alt")
                         }
                         .into(),
                         dioxus_primitives::toast::ToastOptions::new(),
@@ -510,9 +514,9 @@ fn ReviewForm(
                 div { class: "import-preview-heading",
                     strong {
                         if confirm_preview || replace_file.is_some() {
-                            "Replacement preview"
+                            {tr("imports-replacement-preview")}
                         } else {
-                            "Audio preview"
+                            {tr("imports-audio-preview")}
                         }
                     }
                     if let Some(format) = &current.format {
@@ -529,8 +533,8 @@ fn ReviewForm(
                         if active.is_some() && !confirm_preview {
                             Button {
                                 "data-size": "icon-sm",
-                                title: "Use original audio",
-                                aria_label: "Use original audio",
+                                title: tr("imports-use-original-audio"),
+                                aria_label: tr("imports-use-original-audio"),
                                 variant: ButtonVariant::Ghost,
                                 r#type: "button",
                                 disabled,
@@ -554,8 +558,8 @@ fn ReviewForm(
                                 href: url.clone(),
                                 target: "_blank",
                                 rel: "noopener noreferrer",
-                                title: "Open audio source",
-                                aria_label: "Open audio source",
+                                title: tr("imports-open-audio-source"),
+                                aria_label: tr("imports-open-audio-source"),
                                 ExternalLink { size: "1rem" }
                             }
                         }
@@ -577,7 +581,7 @@ fn ReviewForm(
                                 Err(error) => failure.set(Some(error_message(&error))),
                             }
                         },
-                        "Reload preview"
+                        {tr("imports-reload-preview")}
                     }
                 }
             }
@@ -588,11 +592,11 @@ fn ReviewForm(
             value: tab,
             disabled,
             on_value_change: move |value: String| tab.set(Some(value)),
-            TabList { class: "for-you-tabs", aria_label: "Import review",
-                TabTrigger { value: "review", index: 0usize, "Review" }
-                TabTrigger { value: "properties", index: 1usize, "Audio properties" }
+            TabList { class: "for-you-tabs", aria_label: tr("imports-import-review"),
+                TabTrigger { value: "review", index: 0usize, {tr("imports-review")} }
+                TabTrigger { value: "properties", index: 1usize, {tr("player-audio-properties")} }
                 if show_replace {
-                    TabTrigger { value: "replace", index: 2usize, "Replace audio" }
+                    TabTrigger { value: "replace", index: 2usize, {tr("player-replace-audio")} }
                 }
                 if !locked {
                     TabTrigger { value: "musicbrainz", index: mbid_index, "MusicBrainz" }
@@ -601,10 +605,10 @@ fn ReviewForm(
             if !locked {
                 TabContent { value: "musicbrainz", index: mbid_index, class: "import-review-panel",
                     div { class: "import-review-form",
-                        label { class: "import-field", "MusicBrainz recording ID"
+                        label { class: "import-field", {tr("player-musicbrainz-recording-id")}
                             Input { value: mbid, maxlength: "36", autocomplete: "off",
                                 "spellcheck": "false", disabled,
-                                placeholder: "Recording MBID",
+                                placeholder: tr("imports-recording-mbid"),
                                 oninput: move |event: FormEvent| metadata.write().mbid = Some(event.value()),
                             }
                         }
@@ -612,7 +616,7 @@ fn ReviewForm(
                             a { href: url, target: "_blank", rel: "noopener noreferrer",
                                 class: "for-you-link",
                                 ExternalLink { size: ".875rem" }
-                                "View on MusicBrainz"
+                                {tr("imports-view-on-musicbrainz")}
                             }
                         }
                     }
@@ -658,26 +662,26 @@ fn ReviewForm(
                     },
                     if replace_file.is_some() {
                         p { class: "muted",
-                            "This replaces the selected file for everyone. The track details stay the same."
+                            {tr("imports-this-replaces-the-selected-file-for")}
                         }
                     } else if let Some(recording) = review.recording_id {
                         div { class: "metadata-fields",
-                            strong { "Add audio to an existing track" }
+                            strong { {tr("imports-add-audio-to-an-existing-track")} }
                             Link { class: "for-you-link", to: Route::RecordingDetail { id: recording },
                                 {review.recording_title.as_deref().unwrap_or(&review.metadata.title)}
                             }
-                            p { class: "muted", "The track keeps its current metadata and review status." }
+                            p { class: "muted", {tr("imports-the-track-keeps-its-current-metadata")} }
                         }
                     } else {
                         div { class: "metadata-title-row",
-                            label { class: "import-field", "Title"
+                            label { class: "import-field", {tr("library-title")}
                                 Input {
                                     id: "import-review-title-{id}", value: metadata.read().title.clone(),
                                     maxlength: "255", disabled, required: true,
                                     oninput: move |event: FormEvent| metadata.write().title = event.value(),
                                 }
                             }
-                            label { class: "import-field metadata-title-year", "First release year"
+                            label { class: "import-field metadata-title-year", {tr("imports-first-release-year")}
                                 Input { r#type: "number", min: "1", max: "9999", disabled,
                                     value: metadata.read().first_release_year.map(|year| year.to_string()),
                                     oninput: move |event: FormEvent| metadata.write().first_release_year = event.value().parse().ok(),
@@ -724,11 +728,11 @@ fn ReviewForm(
                     }
                 },
                 if confirm_preview {
-                    "Cancel replacement"
+                    {tr("imports-cancel-replacement")}
                 } else if replace_file.is_some() {
-                    "Cancel"
+                    {tr("account-cancel")}
                 } else {
-                    "Discard import"
+                    {tr("imports-discard-import")}
                 }
             }
             Button {
@@ -739,13 +743,13 @@ fn ReviewForm(
                 },
                 disabled: disabled || (!confirm_preview && metadata.read().title.trim().is_empty()),
                 if saving() {
-                    "Saving…"
+                    {tr("account-saving")}
                 } else if confirm_preview {
-                    "Replace audio"
+                    {tr("player-replace-audio")}
                 } else if replace_file.is_some() {
-                    "Replace library audio"
+                    {tr("imports-replace-library-audio")}
                 } else {
-                    "Save to library"
+                    {tr("discovery-save-to-library")}
                 }
             }
         }

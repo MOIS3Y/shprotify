@@ -2,6 +2,7 @@
 
 mod batch;
 
+use crate::i18n::tr;
 use dioxus::{html::FileData, prelude::*};
 use dioxus_icons::lucide::{ArrowLeft, CloudUpload, Link2};
 use shprotify_core::{ImportFormat, ImportSource, UploadTarget};
@@ -48,10 +49,10 @@ pub(crate) fn UploadPage(
             if candidate.is_some() {
                 Link { to: Route::Wishlist {}, class: "for-you-link",
                     ArrowLeft { size: "1rem" }
-                    "Wishlist"
+                    {tr("nav-wishlist")}
                 }
             }
-            h1 { if direct { "Direct link" } else { "Upload files" } }
+            h1 { if direct { {tr("nav-direct-link")} } else { {tr("nav-upload-files")} } }
             if direct && links_enabled {
                 DirectForm { on_changed: move |_| refresh += 1 }
             } else if !direct && let Some(limit) = limit {
@@ -66,8 +67,8 @@ pub(crate) fn UploadPage(
             } else {
                 UploadCard { direct, candidate: candidate.is_some(),
                     p {
-                        if direct { "Ask your server administrator to enable direct links." }
-                        else { "Ask your server administrator to enable file uploads." }
+                        if direct { {tr("imports-enable-links")} }
+                        else { {tr("imports-enable-uploads")} }
                     }
                 }
             }
@@ -89,13 +90,13 @@ fn UploadCard(
     rsx! {
         Card { class: "for-you-wave download-card upload-card",
             div { class: "for-you-wave-copy",
-                h2 { if direct { "Import audio from a link" } else if candidate { "Import an audio file" } else { "Import audio files" } }
+                h2 { if direct { {tr("imports-import-audio-from-a-link")} } else if candidate { {tr("imports-import-an-audio-file")} } else { {tr("imports-import-audio-files")} } }
                 if direct {
-                    p { "Paste a direct audio link and review the track before saving." }
+                    p { {tr("imports-paste-a-direct-audio-link-and")} }
                 } else if candidate {
-                    p { "Choose the audio file for your selected wishlist track." }
+                    p { {tr("imports-choose-the-audio-file-for-your")} }
                 } else {
-                    p { "Add music from your device and review the files before saving." }
+                    p { {tr("imports-add-music-from-your-device-and")} }
                 }
                 {children}
             }
@@ -130,7 +131,7 @@ pub(crate) fn UploadForm(
 
     let review = (on_job.is_none() && (busy() || review_id().is_some())).then(|| {
         rsx! {
-            ReviewFlow { job_id: review_id, pending_label: "Uploading audio…", on_changed: move |_| {
+            ReviewFlow { job_id: review_id, pending_label: tr("imports-uploading-audio"), on_changed: move |_| {
                 review_id.set(None);
                 on_queued.call(());
             }}
@@ -145,7 +146,7 @@ pub(crate) fn UploadForm(
                 let Some(file) = selected.peek().clone() else { return };
                 let Some((revision, connection)) = app.snapshot() else { return };
                 let Some(blob) = file.inner().downcast_ref::<web_sys::File>().cloned() else {
-                    failure.set(Some("Choose an audio file from your device.".into()));
+                    failure.set(Some(tr("imports-choose-an-audio-file-from-your").into()));
                     return;
                 };
                 busy.set(true);
@@ -169,7 +170,7 @@ pub(crate) fn UploadForm(
                     Err(error) => failure.set(Some(error_message(&error))),
                 }
             },
-            label { r#for: "import-audio-file", "Audio file" }
+            label { r#for: "import-audio-file", {tr("player-audio-file")} }
             input {
                 key: "{input_version}",
                 id: "import-audio-file", r#type: "file",
@@ -180,9 +181,9 @@ pub(crate) fn UploadForm(
                     let file = event.files().into_iter().next();
                     let error = file.as_ref().and_then(|file| {
                         if file.size() == 0 {
-                            Some("Choose a nonempty audio file.".into())
+                            Some(tr("imports-choose-a-nonempty-audio-file").into())
                         } else if file.size() > limit {
-                            Some(format!("Choose a file up to {}.", file_size(limit as i64)))
+                            Some(crate::i18n::msg!("imports-limit","size"=> file_size(limit as i64)))
                         } else {
                             None
                         }
@@ -191,14 +192,14 @@ pub(crate) fn UploadForm(
                     failure.set(error);
                 },
             }
-            small { id: "import-file-limit", class: "muted", "Up to {limit_label} per file" }
+            small { id: "import-file-limit", class: "muted", {crate::i18n::msg!("imports-limit","size"=>limit_label.to_string())} }
             div { class: "download-form-actions",
                 Button {
                     r#type: "submit",
                     variant: ButtonVariant::Primary,
                     disabled: busy() || selected.read().is_none(),
                     CloudUpload { size: "1rem" }
-                    "Upload file"
+                    {tr("discovery-upload-file")}
                 }
                 FormatSelect { format, disabled: busy }
             }
@@ -270,7 +271,7 @@ pub(crate) fn DirectForm(
                         Err(failure) => error.set(Some(error_message(&failure))),
                     }
                 },
-                label { class: "download-url-field", r#for: "import-direct-url", "Audio URL"
+                label { class: "download-url-field", r#for: "import-direct-url", {tr("imports-audio-url")}
                     Input { id: "import-direct-url", r#type: "url", placeholder: "https://…",
                         value: url(), maxlength: "4096", required: true, disabled: busy(),
                         oninput: move |event: FormEvent| url.set(event.value()),
@@ -278,7 +279,7 @@ pub(crate) fn DirectForm(
                 }
                 div { class: "download-form-actions",
                     Button { r#type: "submit", disabled: busy(),
-                        CloudUpload { size: "1rem" } "Import from link"
+                        CloudUpload { size: "1rem" } {tr("imports-import-from-link")}
                     }
                     FormatSelect { format, disabled: busy }
                 }

@@ -1,5 +1,6 @@
 //! Controls for browsing the complete account-owned import history.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{ArrowDown, ArrowUp, Check, ChevronDown, Search};
 use dioxus_primitives::select::{
@@ -22,22 +23,22 @@ use crate::controls::input::Input;
 struct SelectStyles;
 
 const STATUSES: [(Option<ImportHistoryStatus>, &str); 7] = [
-    (None, "All statuses"),
-    (Some(Ready), "Ready to review"),
-    (Some(InProgress), "In progress"),
-    (Some(Completed), "Completed"),
-    (Some(Failed), "Failed"),
-    (Some(Cancelled), "Cancelled"),
-    (Some(Expired), "Expired"),
+    (None, "imports-all-statuses"),
+    (Some(Ready), "imports-ready-to-review"),
+    (Some(InProgress), "imports-in-progress"),
+    (Some(Completed), "imports-completed"),
+    (Some(Failed), "imports-failed"),
+    (Some(Cancelled), "imports-cancelled"),
+    (Some(Expired), "player-expired"),
 ];
 
 const ORDERS: [((ImportHistorySort, ImportHistoryDirection), &str); 6] = [
-    ((Started, Desc), "Newest first"),
-    ((Started, Asc), "Oldest first"),
-    ((Track, Asc), "Track A–Z"),
-    ((Track, Desc), "Track Z–A"),
-    ((Source, Asc), "Source A–Z"),
-    ((Source, Desc), "Source Z–A"),
+    ((Started, Desc), "imports-newest-first"),
+    ((Started, Asc), "imports-oldest-first"),
+    ((Track, Asc), "imports-track-a-z"),
+    ((Track, Desc), "imports-track-z-a"),
+    ((Source, Asc), "imports-source-a-z"),
+    ((Source, Desc), "imports-source-z-a"),
 ];
 
 /// Resolve the active sort direction for a column.
@@ -81,22 +82,22 @@ pub(super) fn HistoryControls(
                 span { class: "history-search-icon", aria_hidden: "true",
                     Search { size: "1rem" }
                 }
-                Input { r#type: "search", placeholder: "Search imports",
-                    aria_label: "Search imports", maxlength: "255",
+                Input { r#type: "search", placeholder: tr("imports-search-imports"),
+                    aria_label: tr("imports-search-imports"), maxlength: "255",
                     autocomplete: "off", value: text(),
                     oninput: move |event: FormEvent| text.set(event.value()),
                 }
             }
-            HistoryChoice { label: "Status", index: status,
-                options: STATUSES.iter().map(|(_, label)| *label).collect::<Vec<_>>(),
+            HistoryChoice { label: tr("library-status"), index: status,
+                options: STATUSES.iter().map(|(_, label)| tr(label)).collect::<Vec<_>>(),
                 on_change: move |index: usize| {
                     offset.set(0);
                     filter.write().status = STATUSES[index].0;
                 },
             }
             div { class: "import-history-mobile-sort",
-                HistoryChoice { label: "Sort imports", index: sort,
-                    options: ORDERS.iter().map(|(_, label)| *label).collect::<Vec<_>>(),
+                HistoryChoice { label: tr("imports-sort-imports"), index: sort,
+                    options: ORDERS.iter().map(|(_, label)| tr(label)).collect::<Vec<_>>(),
                     on_change: move |index: usize| {
                         offset.set(0);
                         let (sort, direction) = ORDERS[index].0;

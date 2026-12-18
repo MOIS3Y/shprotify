@@ -1,5 +1,6 @@
 //! Browser upload queue backed by individually owned import jobs.
 
+use crate::i18n::tr;
 use dioxus::{html::FileData, prelude::*};
 use dioxus_icons::lucide::{ClipboardCheck, RotateCw, Trash2, Upload};
 use dioxus_primitives::checkbox::CheckboxState;
@@ -136,12 +137,12 @@ pub(super) fn BatchUpload(
                 label { class: "batch-upload-picker",
                     span { class: "batch-upload-label",
                         span { aria_hidden: "true", Upload { size: "1rem" } }
-                        "Choose audio files"
+                        {tr("imports-choose-audio-files")}
                     }
                     input {
                         id: "batch-upload-files", r#type: "file", multiple: true,
                         accept: "audio/*,.flac,.mp3,.m4a,.aac,.wav,.ogg,.opus",
-                        aria_label: "Choose audio files",
+                        aria_label: tr("imports-choose-audio-files"),
                         aria_describedby: "batch-upload-limit",
                         disabled: busy,
                         onchange: move |event| {
@@ -162,9 +163,9 @@ pub(super) fn BatchUpload(
                             for file in picked {
                                 let name = file.name();
                                 let error = if file.size() == 0 {
-                                    Some("The file is empty.".into())
+                                    Some(tr("imports-the-file-is-empty").into())
                                 } else if file.size() > limit {
-                                    Some(format!("Maximum file size is {}.",
+                                    Some(crate::i18n::msg!("imports-limit","size"=>
                                         file_size(i64::try_from(limit).unwrap_or(i64::MAX))))
                                 } else {
                                     None
@@ -195,19 +196,20 @@ pub(super) fn BatchUpload(
                     }
                 }
                 small { id: "batch-upload-limit", class: "muted",
-                    "Up to {limit_label} per file"
+                    {crate::i18n::msg!("imports-limit","size"=>limit_label.to_string())}
                 }
             }
         }
         if total > 0 {
-            section { class: "scan-history batch-upload-results", aria_label: "Current uploads",
+            section { class: "scan-history batch-upload-results", aria_label: tr("imports-current-uploads"),
                 header { class: "scan-history-header",
                     div {
-                        h2 { "Current uploads" }
+                        h2 { {tr("imports-current-uploads")} }
                         p { class: "muted", role: "status",
-                            "{received}/{total} sent · {processed}/{total} processed"
-                            " · {ready} ready to review · {added} added"
-                            " · {duplicates} already in library · {discarded} discarded · {failed} failed"
+                            {crate::i18n::msg!("imports-batch-summary",
+                                "received"=>received, "total"=>total, "processed"=>processed,
+                                "ready"=>ready, "added"=>added, "duplicates"=>duplicates,
+                                "discarded"=>discarded, "failed"=>failed)}
                         }
                     }
                     div { class: "batch-upload-actions",
@@ -227,7 +229,7 @@ pub(super) fn BatchUpload(
                                     }
                                 },
                             }
-                            label { r#for: "batch-upload-select-all", "Select all ready files" }
+                            label { r#for: "batch-upload-select-all", {tr("imports-select-all-ready-files")} }
                         }
                         Button {
                             variant: ButtonVariant::Outline,
@@ -236,26 +238,26 @@ pub(super) fn BatchUpload(
                                 discard_ready(rows, app, None).await;
                                 on_changed.call(());
                             },
-                            "Discard selected"
+                            {tr("imports-discard-selected")}
                         }
                     }
                 }
                 if processed < total {
-                    progress { class: "analysis-progress", aria_label: "Files processed",
+                    progress { class: "analysis-progress", aria_label: tr("imports-files-processed"),
                         max: "{total}", value: "{processed}",
                     }
                 }
                 div { class: "table-frame download-history-frame", tabindex: "0", role: "region",
-                    aria_label: "Upload results",
+                    aria_label: tr("imports-upload-results"),
                     table { class: "catalog-table download-history-table batch-upload-table", role: "table",
                         thead { role: "rowgroup",
                             tr { role: "row",
-                                th { scope: "col", aria_label: "Selection" }
-                                th { scope: "col", "Track" }
-                                th { scope: "col", "Started" }
-                                th { scope: "col", "Status" }
-                                th { scope: "col", "Source" }
-                                th { scope: "col", "Actions" }
+                                th { scope: "col", aria_label: tr("imports-selection") }
+                                th { scope: "col", {tr("library-track")} }
+                                th { scope: "col", {tr("imports-started")} }
+                                th { scope: "col", {tr("library-status")} }
+                                th { scope: "col", {tr("discovery-source")} }
+                                th { scope: "col", {tr("library-actions")} }
                             }
                         }
                         tbody { role: "rowgroup",
@@ -264,7 +266,7 @@ pub(super) fn BatchUpload(
                                     td { class: "batch-upload-selection", role: "cell",
                                         if row.can_select() {
                                             Checkbox {
-                                                aria_label: "Select {row.name}",
+                                                aria_label: format!("{} · {}",tr("imports-select-file"),row.name),
                                                 disabled: busy,
                                                 checked: Some(if row.selected {
                                                     CheckboxState::Checked
@@ -302,7 +304,7 @@ pub(super) fn BatchUpload(
                                     td { role: "cell", class: "download-actions-cell",
                                         if let State::Ready(ImportJob { id, .. }) = row.state {
                                             Button { variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                                                title: "Continue review", aria_label: "Review {row.name}",
+                                                title: tr("discovery-continue-review"), aria_label: format!("{} · {}",tr("imports-review"),row.name),
                                                 disabled: busy, onclick: move |_| {
                                                     reviewing.set(Some(index));
                                                     review_id.set(Some(id));
@@ -310,7 +312,7 @@ pub(super) fn BatchUpload(
                                                 ClipboardCheck { size: "1rem" }
                                             }
                                             Button { variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                                                title: "Discard import", aria_label: "Discard {row.name}",
+                                                title: tr("imports-discard-import"), aria_label: format!("{} · {}",tr("imports-discard-import"),row.name),
                                                 disabled: busy, onclick: move |_| async move {
                                                     discard_ready(rows, app, Some(index)).await;
                                                     on_changed.call(());
@@ -319,7 +321,7 @@ pub(super) fn BatchUpload(
                                             }
                                         } else if matches!(row.state, State::Failed) && row.file.is_some() {
                                             Button { variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                                                title: "Retry upload", aria_label: "Retry {row.name}",
+                                                title: tr("imports-retry-upload"), aria_label: format!("{} · {}",tr("player-retry"),row.name),
                                                 disabled: busy, onclick: move |_| async move {
                                                     if rows.peek().iter().any(Row::is_active) { return; }
                                                     let Some((revision, connection)) = app.snapshot() else { return; };
@@ -429,7 +431,11 @@ async fn upload(
     };
     let Some(blob) = file.inner().downcast_ref::<web_sys::File>().cloned()
     else {
-        fail(index, rows, "Choose an audio file from your device.".into());
+        fail(
+            index,
+            rows,
+            tr("imports-choose-an-audio-file-from-your").into(),
+        );
         return;
     };
     {
@@ -554,23 +560,23 @@ fn row_status(row: &Row) -> Element {
     let status = match &row.state {
         State::Queued => ImportStatus::Queued,
         State::Uploading => {
-            return rsx! { DownloadSpinner { label: "Sending file…" } };
+            return rsx! { DownloadSpinner { label: tr("imports-sending-file") } };
         }
         State::Checking => {
-            return rsx! { DownloadSpinner { label: "Checking audio…" } };
+            return rsx! { DownloadSpinner { label: tr("imports-checking-audio") } };
         }
         State::Ready(..) => ImportStatus::Ready,
         State::Discarding => {
-            return rsx! { span { class: "scan-state", "data-status": "running", "Discarding…" } };
+            return rsx! { span { class: "scan-state", "data-status": "running", {tr("imports-discarding")} } };
         }
         State::Finished(job) if job.status == ImportStatus::Cancelled => {
-            return rsx! { span { class: "scan-state", "data-status": "interrupted", "Discarded" } };
+            return rsx! { span { class: "scan-state", "data-status": "interrupted", {tr("imports-discarded")} } };
         }
         State::Finished(_) if row.is_duplicate() => {
-            return rsx! { span { class: "scan-state", "Already in library" } };
+            return rsx! { span { class: "scan-state", {tr("imports-already-in-library")} } };
         }
         State::Finished(job) if job.status == ImportStatus::Completed => {
-            return rsx! { span { class: "scan-state", "data-status": "completed", "Added" } };
+            return rsx! { span { class: "scan-state", "data-status": "completed", {tr("player-added")} } };
         }
         State::Finished(job) => job.status,
         State::Failed => ImportStatus::Failed,

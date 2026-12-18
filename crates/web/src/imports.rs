@@ -1,5 +1,6 @@
 //! YouTube acquisition, recent activity and account-owned history.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, Check, ChevronDown, CloudDownload, CloudUpload, FileMusic,
@@ -74,12 +75,12 @@ pub(crate) fn YoutubePage(history_only: bool) -> Element {
                 if uploads {
                     Link { to: Route::UploadFiles { candidate: None }, class: "for-you-link",
                         ArrowLeft { size: "1rem" }
-                        "Upload files"
+                        {tr("nav-upload-files")}
                     }
                 } else if links {
                     Link { to: Route::DirectImports {}, class: "for-you-link",
                         ArrowLeft { size: "1rem" }
-                        "Direct link"
+                        {tr("nav-direct-link")}
                     }
                 } else if enabled {
                     Link { to: Route::YoutubeImports {}, class: "for-you-link",
@@ -88,7 +89,7 @@ pub(crate) fn YoutubePage(history_only: bool) -> Element {
                     }
                 }
             }
-            h1 { if history_only { "Import history" } else { "YouTube" } }
+            h1 { if history_only { {tr("imports-import-history")} } else { "YouTube" } }
             if !history_only {
                 if enabled {
                     DownloadForm {
@@ -97,7 +98,7 @@ pub(crate) fn YoutubePage(history_only: bool) -> Element {
                     }
                 } else {
                     DownloadCard {
-                        p { "Ask your server administrator to enable YouTube downloads." }
+                        p { {tr("imports-ask-your-server-administrator-to-enable")} }
                     }
                 }
             }
@@ -115,8 +116,8 @@ fn DownloadCard(children: Element) -> Element {
     rsx! {
         Card { class: "for-you-wave download-card",
             div { class: "for-you-wave-copy",
-                h2 { "Add a track" }
-                p { "Download audio from a video into your library." }
+                h2 { {tr("imports-add-a-track")} }
+                p { {tr("imports-download-audio-from-a-video-into")} }
                 {children}
             }
             div { class: "for-you-wave-art", aria_hidden: "true",
@@ -216,9 +217,9 @@ pub(crate) fn DownloadForm(
                     .map_err(|error| error_message(&error))?;
             }
             if job.status != ImportStatus::Completed {
-                return Err(job
-                    .message
-                    .unwrap_or_else(|| "YouTube lookup failed".into()));
+                return Err(job.message.unwrap_or_else(|| {
+                    tr("imports-youtube-lookup-failed").into()
+                }));
             }
             let results = app
                 .check(revision, connection.youtube_sources(job.id).await)
@@ -281,9 +282,9 @@ pub(crate) fn DownloadForm(
                 failure.set(None);
                 sources.set(None);
             },
-            TabList { class: "download-tab-list", aria_label: "Download method",
-                TabTrigger { value: "link", index: 0usize, "YouTube link" }
-                TabTrigger { value: "search", index: 1usize, "Search by track" }
+            TabList { class: "download-tab-list", aria_label: tr("imports-download-method"),
+                TabTrigger { value: "link", index: 0usize, {tr("imports-youtube-link")} }
+                TabTrigger { value: "search", index: 1usize, {tr("imports-search-by-track")} }
             }
             for (by_link, value, index) in [(true, "link", 0usize), (false, "search", 1usize)] {
                 TabContent { value, index,
@@ -293,7 +294,7 @@ pub(crate) fn DownloadForm(
                             spawn(submit(by_link));
                         },
                         if by_link {
-                            label { class: "download-url-field", r#for: "download-url-{id}", "Video link"
+                            label { class: "download-url-field", r#for: "download-url-{id}", {tr("imports-video-link")}
                                 Input { id: "download-url-{id}", r#type: "url",
                                     value: url(), required: true, disabled: busy(),
                                     maxlength: "2048", placeholder: "https://www.youtube.com/watch?v=…",
@@ -301,14 +302,14 @@ pub(crate) fn DownloadForm(
                                 }
                             }
                         } else if candidate.is_none() {
-                            label { r#for: "download-title-{id}", "Track title"
+                            label { r#for: "download-title-{id}", {tr("discovery-track-title")}
                                 Input { id: "download-title-{id}", value: title(),
                                     readonly: candidate.is_some(), disabled: busy(),
                                     maxlength: "255", required: true,
                                     oninput: move |event: FormEvent| title.set(event.value()),
                                 }
                             }
-                            label { r#for: "download-artist-{id}", "Artist"
+                            label { r#for: "download-artist-{id}", {tr("library-artist")}
                                 Input { id: "download-artist-{id}", value: artist(),
                                     readonly: candidate.is_some(), disabled: busy(),
                                     maxlength: "255",
@@ -320,10 +321,10 @@ pub(crate) fn DownloadForm(
                             Button { r#type: "submit", disabled: busy(),
                                 if by_link {
                                     CloudUpload { size: "1rem" }
-                                    if candidate.is_some() { "Import from YouTube" }
-                                    else { "Import" }
+                                    if candidate.is_some() { {tr("imports-import-from-youtube")} }
+                                    else { {tr("nav-import")} }
                                 }
-                                else { Search { size: "1rem" } "Search" }
+                                else { Search { size: "1rem" } {tr("imports-search")} }
                             }
                             FormatSelect { format, disabled: busy }
                         }
@@ -348,16 +349,16 @@ pub(crate) fn DownloadForm(
             } else {
                 {form}
             }
-            if busy() { DownloadSpinner { label: "Contacting YouTube…" } }
+            if busy() { DownloadSpinner { label: tr("imports-contacting-youtube") } }
             if let Some(error) = failure() {
                 p { role: "alert", class: "error", "{error}" }
             }
             if let Some(results) = sources.read().as_ref() {
                 section { class: "download-search-results",
                     aria_labelledby: "download-results-{id}",
-                    h2 { id: "download-results-{id}", "Search results" }
+                    h2 { id: "download-results-{id}", {tr("library-search-results")} }
                     if results.is_empty() {
-                        p { class: "muted", role: "status", "No matching videos found." }
+                        p { class: "muted", role: "status", {tr("imports-no-matching-videos-found")} }
                     } else {
                         ul { class: "external-list download-results",
                             for source in results {
@@ -426,11 +427,11 @@ fn FormatSelect(
             on_value_change: move |value| format.set(value),
             SelectTrigger {
                 class: SelectStyles::dx_select_trigger,
-                aria_label: "Download format: {label}",
+                aria_label: format!("{} · {label}",tr("player-format")),
                 SelectValue {}
                 span { aria_hidden: "true", ChevronDown { size: "1rem" } }
             }
-            SelectList { class: SelectStyles::dx_select_list, aria_label: "Format",
+            SelectList { class: SelectStyles::dx_select_list, aria_label: tr("player-format"),
                 for (index, format) in FORMATS.into_iter().enumerate() {
                     SelectOption::<ImportFormat> {
                         index, value: format, text_value: format_label(format),
@@ -449,7 +450,7 @@ fn FormatSelect(
 /// Use the same format labels in acquisition and source replacement.
 fn format_label(format: ImportFormat) -> &'static str {
     match format {
-        ImportFormat::Original => "Original",
+        ImportFormat::Original => tr("player-original"),
         ImportFormat::Mp3 => "MP3",
         ImportFormat::Flac => "FLAC",
     }
@@ -461,7 +462,8 @@ fn SourceRow(
     source: YoutubeSource,
     busy: bool,
     on_download: EventHandler<i64>,
-    #[props(default = "Import from YouTube")] action_label: &'static str,
+    #[props(default = tr("imports-import-from-youtube"))]
+    action_label: &'static str,
 ) -> Element {
     let duration = source
         .duration_seconds
@@ -537,17 +539,17 @@ fn ImportSourceIcon(source: ImportSource, href: Option<String>) -> Element {
     let (name, action, icon) = match source {
         ImportSource::Youtube => (
             "YouTube",
-            "Open on YouTube",
+            tr("imports-open-on-youtube"),
             rsx! { SquarePlay { size: "1rem" } },
         ),
         ImportSource::Direct => (
-            "Direct link",
-            "Open source link",
+            tr("nav-direct-link"),
+            tr("imports-open-source-link"),
             rsx! { Link2 { size: "1rem" } },
         ),
         _ => (
-            "File upload",
-            "File upload",
+            tr("imports-file-upload"),
+            tr("imports-file-upload"),
             rsx! { FileMusic { size: "1rem" } },
         ),
     };
@@ -600,7 +602,7 @@ pub(crate) fn use_download_retry()
             match result {
                 Ok(job) => review_id.set(Some(job.id)),
                 Err(error) => toast.error(
-                    "Could not retry import".into(),
+                    tr("imports-could-not-retry-import").into(),
                     ToastOptions::new().description(error_message(&error)),
                 ),
             }
@@ -613,19 +615,21 @@ pub(crate) fn use_download_retry()
 #[component]
 fn ImportState(status: ImportStatus, source: ImportSource) -> Element {
     let (label, state) = match status {
-        ImportStatus::Queued => ("Queued", "running"),
+        ImportStatus::Queued => (tr("imports-queued"), "running"),
         ImportStatus::Running if source == ImportSource::Upload => {
-            ("Uploading", "running")
+            (tr("imports-uploading"), "running")
         }
-        ImportStatus::Running => ("Downloading", "running"),
-        ImportStatus::Verifying => ("Verifying", "running"),
-        ImportStatus::Ready => ("Ready to review", "ready"),
-        ImportStatus::Importing => ("Importing", "running"),
-        ImportStatus::Completed => ("Completed", "completed"),
-        ImportStatus::Failed => ("Failed", "failed"),
-        ImportStatus::Cancelled => ("Cancelled", "interrupted"),
-        ImportStatus::Expired => ("Expired", "interrupted"),
-        ImportStatus::Interrupted => ("Interrupted", "interrupted"),
+        ImportStatus::Running => (tr("imports-downloading"), "running"),
+        ImportStatus::Verifying => (tr("imports-verifying"), "running"),
+        ImportStatus::Ready => (tr("imports-ready-to-review"), "ready"),
+        ImportStatus::Importing => (tr("imports-importing"), "running"),
+        ImportStatus::Completed => (tr("imports-completed"), "completed"),
+        ImportStatus::Failed => (tr("imports-failed"), "failed"),
+        ImportStatus::Cancelled => (tr("imports-cancelled"), "interrupted"),
+        ImportStatus::Expired => (tr("player-expired"), "interrupted"),
+        ImportStatus::Interrupted => {
+            (tr("imports-interrupted"), "interrupted")
+        }
     };
     rsx! { span { class: "scan-state", "data-status": state, "{label}" } }
 }

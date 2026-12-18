@@ -1,5 +1,6 @@
 //! Themeable transport for draft audio, independent of the library player.
 
+use crate::i18n::tr;
 use std::{cell::RefCell, rc::Rc};
 
 use dioxus::prelude::*;
@@ -67,7 +68,7 @@ pub(super) fn AudioPreview(
             Button {
                 class: "import-preview-play", variant: ButtonVariant::Ghost,
                 "data-size": "icon-sm",
-                aria_label: if playing() { "Pause preview" } else { "Play preview" },
+                aria_label: if playing() { tr("imports-pause-preview") } else { tr("imports-play-preview") },
                 r#type: "button",
                 onclick: move |_| {
                     let Some(media) = transport.borrow().clone() else { return };
@@ -93,7 +94,7 @@ pub(super) fn AudioPreview(
                 input {
                     r#type: "range", min: "0", max: length().unwrap_or(1.0),
                     step: "any", value: position(), disabled: length().is_none(),
-                    aria_label: "Preview position", aria_valuetext: stamp(position()),
+                    aria_label: tr("imports-preview-position"), aria_valuetext: stamp(position()),
                     oninput: move |event| {
                         if let Ok(seconds) = event.value().parse::<f64>()
                             && let Some(media) = seeking.borrow().as_ref()
@@ -108,7 +109,7 @@ pub(super) fn AudioPreview(
             div { class: "import-preview-volume",
                 Button {
                     variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                    aria_label: "Mute preview", aria_pressed: muted(),
+                    aria_label: tr("imports-mute-preview"), aria_pressed: muted(),
                     r#type: "button",
                     onclick: move |_| {
                         if let Some(media) = mute.borrow().as_ref() {
@@ -123,7 +124,7 @@ pub(super) fn AudioPreview(
                 input {
                     r#type: "range", min: "0", max: "1", step: "0.01",
                     value: if muted() { 0.0 } else { volume() },
-                    aria_label: "Preview volume",
+                    aria_label: tr("imports-preview-volume"),
                     oninput: move |event| {
                         if let Ok(level) = event.value().parse::<f64>()
                             && let Some(media) = volume_change.borrow().as_ref()

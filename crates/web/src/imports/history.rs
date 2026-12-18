@@ -1,5 +1,6 @@
 //! Recent imports by source and the account-wide, filterable history.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ChevronRight, ClipboardCheck, History, LoaderCircle, RotateCw, Trash2,
@@ -84,9 +85,9 @@ pub(super) fn DownloadHistory(
                 history_filters::HistoryControls { filter, offset }
             } else {
                 header { class: "scan-history-header",
-                    h2 { if source == Some(ImportSource::Upload) { "Recent uploads" } else { "Recent imports" } }
+                    h2 { if source == Some(ImportSource::Upload) { {tr("imports-recent-uploads")} } else { {tr("imports-recent-imports")} } }
                     Link { to: Route::ImportHistory {}, class: "scan-history-link",
-                        "View import history" ChevronRight { size: "1rem" }
+                        {tr("imports-view-import-history")} ChevronRight { size: "1rem" }
                     }
                 }
             }
@@ -95,27 +96,27 @@ pub(super) fn DownloadHistory(
                     EmptyState {
                         icon: rsx! { History { size: "1.25rem" } },
                         title: if !filter.read().query.is_empty() || filter.read().status.is_some() {
-                            "No matching imports"
-                        } else if offset() > 0 { "No imports on this page" }
-                        else if source == Some(ImportSource::Upload) { "No uploads yet" }
-                        else { "No imports yet" },
+                            tr("imports-no-matching-imports")
+                        } else if offset() > 0 { tr("imports-no-imports-on-this-page") }
+                        else if source == Some(ImportSource::Upload) { tr("imports-no-uploads-yet") }
+                        else { tr("imports-no-imports-yet") },
                         if offset() == 0 && filter.read().query.is_empty() && filter.read().status.is_none() {
-                            p { "Your activity will appear here when you start an import." }
+                            p { {tr("imports-your-activity-will-appear-here-when")} }
                         }
                     }
                 } else {
                     div { class: "table-frame download-history-frame", tabindex: "0", role: "region",
-                        aria_label: "Import history",
+                        aria_label: tr("imports-import-history"),
                         table { class: "catalog-table download-history-table", role: "table",
                             thead { role: "rowgroup", tr { role: "row",
                                 if history_only {
-                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Track, label: "Track" }
-                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Started, label: "Started" }
-                                    th { scope: "col", "Status" }
-                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Source, label: "Source" }
-                                    th { scope: "col", "Actions" }
+                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Track, label: tr("library-track") }
+                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Started, label: tr("imports-started") }
+                                    th { scope: "col", {tr("library-status")} }
+                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Source, label: tr("discovery-source") }
+                                    th { scope: "col", {tr("library-actions")} }
                                 } else {
-                                    for label in ["Track", "Started", "Status", "Source", "Actions"] {
+                                    for label in [tr("library-track"), tr("imports-started"), tr("library-status"), tr("discovery-source"), tr("library-actions")] {
                                         th { scope: "col", "{label}" }
                                     }
                                 }
@@ -170,7 +171,7 @@ fn HistoryRow(
         .filter(|value| !value.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
-    let title = job.title.as_deref().unwrap_or("Audio import");
+    let title = job.title.as_deref().unwrap_or(tr("imports-audio-import"));
     let href = job
         .video_id
         .as_ref()
@@ -178,9 +179,9 @@ fn HistoryRow(
         .or_else(|| job.source_url.clone());
     let active = job.status.is_active();
     let review_label = if active {
-        "View progress"
+        tr("imports-view-progress")
     } else {
-        "Continue review"
+        tr("discovery-continue-review")
     };
     rsx! {
         tr { role: "row",
@@ -239,7 +240,7 @@ fn HistoryRow(
                 }
                 if job.status == ImportStatus::Ready && job.source == ImportSource::Upload {
                     ImportAction {
-                        label: "Discard import", disabled: discarding(),
+                        label: tr("imports-discard-import"), disabled: discarding(),
                         on_press: move |_| async move {
                             if *discarding.peek() { return; }
                             let Some((revision, connection)) = app.snapshot() else { return; };
@@ -277,9 +278,9 @@ fn RetryImport(
 ) -> Element {
     let (mut review_id, busy, retry) = use_download_retry();
     let label = match (completed, source) {
-        (true, ImportSource::Youtube) => "Re-import from YouTube",
-        (true, ImportSource::Direct) => "Re-import from link",
-        _ => "Retry import",
+        (true, ImportSource::Youtube) => tr("imports-re-import-from-youtube"),
+        (true, ImportSource::Direct) => tr("imports-re-import-from-link"),
+        _ => tr("imports-retry-import"),
     };
     if busy() || review_id().is_some() {
         return rsx! {
