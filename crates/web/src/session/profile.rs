@@ -6,6 +6,7 @@ use crate::controls::{
     edit_dialog::EditDialog,
     input::Input,
 };
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use shprotify_core::{Account, AccountProfile};
 
@@ -29,7 +30,7 @@ pub(super) fn EditProfile(
     let email_changed = profile.read().email != original.email;
     let disabled = busy() || *profile.read() == original;
     rsx! {
-        EditDialog { title: "Edit profile", busy, on_close,
+        EditDialog { title: tr("account-edit-profile"), busy, on_close,
             form { class: "user-form security-form", method: "post",
                 onsubmit: move |event| async move {
                     event.prevent_default();
@@ -61,8 +62,8 @@ pub(super) fn EditProfile(
                 ProfileFields { profile, disabled: busy(), personal: true }
                 if gravatar && email_changed {
                     p { class: "muted",
-                        "Changing your email turns off Gravatar. "
-                        "You can enable it again after saving."
+                        {tr("account-changing-your-email-turns-off-gravatar")} " "
+                        {tr("account-you-can-enable-it-again-after")}
                     }
                 }
                 if !error.read().is_empty() {
@@ -72,9 +73,9 @@ pub(super) fn EditProfile(
                     Button {
                         r#type: "button", variant: ButtonVariant::Outline,
                         disabled: busy(), onclick: move |_| on_close.call(()),
-                        "Cancel"
+                        {tr("account-cancel")}
                     }
-                    Button { r#type: "submit", disabled, "Save changes" }
+                    Button { r#type: "submit", disabled, {tr("account-save-changes")} }
                 }
             }
         }
@@ -91,7 +92,7 @@ pub(crate) fn ProfileFields(
     let values = profile.read();
     rsx! {
         if !personal {
-            label { "Username"
+            label { {tr("account-username")}
                 Input { name: "name", required: true, disabled, maxlength: 64,
                     value: values.name.clone(), autocomplete: "off",
                     oninput: move |event: FormEvent| profile.write().name = event.value(),
@@ -99,7 +100,7 @@ pub(crate) fn ProfileFields(
             }
         }
         div { class: "user-names",
-            label { "First name"
+            label { {tr("account-first-name")}
                 Input { name: "first_name", disabled,
                     value: values.first_name.as_deref().unwrap_or_default(),
                     autocomplete: "off",
@@ -108,7 +109,7 @@ pub(crate) fn ProfileFields(
                     },
                 }
             }
-            label { "Last name"
+            label { {tr("account-last-name")}
                 Input { name: "last_name", disabled,
                     value: values.last_name.as_deref().unwrap_or_default(),
                     autocomplete: "off",
@@ -118,7 +119,7 @@ pub(crate) fn ProfileFields(
                 }
             }
         }
-        label { "Email"
+        label { {tr("account-email")}
             Input { name: "email", r#type: "email", disabled, maxlength: 254,
                 value: values.email.as_deref().unwrap_or_default(),
                 autocomplete: "off",

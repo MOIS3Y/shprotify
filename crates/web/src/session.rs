@@ -1,5 +1,6 @@
 //! Session actions and presentation for the current browser tab.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{LogOut, Monitor, ShieldCheck, UserRound};
 use shprotify_core::{Connection, Error};
@@ -22,9 +23,6 @@ use avatar::AvatarPreference;
 pub(crate) use avatar::{AccountAvatar, use_account_avatar};
 pub(crate) use profile::ProfileFields;
 pub(crate) use security::{KeyManager, ManagedKeys};
-
-/// Shown only when setting a new password.
-pub(crate) const PASSWORD_HINT: &str = "Use at least 12 characters.";
 
 /// Share logout and its pending state with the page and sidebar.
 #[derive(Clone, Copy)]
@@ -159,7 +157,7 @@ pub(crate) fn Login() -> Element {
                 match result {
                     Ok(()) => state.update(connection, false),
                     Err(source) if source.is_unauthorized() => {
-                        error.set(Some("Check your account name and password.".into()));
+                        error.set(Some(tr("error-auth-invalid-credentials").into()));
                     }
                     Err(source) => error.set(Some(source.to_string())),
                 }
@@ -167,18 +165,18 @@ pub(crate) fn Login() -> Element {
             crate::controls::turntable::Turntable {}
             div { class: "login-brand", "Shprotify" }
             div { class: "login-card",
-                h1 { "Sign in" }
+                h1 { {tr("account-sign-in")} }
                 if expired {
-                    p { role: "status", "Your session ended. Sign in again." }
+                    p { role: "status", {tr("account-your-session-ended-sign-in-again")} }
                 }
-                label { r#for: "account-name", "Account name" }
+                label { r#for: "account-name", {tr("account-account-name")} }
                 Input {
                     id: "account-name", name: "username",
                     autocomplete: "username",
                     required: true, disabled: busy(), value: name(),
                     oninput: move |event: FormEvent| name.set(event.value()),
                 }
-                label { r#for: "account-password", "Password" }
+                label { r#for: "account-password", {tr("account-password")} }
                 Input {
                     id: "account-password", name: "password",
                     autocomplete: "current-password",
@@ -190,7 +188,7 @@ pub(crate) fn Login() -> Element {
                     p { class: "error", role: "alert", "{message}" }
                 }
                 Button { r#type: "submit", disabled: busy(),
-                    if busy() { "Signing in…" } else { "Sign in" }
+                    if busy() { {tr("account-signing-in")} } else { {tr("account-sign-in")} }
                 }
             }
             crate::i18n::LanguagePicker {}
@@ -213,9 +211,9 @@ pub(crate) fn AccountPage() -> Element {
         return rsx! {};
     };
     let role = if account.role == "admin" {
-        "Administrator"
+        tr("account-administrator")
     } else {
-        "Member"
+        tr("account-member")
     };
     let full_name =
         [account.first_name.as_deref(), account.last_name.as_deref()]
@@ -223,13 +221,19 @@ pub(crate) fn AccountPage() -> Element {
             .flatten()
             .collect::<Vec<_>>()
             .join(" ");
-    let first = account.first_name.as_deref().unwrap_or("Not set");
-    let last = account.last_name.as_deref().unwrap_or("Not set");
-    let email = account.email.as_deref().unwrap_or("Not set");
+    let first = account
+        .first_name
+        .as_deref()
+        .unwrap_or(tr("account-not-set"));
+    let last = account
+        .last_name
+        .as_deref()
+        .unwrap_or(tr("account-not-set"));
+    let email = account.email.as_deref().unwrap_or(tr("account-not-set"));
     let signing_out = (actions.signing_out)();
     rsx! {
         section { class: "account-page",
-            h1 { "Account" }
+            h1 { {tr("account-account")} }
             div { class: "account-layout",
                 Card { class: "account-identity",
                     div { class: "account-record",
@@ -244,28 +248,28 @@ pub(crate) fn AccountPage() -> Element {
                             else { "{full_name}" }
                         }
                         strong { "{role}" }
-                        p { "Member since " AccountTime { timestamp: account.created_at } }
+                        p { {tr("account-member-since")} " " AccountTime { timestamp: account.created_at } }
                     }
                 }
                 div { class: "account-settings",
                     Card { class: "account-panel",
                         header {
-                            h2 { UserRound { size: "1.25rem" } "Profile" }
+                            h2 { UserRound { size: "1.25rem" } {tr("account-profile")} }
                             Button {
                                 variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                                aria_label: "Edit profile", title: "Edit profile",
+                                aria_label: tr("account-edit-profile"), title: tr("account-edit-profile"),
                                 onclick: move |_| editing.set(true),
                                 dioxus_icons::lucide::Pencil { size: "1rem" }
                             }
                         }
                         dl {
-                            dt { "Username" }
+                            dt { {tr("account-username")} }
                             dd { "{account.name}" }
-                            dt { "First name" }
+                            dt { {tr("account-first-name")} }
                             dd { "{first}" }
-                            dt { "Last name" }
+                            dt { {tr("account-last-name")} }
                             dd { "{last}" }
-                            dt { "Email" }
+                            dt { {tr("account-email")} }
                             dd { "{email}" }
                         }
                         crate::i18n::LanguagePicker {}
@@ -275,27 +279,27 @@ pub(crate) fn AccountPage() -> Element {
                     }
                     Card { class: "account-panel",
                         header {
-                            h2 { ShieldCheck { size: "1.25rem" } "Security" }
+                            h2 { ShieldCheck { size: "1.25rem" } {tr("account-security")} }
                             security::ChangePassword {}
                         }
                         header { class: "browser-session",
-                            strong { Monitor { size: "1rem" } "Browser session" }
+                            strong { Monitor { size: "1rem" } {tr("account-browser-session")} }
                             Button {
                                 r#type: "button", variant: ButtonVariant::Outline,
                                 disabled: signing_out || player.busy(),
                                 onclick: move |_| actions.sign_out.call(()),
                                 LogOut { size: "1rem" }
-                                if signing_out { "Signing out…" }
-                                else { "Sign out" }
+                                if signing_out { {tr("account-signing-out")} }
+                                else { {tr("account-sign-out")} }
                             }
                         }
                         dl {
                             if let Some(last_login) = account.last_login_at {
-                                dt { "Last sign-in" }
+                                dt { {tr("account-last-sign-in")} }
                                 dd { AccountTime { timestamp: last_login } }
                             }
                             if let Some(expires_at) = connection.expires_at() {
-                                dt { "Expires" }
+                                dt { {tr("account-expires")} }
                                 dd { AccountTime { timestamp: expires_at } }
                             }
                         }

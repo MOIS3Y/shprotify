@@ -1,5 +1,6 @@
 //! Avatar presentation and opt-in for the signed-in account.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{CircleQuestionMark, UserRound};
 use dioxus_primitives::tooltip::{Tooltip, TooltipContent, TooltipTrigger};
@@ -106,7 +107,7 @@ pub(super) fn AvatarPreference() -> Element {
         return rsx! {};
     }
     let Ok(preference) = result else {
-        return rsx! { p { role: "status", "Could not load avatar settings." } };
+        return rsx! { p { role: "status", {tr("account-could-not-load-avatar-settings")} } };
     };
     if !preference.available {
         return rsx! {};
@@ -115,15 +116,15 @@ pub(super) fn AvatarPreference() -> Element {
         div { class: "account-avatar-setting",
             div { class: "account-avatar-toggle",
                 div { class: "account-avatar-label",
-                    span { id: "account-gravatar-label", "Use Gravatar" }
+                    span { id: "account-gravatar-label", {tr("account-use-gravatar")} }
                     Tooltip { class: "account-avatar-help",
                         TooltipTrigger {
-                            class: "icon-button", aria_label: "About Gravatar",
+                            class: "icon-button", aria_label: tr("account-about-gravatar"),
                             CircleQuestionMark { size: "1rem" }
                         }
                         TooltipContent {
                             class: "picks-warning-tooltip account-avatar-tooltip",
-                            "The server shares a hash of your email with Gravatar to load your avatar."
+                            {tr("account-the-server-shares-a-hash-of")}
                         }
                     }
                 }
@@ -157,10 +158,10 @@ pub(super) fn AvatarPreference() -> Element {
                 }
             }
             if !preference.has_email {
-                p { "Your account needs an email address to use Gravatar." }
+                p { {tr("account-your-account-needs-an-email-address")} }
             }
             if save_failed() {
-                p { role: "alert", "Could not save your avatar setting." }
+                p { role: "alert", {tr("account-could-not-save-your-avatar-setting")} }
             }
         }
     }

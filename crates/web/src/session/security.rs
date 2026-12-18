@@ -1,6 +1,7 @@
 //! Password and personal key management for the signed-in account.
 
-use super::{AccountTime, AppState, PASSWORD_HINT};
+use super::{AccountTime, AppState};
+use crate::i18n::tr;
 use crate::{
     browser,
     catalog::{query_view, use_catalog},
@@ -36,7 +37,7 @@ pub(super) fn ChangePassword() -> Element {
         Button {
             variant: ButtonVariant::Outline,
             onclick: move |_| open.set(true),
-            "Change password"
+            {tr("account-change-password")}
         }
         if open() {
             PasswordDialog { on_close: move |_| open.set(false) }
@@ -55,13 +56,13 @@ fn PasswordDialog(on_close: EventHandler<()>) -> Element {
     let new = use_signal(String::new);
     let confirm = use_signal(String::new);
     rsx! {
-        EditDialog { title: "Change password", busy, on_close,
+        EditDialog { title: tr("account-change-password"), busy, on_close,
             form { class: "user-form security-form", method: "post",
                 onsubmit: move |event| async move {
                     event.prevent_default();
                     if busy() { return; }
                     if new() != confirm() {
-                        error.set("New passwords do not match.".into());
+                        error.set(tr("account-new-passwords-do-not-match").into());
                         return;
                     }
                     let Some((revision, mut connection)) = app.snapshot() else {
@@ -77,7 +78,7 @@ fn PasswordDialog(on_close: EventHandler<()>) -> Element {
                     match app.check(revision, result) {
                         Ok(()) => {
                             toast.success(
-                                "Password changed. Sign in again.".into(),
+                                tr("account-password-changed-sign-in-again").into(),
                                 ToastOptions::new(),
                             );
                             app.update(connection, false);
@@ -86,21 +87,21 @@ fn PasswordDialog(on_close: EventHandler<()>) -> Element {
                     }
                 },
                 PasswordInput {
-                    label: "Current password",
+                    label: tr("account-current-password"),
                     name: "current", value: current, busy
                 }
                 PasswordInput {
-                    label: "New password",
+                    label: tr("account-new-password"),
                     name: "new", value: new, busy
                 }
                 PasswordInput {
-                    label: "Confirm new password",
+                    label: tr("account-confirm-new-password"),
                     name: "confirm", value: confirm, busy
                 }
                 p { class: "muted",
-                    "You’ll sign out on all devices. API keys stay active."
+                    {tr("account-you-ll-sign-out-on-all")}
                 }
-                FormActions { busy, error, on_close, action: "Change password" }
+                FormActions { busy, error, on_close, action: tr("account-change-password") }
             }
         }
     }
@@ -128,7 +129,7 @@ fn PasswordInput(
                 oninput: move |event: FormEvent| value.set(event.value()),
             }
             if name == "new" {
-                small { class: "muted", "{PASSWORD_HINT}" }
+                small { class: "muted", {crate::i18n::tr("error-account-password-too-short")} }
             }
         }
     }
@@ -149,10 +150,10 @@ fn FormActions(
         div { class: "user-edit-actions",
             Button {
                 r#type: "button", variant: ButtonVariant::Outline,
-                disabled: busy(), onclick: move |_| on_close.call(()), "Cancel"
+                disabled: busy(), onclick: move |_| on_close.call(()), {tr("account-cancel")}
             }
             Button { r#type: "submit", disabled: busy(),
-                if busy() { "Saving…" } else { "{action}" }
+                if busy() { {tr("account-saving")} } else { "{action}" }
             }
         }
     }
@@ -178,20 +179,14 @@ impl Revocation {
     fn confirmation(&self) -> (&'static str, String, &'static str) {
         match self {
             Self::One(key) => (
-                "Revoke API key?",
-                format!(
-                    "Apps using “{}” (#{}) will lose access immediately.",
-                    key.name, key.id
-                ),
-                "Revoke key",
+                tr("account-revoke-api-key"),
+                crate::i18n::msg!("account-revoke-one", "name"=>key.name.as_str(),"id"=>key.id.to_string()),
+                tr("account-revoke-key"),
             ),
             Self::All(_, name) => (
-                "Revoke all API keys?",
-                format!(
-                    "All apps using API keys for {name} will lose access. \
-                     Password sessions stay active."
-                ),
-                "Revoke all keys",
+                tr("account-revoke-all-api-keys"),
+                crate::i18n::msg!("account-revoke-all", "name"=>name.as_str()),
+                tr("account-revoke-all-keys"),
             ),
         }
     }
@@ -252,20 +247,20 @@ pub(crate) fn KeyManager(managed: Option<ManagedKeys>) -> Element {
             if let Some(name) = owner {
                 strong { "{name}" }
             } else {
-                h2 { KeyRound { size: "1.25rem" } "API keys" }
+                h2 { KeyRound { size: "1.25rem" } {tr("account-api-keys")} }
             }
             Button {
                 variant: ButtonVariant::Outline,
                 disabled: busy(), onclick: move |_| creating.set(true),
                 Plus { size: "1rem" }
-                "Create key"
+                {tr("account-create-key")}
             }
         }
         {query_view(keys, |items| rsx! {
             if items.is_empty() {
                 p { class: "muted key-hint",
-                    if user.is_some() { "No active API keys." }
-                    else { "Connect a trusted app without sharing your password." }
+                    if user.is_some() { {tr("account-no-active-api-keys")} }
+                    else { {tr("account-connect-a-trusted-app-without-sharing")} }
                 }
             }
             for item in items {
@@ -274,7 +269,7 @@ pub(crate) fn KeyManager(managed: Option<ManagedKeys>) -> Element {
                         strong { "{item.name}" }
                         small {
                             "#{item.id} · "
-                            "Created " AccountTime { timestamp: item.created_at }
+                            {tr("account-created")} " " AccountTime { timestamp: item.created_at }
                         }
                     }
                     Button {
@@ -284,7 +279,7 @@ pub(crate) fn KeyManager(managed: Option<ManagedKeys>) -> Element {
                             let key = item.clone();
                             move |_| selected.set(Some(Revocation::One(key.clone())))
                         },
-                        "Revoke"
+                        {tr("account-revoke")}
                     }
                 }
             }
@@ -297,7 +292,7 @@ pub(crate) fn KeyManager(managed: Option<ManagedKeys>) -> Element {
                         let name = target.name.clone();
                         move |_| selected.set(Some(Revocation::All(id, name.clone())))
                     },
-                    "Revoke all keys"
+                    {tr("account-revoke-all-keys")}
                 }
             }
         })}
@@ -305,7 +300,7 @@ pub(crate) fn KeyManager(managed: Option<ManagedKeys>) -> Element {
     rsx! {
         if let Some(target) = &managed {
             if !creating() && selected.read().is_none() {
-                EditDialog { title: "API keys", busy, on_close: target.on_close,
+                EditDialog { title: tr("account-api-keys"), busy, on_close: target.on_close,
                     div { class: "managed-keys", {list} }
                 }
             }
@@ -353,9 +348,9 @@ fn CreateKeyDialog(
     let created = !token.read().is_empty();
     let user = managed.as_ref().map(|target| target.id);
     let title = if created {
-        "API key created"
+        tr("account-api-key-created")
     } else {
-        "Create API key"
+        tr("account-create-api-key")
     };
     rsx! {
         EditDialog {
@@ -363,7 +358,7 @@ fn CreateKeyDialog(
             busy, on_close,
             if created {
                 div { class: "user-form security-form",
-                    p { "Copy this key now. You won’t see it again." }
+                    p { {tr("account-copy-this-key-now-you-won")} }
                     code { class: "key-secret", "{token}" }
                     if !error.read().is_empty() {
                         p { class: "error", role: "alert", "{error}" }
@@ -381,14 +376,14 @@ fn CreateKeyDialog(
                                         error.set(String::new());
                                         copied.set(true);
                                     } else {
-                                        error.set("Copy the key manually.".into());
+                                        error.set(tr("account-copy-the-key-manually").into());
                                     }
                                 }
                             },
                             Copy { size: "1rem" }
-                            if copied() { "Copied" } else { "Copy key" }
+                            if copied() { {tr("account-copied")} } else { {tr("account-copy-key")} }
                         }
-                        Button { onclick: move |_| on_close.call(()), "Done" }
+                        Button { onclick: move |_| on_close.call(()), {tr("account-done")} }
                     }
                 }
             } else {
@@ -418,31 +413,31 @@ fn CreateKeyDialog(
                         }
                     },
                     label {
-                        "Key name"
+                        {tr("account-key-name")}
                         Input {
                             name: "key-name", required: true, disabled: busy(),
-                            autocomplete: "off", placeholder: "Desktop client",
+                            autocomplete: "off", placeholder: tr("account-desktop-client"),
                             value: name(),
                             oninput: move |event: FormEvent| name.set(event.value()),
                         }
                     }
                     if let Some(target) = &managed {
                         p { class: "muted",
-                            "This key grants access to the account of "
+                            {tr("account-this-key-grants-access-to-the")} " "
                             strong { "{target.name}" }
-                            " until revoked."
+                            " " {tr("account-until-revoked")} "."
                         }
                     } else {
                         PasswordInput {
-                            label: "Current password",
+                            label: tr("account-current-password"),
                             name: "current", value: password, busy
                         }
                         p { class: "muted",
-                            "Only share this key with trusted apps. "
-                            "It grants access until you revoke it."
+                            {tr("account-only-share-this-key-with-trusted")} " "
+                        {    tr("account-it-grants-access-until-you-revoke")}
                         }
                     }
-                    FormActions { busy, error, on_close, action: "Create key" }
+                    FormActions { busy, error, on_close, action: tr("account-create-key") }
                 }
             }
         }

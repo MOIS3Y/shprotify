@@ -1,5 +1,6 @@
 //! Browser-local color preference for the Dioxus and application palettes.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{Contrast, Moon, Sun};
 use std::rc::Rc;
@@ -38,9 +39,9 @@ impl Theme {
     /// Describe the preference in the theme switcher’s accessible name.
     fn label(self) -> &'static str {
         match self {
-            Self::System => "System",
-            Self::Light => "Light",
-            Self::Dark => "Dark",
+            Self::System => tr("nav-system"),
+            Self::Light => tr("nav-light"),
+            Self::Dark => tr("nav-dark"),
         }
     }
 
@@ -78,8 +79,7 @@ pub(crate) fn ThemeToggle() -> Element {
     });
     let current = theme();
     let next = current.next();
-    let label =
-        format!("Theme: {}. Switch to {}", current.label(), next.label());
+    let label = crate::i18n::msg!("nav-theme", "current" => current.label(), "next" => next.label());
     rsx! {
         button {
             r#type: "button", class: "icon-button theme-toggle",

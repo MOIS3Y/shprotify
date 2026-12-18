@@ -14,6 +14,10 @@ macro_rules! resources {
         concat!(
             include_str!(concat!("../locales/", $lang, "/common.ftl")),
             "\n",
+            include_str!(concat!("../locales/", $lang, "/account.ftl")),
+            "\n",
+            include_str!(concat!("../locales/", $lang, "/nav.ftl")),
+            "\n",
         )
     };
 }
@@ -53,3 +57,28 @@ mod tests {
         assert_eq!(label(Language::English, "language"), Some("Language"));
     }
 }
+
+/// Format complete sentences with named arguments so translations can
+/// change word order and select plural forms.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn message(
+    key: &str,
+    args: &shprotify_i18n::FluentArgs<'_>,
+) -> String {
+    catalog(language())
+        .format(key, args)
+        .or_else(|| catalog(Language::English).format(key, args))
+        .unwrap_or_else(|| key.to_owned())
+}
+
+#[cfg(target_arch = "wasm32")]
+macro_rules! msg {
+    ($key:expr, $($name:literal => $value:expr),+ $(,)?) => {{
+        let mut args = shprotify_i18n::FluentArgs::new();
+        $(args.set($name, $value);)+
+        $crate::i18n::message($key, &args)
+    }};
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use msg;

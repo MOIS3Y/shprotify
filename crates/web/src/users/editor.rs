@@ -13,7 +13,7 @@ use crate::{
         input::Input,
         switch::Switch,
     },
-    session::{AppState, PASSWORD_HINT, ProfileFields},
+    session::{AppState, ProfileFields},
 };
 
 /// Capture the submitted fields before starting the asynchronous request.
@@ -339,7 +339,7 @@ fn PasswordField(
                 value: password(),
                 oninput: move |event: FormEvent| password.set(event.value()),
             }
-            small { class: "muted", "{PASSWORD_HINT}" }
+            small { class: "muted", {crate::i18n::tr("error-account-password-too-short")} }
         }
     }
 }

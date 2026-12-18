@@ -1,5 +1,6 @@
 //! Account startup and the workspace shared by authenticated routes.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use shprotify_core::Capabilities;
 
@@ -27,10 +28,10 @@ pub(crate) fn AccountApp() -> Element {
                 main { class: "center", role: "alert",
                     h1 { "Shprotify" }
                     p { "{error}" }
-                    controls::button::Button { onclick: move |_| startup.restart(), "Try again" }
+                    controls::button::Button { onclick: move |_| startup.restart(), {tr("nav-try-again")} }
                 }
             } else if state.connection.read().is_none() {
-                main { class: "center", role: "status", "Connecting to Shprotify…" }
+                main { class: "center", role: "status", {tr("nav-connecting-to-shprotify")} }
             } else {
                 Router::<Route> {}
             }
@@ -106,7 +107,7 @@ fn Library() -> Element {
     rsx! {
         div { class: "app-frame",
             SidebarProvider {
-                a { class: "skip-link", href: "#content", "Skip to main content" }
+                a { class: "skip-link", href: "#content", {tr("nav-skip-to-main-content")} }
                 Sidebar {
                     SidebarHeader {
                         SidebarBrand {
@@ -118,7 +119,7 @@ fn Library() -> Element {
                         {navigation}
                     }
                     SidebarFooter {
-                        nav { aria_label: "Account",
+                        nav { aria_label: tr("account-account"),
                             SidebarMenu {
                                 SidebarAccount {
                                     name: name.clone(),
@@ -139,7 +140,7 @@ fn Library() -> Element {
                     }
                     div { class: "workspace-content",
                         if let Some(message) = sign_out_error.read().as_ref() {
-                            p { class: "error", role: "alert", "Could not sign out. {message}" }
+                            p { class: "error", role: "alert", {tr("account-logout-failed")} " {message}" }
                         }
                         Outlet::<Route> {}
                     }
@@ -189,66 +190,66 @@ fn main_navigation(external: bool, capabilities: &Capabilities) -> Element {
     let uploads_enabled = capabilities.upload_limit_bytes.is_some();
     let links_enabled = capabilities.link_imports_enabled;
     rsx! {
-        nav { aria_label: "Main",
+        nav { aria_label: tr("nav-main"),
             SidebarGroup {
-                SidebarGroupLabel { "Library" }
+                SidebarGroupLabel { {tr("nav-library")} }
                 SidebarMenu {
                     SidebarLink { to: if external {
                         Route::ExternalReleases { browse: Default::default() }
                     } else {
                         Route::Releases { browse: Default::default() }
-                    }, label: "Releases",
+                    }, label: tr("nav-releases"),
                         Disc3 { size: "1rem" }
-                        span { "Releases" }
+                        span { {tr("nav-releases")} }
                     }
                     SidebarLink { to: if external {
                         Route::ExternalArtists { browse: Default::default() }
                     } else {
                         Route::Artists { browse: Default::default() }
-                    }, label: "Artists",
+                    }, label: tr("nav-artists"),
                         Users { size: "1rem" }
-                        span { "Artists" }
+                        span { {tr("nav-artists")} }
                     }
                     SidebarLink { to: if external {
                         Route::ExternalTracks { browse: Default::default() }
                     } else {
                         Route::Tracks { browse: Default::default() }
-                    }, label: "Tracks",
+                    }, label: tr("nav-tracks"),
                         Music2 { size: "1rem" }
-                        span { "Tracks" }
+                        span { {tr("nav-tracks")} }
                     }
                 }
             }
             SidebarGroup {
-                SidebarGroupLabel { "Collections" }
+                SidebarGroupLabel { {tr("nav-collections")} }
                 SidebarMenu {
-                    SidebarLink { to: Route::ForYou {}, label: "For You",
+                    SidebarLink { to: Route::ForYou {}, label: tr("nav-for-you"),
                         Radio { size: "1rem" }
-                        span { "For You" }
+                        span { {tr("nav-for-you")} }
                     }
-                    SidebarLink { to: Route::Wishlist {}, label: "Wishlist",
+                    SidebarLink { to: Route::Wishlist {}, label: tr("nav-wishlist"),
                         Bookmark { size: "1rem" }
-                        span { "Wishlist" }
+                        span { {tr("nav-wishlist")} }
                     }
-                    SidebarLink { to: Route::Favorites {}, label: "Favorites",
+                    SidebarLink { to: Route::Favorites {}, label: tr("nav-favorites"),
                         Heart { size: "1rem" }
-                        span { "Favorites" }
+                        span { {tr("nav-favorites")} }
                     }
-                    SidebarLink { to: Route::Playlists {}, label: "Playlists",
+                    SidebarLink { to: Route::Playlists {}, label: tr("nav-playlists"),
                         ListMusic { size: "1rem" }
-                        span { "Playlists" }
+                        span { {tr("nav-playlists")} }
                     }
                     if sharing {
-                        SidebarLink { to: Route::SharedLinks {}, label: "Shared links",
+                        SidebarLink { to: Route::SharedLinks {}, label: tr("nav-shared-links"),
                             dioxus_icons::lucide::Share2 { size: "1rem" }
-                            span { "Shared links" }
+                            span { {tr("nav-shared-links")} }
                         }
                     }
                 }
             }
             if youtube_imports_enabled || uploads_enabled || links_enabled {
                 SidebarGroup {
-                    SidebarGroupLabel { "Import" }
+                    SidebarGroupLabel { {tr("nav-import")} }
                     SidebarMenu {
                         if youtube_imports_enabled {
                             SidebarLink { to: Route::YoutubeImports {}, label: "YouTube",
@@ -257,30 +258,30 @@ fn main_navigation(external: bool, capabilities: &Capabilities) -> Element {
                             }
                         }
                         if uploads_enabled {
-                            SidebarLink { to: Route::UploadFiles { candidate: None }, label: "Upload files",
+                            SidebarLink { to: Route::UploadFiles { candidate: None }, label: tr("nav-upload-files"),
                                 CloudUpload { size: "1rem" }
-                                span { "Upload files" }
+                                span { {tr("nav-upload-files")} }
                             }
                         }
                         if links_enabled {
-                            SidebarLink { to: Route::DirectImports {}, label: "Direct link",
+                            SidebarLink { to: Route::DirectImports {}, label: tr("nav-direct-link"),
                                 Link2 { size: "1rem" }
-                                span { "Direct link" }
+                                span { {tr("nav-direct-link")} }
                             }
                         }
                     }
                 }
             }
             SidebarGroup {
-                SidebarGroupLabel { "Statistics" }
+                SidebarGroupLabel { {tr("nav-statistics")} }
                 SidebarMenu {
-                    SidebarLink { to: Route::Insights {}, label: "Insights",
+                    SidebarLink { to: Route::Insights {}, label: tr("nav-insights"),
                         ChartColumn { size: "1rem" }
-                        span { "Insights" }
+                        span { {tr("nav-insights")} }
                     }
-                    SidebarLink { to: Route::History {}, label: "History",
+                    SidebarLink { to: Route::History {}, label: tr("nav-history"),
                         HistoryIcon { size: "1rem" }
-                        span { "History" }
+                        span { {tr("nav-history")} }
                     }
                 }
             }
