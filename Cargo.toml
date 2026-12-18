@@ -1,4 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/sdk", "crates/server", "crates/web"]
+members = [
+  "crates/core",
+  "crates/i18n",
+  "crates/sdk",
+  "crates/server",
+  "crates/web",
+]
 default-members = ["crates/server"]

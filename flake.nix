@@ -42,6 +42,7 @@
               !(path == toString ./docs || pkgs.lib.hasPrefix "${toString ./docs}/" path)
               && (
                 craneLib.filterCargoSources path type
+                || pkgs.lib.hasSuffix ".ftl" path
                 || path == toString ./LICENSE
                 || path == toString ./examples/shprotify.toml
                 || pkgs.lib.hasPrefix "${toString ./crates/server/tests/support}/" path

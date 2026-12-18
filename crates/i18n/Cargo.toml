@@ -1,0 +1,14 @@
+[package]
+name = "shprotify-i18n"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Shared message catalogs for Shprotify clients"
+repository = "https://github.com/MOIS3Y/shprotify"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+fluent-bundle = "0.16.0"
+fluent-syntax = "0.12.0"
+unic-langid = "0.9.6"
