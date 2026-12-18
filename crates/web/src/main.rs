@@ -20,6 +20,8 @@ mod favorites;
 mod for_you;
 #[cfg(target_arch = "wasm32")]
 mod history;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod i18n;
 #[cfg(target_arch = "wasm32")]
 mod imports;
 #[cfg(target_arch = "wasm32")]
@@ -70,6 +72,7 @@ fn main() {
 #[cfg(target_arch = "wasm32")]
 #[component]
 fn App() -> Element {
+    i18n::init();
     let guest = web_sys::window()
         .and_then(|window| window.location().pathname().ok())
         .is_some_and(|path| path == "/share");

@@ -44,6 +44,11 @@ admin name="admin": setup
     @{{ run }} user password --name "$1"
     @{{ run }} user role --name "$1" --role admin
 
+# Validate shared and browser translation catalogs.
+check-translations:
+    cargo test --locked -p shprotify-i18n
+    cargo test --locked -p shprotify-web translations_match
+
 # Run all workspace tests, including HTTP integration tests.
 test:
     cargo test --locked --workspace --all-targets

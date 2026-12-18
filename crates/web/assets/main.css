@@ -456,3 +456,24 @@ a:focus-visible {
 }
 
 .workspace-content h1 { margin-block-start: 0; }
+
+/* The same browser preference is available before and after login. */
+.language-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  color: var(--color-muted-text);
+}
+
+.login .language-picker { margin-top: 1rem; }
+
+.language-picker select {
+  max-width: 100%;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: .5rem;
+  padding: .35rem .5rem;
+  font: inherit;
+}

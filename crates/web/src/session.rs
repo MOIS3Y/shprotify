@@ -193,6 +193,7 @@ pub(crate) fn Login() -> Element {
                     if busy() { "Signing in…" } else { "Sign in" }
                 }
             }
+            crate::i18n::LanguagePicker {}
         }
     }
 }
@@ -267,6 +268,7 @@ pub(crate) fn AccountPage() -> Element {
                             dt { "Email" }
                             dd { "{email}" }
                         }
+                        crate::i18n::LanguagePicker {}
                         if connection.capabilities().gravatar_enabled {
                             AvatarPreference {}
                         }

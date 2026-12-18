@@ -146,6 +146,13 @@
           # buildPackage already runs every server test before installation.
           tests = server;
 
+          translations = craneLib.cargoTest (
+            commonArgs
+            // {
+              cargoExtraArgs = "--locked -p shprotify-i18n -p shprotify-web";
+            }
+          );
+
           # Exercise installed files and startup without the source checkout.
           runtime = pkgs.runCommand "shprotify-runtime" { } ''
             ${pkgs.python3}/bin/python ${./scripts/check-runtime.py} \

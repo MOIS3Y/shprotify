@@ -4124,6 +4124,7 @@ dependencies = [
  "js-sys",
  "serde_json",
  "shprotify-core",
+ "shprotify-i18n",
  "time",
  "wasm-bindgen",
  "wasm-bindgen-futures",
