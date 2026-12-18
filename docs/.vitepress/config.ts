@@ -98,7 +98,7 @@ export default defineConfig({
   },
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: base + 'logo.svg' }],
-    ['meta', { name: 'theme-color', content: '#121212' }],
+    ['meta', { name: 'theme-color', content: '#0c0c0d' }],
   ],
   locales: {
     root: {

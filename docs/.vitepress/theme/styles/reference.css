@@ -1,0 +1,144 @@
+.api-filter-label {
+  display: block;
+  margin: 24px 0 8px;
+  font-weight: 600;
+}
+
+.api-filter {
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  color: var(--vp-c-text-1);
+  background: var(--vp-c-bg-soft);
+}
+
+.api-group-description {
+  color: var(--vp-c-text-2);
+}
+
+.api-reference {
+  --http-get: #185bb5;
+  --http-post: #137445;
+  --http-put: #9a4d06;
+  --http-delete: #b92938;
+}
+
+.dark .api-reference {
+  --http-get: #72b4f9;
+  --http-post: #6ad69b;
+  --http-put: #fbb469;
+  --http-delete: #f2828e;
+}
+
+.api-operation {
+  border-bottom: 1px solid var(--color-border);
+}
+
+.api-operation summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.api-operation summary::-webkit-details-marker {
+  display: none;
+}
+
+.api-operation summary code {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.http-method {
+  flex: 0 0 52px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--vp-c-text-2);
+}
+
+.http-method.get {
+  color: var(--http-get);
+}
+
+.http-method.post {
+  color: var(--http-post);
+}
+
+.http-method.put {
+  color: var(--http-put);
+}
+
+.http-method.delete {
+  color: var(--http-delete);
+}
+
+.operation-expand {
+  margin-left: auto;
+}
+
+.api-operation[open] .operation-expand {
+  transform: rotate(45deg);
+}
+
+.operation-detail {
+  padding: 0 12px 12px;
+}
+
+.operation-id {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.schema-select {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 20px 0 12px;
+}
+
+.schema-select button {
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.schema-select button[aria-pressed="true"] {
+  border-color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+}
+
+.schema-canvas {
+  display: block;
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.schema-canvas img {
+  display: block;
+  width: 100%;
+  min-width: 540px;
+}
+
+.schema-caption {
+  font-size: 13px;
+  color: var(--vp-c-text-2);
+}
+
+@media (max-width: 639px) {
+  .api-operation summary {
+    gap: 6px;
+  }
+
+  .http-method {
+    flex-basis: 44px;
+  }
+}

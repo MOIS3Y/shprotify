@@ -1,7 +1,10 @@
 import DefaultTheme from 'vitepress/theme'
 import type { Theme } from 'vitepress'
 
-import './style.css'
+import './styles/palette.css'
+import './styles/base.css'
+import './styles/home.css'
+import './styles/reference.css'
 import ApiReference from './ApiReference.vue'
 import SchemaDiagrams from './SchemaDiagrams.vue'
 

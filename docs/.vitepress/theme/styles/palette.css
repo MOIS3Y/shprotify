@@ -1,0 +1,69 @@
+/* Match the default Web palette without requiring a client build. */
+:root {
+  color-scheme: light;
+  --color-background: #f6f7f7;
+  --color-surface: #fff;
+  --color-text: #202222;
+  --color-muted-text: #575d5c;
+  --color-border: #dce1df;
+  --color-strong-border: #b0b0b0;
+  --color-link: #205f49;
+  --color-accent: #25654f;
+  --color-accent-text: #fff;
+}
+
+:root.dark {
+  color-scheme: dark;
+  --color-background: #0c0c0d;
+  --color-surface: #151516;
+  --color-text: #efefef;
+  --color-muted-text: #b3b8b6;
+  --color-border: #2a2d2c;
+  --color-strong-border: #3e3e3e;
+  --color-link: #a2ddc1;
+  --color-accent: #92d5ad;
+  --color-accent-text: #102019;
+}
+
+/* VitePress applies its theme class to the root element. */
+:root {
+  --vp-c-bg: var(--color-background);
+  --vp-c-bg-alt: var(--color-surface);
+  --vp-c-bg-soft: var(--color-surface);
+  --vp-c-bg-elv: var(--color-surface);
+  --vp-c-border: var(--color-strong-border);
+  --vp-c-divider: var(--color-border);
+  --vp-c-gutter: var(--color-border);
+
+  --vp-c-text-1: var(--color-text);
+  --vp-c-text-2: var(--color-muted-text);
+  --vp-c-text-3: color-mix(
+    in srgb, var(--color-muted-text) 88%, var(--color-background)
+  );
+
+  --vp-c-brand-1: var(--color-link);
+  --vp-c-brand-2: color-mix(
+    in srgb, var(--color-accent) 80%, var(--color-text)
+  );
+  --vp-c-brand-3: var(--color-accent);
+  --vp-c-brand-soft: color-mix(
+    in srgb, var(--color-accent) 12%, transparent
+  );
+  --vp-c-default-1: color-mix(
+    in srgb, var(--color-text) 18%, var(--color-surface)
+  );
+  --vp-c-default-2: color-mix(
+    in srgb, var(--color-text) 12%, var(--color-surface)
+  );
+  --vp-c-default-3: color-mix(
+    in srgb, var(--color-text) 7%, var(--color-surface)
+  );
+  --vp-c-default-soft: color-mix(
+    in srgb, var(--color-text) 7%, transparent
+  );
+
+  --vp-button-brand-text: var(--color-accent-text);
+  --vp-button-brand-hover-text: var(--color-accent-text);
+  --vp-button-brand-active-text: var(--color-accent-text);
+  --vp-home-hero-name-color: var(--color-accent);
+}

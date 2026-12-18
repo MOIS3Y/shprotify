@@ -34,6 +34,13 @@ dev-web: _dx
     dx serve --package shprotify-web --web --locked \
         --addr 127.0.0.1 --port 8080 --open false
 
+# Serve the docs with hot reload. Install dependencies on first use.
+docs:
+    @if [ ! -x docs/node_modules/.bin/vitepress ]; then \
+        npm --prefix docs ci --ignore-scripts; \
+    fi
+    npm --prefix docs run dev
+
 # Run a server CLI command against the development database.
 cli +args: setup
     @{{ run }} "$@"

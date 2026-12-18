@@ -1,0 +1,114 @@
+.VPHomeHero {
+  overflow-x: clip;
+  --vp-home-hero-image-background-image: radial-gradient(
+    ellipse at 42% 52%,
+    color-mix(in srgb, var(--color-accent) 28%, transparent),
+    transparent 74%
+  );
+  --vp-home-hero-image-filter: blur(28px);
+}
+
+.VPHomeHero .image-container {
+  transform: none;
+}
+
+.VPHomeHero .image-bg {
+  width: min(265px, 82vw);
+  height: min(265px, 82vw);
+}
+
+.VPHomeHero .image-src {
+  width: min(100%, 390px);
+  max-width: none;
+  max-height: none;
+}
+
+.VPHomeHero .name {
+  font-size: 24px;
+  line-height: 1.5;
+}
+
+.VPHomeHero .text {
+  font-size: 48px;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  font-weight: 750;
+}
+
+.VPHomeHero .tagline {
+  max-width: 650px;
+  font-size: 20px;
+  line-height: 1.6;
+  font-weight: 400;
+}
+
+.VPHomeHero .actions {
+  padding-top: 28px;
+}
+
+.VPFeature {
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--vp-c-bg-soft);
+}
+
+.VPFeature .title {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.VPFeature .details {
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.VPHomeFeatures .VPFeature .icon {
+  background-color: var(--vp-c-brand-soft);
+}
+
+@media (min-width: 960px) {
+  .VPHomeHero.has-image .main {
+    flex: 0 1 592px;
+    width: 58%;
+  }
+
+  .VPHomeHero .image {
+    min-width: 38%;
+  }
+
+  .VPHomeHero .image-bg {
+    width: min(460px, 48vw);
+    height: min(460px, 48vw);
+  }
+
+  .VPHomeHero .text {
+    max-width: 850px;
+    font-size: 64px;
+  }
+}
+
+@media (max-width: 959px) {
+  .VPHomeHero .image {
+    margin: -20px 0 10px;
+  }
+
+  .VPHomeHero .image-container {
+    width: min(100%, 256px);
+    height: 224px;
+  }
+
+  .VPHomeHero .image-src {
+    width: 224px;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 639px) {
+  .VPHomeHero .text {
+    font-size: 38px;
+  }
+
+  .VPHomeHero .tagline {
+    font-size: 18px;
+  }
+}
