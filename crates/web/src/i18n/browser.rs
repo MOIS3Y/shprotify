@@ -3,6 +3,15 @@
 use super::{Language, tr};
 use dioxus::prelude::*;
 
+use dioxus_icons::lucide::{Check, ChevronDown, Globe};
+use dioxus_primitives::select::{
+    Select, SelectItemIndicator, SelectList, SelectOption, SelectTrigger,
+    SelectValue,
+};
+
+#[css_module("/src/controls/select/style.css")]
+struct SelectStyles;
+
 const KEY: &str = "shprotify.language";
 
 /// None follows the browser. Keep that choice distinct from explicit English.
@@ -66,15 +75,24 @@ pub(crate) fn language() -> Language {
 #[component]
 pub(crate) fn LanguagePicker() -> Element {
     let Preference { mut selected, .. } = use_context();
-    let value = selected().map(Language::tag).unwrap_or("");
+    let value =
+        use_memo(move || Some(selected().map_or("system", Language::tag)));
+    let label = tr("language");
+    let options = [
+        ("system", tr("language-system")),
+        ("en", "English"),
+        ("ru", "Русский"),
+    ];
     rsx! {
-        label { class: "language-picker",
-            dioxus_icons::lucide::Globe { size: "1rem" }
-            {tr("language")}
-            select {
-                value,
-                onchange: move |event| {
-                    let choice = Language::from_tag(&event.value());
+        div { class: "language-picker",
+            Globe { size: "1rem" }
+            {label}
+            Select::<&'static str> {
+                class: SelectStyles::dx_select,
+                value: Some(ReadSignal::from(value)),
+                on_value_change: move |tag| {
+                    let Some(tag) = tag else { return };
+                    let choice = Language::from_tag(tag);
                     selected.set(choice);
                     if let Some(store) = storage() {
                         let _ = match choice {
@@ -83,9 +101,24 @@ pub(crate) fn LanguagePicker() -> Element {
                         };
                     }
                 },
-                option { value: "", {tr("language-system")} }
-                option { value: "en", lang: "en", "English" }
-                option { value: "ru", lang: "ru", "Русский" }
+                SelectTrigger {
+                    class: SelectStyles::dx_select_trigger, aria_label: label,
+                    SelectValue {}
+                    span { aria_hidden: "true", ChevronDown { size: "1rem" } }
+                }
+                SelectList {
+                    class: SelectStyles::dx_select_list, aria_label: label,
+                    for (index, (tag, name)) in options.into_iter().enumerate() {
+                        SelectOption::<&'static str> {
+                            key: "{tag}", class: SelectStyles::dx_select_option,
+                            index, value: tag, text_value: name,
+                            span { lang: (tag != "system").then_some(tag), {name} }
+                            SelectItemIndicator {
+                                span { aria_hidden: "true", Check { size: "1rem" } }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

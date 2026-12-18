@@ -467,13 +467,3 @@ a:focus-visible {
 }
 
 .login .language-picker { margin-top: 1rem; }
-
-.language-picker select {
-  max-width: 100%;
-  color: var(--color-text);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: .5rem;
-  padding: .35rem .5rem;
-  font: inherit;
-}

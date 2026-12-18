@@ -88,4 +88,4 @@ player-volume = Громкость
 player-wave-empty = В медиатеке нет доступных треков для волны.
 player-no-more-playable-tracks-in-the = В волне больше нет доступных треков.
 player-the-wave-could-not-refill-yet = Пока не удалось пополнить волну. Играют треки из очереди.
-player-queued = Добавлено в очередь треков: { $count }.
+player-queued = Добавлено треков в очередь: { $count }.

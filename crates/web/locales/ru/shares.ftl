@@ -22,5 +22,5 @@ shares-downloads = Скачивание
 shares-allowed = Разрешено
 shares-revoke-link = Отозвать ссылку
 shares-revoke-confirm = Отозвать ссылку?
-shares-last-visit = Последнее посещение — { $time }
+shares-last-visit = Последнее посещение: { $time }
 shares-stop-sharing = Ссылка на «{ $title }» перестанет работать. Уже сохранённые файлы останутся на устройствах слушателей.

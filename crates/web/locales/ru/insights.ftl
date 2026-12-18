@@ -63,9 +63,13 @@ insights-soundtrack-error = Не удалось обновить саундтр�
 insights-skipping-1-unavailable-track = Один недоступный трек пропущен.
 insights-week = 7 дней
 insights-month = 30 дней
-insights-discovery = Радио открытий · { $time } · разных треков — { $count }
+insights-discovery = Радио открытий · { $time } · { $count ->
+    [one] { $count } уникальный трек
+    [few] { $count } уникальных трека
+   *[other] { $count } уникальных треков
+    }
 insights-after = Через { $days } после добавления в избранное
-insights-between = Между прослушиваниями — { $days }
+insights-between = Перерыв между прослушиваниями: { $days }
 insights-unlocked = Открыто
 insights-radio-off = Радио открытий отключено на сервере.
 insights-imports-off = Импорт аудио отключён на сервере.
@@ -73,7 +77,11 @@ insights-through = Итоги по { $date }
 insights-your-year = Ваш { $year }
 insights-playlist = Мой
 insights-open = Открыть «Мой { $year }»
-insights-skip = Пропущено недоступных треков — { $count }.
+insights-skip = { $count ->
+    [one] Пропущен { $count } недоступный трек.
+    [few] Пропущено { $count } недоступных трека.
+   *[other] Пропущено { $count } недоступных треков.
+    }
 insights-plays-count = { $count ->
     [one] { $count } прослушивание
     [few] { $count } прослушивания

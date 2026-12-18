@@ -200,6 +200,28 @@ mod tests {
     }
 
     #[test]
+    fn russian_repeat_cards_use_the_same_plural_with_or_without_artist() {
+        let catalog = Catalog::new(Language::Russian, "");
+        for (plays, unit) in [
+            (1, "раз"),
+            (2, "раза"),
+            (5, "раз"),
+            (12, "раз"),
+            (21, "раз"),
+            (22, "раза"),
+        ] {
+            let mut args = FluentArgs::new();
+            args.set("plays", plays);
+            args.set("artist", "Сова");
+            for key in ["year-repeat-caption", "year-repeat-artist"] {
+                let text = catalog.format(key, &args).unwrap();
+                let mut words = text.split(|c: char| !c.is_alphabetic());
+                assert!(words.any(|word| word == unit), "{text}");
+            }
+        }
+    }
+
+    #[test]
     fn russian_plurals_and_missing_arguments() {
         let catalog = Catalog::new(
             Language::Russian,
