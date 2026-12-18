@@ -38,8 +38,20 @@ impl Language {
 
     fn shared(self) -> &'static str {
         match self {
-            Self::English => include_str!("../locales/en/errors.ftl"),
-            Self::Russian => include_str!("../locales/ru/errors.ftl"),
+            Self::English => concat!(
+                include_str!("../locales/en/errors.ftl"),
+                "\n",
+                include_str!("../locales/en/achievements.ftl"),
+                "\n",
+                include_str!("../locales/en/year.ftl")
+            ),
+            Self::Russian => concat!(
+                include_str!("../locales/ru/errors.ftl"),
+                "\n",
+                include_str!("../locales/ru/achievements.ftl"),
+                "\n",
+                include_str!("../locales/ru/year.ftl")
+            ),
         }
     }
 }

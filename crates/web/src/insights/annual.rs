@@ -1,5 +1,6 @@
 //! Year in music. Only opening an edition can freeze it on the server.
 
+use crate::i18n::{msg, tr};
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, ArrowRight, CalendarDays, Compass, Disc3, Flame, Headphones,
@@ -58,37 +59,37 @@ pub(super) fn Archive() -> Element {
                     div {class:"year-vinyl",aria_hidden:"true"}
                     div { class:"year-jacket-meta",
                         if preview {
-                            small {"Preview through {data.today}"}
-                        } else {small {"Year in music"}}
+                            small {{msg!("insights-through","date"=>data.today.as_str())}}
+                        } else {small {{tr("insights-year-in-music")}}}
                         if !saved {
                             Zone { name:data.timezone.clone() }
                         }
                     }
                     if let Some(year)=latest {
-                        h2 {"Your {year}"}
+                        h2 {{msg!("insights-your-year","year"=>year.to_string())}}
                         if preview {
-                            p {"Keep listening. Your final edition opens on January 1."}
+                            p {{tr("insights-keep-listening-your-final-edition-opens")}}
                         } else if saved {
-                            p {"Revisit the music that shaped your year."}
+                            p {{tr("insights-revisit-the-music-that-shaped-your")}}
                         } else {
-                            p {"Open this edition to save it in your personal archive."}
+                            p {{tr("insights-open-this-edition-to-save-it")}}
                         }
                         Button {onclick:move |_|selected.set(Some(year)),
-                            if preview {"Preview my year"}else{"Open my year"}
+                            if preview {{tr("insights-preview-my-year")}}else{{tr("insights-open-my-year")}}
                             ArrowRight {size:"1rem"}
                         }
                     }else{
-                        h2 {"Your {current}"}
-                        p {"Your first preview opens December 15. Listen to music to build your story."}
+                        h2 {{msg!("insights-your-year","year"=>current.to_string())}}
+                        p {{tr("insights-your-first-preview-opens-december-15")}}
                     }
                 }
                 if years.iter().any(|&year|Some(year)!=latest) {
                     section {class:"year-archive",
-                        h2 {"Previous years"}
+                        h2 {{tr("insights-previous-years")}}
                         for year in years.into_iter().filter(|&y|Some(y)!=latest){
                             button { key:"{year}",onclick:move |_| selected.set(Some(year)),
                                 strong {"{year}"}
-                                if data.archived_years.contains(&year) {"Saved"} else {"Open and save"}
+                                if data.archived_years.contains(&year) {{tr("insights-saved")}} else {{tr("insights-open-and-save")}}
                                 ArrowRight { size:"1rem" }
                             }
                         }
@@ -123,9 +124,9 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
         if count == 0 {
             return rsx! {
                 div {class:"year-copy",
-                    h3 {"Still taking shape"}
-                    p {"{elapsed(edition.listened_ms)} of listening · {edition.plays} plays"}
-                    p {"There aren’t enough listening patterns for a story yet. No edition was saved."}
+                    h3 {{tr("insights-still-taking-shape")}}
+                    p {"{elapsed(edition.listened_ms)} · " {msg!("insights-plays-count","count"=>edition.plays)}}
+                    p {{tr("insights-there-aren-t-enough-listening-patterns")}}
                 }
             };
         }
@@ -143,7 +144,7 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
                     Key::ArrowLeft if index>0=>page.set(index-1),
                     _=>{}
                 },
-                div {class:"year-progress",aria_label:"Page {index+1} of {last+1}",
+                div {class:"year-progress",aria_label:format!("{} / {}",msg!("feedback-page","number"=>index+1),last+1),
                     for n in 0..=last {
                         span { "data-seen": n <= index, "data-current": n == index }
                     }
@@ -155,11 +156,14 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
                             crate::controls::turntable::Tonearm {}
                         }
                         // Remount only the copy so the record keeps turning.
-                        {rsx! {
-                            div { key:"{index}", class:"year-copy",
-                                small {"{card.heading}"}
-                                h3 {"{card.highlight}"}
-                                p {"{card.caption}"}
+                        {
+                            let (heading,highlight,caption) = crate::i18n::year::copy(
+                                crate::i18n::language(),card,year
+                            );
+                            rsx! { div { key:"{index}", class:"year-copy",
+                                small {"{heading}"}
+                                h3 {"{highlight}"}
+                                p {"{caption}"}
                             }
                         }}
                         if has_music {
@@ -171,18 +175,18 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
                 }
                 footer {
                     Button {variant:ButtonVariant::Outline,
-                        disabled:index==0,aria_label:"Previous card",
+                        disabled:index==0,aria_label:tr("insights-previous-card"),
                         onclick:move |_|page.set(index.saturating_sub(1)),
                         ArrowLeft {size:"1rem"}
                     }
                     small {
-                        if edition.preview {"Preview · "}
+                        if edition.preview {{tr("insights-preview")} " "}
                         "{edition.through} · {edition.timezone}"
                     }
                     if index==last {
-                        Button {onclick:move |_|close.call(()),"Done"}
+                        Button {onclick:move |_|close.call(()),{tr("account-done")}}
                     }else{
-                        Button {onclick:move |_|page.set(index+1),aria_label:"Next card",
+                        Button {onclick:move |_|page.set(index+1),aria_label:tr("insights-next-card"),
                             ArrowRight {size:"1rem"}
                         }
                     }
@@ -191,13 +195,13 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
         }
     });
     let label = if enabled() {
-        "Mute story"
+        tr("insights-mute-story")
     } else {
-        "Enable story music"
+        tr("insights-enable-story-music")
     };
     rsx! {
         header {
-            DialogTitle { "Year in music · {year}" }
+            DialogTitle { {tr("insights-year-in-music")} " · {year}" }
             if has_music {
                 Button {variant:ButtonVariant::Ghost,"data-size":"icon-sm",
                     title:label,aria_label:label,
@@ -206,7 +210,7 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
                 }
             }
             Button {variant:ButtonVariant::Ghost,"data-size":"icon-sm",
-                aria_label:"Close story",onclick:move |_|close.call(()),
+                aria_label:tr("insights-close-story"),onclick:move |_|close.call(()),
                 X {size:"1.2rem"}
             }
         }
@@ -303,7 +307,8 @@ fn Soundtrack(
                             }
                         }
                         Action::Save => {
-                            let name = format!("My {year}");
+                            let name =
+                                format!("{} {year}", tr("insights-playlist"));
                             let result = c
                                 .create_playlist_with_tracks(&name, "", &ids)
                                 .await;
@@ -324,8 +329,8 @@ fn Soundtrack(
         .try_fold(0i64, |sum, t| sum.checked_add(t.duration_ms?));
     rsx! {
         section {class:"year-songs",
-            h3 {"Your soundtrack"}
-            p {if tracks.len()==1 {"1 track"} else {"{tracks.len()} tracks"}
+            h3 {{tr("insights-your-soundtrack")}}
+            p {{msg!("library-track-count","count"=>tracks.len())}
                 if let Some(ms)=total { " · {elapsed(ms)}" }
             }
             {query_view(query,|ids|{
@@ -334,25 +339,25 @@ fn Soundtrack(
                     div {class:"year-actions",
                         Button {disabled:ids.is_empty() || busy() || player.busy(),
                             onclick:move |_|run.call(Action::Play),
-                            Play {size:"1rem"} "Play now"
+                            Play {size:"1rem"} {tr("insights-play-now")}
                         }
                         if let Some(id)=saved() {
-                            Link {to:Route::PlaylistDetail{id},"Open My {year}"}
+                            Link {to:Route::PlaylistDetail{id},{msg!("insights-open","year"=>year.to_string())}}
                         }else{
                             Button {variant:ButtonVariant::Outline,disabled:ids.is_empty() || busy(),
                                 onclick:move |_|run.call(Action::Save),
-                                ListPlus {size:"1rem"} "Save as playlist"
+                                ListPlus {size:"1rem"} {tr("insights-save-as-playlist")}
                             }
                         }
                     }
-                    if failed() {p {role:"alert","Could not update your soundtrack. Try again."}}
+                    if failed() {p {role:"alert",{tr("insights-could-not-update-your-soundtrack-try")}}}
                     if skipped>0 {p {"{skip_text(skipped)}"}}
                     ol {
                         for t in &tracks {
                             li {key:"{t.recording_id}",
                                 strong {"{t.title}"}
                                 if let Some(credit)=&t.artist { " · {credit}" }
-                                if !ids.contains(&t.recording_id) {" · Unavailable"}
+                                if !ids.contains(&t.recording_id) {" · " {tr("insights-unavailable")}}
                             }
                         }
                     }
@@ -366,7 +371,7 @@ fn Soundtrack(
 fn skip_text(skipped: usize) -> String {
     match skipped {
         0 => String::new(),
-        1 => "Skipping 1 unavailable track.".into(),
-        n => format!("Skipping {n} unavailable tracks."),
+        1 => tr("insights-skipping-1-unavailable-track").into(),
+        n => msg!("insights-skip","count"=>n),
     }
 }

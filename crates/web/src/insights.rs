@@ -1,5 +1,6 @@
 //! Listening patterns from the signed-in account's history.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ChevronLeft, ChevronRight, Clock, Headphones, Radio,
@@ -66,15 +67,15 @@ pub(crate) fn InsightsPage() -> Element {
     let route = use_route::<Route>();
     rsx! {
         header { class: "catalog-toolbar",
-            h1 { "Insights" }
+            h1 { {tr("nav-insights")} }
         }
         nav {
             class: "for-you-tabs catalog-source-tabs insights-tabs",
-            aria_label: "Insights",
+            aria_label: tr("nav-insights"),
             for (to, label) in [
-                (Route::Insights {}, "Overview"),
-                (Route::Achievements {}, "Achievements"),
-                (Route::YearInMusic {}, "Year in music"),
+                (Route::Insights {}, tr("insights-overview")),
+                (Route::Achievements {}, tr("insights-achievements")),
+                (Route::YearInMusic {}, tr("insights-year-in-music")),
             ]
             {
                 Link {
@@ -123,12 +124,12 @@ fn Overview() -> Element {
                     div {
                         class: "insights-period",
                         role: "group",
-                        aria_label: "Listening period",
+                        aria_label: tr("insights-listening-period"),
                         for (value, label) in [
-                            (Period::Week, "7 days"),
-                            (Period::Month, "30 days"),
-                            (Period::Year, "This year"),
-                            (Period::All, "All time"),
+                            (Period::Week, tr("insights-week")),
+                            (Period::Month, tr("insights-month")),
+                            (Period::Year, tr("insights-this-year")),
+                            (Period::All, tr("library-all-time")),
                         ]
                         {
                             button {
@@ -146,15 +147,15 @@ fn Overview() -> Element {
                 section { class: "insights-activity",
                     div { class: "insights-totals",
                         div {
-                            "Listening time"
+                            {tr("insights-listening-time")}
                             strong { "{elapsed(data.listened_ms)}" }
                         }
                         div {
-                            "Plays"
+                            {tr("insights-plays")}
                             strong { "{data.plays}" }
                         }
                         div {
-                            "Active days"
+                            {tr("insights-active-days")}
                             strong { "{data.active_days}" }
                         }
                     }
@@ -163,7 +164,7 @@ fn Overview() -> Element {
                             Button {
                                 variant: ButtonVariant::Ghost,
                                 "data-size": "icon-sm",
-                                aria_label: "Previous year",
+                                aria_label: tr("insights-previous-year"),
                                 disabled: data.year <= data.first_year,
                                 onclick: {
                                     let y = data.year;
@@ -175,7 +176,7 @@ fn Overview() -> Element {
                             Button {
                                 variant: ButtonVariant::Ghost,
                                 "data-size": "icon-sm",
-                                aria_label: "Next year",
+                                aria_label: tr("insights-next-year"),
                                 disabled: data.today.starts_with(&data.year.to_string()),
                                 onclick: {
                                     let y = data.year;
@@ -193,25 +194,25 @@ fn Overview() -> Element {
                 }
                 if data.listened_ms == 0 {
                     EmptyState {
-                        title: "No listening in this period",
+                        title: tr("insights-no-listening-in-this-period"),
                         icon: rsx! {
                             Headphones { size: "1.25rem" }
                         },
-                        p { "Play a track or start a radio session to fill in your calendar." }
-                        Link { to: Route::ForYou {}, "Find music" }
+                        p { {tr("insights-play-a-track-or-start-a")} }
+                        Link { to: Route::ForYou {}, {tr("insights-find-music")} }
                     }
                 }
                 if !data.tracks.is_empty() {
                     div { class: "insights-ranks",
                         section {
-                            h2 { "Top tracks" }
+                            h2 { {tr("insights-top-tracks")} }
                             for (i, t) in data.tracks.iter().enumerate() {
                                 {track_row(i, t, tracks, player.current_recording())}
                             }
                         }
                         if !data.artists.is_empty() {
                             section {
-                                h2 { "Top artists" }
+                                h2 { {tr("insights-top-artists")} }
                                 for (i, a) in data.artists.iter().enumerate() {
                                     div {
                                         class: "insights-rank",
@@ -233,9 +234,9 @@ fn Overview() -> Element {
                 if data.discovery_ms > 0 {
                     div { class: "insights-radio",
                         Radio { size: "1.2rem" }
-                        strong { "Beyond your library" }
+                        strong { {tr("library-beyond-your-library")} }
                         span {
-                            "{elapsed(data.discovery_ms)} on Discovery Radio · {data.discoveries} distinct tracks"
+                            {crate::i18n::msg!("insights-discovery","time"=>elapsed(data.discovery_ms),"count"=>data.discoveries)}
                         }
                     }
                 }
@@ -312,24 +313,25 @@ fn track_row(
 
 /// Use compact units for both short sessions and multi-hour totals.
 fn elapsed(ms: i64) -> String {
+    let min = tr("unit-minute");
     match ms {
-        0 => "0 min".into(),
-        1..1000 => "<1 s".into(),
-        1000..60000 => format!("{} s", ms / 1000),
-        60000..3600000 => format!("{} min", ms / 60000),
-        _ => format!("{} h {} min", ms / 3600000, ms / 60000 % 60),
+        0 => format!("0 {min}"),
+        1..1000 => tr("library-short-duration").into(),
+        1000..60000 => format!("{} {}", ms / 1000, tr("unit-second")),
+        60000..3600000 => format!("{} {min}", ms / 60000),
+        _ => format!(
+            "{} {} {} {min}",
+            ms / 3600000,
+            tr("unit-hour"),
+            ms / 60000 % 60
+        ),
     }
 }
 
 /// Describe activity without relying on the heatmap color.
 fn day_label(day: &ListeningDay) -> String {
-    let plays = if day.plays == 1 { "play" } else { "plays" };
-    format!(
-        "{} · {} · {} {plays}",
-        day.date,
-        elapsed(day.listened_ms),
-        day.plays
-    )
+    let plays = crate::i18n::msg!("insights-plays-count","count"=>day.plays);
+    format!("{} · {} · {plays}", day.date, elapsed(day.listened_ms))
 }
 
 /// Map listening time to heatmap bands at 15, 60 and 180 minutes.
@@ -361,7 +363,7 @@ fn Activity(days: Vec<ListeningDay>, today: String) -> Element {
                 class: "activity-scroll",
                 onmounted: move |_| show_recent_week(),
                 div { class: "activity-map", style: "--weeks:{columns}",
-                    for (row, label) in [(2, "Mon"), (4, "Wed"), (6, "Fri"), (8, "Sun")] {
+                    for (row, label) in [(2, tr("insights-mon")), (4, tr("insights-wed")), (6, tr("insights-fri")), (8, tr("insights-sun"))] {
                         span { style: "grid-column:1;grid-row:{row}", "{label}" }
                     }
                     for (i, day) in days.iter().enumerate() {
@@ -408,11 +410,11 @@ fn Activity(days: Vec<ListeningDay>, today: String) -> Element {
             span { "{detail.as_deref().unwrap_or_default()}" }
             if year {
                 div { class: "activity-key",
-                    "Less"
+                    {tr("insights-less")}
                     for n in 0..5 {
                         span { "data-level": n.to_string() }
                     }
-                    "More"
+                    {tr("insights-more")}
                 }
             }
         }
@@ -426,8 +428,19 @@ fn month(date: &str) -> &'static str {
         .and_then(|m| m.parse::<usize>().ok())
         .unwrap_or_default();
     [
-        "", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep",
-        "Oct", "Nov", "Dec",
+        "",
+        tr("insights-jan"),
+        tr("insights-feb"),
+        tr("insights-mar"),
+        tr("insights-apr"),
+        tr("insights-may"),
+        tr("insights-jun"),
+        tr("insights-jul"),
+        tr("insights-aug"),
+        tr("insights-sep"),
+        tr("insights-oct"),
+        tr("insights-nov"),
+        tr("insights-dec"),
     ]
     .get(index)
     .copied()

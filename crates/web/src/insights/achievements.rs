@@ -1,5 +1,6 @@
 //! Server-defined milestone cards displayed in personal insights.
 
+use crate::i18n::{msg, tr};
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     Award, Bookmark, Check, CircleQuestionMark, Clock, Compass, Headphones,
@@ -38,7 +39,7 @@ pub(super) fn Achievements() -> Element {
     });
     rsx! {
         section { class: "achievements", aria_labelledby: "achievement-heading",
-            h2 { id: "achievement-heading", "Milestones" }
+            h2 { id: "achievement-heading", {tr("insights-milestones")} }
             {query_view(query, |cards| rsx! {
                 div { class: "achievement-grid",
                     for series in cards {
@@ -48,7 +49,7 @@ pub(super) fn Achievements() -> Element {
             })}
         }
         section { class: "achievements", aria_labelledby: "secret-achievement-heading",
-            h2 { id: "secret-achievement-heading", "Secret achievements" }
+            h2 { id: "secret-achievement-heading", {tr("insights-secret-achievements")} }
             {query_view(secrets, |cards| rsx! {
                 div { class: "secret-achievement-grid",
                     for card in cards {
@@ -82,8 +83,11 @@ pub(crate) fn use_achievement_notifications(player: Player) {
             if let Ok(unlocks) = app.check(revision, result) {
                 for unlock in unlocks {
                     toast.success(
-                        "Secret achievement unlocked".into(),
-                        ToastOptions::new().description(unlock.title),
+                        tr("insights-secret-achievement-unlocked").into(),
+                        ToastOptions::new().description(
+                            badge(&unlock.id, "title", &unlock.title)
+                                .to_owned(),
+                        ),
                     );
                 }
             }
@@ -112,17 +116,17 @@ fn SecretCard(card: SecretAchievement) -> Element {
                     }
                 }
                 if let Some(unlock) = earned {
-                    h3 { "{unlock.title}" }
+                    h3 { {badge(&unlock.id,"title",&unlock.title)} }
                 } else if card.available {
-                    h3 { "Locked" }
+                    h3 { {tr("insights-locked")} }
                 } else {
-                    h3 { "Unavailable" }
+                    h3 { {tr("insights-unavailable")} }
                 }
             }
             if let Some(unlock) = earned {
                 div { class: "secret-achievement-copy",
-                    p { "{unlock.description}" }
-                    p { class: "secret-achievement-requirement", "{unlock.requirement}" }
+                    p { {badge(&unlock.id,"description",&unlock.description)} }
+                    p { class: "secret-achievement-requirement", {badge(&unlock.id,"requirement",&unlock.requirement)} }
                 }
                 {secret_details(unlock)}
             }
@@ -164,15 +168,15 @@ fn secret_details(unlock: &shprotify_core::SecretUnlock) -> Element {
                 }
                 if let Some(days) = track.gap_days {
                     if unlock.id == "secret.patience" {
-                        span { "{days} days after adding to Favorites" }
+                        span { {msg!("insights-after","days"=>msg!("player-days","count"=>days))} }
                     } else {
-                        span { "{days} days between plays" }
+                        span { {msg!("insights-between","days"=>msg!("player-days","count"=>days))} }
                     }
                 } else if let Some(length) = duration(track.duration_ms) {
-                    span { "Track length · {length}" }
+                    span { {tr("library-duration")} " · {length}" }
                 }
             }
-            time { datetime: "{utc}", title: "{utc}", "Unlocked {local}" }
+            time { datetime: "{utc}", title: "{utc}", {tr("insights-unlocked")} " {local}" }
         }
     }
 }
@@ -191,13 +195,17 @@ fn AchievementCard(series: AchievementSeries) -> Element {
         .find(|level| level.unlocked_at.is_none());
     let featured = unlocked.or(next);
     let status = match (&series.unavailable_reason, next) {
-        (Some(reason), _) => reason.clone(),
+        (Some(reason), _) => match series.id.as_str() {
+            "collecting" => tr("insights-imports-off").into(),
+            "discovery" => tr("insights-radio-off").into(),
+            _ => reason.clone(),
+        },
         (None, Some(level)) => format!(
             "{} / {}",
             amount(series.progress, &series.unit),
             amount(level.threshold, &series.unit),
         ),
-        (None, None) => "All levels unlocked".into(),
+        (None, None) => tr("insights-all-levels-unlocked").into(),
     };
     let mut previous = 0;
     rsx! {
@@ -212,16 +220,16 @@ fn AchievementCard(series: AchievementSeries) -> Element {
                         _ => rsx! { Award { size: "1.25rem" } },
                     }
                 }
-                h3 { "{series.title}" }
+                h3 { {badge(&series.id,"title",&series.title)} }
                 if !series.available {
-                    span { class: "achievement-unavailable", "Unavailable" }
+                    span { class: "achievement-unavailable", {tr("insights-unavailable")} }
                 }
             }
             if let Some(level) = featured {
                 div { class: "achievement-featured",
                     "data-unlocked": level.unlocked_at.is_some().to_string(),
-                    strong { "{level.title}" }
-                    p { "{level.description}" }
+                    strong { {badge(&level.id,"title",&level.title)} }
+                    p { {badge(&level.id,"description",&level.description)} }
                 }
             }
             div { class: "achievement-track",
@@ -238,9 +246,9 @@ fn AchievementCard(series: AchievementSeries) -> Element {
                             previous = level.threshold;
                             let goal = amount(level.threshold, &series.unit);
                             let label = if earned {
-                                format!("{} · {goal} · Unlocked", level.title)
+                                format!("{} · {goal} · {}", badge(&level.id,"title",&level.title),tr("insights-unlocked"))
                             } else {
-                                format!("{} · {goal}", level.title)
+                                format!("{} · {goal}", badge(&level.id,"title",&level.title))
                             };
                             rsx! {
                                 li { key: "{level.id}", title: "{label}",
@@ -265,23 +273,24 @@ fn AchievementCard(series: AchievementSeries) -> Element {
     }
 }
 
+/// Keep the server copy for achievements added after this client shipped.
+fn badge<'a>(id: &str, field: &str, fallback: &'a str) -> &'a str {
+    let key = format!("achievement-{}-{field}", id.replace('.', "-"));
+    crate::i18n::label(crate::i18n::language(), &key).unwrap_or(fallback)
+}
+
 /// Format progress and goal values in the same unit.
 fn amount(value: i64, unit: &str) -> String {
     match unit {
-        "milliseconds" if value >= 3_600_000 => {
-            let hours = value / 3_600_000;
-            let minutes = value / 60_000 % 60;
-            if minutes == 0 {
-                format!("{hours} h")
-            } else {
-                format!("{hours} h {minutes} min")
-            }
+        "milliseconds" if value >= 3_600_000 && value / 60_000 % 60 == 0 => {
+            format!("{} {}", value / 3_600_000, tr("unit-hour"))
         }
-        "milliseconds" if value >= 60_000 => format!("{} min", value / 60_000),
-        "milliseconds" => format!("{} s", value / 1000),
-        "files" if value == 1 => "1 file".into(),
-        "files" => format!("{value} files"),
-        "tracks" if value == 1 => "1 track".into(),
+        "milliseconds" if value < 60_000 => {
+            format!("{} {}", value / 1000, tr("unit-second"))
+        }
+        "milliseconds" => super::elapsed(value),
+        "files" => msg!("insights-files","count"=>value),
+        "tracks" => msg!("library-track-count","count"=>value),
         _ => format!("{value} {unit}"),
     }
 }

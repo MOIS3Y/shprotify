@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 #[cfg(target_arch = "wasm32")]
 mod browser;
 mod errors;
+pub(crate) mod year;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use browser::{LanguagePicker, init, language};
 #[cfg(target_arch = "wasm32")]
@@ -35,6 +36,8 @@ macro_rules! resources {
             "\n",
             include_str!(concat!("../locales/", $lang, "/feedback.ftl")),
             "\n",
+            include_str!(concat!("../locales/", $lang, "/insights.ftl")),
+            "\n",
         )
     };
 }
@@ -52,7 +55,7 @@ fn catalog(lang: Language) -> &'static Catalog {
 }
 
 /// Prefer the user's language. A missing translation never breaks rendering.
-fn label(lang: Language, key: &str) -> Option<&'static str> {
+pub(crate) fn label(lang: Language, key: &str) -> Option<&'static str> {
     catalog(lang)
         .text(key)
         .or_else(|| catalog(Language::English).text(key))
