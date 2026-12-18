@@ -1,5 +1,6 @@
 //! Start library scans and inspect their live progress and persisted reports.
 
+use crate::i18n::tr;
 use dioxus::{hooks::UseResourceState, prelude::*};
 use dioxus_icons::lucide::{ChevronRight, RefreshCw, ScanLine, TriangleAlert};
 use dioxus_primitives::toast::{ToastOptions, use_toast};
@@ -79,11 +80,16 @@ pub(super) fn LibraryScans() -> Element {
         }
         match result {
             Ok(scan) => toast.success(
-                format!("Scan #{} started", scan.id),
+                format!(
+                    "{} · {} #{}",
+                    tr("admin-started"),
+                    tr("admin-scan"),
+                    scan.id
+                ),
                 ToastOptions::new(),
             ),
             Err(error) => toast.error(
-                "Could not start scan".into(),
+                tr("admin-could-not-start-scan").into(),
                 ToastOptions::new().description(error_message(&error)),
             ),
         }
@@ -97,13 +103,13 @@ pub(super) fn LibraryScans() -> Element {
                 CardHeader { "data-scan-toolbar": "true",
                     div { class: "scan-intro",
                         CardTitle {
-                            h2 { id: "scan-heading", "Library scans" }
+                            h2 { id: "scan-heading", {tr("admin-library-scans")} }
                         }
                         CardDescription {
                             if has_sources {
-                                "Index files from connected folders. To change how they appear, edit their tags and scan again."
+                                {tr("admin-index-files-from-connected-folders-to")}
                             } else {
-                                "Configure an external library source to start scanning."
+                                {tr("admin-configure-an-external-library-source-to")}
                             }
                         }
                     }
@@ -113,18 +119,18 @@ pub(super) fn LibraryScans() -> Element {
                             disabled: !can_refresh,
                             onclick: move |_| history.restart(),
                             RefreshCw { size: "1rem" }
-                            "Refresh"
+                            {tr("library-refresh")}
                         }
                         Button {
                             disabled: !can_start,
                             onclick: start_scan,
                             ScanLine { size: "1rem" }
-                            "Scan library"
+                            {tr("admin-scan-library")}
                         }
                     }
                 }
                 if let Some((schedule, job)) = schedule_job {
-                    super::schedule::ScheduleStatus { schedule, job, next_label: "Next scan" }
+                    super::schedule::ScheduleStatus { schedule, job, next_label: tr("admin-next-scan") }
                 }
                 if let Some(scan) = active {
                     LiveScan { key: "{scan.id}", initial: scan,
@@ -134,16 +140,16 @@ pub(super) fn LibraryScans() -> Element {
             }
             section { class: "scan-history", aria_labelledby: "recent-scans",
                 header { class: "scan-history-header",
-                    h3 { id: "recent-scans", "Recent scans" }
+                    h3 { id: "recent-scans", {tr("admin-recent-scans")} }
                     Link { to: Route::ServerScans {}, class: "scan-history-link",
-                        "View all scans"
+                        {tr("admin-view-all-scans")}
                         ChevronRight { size: "1rem" }
                     }
                 }
                 {query_view(history, |page| {
                     let finished = page.items.iter()
                         .filter(|scan| scan.status != ScanStatus::Running);
-                    scan_table(finished, selected, "No finished scans yet")
+                    scan_table(finished, selected, tr("admin-no-finished-scans-yet"))
                 })}
             }
         }
@@ -179,7 +185,7 @@ pub(super) fn FullScanHistory() -> Element {
                 },
             }
             {query_view(query, |page| rsx! {
-                {scan_table(page.items.iter(), selected, "No scans yet")}
+                {scan_table(page.items.iter(), selected, tr("admin-no-scans-yet"))}
                 Pagination {
                     offset,
                     limit: page.limit,
@@ -208,24 +214,24 @@ fn LiveScan(initial: ScanJob, on_finish: EventHandler<()>) -> Element {
     rsx! {
         div { class: "scan-live",
             div { class: "scan-live-heading", role: "status",
-                strong { "Scan #{id}" }
+                strong { {tr("admin-scan")} " #{id}" }
                 ScanState { status: scan.status }
             }
             dl { class: "scan-totals",
-                div { dt { "Imported" } dd { "{scan.imported}" } }
-                div { dt { "Refreshed" } dd { "{scan.refreshed}" } }
-                div { dt { "Issues" } dd { "{scan.errors}" } }
+                div { dt { {tr("admin-imported")} } dd { "{scan.imported}" } }
+                div { dt { {tr("admin-refreshed")} } dd { "{scan.refreshed}" } }
+                div { dt { {tr("admin-issues")} } dd { "{scan.errors}" } }
             }
             if let Some(message) = notice.read().as_ref() {
                 p { class: "error", role: "status",
-                    "Could not refresh scan status. Retrying. {message}"
+                    {tr("admin-refresh-error")} " {message}"
                 }
             } else if scan.idle_seconds.is_some_and(|s| s >= STALL_WARNING_SECONDS) {
                 div { class: "scan-stall-warning", role: "status",
                     TriangleAlert { size: "1rem", "aria-hidden": "true" }
                     div {
-                        strong { "Scan appears to be stalled" }
-                        p { "No progress for at least 5 minutes. Check your external storage connection." }
+                        strong { {tr("admin-scan-appears-to-be-stalled")} }
+                        p { {tr("admin-no-progress-for-at-least-5")} }
                     }
                 }
             }
@@ -244,7 +250,7 @@ fn scan_table<'a>(
             EmptyState {
                 title: empty_message.to_owned(),
                 icon: rsx! { ScanLine { size: "1.25rem" } },
-                p { "Completed scans will appear here with their results." }
+                p { {tr("admin-completed-scans-will-appear-here-with")} }
             }
         };
     }
@@ -256,13 +262,13 @@ fn scan_table<'a>(
             class: "table-frame",
             tabindex: "0",
             role: "region",
-            aria_label: "Scan history",
+            aria_label: tr("admin-scan-history"),
             table { class: "catalog-table scan-history-table", role: "table",
                 thead { role: "rowgroup", tr { role: "row",
-                    th { scope: "col", "Scan" }
-                    th { scope: "col", "Started" }
-                    th { scope: "col", "Status" }
-                    for label in ["Imported", "Refreshed", "Unchanged", "Moved", "Duplicates", "Missing", "Skipped", "Issues"] {
+                    th { scope: "col", {tr("admin-scan")} }
+                    th { scope: "col", {tr("imports-started")} }
+                    th { scope: "col", {tr("library-status")} }
+                    for label in [tr("admin-imported"), tr("admin-refreshed"), tr("admin-unchanged"), tr("admin-moved"), tr("admin-duplicates"), tr("admin-missing"), tr("admin-skipped"), tr("admin-issues")] {
                         th { scope: "col", class: "table-number", "{label}" }
                     }
                 } }
@@ -283,10 +289,10 @@ fn scan_table<'a>(
                                 }
                             }
                             for (label, count) in [
-                                ("Imported", scan.imported), ("Refreshed", scan.refreshed),
-                                ("Unchanged", scan.unchanged), ("Moved", scan.moved),
-                                ("Duplicates", scan.duplicates), ("Missing", scan.missing),
-                                ("Skipped", scan.skipped),
+                                (tr("admin-imported"), scan.imported), (tr("admin-refreshed"), scan.refreshed),
+                                (tr("admin-unchanged"), scan.unchanged), (tr("admin-moved"), scan.moved),
+                                (tr("admin-duplicates"), scan.duplicates), (tr("admin-missing"), scan.missing),
+                                (tr("admin-skipped"), scan.skipped),
                             ] {
                                 td { role: "cell", class: "table-number scan-count-cell",
                                     span { class: "compact-cell-label", "{label}" }
@@ -294,12 +300,12 @@ fn scan_table<'a>(
                                 }
                             }
                             td { role: "cell", class: "table-number scan-count-cell",
-                                span { class: "compact-cell-label", "Issues" }
+                                span { class: "compact-cell-label", {tr("admin-issues")} }
                                 if scan.errors > 0 {
                                     Button {
                                         variant: ButtonVariant::Link,
                                         "data-size": "inline",
-                                        aria_label: "View {scan.errors} issues for scan #{scan.id}",
+                                        aria_label: format!("{} #{} · {} ({})",tr("admin-scan"),scan.id,tr("admin-issues"),scan.errors),
                                         aria_expanded: current == Some(scan.id),
                                         onclick: {
                                             let id = scan.id;
@@ -339,7 +345,7 @@ fn ScanIssues(id: i64, total: i64) -> Element {
 
     rsx! {
         section { class: "scan-issues", aria_labelledby: "scan-issues-heading",
-            h4 { id: "scan-issues-heading", "Issues for scan #{id}" }
+            h4 { id: "scan-issues-heading", {tr("admin-issues")} " · " {tr("admin-scan")} " #{id}" }
             {query_view(query, |page| rsx! {
                 ul {
                     for issue in &page.items {
@@ -359,10 +365,10 @@ fn ScanIssues(id: i64, total: i64) -> Element {
 #[component]
 pub(super) fn ScanState(status: ScanStatus) -> Element {
     let (label, state) = match status {
-        ScanStatus::Running => ("Running", "running"),
-        ScanStatus::Completed => ("Completed", "completed"),
-        ScanStatus::Failed => ("Failed", "failed"),
-        ScanStatus::Interrupted => ("Interrupted", "interrupted"),
+        ScanStatus::Running => (tr("discovery-running"), "running"),
+        ScanStatus::Completed => (tr("imports-completed"), "completed"),
+        ScanStatus::Failed => (tr("imports-failed"), "failed"),
+        ScanStatus::Interrupted => (tr("imports-interrupted"), "interrupted"),
     };
     rsx! { span { class: "scan-state", "data-status": state, "{label}" } }
 }

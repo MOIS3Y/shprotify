@@ -7,6 +7,7 @@ mod scans;
 mod schedule;
 mod storage;
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::ArrowLeft;
 use dioxus_primitives::tabs::{TabContent, TabList, TabTrigger, Tabs};
@@ -20,17 +21,17 @@ use crate::{Route, session::AppState};
 #[component]
 pub(crate) fn ServerPage(#[props(default)] audio_analysis: bool) -> Element {
     rsx! {
-        AdminPage { title: "Server",
+        AdminPage { title: tr("nav-server"),
             Tabs { default_value: if audio_analysis { "audio-analysis" } else { "library-scans" },
-                TabList { class: "for-you-tabs", aria_label: "Server operations",
+                TabList { class: "for-you-tabs", aria_label: tr("admin-server-operations"),
                     TabTrigger { value: "library-scans", index: 0usize,
-                        "Library scans"
+                        {tr("admin-library-scans")}
                     }
                     TabTrigger { value: "audio-analysis", index: 1usize,
-                        "Audio analysis"
+                        {tr("admin-audio-analysis")}
                     }
-                    TabTrigger { value: "storage", index: 2usize, "Storage" }
-                    TabTrigger { value: "configuration", index: 3usize, "Configuration" }
+                    TabTrigger { value: "storage", index: 2usize, {tr("admin-storage")} }
+                    TabTrigger { value: "configuration", index: 3usize, {tr("admin-configuration")} }
                 }
                 TabContent { value: "library-scans", index: 0usize,
                     class: "server-operation-panel",
@@ -57,7 +58,7 @@ pub(crate) fn ServerPage(#[props(default)] audio_analysis: bool) -> Element {
 #[component]
 pub(crate) fn ScanHistoryPage() -> Element {
     rsx! {
-        AdminPage { title: "Scan history", back: Route::Server {},
+        AdminPage { title: tr("admin-scan-history"), back: Route::Server {},
             scans::FullScanHistory {}
         }
     }
@@ -67,7 +68,7 @@ pub(crate) fn ScanHistoryPage() -> Element {
 #[component]
 pub(crate) fn AnalysisHistoryPage() -> Element {
     rsx! {
-        AdminPage { title: "Audio analysis history",
+        AdminPage { title: tr("admin-audio-analysis-history"),
             back: Route::ServerAudioAnalysis {},
             audio_analysis::FullAnalysisHistory {}
         }
@@ -94,14 +95,14 @@ fn AdminPage(
             if let Some(route) = back {
                 Link { to: route, class: "scan-history-link",
                     ArrowLeft { size: "1rem" }
-                    "Back to server"
+                    {tr("admin-back-to-server")}
                 }
             }
             h1 { "{title}" }
             if is_admin {
                 {children}
             } else {
-                p { "Administrator access is required." }
+                p { {tr("admin-administrator-access-is-required")} }
             }
         }
     }

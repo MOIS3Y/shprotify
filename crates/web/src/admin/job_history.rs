@@ -1,5 +1,6 @@
 //! Administrator confirmation and retention presets for native job reports.
 
+use crate::i18n::tr;
 use std::collections::HashSet;
 
 use dioxus::prelude::*;
@@ -48,9 +49,9 @@ pub(super) fn ClearOldRuns(
     let pressed = use_memo(move || Some(HashSet::from([selection()])));
     let days = RETENTION_DAYS[selection()];
     let kind = if audio_analysis {
-        "audio analysis"
+        tr("admin-audio-analysis")
     } else {
-        "scan"
+        tr("admin-scan")
     };
 
     rsx! {
@@ -60,19 +61,19 @@ pub(super) fn ClearOldRuns(
                 disabled: busy(),
                 onclick: move |_| open.set(true),
                 Trash2 { size: "1rem" }
-                "Clear old runs"
+                {tr("admin-clear-old-runs")}
             }
         }
         ConfirmDialog {
             open: open(),
             on_open_change: move |visible| open.set(visible),
-            title: "Clear old runs".to_owned(),
-            description: format!("Permanently delete {kind} reports and diagnostics older than {days} days. Running jobs and the last scheduled run are kept."),
-            action_label: "Clear old runs".to_owned(),
+            title: tr("admin-clear-old-runs").to_owned(),
+            description: crate::i18n::msg!("admin-cleanup","kind"=>kind,"days"=>days),
+            action_label: tr("admin-clear-old-runs").to_owned(),
             content: rsx! {
                 ToggleGroup {
                     class: "catalog-layout job-history-retention",
-                    role: "group", aria_label: "Report age",
+                    role: "group", aria_label: tr("admin-report-age"),
                     horizontal: true, pressed,
                     on_pressed_change: move |items: HashSet<usize>| {
                         if let Some(index) = (0..RETENTION_DAYS.len())
@@ -82,7 +83,7 @@ pub(super) fn ClearOldRuns(
                         }
                     },
                     for (index, days) in RETENTION_DAYS.into_iter().enumerate() {
-                        ToggleItem { index, "{days} days" }
+                        ToggleItem { index, {crate::i18n::msg!("player-days","count"=>days)} }
                     }
                 }
             },
@@ -107,16 +108,16 @@ pub(super) fn ClearOldRuns(
                 match result {
                     Ok(report) => {
                         let message = match report.deleted {
-                            0 => "No old reports to clear".to_owned(),
-                            1 => "Cleared 1 old report".to_owned(),
-                            count => format!("Cleared {count} old reports"),
+                            0 => tr("admin-no-old-reports-to-clear").to_owned(),
+                            1 => tr("admin-cleared-1-old-report").to_owned(),
+                            count => crate::i18n::msg!("admin-deleted","count"=>count),
                         };
                         toast.success(message, ToastOptions::new());
                         on_cleared.call(());
                     }
                     Err(error) => {
                         toast.error(
-                            "Could not clear old runs".into(),
+                            tr("admin-could-not-clear-old-runs").into(),
                             ToastOptions::new().description(error_message(&error)),
                         );
                     }

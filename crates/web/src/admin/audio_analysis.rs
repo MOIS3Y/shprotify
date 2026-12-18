@@ -1,5 +1,6 @@
 //! Start audio analysis and inspect progress, history and file errors.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{AudioLines, ChevronRight, RefreshCw};
 use dioxus_primitives::toast::{ToastOptions, use_toast};
@@ -54,11 +55,16 @@ pub(super) fn AudioAnalysis() -> Element {
         starting.set(false);
         match result {
             Ok(job) => toast.success(
-                format!("Analysis #{} started", job.id),
+                format!(
+                    "{} · {} #{}",
+                    tr("admin-started"),
+                    tr("admin-audio-analysis"),
+                    job.id
+                ),
                 ToastOptions::new(),
             ),
             Err(error) => toast.error(
-                "Could not start audio analysis".into(),
+                tr("admin-could-not-start-audio-analysis").into(),
                 ToastOptions::new().description(error_message(&error)),
             ),
         }
@@ -73,7 +79,7 @@ pub(super) fn AudioAnalysis() -> Element {
                 let mode = if status.enabled {
                     analysis_mode(status.max_audio_seconds).to_ascii_lowercase()
                 } else {
-                    "disabled in server configuration".into()
+                    tr("admin-disabled").into()
                 };
                 let schedule_job = schedule().map(|schedule| {
                     let job = status.latest.iter().chain(&page.items)
@@ -85,9 +91,9 @@ pub(super) fn AudioAnalysis() -> Element {
                     Card { "data-scan-panel": "true",
                         CardHeader { "data-scan-toolbar": "true",
                             div { class: "scan-intro",
-                                CardTitle { h2 { id: "analysis-heading", "Audio analysis" } }
+                                CardTitle { h2 { id: "analysis-heading", {tr("admin-audio-analysis")} } }
                                 CardDescription {
-                                    "Analyze audio to find similar tracks ({mode})."
+                                    {crate::i18n::msg!("admin-analysis-mode","mode"=>mode.to_string())}
                                     if status.mood_enabled {
                                         " Also analyzes tracks for My Wave and Mood Mixes."
                                     } else if status.neural_enabled {
@@ -100,18 +106,18 @@ pub(super) fn AudioAnalysis() -> Element {
                                     disabled: active.is_some() || starting(),
                                     onclick: move |_| query.restart(),
                                     RefreshCw { size: "1rem" }
-                                    "Refresh"
+                                    {tr("library-refresh")}
                                 }
                                 Button {
                                     disabled: !status.enabled || active.is_some() || starting(),
                                     onclick: start,
                                     AudioLines { size: "1rem" }
-                                    "Analyze library"
+                                    {tr("admin-analyze-library")}
                                 }
                             }
                         }
                         if let Some((schedule, job)) = schedule_job {
-                            super::schedule::ScheduleStatus { schedule, job, next_label: "Next analysis" }
+                            super::schedule::ScheduleStatus { schedule, job, next_label: tr("admin-next-analysis") }
                         }
                         if let Some(job) = active {
                             LiveAnalysis { key: "{job.id}", initial: job.clone(),
@@ -121,9 +127,9 @@ pub(super) fn AudioAnalysis() -> Element {
                     }
                     section { class: "scan-history", aria_labelledby: "analysis-history",
                         header { class: "scan-history-header",
-                            h3 { id: "analysis-history", "Recent runs" }
+                            h3 { id: "analysis-history", {tr("admin-recent-runs")} }
                             Link { to: Route::ServerAnalysisHistory {}, class: "scan-history-link",
-                                "View all runs"
+                                {tr("admin-view-all-runs")}
                                 ChevronRight { size: "1rem" }
                             }
                         }
@@ -192,7 +198,7 @@ fn LiveAnalysis(
         {job_report(&job.read())}
         if let Some(message) = notice.read().as_ref() {
             p { class: "analysis-notice error", role: "status",
-                "Could not refresh progress. Retrying. {message}"
+                {tr("admin-refresh-error")} " {message}"
             }
         }
     }
@@ -204,17 +210,17 @@ fn job_report(job: &AudioAnalysisJob) -> Element {
     rsx! {
         div { class: "scan-live",
             div { class: "scan-live-heading",
-                strong { "Analysis #{job.id}" }
+                strong { {tr("admin-audio-analysis")} " #{job.id}" }
                 ScanState { status: job.status }
             }
             if job.status == ScanStatus::Running && job.total > 0 {
-                progress { class: "analysis-progress", aria_label: "Tracks processed",
+                progress { class: "analysis-progress", aria_label: tr("admin-tracks-processed"),
                     max: "{job.total}", value: "{processed}" }
             }
             dl { class: "scan-totals",
-                div { dt { "Processed" } dd { "{processed} / {job.total}" } }
-                div { dt { "Analyzed" } dd { "{job.analyzed}" } }
-                div { dt { "Failed" } dd { "{job.failed}" } }
+                div { dt { {tr("admin-processed")} } dd { "{processed} / {job.total}" } }
+                div { dt { {tr("admin-analyzed")} } dd { "{job.analyzed}" } }
+                div { dt { {tr("imports-failed")} } dd { "{job.failed}" } }
             }
         }
     }
@@ -228,9 +234,9 @@ fn analysis_table(
     if jobs.is_empty() {
         return rsx! {
             EmptyState {
-                title: "No finished analysis runs yet",
+                title: tr("admin-no-finished-analysis-runs-yet"),
                 icon: rsx! { AudioLines { size: "1.25rem" } },
-                p { "Completed runs will show how many tracks were analyzed." }
+                p { {tr("admin-completed-runs-will-show-how-many")} }
             }
         };
     }
@@ -238,14 +244,14 @@ fn analysis_table(
     let current = selected();
     rsx! {
         div { class: "table-frame", tabindex: "0", role: "region",
-            aria_label: "Analysis history",
+            aria_label: tr("admin-analysis-history"),
             table { class: "catalog-table scan-history-table", role: "table",
                 thead { role: "rowgroup", tr { role: "row",
-                    th { scope: "col", "Run" }
-                    th { scope: "col", "Started" }
-                    th { scope: "col", "Status" }
-                    th { scope: "col", "Profile" }
-                    for label in ["Queued", "Analyzed", "Failed"] {
+                    th { scope: "col", {tr("admin-run")} }
+                    th { scope: "col", {tr("imports-started")} }
+                    th { scope: "col", {tr("library-status")} }
+                    th { scope: "col", {tr("account-profile")} }
+                    for label in [tr("imports-queued"), tr("admin-analyzed"), tr("imports-failed")] {
                         th { scope: "col", class: "table-number", "{label}" }
                     }
                 } }
@@ -260,22 +266,22 @@ fn analysis_table(
                                 ScanState { status: job.status }
                                 if job.status == ScanStatus::Failed {
                                     span { class: "scan-message muted",
-                                        "Run stopped. See server logs."
+                                        {tr("admin-run-stopped-see-server-logs")}
                                     }
                                 }
                             }
                             td { role: "cell", class: "scan-profile-cell muted", {analysis_mode(job.max_audio_seconds)} }
-                            for (label, count) in [("Queued", job.total), ("Analyzed", job.analyzed)] {
+                            for (label, count) in [(tr("imports-queued"), job.total), (tr("admin-analyzed"), job.analyzed)] {
                                 td { role: "cell", class: "table-number scan-count-cell",
                                     span { class: "compact-cell-label", "{label}" }
                                     "{count}"
                                 }
                             }
                             td { role: "cell", class: "table-number scan-count-cell",
-                                span { class: "compact-cell-label", "Failed" }
+                                span { class: "compact-cell-label", {tr("imports-failed")} }
                                 if job.failed > 0 {
                                     Button { variant: ButtonVariant::Link, "data-size": "inline",
-                                        aria_label: "View {job.failed} errors for analysis #{job.id}",
+                                        aria_label: format!("{} #{} · {} ({})",tr("admin-audio-analysis"),job.id,tr("admin-errors"),job.failed),
                                         aria_expanded: current == Some(job.id),
                                         onclick: {
                                             let id = job.id;
@@ -309,10 +315,10 @@ fn AnalysisErrors(id: i64) -> Element {
 
     rsx! {
         section { class: "scan-issues", aria_labelledby: "analysis-errors-heading",
-            h4 { id: "analysis-errors-heading", "Errors for analysis #{id}" }
+            h4 { id: "analysis-errors-heading", {tr("admin-errors")} " · " {tr("admin-audio-analysis")} " #{id}" }
             {query_view(query, |page| rsx! {
                 if page.total == Some(0) {
-                    p { class: "muted", "No error details were recorded for this run." }
+                    p { class: "muted", {tr("admin-no-error-details-were-recorded-for")} }
                 } else {
                     ul {
                         for issue in &page.items {
@@ -333,8 +339,8 @@ fn AnalysisErrors(id: i64) -> Element {
 /// A zero analysis window means the entire track.
 fn analysis_mode(seconds: u32) -> String {
     if seconds == 0 {
-        "Whole tracks".into()
+        tr("admin-whole-tracks").into()
     } else {
-        format!("First {seconds} seconds per track")
+        crate::i18n::msg!("admin-analysis-length","seconds"=>seconds)
     }
 }

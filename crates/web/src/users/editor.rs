@@ -1,5 +1,6 @@
 //! Account creation, editing and session revocation.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_primitives::toast::{ToastOptions, use_toast};
 use shprotify_core::{Account, AccountProfile, AccountRole};
@@ -89,7 +90,7 @@ fn use_account_change(
                         .create_account_with_profile(&profile, &password, role)
                         .await
                         .map(drop),
-                    "Account created.",
+                    tr("admin-account-created"),
                     false,
                     false,
                 ),
@@ -107,9 +108,13 @@ fn use_account_change(
                             .await
                             .map(drop),
                         if password.is_some() {
-                            "Account updated. Password sessions revoked."
+                            {
+                                tr(
+                                    "admin-account-updated-password-sessions-revoked",
+                                )
+                            }
                         } else {
-                            "Account updated."
+                            tr("admin-account-updated")
                         },
                         false,
                         id == admin_id
@@ -121,7 +126,7 @@ fn use_account_change(
                 }
                 Change::RevokeSessions(id) => (
                     connection.revoke_account_sessions(id).await,
-                    "Password sessions revoked.",
+                    tr("admin-password-sessions-revoked"),
                     id == admin_id,
                     false,
                 ),
@@ -132,8 +137,10 @@ fn use_account_change(
             }
             if let Err(error) = app.check(revision, result) {
                 busy.set(false);
-                toast
-                    .error("User update failed".into(), error_details(&error));
+                toast.error(
+                    tr("admin-user-update-failed").into(),
+                    error_details(&error),
+                );
                 return;
             }
 
@@ -152,7 +159,7 @@ fn use_account_change(
                 match app.check(revision, refreshed) {
                     Ok(()) => app.update(connection, false),
                     Err(error) if !error.is_unauthorized() => toast.error(
-                        "Could not refresh your account".into(),
+                        tr("admin-could-not-refresh-your-account").into(),
                         error_details(&error),
                     ),
                     _ => {}
@@ -180,8 +187,8 @@ pub(super) fn CreateAccount(
     let password = use_signal(String::new);
     let role = use_signal(AccountRole::default);
     rsx! {
-        UserDialog { title: "Create user", busy: disabled, on_close,
-            form { class: "user-form", aria_label: "Create user",
+        UserDialog { title: tr("admin-create-user"), busy: disabled, on_close,
+            form { class: "user-form", aria_label: tr("admin-create-user"),
                 onsubmit: move |event: FormEvent| {
                     event.prevent_default();
                     apply.call(Change::Create(
@@ -195,9 +202,9 @@ pub(super) fn CreateAccount(
                 RoleField { label_id: "create-user-role", role, disabled }
                 div { class: "user-edit-actions",
                     Button { r#type: "button", variant: ButtonVariant::Outline,
-                        disabled, onclick: move |_| on_close.call(()), "Cancel"
+                        disabled, onclick: move |_| on_close.call(()), {tr("account-cancel")}
                     }
-                    Button { r#type: "submit", disabled, "Create user" }
+                    Button { r#type: "submit", disabled, {tr("admin-create-user")} }
                 }
             }
         }
@@ -259,27 +266,24 @@ fn EditAccount(
     let name = &account.name;
     let (title, description, action_label) = match confirmation() {
         Confirmation::DemoteSelf => (
-            "Change your role?",
-            "Your account will become a member and lose administrator access."
-                .into(),
-            "Change role",
+            tr("admin-change-your-role"),
+            tr("admin-your-account-will-become-a-member").into(),
+            tr("admin-change-role"),
         ),
         Confirmation::SavePassword => (
-            "Save password change?",
-            format!("All password sessions for {name} will end."),
-            "Save changes",
+            tr("admin-save-password-change"),
+            crate::i18n::msg!("admin-end-sessions","name"=>name.to_string()),
+            tr("account-save-changes"),
         ),
         Confirmation::RevokeSessions => (
-            "Revoke sessions?",
-            format!(
-                "{name} will be signed out on all devices using a password session."
-            ),
-            "Revoke sessions",
+            tr("admin-revoke-sessions"),
+            crate::i18n::msg!("admin-end-sessions","name"=>name.to_string()),
+            tr("admin-revoke-sessions-alt"),
         ),
     };
     rsx! {
         UserDialog { open: !confirming(), busy: disabled, on_close,
-            form { class: "user-form", aria_label: "Edit user",
+            form { class: "user-form", aria_label: tr("admin-edit-user"),
                 onsubmit: move |event: FormEvent| {
                     event.prevent_default();
                     if disabled || !dirty { return; }
@@ -297,16 +301,16 @@ fn EditAccount(
                     PasswordField { password, required: false, disabled }
                 }
                 dl { class: "user-dates",
-                    div { dt { "Created" } dd { AccountDate { timestamp: Some(account.created_at) } } }
-                    div { dt { "Updated" } dd { AccountDate { timestamp: Some(account.updated_at) } } }
-                    div { dt { "Last sign-in" } dd { AccountDate { timestamp: account.last_login_at } } }
+                    div { dt { {tr("account-created")} } dd { AccountDate { timestamp: Some(account.created_at) } } }
+                    div { dt { {tr("discovery-updated")} } dd { AccountDate { timestamp: Some(account.updated_at) } } }
+                    div { dt { {tr("account-last-sign-in")} } dd { AccountDate { timestamp: account.last_login_at } } }
                 }
                 div { class: "user-edit-actions",
                     Button { r#type: "button", variant: ButtonVariant::Outline, disabled,
                         onclick: move |_| ask(Confirmation::RevokeSessions),
-                        "Revoke sessions"
+                        {tr("admin-revoke-sessions-alt")}
                     }
-                    Button { r#type: "submit", disabled: disabled || !dirty, "Save changes" }
+                    Button { r#type: "submit", disabled: disabled || !dirty, {tr("account-save-changes")} }
                 }
             }
         }
@@ -332,9 +336,9 @@ fn PasswordField(
     disabled: bool,
 ) -> Element {
     rsx! {
-        label { "New password"
+        label { {tr("account-new-password")}
             Input { r#type: "password", name: "password", required, disabled,
-                placeholder: (!required).then_some("Leave blank to keep the current password"),
+                placeholder: (!required).then_some(tr("admin-leave-blank-to-keep-the-current")),
                 autocomplete: "new-password",
                 value: password(),
                 oninput: move |event: FormEvent| password.set(event.value()),
@@ -353,7 +357,7 @@ fn RoleField(
 ) -> Element {
     rsx! {
         div { class: "user-role-switch",
-            span { id: "{label_id}", "Administrator" }
+            span { id: "{label_id}", {tr("account-administrator")} }
             Switch {
                 aria_labelledby: "{label_id}",
                 checked: Some(role() == AccountRole::Admin),

@@ -2,6 +2,7 @@
 
 mod editor;
 
+use crate::i18n::tr;
 use std::time::Duration;
 
 use dioxus::prelude::*;
@@ -68,11 +69,11 @@ fn UserManagement(initial_dialog: Option<AccountDialog>) -> Element {
     let app: AppState = use_context();
     rsx! {
         section { class: "user-management",
-            h1 { "Users" }
+            h1 { {tr("nav-users")} }
             if let Some(admin_id) = admin_id(app) {
                 UserList { admin_id, initial_dialog }
             } else {
-                p { "Administrator access is required." }
+                p { {tr("admin-administrator-access-is-required")} }
             }
         }
     }
@@ -121,11 +122,11 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
     rsx! {
         Card { class: "for-you-wave users-hero",
             div { class: "for-you-wave-copy",
-                h2 { "User accounts" }
-                p { "Control who can access your server and manage roles, passwords, sessions, and API keys." }
+                h2 { {tr("admin-user-accounts")} }
+                p { {tr("admin-control-who-can-access-your-server")} }
                 Button { onclick: move |_| dialog.set(Some(AccountDialog::Create)),
                     Plus { size: "1rem" }
-                    "Add user"
+                    {tr("admin-add-user")}
                 }
             }
             div { class: "for-you-wave-art", aria_hidden: "true",
@@ -134,14 +135,14 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
         }
             {query_view(listing, |(page, has_more)| rsx! {
                 div { class: "table-frame",
-                    table { class: "catalog-table user-table", role: "table", aria_label: "User accounts",
+                    table { class: "catalog-table user-table", role: "table", aria_label: tr("admin-user-accounts"),
                         thead { role: "rowgroup", tr { role: "row",
-                            th { scope: "col", "Username" }
-                            th { scope: "col", class: "user-role-col", "Role" }
-                            th { scope: "col", class: "user-date-col", "Created" }
-                            th { scope: "col", class: "user-date-col", "Updated" }
-                            th { scope: "col", class: "user-date-col", "Last sign-in" }
-                            th { scope: "col", class: "user-actions-col", "Actions" }
+                            th { scope: "col", {tr("account-username")} }
+                            th { scope: "col", class: "user-role-col", {tr("admin-role")} }
+                            th { scope: "col", class: "user-date-col", {tr("account-created")} }
+                            th { scope: "col", class: "user-date-col", {tr("discovery-updated")} }
+                            th { scope: "col", class: "user-date-col", {tr("account-last-sign-in")} }
+                            th { scope: "col", class: "user-actions-col", {tr("library-actions")} }
                         } }
                         tbody { role: "rowgroup",
                             for account in &page.items {
@@ -149,8 +150,8 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                                     let id = account.id;
                                     let username = account.name.clone();
                                     let role = match account.role.as_str() {
-                                        "admin" => "Administrator",
-                                        "member" => "Member",
+                                        "admin" => tr("account-administrator"),
+                                        "member" => tr("account-member"),
                                         role => role,
                                     };
                                     let name = [account.first_name.as_deref(), account.last_name.as_deref()]
@@ -168,9 +169,9 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                                             }
                                             td { role: "cell", class: "user-role", "{role}" }
                                             for (label, timestamp) in [
-                                                ("Created", Some(account.created_at)),
-                                                ("Updated", Some(account.updated_at)),
-                                                ("Last sign-in", account.last_login_at),
+                                                (tr("account-created"), Some(account.created_at)),
+                                                (tr("discovery-updated"), Some(account.updated_at)),
+                                                (tr("account-last-sign-in"), account.last_login_at),
                                             ] {
                                                 td { role: "cell", class: "user-date-col",
                                                     span { class: "compact-cell-label", "{label}" }
@@ -181,14 +182,14 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                                                 div { class: "user-row-actions",
                                                     Button {
                                                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                                                        aria_label: "Edit {account.name}", title: "Edit {account.name}",
+                                                        aria_label: format!("{} · {}",tr("admin-edit"),account.name), title: format!("{} · {}",tr("admin-edit"),account.name),
                                                         onclick: move |_| dialog.set(Some(AccountDialog::Edit(id))),
                                                         Pencil { size: "1rem" }
                                                     }
                                                     Button {
                                                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                                                        aria_label: "API keys for {account.name}",
-                                                        title: "API keys for {account.name}",
+                                                        aria_label: format!("{} · {}",tr("account-api-keys"),account.name),
+                                                        title: format!("{} · {}",tr("account-api-keys"),account.name),
                                                         onclick: move |_| {
                                                             if id == admin_id {
                                                                 nav.push(Route::Account {});
@@ -201,7 +202,7 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                                                     if account.role == "member" {
                                                         Button {
                                                             variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                                                            aria_label: "Delete {account.name}", title: "Delete {account.name}",
+                                                            aria_label: format!("{} · {}",tr("admin-delete-user"),account.name), title: format!("{} · {}",tr("admin-delete-user"),account.name),
                                                             onclick: move |_| dialog.set(Some(AccountDialog::Delete(id))),
                                                             Trash2 { size: "1rem" }
                                                         }
@@ -260,19 +261,19 @@ fn DeleteAccount(
         connection.managed_account(id).await
     });
     rsx! {
-        UserDialog { title: "Delete user", busy: busy(), on_close,
+        UserDialog { title: tr("admin-delete-user"), busy: busy(), on_close,
             {query_view(account, |account| {
                 if account.role != "member" {
                     return rsx! {
-                        p { role: "alert", "Administrator accounts cannot be deleted." }
+                        p { role: "alert", {tr("admin-administrator-accounts-cannot-be-deleted")} }
                     };
                 }
                 let name = &account.name;
                 let expected_name = name.clone();
                 let matches_name = *confirmation.read() == *name;
                 rsx! {
-                    p { "This permanently deletes the account, its playlists, and other personal data. Imported music stays in the library." }
-                    form { class: "user-form", aria_label: "Delete user",
+                    p { {tr("admin-this-permanently-deletes-the-account-its")} }
+                    form { class: "user-form", aria_label: tr("admin-delete-user"),
                         onsubmit: move |event: FormEvent| {
                             event.prevent_default();
                             if *busy.peek() || *confirmation.peek() != expected_name {
@@ -292,7 +293,7 @@ fn DeleteAccount(
                                 }
                                 match app.check(revision, result) {
                                     Ok(()) => {
-                                        toast.success("Account deleted.".into(), ToastOptions::new());
+                                        toast.success(tr("admin-account-deleted").into(), ToastOptions::new());
                                         on_deleted.call(());
                                     }
                                     Err(failure) => error.set(Some(error_message(&failure))),
@@ -300,9 +301,9 @@ fn DeleteAccount(
                             });
                         },
                         label {
-                            span { "Type " strong { "{name}" } " to confirm." }
+                            span { {crate::i18n::msg!("admin-confirm-name","name"=>name.to_string())} }
                             Input {
-                                aria_label: "Confirm username", name: "confirmation",
+                                aria_label: tr("admin-confirm-username"), name: "confirmation",
                                 autocomplete: "off", autocapitalize: "none", "spellcheck": "false",
                                 maxlength: 64, required: true, disabled: busy(),
                                 value: confirmation(),
@@ -317,10 +318,10 @@ fn DeleteAccount(
                         }
                         div { class: "user-edit-actions",
                             Button { r#type: "button", variant: ButtonVariant::Outline,
-                                disabled: busy(), onclick: move |_| on_close.call(()), "Cancel"
+                                disabled: busy(), onclick: move |_| on_close.call(()), {tr("account-cancel")}
                             }
                             Button { r#type: "submit", variant: ButtonVariant::Destructive,
-                                disabled: busy() || !matches_name, "Delete user"
+                                disabled: busy() || !matches_name, {tr("admin-delete-user")}
                             }
                         }
                     }
@@ -333,7 +334,7 @@ fn DeleteAccount(
 /// Ignore dismissal while a request or a nested confirmation is active.
 #[component]
 fn UserDialog(
-    #[props(default = "Edit user")] title: &'static str,
+    #[props(default = tr("admin-edit-user"))] title: &'static str,
     #[props(default)] busy: bool,
     #[props(default = true)] open: bool,
     on_close: EventHandler<()>,
@@ -351,7 +352,7 @@ fn UserDialog(
                     DialogTitle { "{title}" }
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        disabled: busy, aria_label: "Close dialog",
+                        disabled: busy, aria_label: tr("nav-close-dialog"),
                         onclick: move |_| on_close.call(()),
                         X { size: "1rem" }
                     }
@@ -369,7 +370,7 @@ fn AccountDate(timestamp: Option<i64>) -> Element {
         let (local, utc) = displayed_date(timestamp);
         rsx! { time { datetime: "{utc}", title: "{utc}", "{local}" } }
     } else {
-        rsx! { span { title: "Not recorded", aria_label: "Not recorded", "—" } }
+        rsx! { span { title: tr("admin-not-recorded"), aria_label: tr("admin-not-recorded"), "—" } }
     }
 }
 

@@ -28,6 +28,8 @@ macro_rules! resources {
             "\n",
             include_str!(concat!("../locales/", $lang, "/metadata.ftl")),
             "\n",
+            include_str!(concat!("../locales/", $lang, "/admin.ftl")),
+            "\n",
         )
     };
 }

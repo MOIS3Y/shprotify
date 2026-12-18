@@ -1,5 +1,6 @@
 //! Present server-owned interval schedules alongside native job progress.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{Check, Clock, LoaderCircle};
 use gloo_timers::future::TimeoutFuture;
@@ -70,15 +71,15 @@ pub(super) fn ScheduleStatus(
     });
     let now = now();
     let (today, _) = displayed_date(now);
-    let status = attempt_status(&schedule, job);
+    let (state, status) = attempt_status(&schedule, job);
     let interval = elapsed(i64::from(schedule.effective_interval_seconds));
     let reason = schedule.paused_reason.as_deref();
     let badge = if !schedule.enabled {
-        "Off".to_owned()
+        tr("player-off").to_owned()
     } else if reason.is_some() {
-        "Paused".to_owned()
+        tr("admin-paused").to_owned()
     } else {
-        format!("Every {interval}")
+        crate::i18n::msg!("admin-frequency","interval"=>interval)
     };
     let message = schedule
         .message
@@ -90,7 +91,7 @@ pub(super) fn ScheduleStatus(
             div { class: "server-schedule-header",
                 span { class: "server-schedule-title",
                     span { aria_hidden: "true", Clock { size: "1rem" } }
-                    "Automatic runs"
+                    {tr("admin-automatic-runs")}
                 }
                 span { class: "scan-state", "{badge}" }
             }
@@ -105,13 +106,13 @@ pub(super) fn ScheduleStatus(
                             if let Some(next) = schedule.next_run_at {
                                 div { class: "server-schedule-value",
                                     strong { class: "server-schedule-countdown",
-                                        if next > now { "In {elapsed(next - now)}" }
-                                        else { "Due now" }
+                                        if next > now { {crate::i18n::msg!("admin-countdown","interval"=>elapsed(next-now))} }
+                                        else { {tr("admin-due-now")} }
                                     }
                                     span { class: "muted", aria_hidden: "true", "·" }
                                     {schedule_time(next, &today)}
                                 }
-                            } else if matches!(status, "Starting" | "Running") {
+                            } else if matches!(state, "starting" | "running") {
                                 span { class: "server-schedule-value", role: "status",
                                     span { class: "picks-spinner", aria_hidden: "true",
                                         LoaderCircle { size: "1rem" }
@@ -119,18 +120,18 @@ pub(super) fn ScheduleStatus(
                                     "{status}…"
                                 }
                             } else {
-                                span { class: "muted", "Waiting for schedule" }
+                                span { class: "muted", {tr("admin-waiting-for-schedule")} }
                             }
                         }
                     }
                     if let Some(last) = schedule.last_run_at {
                         div { class: "server-schedule-item",
-                            span { class: "muted", "Last run" }
+                            span { class: "muted", {tr("admin-last-run")} }
                             div { class: "server-schedule-value",
                                 {schedule_time(last, &today)}
                                 span { class: "scan-state server-schedule-result",
-                                    "data-status": status.to_ascii_lowercase(),
-                                    if status == "Completed" {
+                                    "data-status": state,
+                                    if state == "completed" {
                                         span { aria_hidden: "true", Check { size: ".875rem" } }
                                     }
                                     "{status}"
@@ -162,22 +163,22 @@ fn schedule_time(timestamp: i64, today: &str) -> Element {
 fn attempt_status(
     schedule: &AutomationSchedule,
     job: Option<(i64, ScanStatus)>,
-) -> &'static str {
+) -> (&'static str, &'static str) {
     // Native jobs can finish before the scheduler records their outcome.
     let native_status = job
         .filter(|(id, _)| schedule.last_job_id == Some(*id))
         .map(|(_, status)| status);
     match (schedule.last_status.as_str(), native_status) {
         ("running", Some(ScanStatus::Completed)) | ("completed", _) => {
-            "Completed"
+            ("completed", tr("imports-completed"))
         }
         ("running", Some(ScanStatus::Failed | ScanStatus::Interrupted))
-        | ("failed", _) => "Failed",
-        ("dispatching", _) => "Starting",
-        ("running", _) => "Running",
-        ("deferred", _) => "Deferred",
-        ("paused", _) => "Paused",
-        _ => "Idle",
+        | ("failed", _) => ("failed", tr("imports-failed")),
+        ("dispatching", _) => ("starting", tr("admin-starting")),
+        ("running", _) => ("running", tr("discovery-running")),
+        ("deferred", _) => ("deferred", tr("admin-deferred")),
+        ("paused", _) => ("paused", tr("admin-paused")),
+        _ => ("idle", tr("admin-idle")),
     }
 }
 
@@ -189,15 +190,27 @@ fn unix_seconds() -> i64 {
 /// Format intervals for the compact schedule display.
 pub(super) fn elapsed(seconds: i64) -> String {
     match seconds {
-        0..=59 => format!("{seconds} s"),
-        60..=3_599 => format!("{} min", seconds / 60),
+        0..=59 => format!("{seconds} {}", tr("unit-second")),
+        60..=3_599 => format!("{} {}", seconds / 60, tr("unit-minute")),
         3_600..=86_399 if seconds % 3_600 >= 60 => {
-            format!("{} h {} min", seconds / 3_600, seconds % 3_600 / 60)
+            format!(
+                "{} {} {} {}",
+                seconds / 3_600,
+                tr("unit-hour"),
+                seconds % 3_600 / 60,
+                tr("unit-minute")
+            )
         }
-        3_600..=86_399 => format!("{} h", seconds / 3_600),
+        3_600..=86_399 => format!("{} {}", seconds / 3_600, tr("unit-hour")),
         _ if seconds % 86_400 >= 3_600 => {
-            format!("{} d {} h", seconds / 86_400, seconds % 86_400 / 3_600)
+            format!(
+                "{} {} {} {}",
+                seconds / 86_400,
+                tr("unit-day"),
+                seconds % 86_400 / 3_600,
+                tr("unit-hour")
+            )
         }
-        _ => format!("{} d", seconds / 86_400),
+        _ => format!("{} {}", seconds / 86_400, tr("unit-day")),
     }
 }
