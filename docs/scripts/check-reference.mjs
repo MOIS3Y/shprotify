@@ -7,9 +7,11 @@ import { Parser } from '@dbml/core'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const schema = JSON.parse(await readFile(resolve(root, 'public/openapi.json'), 'utf8'))
-const manifest = await readFile(resolve(root, '../crates/server/Cargo.toml'), 'utf8')
-const version = manifest.match(/^version\s*=\s*"([^"]+)"/m)?.[1]
-assert.equal(schema.info.version, version, 'OpenAPI/package version differs')
+const manifest = await readFile(resolve(root, '../Cargo.toml'), 'utf8')
+const workspace = manifest.split(/^\[workspace\.package\]\s*$/m)[1]?.split(/^\[/m)[0]
+const version = workspace?.match(/^version\s*=\s*"([^"]+)"/m)?.[1]
+assert(version, 'Missing workspace.package.version in Cargo.toml')
+assert.equal(schema.info.version, version, 'OpenAPI/workspace version differs')
 
 // Normalize numeric examples and placeholder names to a single route key.
 function routeKey(method, path) {

@@ -1,11 +1,12 @@
 # Static bilingual site, independent of the server's runtime closure.
 {
   pkgs,
+  version,
   basePath ? "/shprotify/",
 }:
 pkgs.buildNpmPackage {
   pname = "shprotify-docs";
-  version = (builtins.fromJSON (builtins.readFile ../docs/package.json)).version;
+  inherit version;
 
   src = pkgs.lib.fileset.toSource {
     root = ../.;
@@ -13,7 +14,7 @@ pkgs.buildNpmPackage {
       ../docs
       ../examples/shprotify.toml
       ../crates/server/migrations
-      ../crates/server/Cargo.toml
+      ../Cargo.toml
     ];
   };
   postUnpack = ''

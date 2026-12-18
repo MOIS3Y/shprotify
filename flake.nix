@@ -19,8 +19,10 @@
       let
         pkgs = nixpkgs.legacyPackages.${system};
         craneLib = crane.mkLib pkgs;
-        cargoManifest = fromTOML (builtins.readFile ./crates/server/Cargo.toml);
-        cargoPackage = cargoManifest.package;
+        workspace = (pkgs.lib.importTOML ./Cargo.toml).workspace.package;
+        cargoPackage = (pkgs.lib.importTOML ./crates/server/Cargo.toml).package // {
+          inherit (workspace) version license;
+        };
         runtimeTools = with pkgs; [
           yt-dlp
           ffmpeg-headless
@@ -84,11 +86,15 @@
           }
         );
 
-        web = import ./nix/web.nix { inherit pkgs craneLib; };
+        web = import ./nix/web.nix {
+          inherit pkgs craneLib;
+          inherit (workspace) version;
+        };
 
         shprotify =
-          pkgs.runCommand "shprotify-${cargoPackage.version}"
+          pkgs.runCommand "shprotify-${workspace.version}"
             {
+              inherit (workspace) version;
               nativeBuildInputs = [ pkgs.makeWrapper ];
               inherit (server) meta;
             }
@@ -104,7 +110,10 @@
           inherit pkgs shprotify cargoPackage;
         };
 
-        documentation = pkgs.callPackage ./nix/docs.nix { inherit pkgs; };
+        documentation = pkgs.callPackage ./nix/docs.nix {
+          inherit pkgs;
+          inherit (workspace) version;
+        };
 
         mkApp =
           drv:

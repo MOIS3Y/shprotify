@@ -8,3 +8,16 @@ members = [
   "crates/web",
 ]
 default-members = ["crates/server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+repository = "https://github.com/MOIS3Y/shprotify"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+shprotify-core = { path = "crates/core" }
+shprotify-i18n = { path = "crates/i18n" }
+shprotify-sdk = { path = "crates/sdk" }

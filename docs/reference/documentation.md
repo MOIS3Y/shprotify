@@ -56,7 +56,7 @@ fix in `.vitepress/config.ts` can be removed. Run `npm audit` after
 dependency changes.
 :::
 
-## Update OpenAPI
+## Update OpenAPI {#openapi}
 
 After editing routes or schemas, build the server from the repository root:
 

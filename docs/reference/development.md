@@ -127,6 +127,65 @@ Keep contracts and important constraints next to the Rust code in
 the matching pages in both languages. For an API or migration change,
 check whether you need to [regenerate a reference](./documentation.md).
 
+## Working with Git {#git}
+
+Start from the latest `main` and create a branch for one task. For example,
+use `fix/player-queue` for a playback queue fix.
+
+```sh
+git fetch origin
+git switch --no-track -c fix/player-queue origin/main
+```
+
+Keep a change, its tests and the relevant documentation in the same commit.
+Save unrelated cleanup for another change. Review `git status --short` and
+`git diff --cached` before committing. Run `git diff --cached --check` to
+catch whitespace errors and leftover conflict markers.
+
+### Commit messages
+
+Write in English using [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
+The subject appears in release notes. Make it understandable to someone
+who hasn't read the issue.
+
+```text
+fix(player): skip unavailable tracks in the queue
+
+A file can disappear after playback starts. Keep the remaining
+tracks in order and let the listener continue using the player.
+```
+
+- Start with a type. Optionally add a short scope in parentheses, such as
+  `player`, `api`, `web` or `nix`. Look at recent commits for familiar names.
+- Follow the colon with a space. Start the description with a lowercase
+  imperative verb and omit the final period.
+- Aim for at most 79 characters per line, including the subject prefix.
+  Keep URLs and long identifiers intact.
+- A subject alone is fine for a small change. When context matters, leave
+  a blank line and explain the motivation, constraints or impact.
+
+The type determines the release notes section. See `cliff.toml` for the groups.
+
+| Type | When to use it |
+| --- | --- |
+| `feat` | A new capability |
+| `fix`, `revert` | A bug fix or a reversal of an earlier change |
+| `perf` | Faster execution or lower resource use |
+| `docs` | Documentation and examples |
+| `build`, `ci` | Builds and dependencies, or automated checks and publishing |
+| `refactor`, `style` | Restructuring or formatting without changing behavior |
+| `test`, `chore` | Tests or project maintenance |
+
+Discuss breaking changes first. Put `!` before the colon and add a
+`BREAKING CHANGE:` footer after a blank line with migration instructions.
+For example, a hypothetical option rename might look like this.
+
+```text
+refactor(config)!: rename the web asset directory option
+
+BREAKING CHANGE: Replace web.path with web.directory in shprotify.toml.
+```
+
 ## Describe the contribution
 
 In the pull request, explain the problem, what happens after the change
@@ -157,12 +216,45 @@ stable release. For unreleased changes, run `just server` or
 Dependabot checks Nix flake inputs and GitHub Actions versions once
 a month and proposes updates in pull requests.
 
+## Versioning {#versioning}
+
+Set the Shprotify version once in `[workspace.package]` in the root
+`Cargo.toml`. The server, Web, SDK, Core and i18n inherit it with
+`version.workspace = true`. Internal dependencies use paths declared in
+`[workspace.dependencies]`. Nix packages, including both site builds,
+and the Docker image tag use the same release number.
+
+Use `X.Y.Z` to plan a release. During `0.x` development, use a patch release
+(`0.1.1`) for compatible fixes and a minor release (`0.2.0`) for new features.
+Include any steps administrators need to take in the release notes.
+After `1.0.0`, breaking changes to the public contract require a major
+version bump.
+
+### Server and HTTP API versions
+
+Upgrading from `0.1.0` to `0.2.0` changes the server version and OpenAPI
+`info.version`. Compatible routes stay under `/api/v1`. Clients check
+`api_version` and the features they need in the
+[capabilities response](../clients/overview.md). Keep the client usable
+when an older server doesn't advertise a new feature.
+
+### Future clients
+
+Standalone applications can ship on independent schedules. Set the client's
+own `package.version` and continue inheriting shared metadata and dependencies.
+Reserve tags such as `desktop-v0.1.0`, `tui-v0.1.0` or `android-v0.1.0`
+for their releases. The current publishing workflow handles only the main
+product's `vX.Y.Z` tags. Each client will need its own release process.
+
 ## Publishing a release
 
-Set the desired version in `crates/server/Cargo.toml` and update `Cargo.lock`
-if the
-version changed. With git-cliff installed, preview the release notes from
-the repository root using `git cliff --unreleased`.
+1. Change `workspace.package.version` in the root `Cargo.toml`.
+2. Run `cargo update --workspace` and review the changes in `Cargo.lock`.
+3. [Refresh the OpenAPI snapshot](./documentation.md#openapi) even if the
+   routes stayed the same. Review the diff and run
+   `nix flake check --no-update-lock-file`.
+4. Commit the verified changes. With git-cliff installed, run
+   `git cliff --unreleased` at the repository root to preview the release notes.
 
 Tag the checked commit with the matching `vX.Y.Z` and push the tag.
 For example, for version `0.1.0` use these commands.
@@ -172,7 +264,7 @@ git tag -a v0.1.0 -m "Shprotify 0.1.0"
 git push origin v0.1.0
 ```
 
-Actions checks the tag against `crates/server/Cargo.toml`, tests the Linux
+Actions checks the tag against `Cargo.toml`, tests the Linux
 amd64 image,
 pushes the versioned image to GHCR and creates a GitHub release with notes
 from git-cliff. The highest stable tag also updates the `latest` image.

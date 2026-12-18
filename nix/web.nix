@@ -1,5 +1,9 @@
 # Static Dioxus bundle, built independently of the native server.
-{ pkgs, craneLib }:
+{
+  pkgs,
+  craneLib,
+  version,
+}:
 let
   inherit (pkgs) lib;
   root = ../.;
@@ -10,7 +14,7 @@ let
     pkgs.wasm-bindgen-cli;
   args = {
     pname = "shprotify-web";
-    version = (lib.importTOML ../crates/server/Cargo.toml).package.version;
+    inherit version;
     src = lib.cleanSourceWith {
       src = root;
       filter =

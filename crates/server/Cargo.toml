@@ -1,14 +1,14 @@
 [package]
 name = "shprotify"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.99"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 description = "Server for the Shprotify music streaming service"
-repository = "https://github.com/MOIS3Y/shprotify"
-license = "GPL-3.0-only"
+repository.workspace = true
+license.workspace = true
 keywords = ["audio", "music", "self-hosted", "server", "streaming"]
 categories = ["multimedia::audio", "web-programming::http-server"]
-publish = false
+publish.workspace = true
 
 [dependencies]
 anyhow = "1.0.104"
