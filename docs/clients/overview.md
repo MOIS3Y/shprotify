@@ -15,10 +15,10 @@ API="$SERVER/api/v1"
 curl -fsS "$API/capabilities"
 ```
 
-This request works before sign-in. The response includes `api_version`,
-`server_version`, catalog visibility and limits for pages, batch calls
-and collections. Use `downloads_enabled` and `automation_enabled` to
-decide which controls to show.
+This request works before sign-in. The response includes the server
+and API versions, page sizes and batch limits. Check `link_imports_enabled`
+and `youtube_imports_enabled` separately. The administrator can enable
+either import method independently.
 
 ## 2. Sign in and check the account
 

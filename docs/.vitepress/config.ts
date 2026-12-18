@@ -67,10 +67,11 @@ function navigation(ru: boolean) {
   }
   return {
     nav: [
-      item('guide/quick-start', 'Server guide', 'Сервер'),
-      item('clients/apps', 'Clients', 'Клиенты'),
+      item('guide/quick-start', 'Quick start', 'Быстрый старт'),
+      item('clients/apps', 'Player', 'Плеер'),
+      item('guide/configuration', 'Server', 'Сервер'),
+      item('clients/overview', 'Developers', 'Разработка'),
       item('reference/api', 'API', 'API'),
-      item('reference/development', 'Contributing', 'Разработка'),
     ],
     sidebar,
   }
@@ -79,7 +80,7 @@ function navigation(ru: boolean) {
 export default defineConfig({
   base,
   title: 'Shprotify',
-  description: 'Self-hosted music server. Installation and API documentation.',
+  description: 'An open-source music streaming service you can host on your own server.',
   lang: 'en',
   cleanUrls: false,
   appearance: 'dark',
@@ -111,7 +112,7 @@ export default defineConfig({
     },
     ru: {
       label: 'Русский', lang: 'ru',
-      description: 'Музыкальный сервер Shprotify. Установка и документация API.',
+      description: 'Музыкальный сервис с открытым исходным кодом для вашего сервера.',
       themeConfig: {
         ...navigation(true),
         outline: { level: [2, 3], label: 'На этой странице' },

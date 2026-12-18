@@ -33,7 +33,7 @@ Compose maps each path on the host to a path inside the container:
 | --- | --- | --- |
 | `./data/` | `/data/` | Read and write for UID/GID 1000 |
 | `./music/` | `/music/` | Read-only |
-| `./config/shprotify.toml` | `/config/shprotify.toml` | Read-only when using TOML |
+| `./config/shprotify.toml` | `/config/shprotify/shprotify.toml` | Read-only when using TOML |
 
 > [!TIP]
 > If you mount `/srv/music:/music:ro`, use `/music` in Shprotify's
@@ -57,7 +57,8 @@ from the `session_ttl_seconds` setting. Quote values in YAML.
 Pass a list as a single string:
 
 ```yaml
-SHPROTIFY_LIBRARY__DIRECTORIES: '["/music", "/archive"]'
+SHPROTIFY_LIBRARY__EXTERNAL__SOURCES: >-
+  [{id="music",directory="/music"},{id="archive",directory="/archive"}]
 ```
 
 For each folder, tell Docker where to mount it from.
@@ -81,8 +82,8 @@ user (UID 1000) needs read access to this file.
 <<< ../public/examples/shprotify.toml{toml}
 
 Replace the contents of `compose.yaml` with the example below.
-Keep your existing `data/` and `music/` folders. This version mounts
-the TOML file and starts the server with `--config /config/shprotify.toml`.
+Keep your existing `data/` and `music/` folders. The server reads the
+configuration from `/config/shprotify/shprotify.toml` inside the container.
 
 <<< ../public/examples/compose.config.yaml{yaml}
 

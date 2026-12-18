@@ -13,10 +13,9 @@ artists and tracks based on what I listen to and add to my favorites.
 I built Shprotify to bring recommendations to my own library and spend
 less time searching for new music by hand.
 
-I chose to build a server for the library, playback and recommendations,
-with the player as a separate app. Anyone can write a client and decide
-how it looks and what it should do. The code is open source, so you can
-reuse parts of the project or adapt the whole server to suit you.
+Shprotify includes a web player that uses the same HTTP API available to
+developers. You can also run the server without the web player and build
+your own client. The project is open source.
 
 > [!IMPORTANT] Disclaimer
 > The author of Shprotify does not support piracy. Please add music you've
@@ -47,9 +46,8 @@ and listening history.
 ## What you need
 
 To run the server, use a computer with Docker and enough disk space for
-your music and the database. To listen, use a player that can connect to
-Shprotify and play the formats in your collection. The server streams
-the audio files as they are.
+your music and the database. Choose a browser that supports the audio
+formats in your collection. Shprotify streams the original files.
 
 ## Choose a guide
 

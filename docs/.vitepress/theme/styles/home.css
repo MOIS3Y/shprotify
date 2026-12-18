@@ -1,114 +1,106 @@
 .VPHomeHero {
   overflow-x: clip;
   --vp-home-hero-image-background-image: radial-gradient(
-    ellipse at 42% 52%,
-    color-mix(in srgb, var(--color-accent) 28%, transparent),
-    transparent 74%
+    closest-side,
+    color-mix(in srgb, var(--color-accent) 32%, transparent),
+    transparent
   );
-  --vp-home-hero-image-filter: blur(28px);
 }
 
 .VPHomeHero .image-container {
+  display: grid;
+  place-items: center;
   transform: none;
 }
 
 .VPHomeHero .image-bg {
-  width: min(265px, 82vw);
-  height: min(265px, 82vw);
-}
-
-.VPHomeHero .image-src {
-  width: min(100%, 390px);
-  max-width: none;
-  max-height: none;
+  width: min(58vw, 42rem);
+  height: auto;
+  aspect-ratio: 1;
 }
 
 .VPHomeHero .name {
-  font-size: 24px;
-  line-height: 1.5;
-}
-
-.VPHomeHero .text {
-  font-size: 48px;
-  line-height: 1.12;
-  letter-spacing: -0.03em;
+  font-size: clamp(3rem, 6.5vw, 5.5rem);
+  line-height: 1.1;
+  letter-spacing: -.05em;
   font-weight: 750;
 }
 
 .VPHomeHero .tagline {
-  max-width: 650px;
-  font-size: 20px;
-  line-height: 1.6;
+  max-width: 34rem;
+  font-size: clamp(1.05rem, 1.7vw, 1.3rem);
+  line-height: 1.55;
   font-weight: 400;
+  text-wrap: pretty;
 }
 
 .VPHomeHero .actions {
-  padding-top: 28px;
+  padding-top: 1.75rem;
 }
 
-.VPFeature {
+.VPHomeHero .VPButton.medium {
+  border-radius: .55rem;
+}
+
+.VPHomeFeatures .VPFeature {
+  background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: 12px;
-  background: var(--vp-c-bg-soft);
+  border-radius: 1rem;
 }
 
-.VPFeature .title {
-  font-size: 18px;
-  font-weight: 700;
+.VPHomeFeatures .VPFeature:hover {
+  border-color: var(--color-accent);
 }
 
-.VPFeature .details {
-  font-size: 15px;
-  line-height: 1.7;
+.VPHomeFeatures .icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: .65rem;
+  background: var(--vp-c-brand-soft);
 }
 
-.VPHomeFeatures .VPFeature .icon {
-  background-color: var(--vp-c-brand-soft);
+.VPHomeFeatures .title {
+  font-size: 1.2rem;
+  font-weight: 680;
+  letter-spacing: -.02em;
+}
+
+.VPHomeFeatures .details {
+  font-size: .95rem;
+  line-height: 1.6;
+  text-wrap: pretty;
 }
 
 @media (min-width: 960px) {
+  .VPHomeHero .container {
+    align-items: center;
+  }
+
   .VPHomeHero.has-image .main {
-    flex: 0 1 592px;
-    width: 58%;
+    flex: 0 1 36rem;
+    width: 55%;
   }
 
   .VPHomeHero .image {
-    min-width: 38%;
-  }
-
-  .VPHomeHero .image-bg {
-    width: min(460px, 48vw);
-    height: min(460px, 48vw);
-  }
-
-  .VPHomeHero .text {
-    max-width: 850px;
-    font-size: 64px;
+    min-width: 40%;
   }
 }
 
 @media (max-width: 959px) {
   .VPHomeHero .image {
-    margin: -20px 0 10px;
+    margin: -1rem 0 1.5rem;
   }
 
   .VPHomeHero .image-container {
-    width: min(100%, 256px);
-    height: 224px;
+    width: 100%;
+    height: auto;
   }
 
-  .VPHomeHero .image-src {
-    width: 224px;
-    max-width: 100%;
-  }
-}
-
-@media (max-width: 639px) {
-  .VPHomeHero .text {
-    font-size: 38px;
+  .VPHomeHero .image-bg {
+    width: min(85vw, 25rem);
   }
 
-  .VPHomeHero .tagline {
-    font-size: 18px;
+  .VPHomeHero.has-image .tagline {
+    margin-inline: auto;
   }
 }

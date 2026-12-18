@@ -32,7 +32,7 @@ Compose связывает папки хоста с путями внутри к
 | --- | --- | --- |
 | `./data/` | `/data/` | Чтение и запись для UID/GID 1000 |
 | `./music/` | `/music/` | Только чтение |
-| `./config/shprotify.toml` | `/config/shprotify.toml` | Только чтение, если подключён TOML |
+| `./config/shprotify.toml` | `/config/shprotify/shprotify.toml` | Только чтение, если подключён TOML |
 
 > [!TIP]
 > Если подключите `/srv/music:/music:ro`, в настройках Shprotify укажите
@@ -56,7 +56,8 @@ SHPROTIFY_AUTH__SESSION_TTL_SECONDS: "604800"
 Список тоже передаётся одной строкой:
 
 ```yaml
-SHPROTIFY_LIBRARY__DIRECTORIES: '["/music", "/archive"]'
+SHPROTIFY_LIBRARY__EXTERNAL__SOURCES: >-
+  [{id="music",directory="/music"},{id="archive",directory="/archive"}]
 ```
 
 Для каждой папки укажите, откуда Docker должен её подключить.
@@ -80,8 +81,8 @@ docker compose up -d
 <<< ../../public/examples/shprotify.toml{toml}
 
 Замените содержимое `compose.yaml` примером ниже. Папки `data/` и
-`music/` остаются на месте. Новый вариант подключает TOML и передаёт
-серверу `--config /config/shprotify.toml`.
+`music/` остаются на месте. Сервер автоматически прочитает файл
+по пути `/config/shprotify/shprotify.toml` внутри контейнера.
 
 <<< ../../public/examples/compose.config.yaml{yaml}
 

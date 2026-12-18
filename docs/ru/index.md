@@ -1,46 +1,42 @@
 ---
 layout: home
-title: Музыкальный сервер
+title: Музыкальный сервис с открытым исходным кодом
 hero:
   name: Shprotify
-  text: Музыкальный сервер
-  tagline: Храните музыку на своём сервере, собирайте плейлисты и находите новые треки.
-  image:
-    src: /home/record.webp
-    alt: ''
+  tagline: Музыкальный сервис с открытым исходным кодом для вашего сервера. Слушайте свою коллекцию как в стриминге. Какие альбомы и версии песен останутся в каталоге, решаете вы.
   actions:
     - theme: brand
       text: Быстрый старт
       link: /ru/guide/quick-start
     - theme: alt
-      text: О Shprotify
+      text: О проекте
       link: /ru/guide/introduction
 features:
-  - icon:
-      src: /home/server.svg
-      width: 24
-      height: 24
-      wrap: true
-    title: Руководство по серверу
-    details: Как добавить музыку, поделиться библиотекой и сделать резервную копию.
-    link: /ru/guide/configuration
-    linkText: Настройки сервера
   - icon:
       src: /home/player.svg
       width: 24
       height: 24
       wrap: true
-    title: Клиентские приложения
-    details: Плееры для прослушивания музыки с вашего сервера Shprotify.
+    title: Слушателям
+    details: Не знаете, что включить? Shprotify соберёт для вас микс из знакомых треков и подскажет, чем пополнить коллекцию.
     link: /ru/clients/apps
-    linkText: О приложениях
+    linkText: Как начать слушать
+  - icon:
+      src: /home/server.svg
+      width: 24
+      height: 24
+      wrap: true
+    title: Администраторам
+    details: Объедините музыку из разных папок в одну медиатеку для всей семьи. Файлы останутся на своих местах, а у каждого будут свои плейлисты и рекомендации.
+    link: /ru/guide/configuration
+    linkText: Настроить сервер
   - icon:
       src: /home/code.svg
       width: 24
       height: 24
       wrap: true
-    title: Участвовать в проекте
-    details: Как устроен проект и с чего начать, если хотите помочь.
-    link: /ru/reference/development
-    linkText: Руководство разработчика
+    title: Разработчикам
+    details: Создайте плеер под себя. Через HTTP API ему сразу доступны ваша медиатека, поиск и персональные подборки.
+    link: /ru/clients/overview
+    linkText: Первые запросы к API
 ---

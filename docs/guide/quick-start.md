@@ -87,45 +87,22 @@ hides the characters as you type.
 
 ## 5. Add music to the library
 
-Open <a href="http://localhost:3000/docs" target="_blank" rel="noreferrer">Swagger</a> in your browser.
-The steps below show how to start a scan and see what was added.
-If your client can manage the library, you can do this from the app.
+Open the <a href="http://localhost:3000/" target="_blank" rel="noreferrer">web player</a> and sign in with the
+administrator account you just created.
 
-### Sign in
+1. Go to **Server** and open **Library scans**.
+2. Select **Scan library** and wait for the scan to finish.
+3. Open **Tracks**, select **External Library** and play a song.
 
-1. Open **Authentication** → `POST /api/v1/auth/login`.
-2. Click **Try it out**. Paste the JSON below into the request box,
-   replace the name and password with your own, then click **Execute**.
-
-   ```json
-   {
-     "name": "alice",
-     "password": "your-password"
-   }
-   ```
-
-3. Copy the value of `access_token` from the response. Click **Authorize**
-   at the top of the page, paste the token and confirm.
-
-### Scan your music
-
-1. Under **Admin: Library**, open `POST /api/v1/library/scans` and click
-   **Try it out** → **Execute**. Copy the number in the `id` field.
-2. In the same section, open `GET /api/v1/library/scans/{id}`, enter
-   that number and run the request. If the scan is still running,
-   check again in a few seconds. The scan is done when `status`
-   is `completed`.
-3. Open **Recordings** → `GET /api/v1/recordings` and run the request.
-   The imported recordings appear in the `items` list.
-
-If the list is empty or the scan reports errors, check the folder path,
-its read permissions and the [scan report](./library.md#import-a-folder).
+If the list is empty, check that `music/` contains audio files and
+the container can read them. See the [scan report](./library.md#import-a-folder)
+for details.
 
 ## What's next
 
 Your server is running and the first tracks are in the library.
 
-- [Connect a player](../clients/apps.md)
+- [Use the web player](../clients/apps.md)
 - [Add users](./accounts.md)
 - [Change server settings](./configuration.md)
 - [Back up and update the server](./operations.md)
