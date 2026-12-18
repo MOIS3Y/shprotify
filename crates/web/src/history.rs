@@ -45,10 +45,10 @@ pub(crate) fn HistoryPage() -> Element {
             Tabs { default_value: "library",
                 TabList { class: "for-you-tabs", aria_label: tr("nav-history"),
                     TabTrigger { value: "library", index: 0usize, id: "history-library-tab",
-                        {tr("library-from-your-library")}
+                        {tr("history-from-your-library")}
                     }
                     TabTrigger { value: "discovery", index: 1usize, id: "history-discovery-tab",
-                        {tr("library-beyond-your-library")}
+                        {tr("history-beyond-your-library")}
                     }
                 }
                 TabContent { value: "library", index: 0usize, class: "for-you-panel listening-history-panel",
@@ -114,7 +114,7 @@ fn ListeningHistory(browse: HistoryBrowse) -> Element {
 
     rsx! {
         HistoryCard {
-            description: tr("library-revisit-tracks-you-played-and-see"),
+            description: tr("history-intro"),
             on_refresh: move |_| {
                 if *offset.peek() == 0 { query.restart(); }
                 else { offset.set(0); }
@@ -128,23 +128,23 @@ fn ListeningHistory(browse: HistoryBrowse) -> Element {
                         HistoryNoMatches { browse }
                     } else if page.items.is_empty() {
                         EmptyState {
-                            title: if offset() == 0 { {tr("library-no-library-plays-yet")} } else { {tr("library-no-plays-on-this-page")} },
+                            title: if offset() == 0 { {tr("history-no-library-plays-yet")} } else { {tr("history-no-plays-on-this-page")} },
                             icon: rsx! { History { size: "1.25rem" } },
                             if offset() == 0 {
-                                p { {tr("library-tracks-you-play-from-your-library")} }
+                                p { {tr("history-empty-hint")} }
                                 Link { to: Route::Tracks { browse: Default::default() }, class: "for-you-link",
-                                    {tr("library-browse-tracks")}
+                                    {tr("favorites-browse-tracks")}
                                 }
                             }
                         }
                     } else {
                         div { class: "table-frame",
-                            table { class: "catalog-table tracks-table history-table", aria_label: tr("library-listening-history"),
+                            table { class: "catalog-table tracks-table history-table", aria_label: tr("history-listening-history"),
                                 thead { tr {
                                     th { scope: "col", {tr("library-title")} }
                                     th { scope: "col", class: "track-artist-cell", {tr("library-artist")} }
-                                    HistorySortHeader { browse, descending: HistoryOrder::Newest, label: tr("library-played-at"), class: "history-date-cell" }
-                                    HistorySortHeader { browse, descending: HistoryOrder::MostListened, label: tr("library-listened"), class: "history-listened-cell" }
+                                    HistorySortHeader { browse, descending: HistoryOrder::Newest, label: tr("history-played-at"), class: "history-date-cell" }
+                                    HistorySortHeader { browse, descending: HistoryOrder::MostListened, label: tr("history-listened"), class: "history-listened-cell" }
                                     th { scope: "col", class: "track-quality-cell", {tr("library-quality")} }
                                     th { scope: "col", class: "track-controls-cell", {tr("library-playback")} }
                                 } }
@@ -174,11 +174,11 @@ fn HistoryCard(
     rsx! {
         Card { class: "for-you-wave history-card",
             div { class: "for-you-wave-copy",
-                h2 { {tr("library-listening-history")} }
+                h2 { {tr("history-listening-history")} }
                 p { "{description}" }
                 Button { variant: ButtonVariant::Primary, onclick: on_refresh,
                     RefreshCw { size: "1rem" }
-                    {tr("library-refresh")}
+                    {tr("common-refresh")}
                 }
             }
             div { class: "for-you-wave-art", aria_hidden: "true",
@@ -193,10 +193,10 @@ fn HistoryCard(
 fn HistoryNoMatches(browse: HistoryBrowse) -> Element {
     rsx! {
         EmptyState {
-            title: tr("library-no-matching-plays"),
+            title: tr("history-no-matching-plays"),
             icon: rsx! { dioxus_icons::lucide::Search { size: "1.25rem" } },
             Button { variant: ButtonVariant::Ghost, onclick: move |_| browse.clear(),
-                {tr("library-clear-filters")}
+                {tr("common-clear-filters")}
             }
         }
     }
@@ -218,7 +218,7 @@ fn history_row(
     current: Option<i64>,
 ) -> Element {
     let status = if event.recording_id.is_none() {
-        tr("library-removed-from-library")
+        tr("history-removed-from-library")
     } else {
         tr("library-audio-unavailable")
     };
@@ -271,13 +271,12 @@ fn history_row(
 /// Pair elapsed listening time with the playback classification.
 fn listened(heard: &str, kind: PlaybackKind) -> Element {
     let (label, title) = match kind {
-        PlaybackKind::Full => (
-            tr("library-counted"),
-            tr("library-counted-toward-your-listening-profile"),
-        ),
+        PlaybackKind::Full => {
+            (tr("history-counted"), tr("history-counted-hint"))
+        }
         PlaybackKind::Short => (
-            tr("library-short"),
-            tr("library-below-the-listening-threshold"),
+            tr("history-short"),
+            tr("history-below-the-listening-threshold"),
         ),
     };
     rsx! {

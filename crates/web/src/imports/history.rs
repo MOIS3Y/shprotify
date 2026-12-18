@@ -101,7 +101,7 @@ pub(super) fn DownloadHistory(
                         else if source == Some(ImportSource::Upload) { tr("imports-no-uploads-yet") }
                         else { tr("imports-no-imports-yet") },
                         if offset() == 0 && filter.read().query.is_empty() && filter.read().status.is_none() {
-                            p { {tr("imports-your-activity-will-appear-here-when")} }
+                            p { {tr("imports-history-empty-hint")} }
                         }
                     }
                 } else {
@@ -111,12 +111,12 @@ pub(super) fn DownloadHistory(
                             thead { role: "rowgroup", tr { role: "row",
                                 if history_only {
                                     history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Track, label: tr("library-track") }
-                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Started, label: tr("imports-started") }
+                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Started, label: tr("common-started") }
                                     th { scope: "col", {tr("library-status")} }
-                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Source, label: tr("discovery-source") }
-                                    th { scope: "col", {tr("library-actions")} }
+                                    history_filters::SortHeader { filter, offset, sort: ImportHistorySort::Source, label: tr("common-source") }
+                                    th { scope: "col", {tr("history-actions")} }
                                 } else {
-                                    for label in [tr("library-track"), tr("imports-started"), tr("library-status"), tr("discovery-source"), tr("library-actions")] {
+                                    for label in [tr("library-track"), tr("common-started"), tr("library-status"), tr("common-source"), tr("history-actions")] {
                                         th { scope: "col", "{label}" }
                                     }
                                 }
@@ -181,7 +181,7 @@ fn HistoryRow(
     let review_label = if active {
         tr("imports-view-progress")
     } else {
-        tr("discovery-continue-review")
+        tr("wishlist-continue-review")
     };
     rsx! {
         tr { role: "row",

@@ -254,10 +254,10 @@ pub(super) fn BatchUpload(
                             tr { role: "row",
                                 th { scope: "col", aria_label: tr("imports-selection") }
                                 th { scope: "col", {tr("library-track")} }
-                                th { scope: "col", {tr("imports-started")} }
+                                th { scope: "col", {tr("common-started")} }
                                 th { scope: "col", {tr("library-status")} }
-                                th { scope: "col", {tr("discovery-source")} }
-                                th { scope: "col", {tr("library-actions")} }
+                                th { scope: "col", {tr("common-source")} }
+                                th { scope: "col", {tr("history-actions")} }
                             }
                         }
                         tbody { role: "rowgroup",
@@ -304,7 +304,7 @@ pub(super) fn BatchUpload(
                                     td { role: "cell", class: "download-actions-cell",
                                         if let State::Ready(ImportJob { id, .. }) = row.state {
                                             Button { variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                                                title: tr("discovery-continue-review"), aria_label: format!("{} · {}",tr("imports-review"),row.name),
+                                                title: tr("wishlist-continue-review"), aria_label: format!("{} · {}",tr("imports-review"),row.name),
                                                 disabled: busy, onclick: move |_| {
                                                     reviewing.set(Some(index));
                                                     review_id.set(Some(id));
@@ -576,7 +576,7 @@ fn row_status(row: &Row) -> Element {
             return rsx! { span { class: "scan-state", {tr("imports-already-in-library")} } };
         }
         State::Finished(job) if job.status == ImportStatus::Completed => {
-            return rsx! { span { class: "scan-state", "data-status": "completed", {tr("player-added")} } };
+            return rsx! { span { class: "scan-state", "data-status": "completed", {tr("playlists-added")} } };
         }
         State::Finished(job) => job.status,
         State::Failed => ImportStatus::Failed,

@@ -75,7 +75,7 @@ pub(super) fn ScheduleStatus(
     let interval = elapsed(i64::from(schedule.effective_interval_seconds));
     let reason = schedule.paused_reason.as_deref();
     let badge = if !schedule.enabled {
-        tr("player-off").to_owned()
+        tr("common-off").to_owned()
     } else if reason.is_some() {
         tr("admin-paused").to_owned()
     } else {
@@ -170,12 +170,12 @@ fn attempt_status(
         .map(|(_, status)| status);
     match (schedule.last_status.as_str(), native_status) {
         ("running", Some(ScanStatus::Completed)) | ("completed", _) => {
-            ("completed", tr("imports-completed"))
+            ("completed", tr("common-completed"))
         }
         ("running", Some(ScanStatus::Failed | ScanStatus::Interrupted))
-        | ("failed", _) => ("failed", tr("imports-failed")),
+        | ("failed", _) => ("failed", tr("common-failed")),
         ("dispatching", _) => ("starting", tr("admin-starting")),
-        ("running", _) => ("running", tr("discovery-running")),
+        ("running", _) => ("running", tr("common-running")),
         ("deferred", _) => ("deferred", tr("admin-deferred")),
         ("paused", _) => ("paused", tr("admin-paused")),
         _ => ("idle", tr("admin-idle")),

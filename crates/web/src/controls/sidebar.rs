@@ -324,7 +324,7 @@ pub(crate) fn SidebarAccount(
                             navigator.push(Route::Account {});
                         },
                         UserRound { size: "1rem" }
-                        {tr("account-account")}
+                        {tr("account-heading")}
                     }
                     if is_admin {
                         DropdownMenuItem::<()> {

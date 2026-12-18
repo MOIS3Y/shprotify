@@ -224,7 +224,7 @@ fn MetadataBody(
             {query_view(query, |metadata| rsx! {
                 Tabs { class: "metadata-tabs", default_value: "manual", disabled: saving,
                     hidden: deleting(),
-                    TabList { class: "for-you-tabs", aria_label: tr("metadata-metadata-editor"),
+                    TabList { class: "for-you-tabs", aria_label: tr("metadata-editor"),
                         TabTrigger { value: "manual", index: 0usize, {tr("metadata-details")} }
                         TabTrigger { value: "lookup", index: 1usize, "MusicBrainz" }
                         TabTrigger { value: "artwork", index: 2usize, {tr("metadata-artwork")} }
@@ -233,7 +233,7 @@ fn MetadataBody(
                         ManualMetadata {
                             key: "{metadata.version}", kind, id,
                             metadata: metadata.clone(), artists, saving,
-                            on_saved: move |_| on_saved.call(tr("metadata-metadata-saved").into()),
+                            on_saved: move |_| on_saved.call(tr("metadata-saved").into()),
                             on_reload: reload, on_delete,
                         }
                     }
@@ -241,7 +241,7 @@ fn MetadataBody(
                         LookupMetadata {
                             key: "{metadata.version}", kind, id,
                             metadata: metadata.clone(), saving, artist_name,
-                            on_saved: move |_| on_saved.call(tr("metadata-metadata-saved").into()),
+                            on_saved: move |_| on_saved.call(tr("metadata-saved").into()),
                             on_reload: reload, on_delete,
                         }
                     }
@@ -313,7 +313,7 @@ fn DeleteCatalogEntity(
                     }
                     p { {tr("metadata-audio-files-stay-on-disk")} }
                     if kind == EntityKind::Recording {
-                        p { {tr("metadata-listening-history-is-kept-this-track")} }
+                        p { {tr("metadata-delete-warning")} }
                     }
                     if let Some((text, conflict)) = error() {
                         EditError { text, conflict, on_reload }
@@ -323,7 +323,7 @@ fn DeleteCatalogEntity(
             footer { class: "metadata-footer metadata-delete-footer",
                 Button { r#type: "button", variant: ButtonVariant::Ghost, disabled: saving(),
                     onclick: move |_| on_cancel.call(()),
-                    {tr("account-cancel")}
+                    {tr("common-cancel")}
                 }
                 Button { r#type: "button", variant: ButtonVariant::Destructive,
                     disabled: saving() || conflict,
@@ -498,7 +498,7 @@ fn ManualMetadata(
                         }
                     } else if kind == EntityKind::Release {
                         div { class: "metadata-fields metadata-title-year",
-                            label { r#for: "metadata-release-year", {tr("player-release-year")} }
+                            label { r#for: "metadata-release-year", {tr("audio-release-year")} }
                             Input { id: "metadata-release-year", r#type: "number", min: "1", max: "9999",
                                 disabled: saving(),
                                 value: draft.read().release_year.map(|year| year.to_string()).unwrap_or_default(),
@@ -544,7 +544,7 @@ fn ManualMetadata(
         MetadataFooter { saving: saving(), on_delete,
             Button { r#type: "submit", form: "metadata-details-form",
                 disabled: !can_save || saving(),
-                {tr("account-save-changes")}
+                {tr("common-save-changes")}
             }
         }
     }
@@ -698,10 +698,7 @@ fn looks_like_mbid(value: &str) -> bool {
 /// Pair the display message with the option to reload a stale draft.
 fn edit_error(error: &Error) -> (String, bool) {
     if error.is_conflict() {
-        (
-            tr("metadata-metadata-changed-reload-the-latest-version").into(),
-            true,
-        )
+        (tr("metadata-edit-conflict").into(), true)
     } else {
         (message(error), false)
     }

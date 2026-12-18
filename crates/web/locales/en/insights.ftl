@@ -1,3 +1,5 @@
+## Insights
+
 insights-overview = Overview
 insights-achievements = Achievements
 insights-year-in-music = Year in music
@@ -37,17 +39,17 @@ insights-secret-achievement-unlocked = Secret achievement unlocked
 insights-locked = Locked
 insights-unavailable = Unavailable
 insights-all-levels-unlocked = All levels unlocked
-insights-keep-listening-your-final-edition-opens = Keep listening. Your final edition opens on January 1.
-insights-revisit-the-music-that-shaped-your = Revisit the music that shaped your year.
+insights-preview-hint = Keep listening. Your final edition opens on January 1.
+insights-archive-hint = Revisit the music that shaped your year.
 insights-open-this-edition-to-save-it = Open this edition to save it in your personal archive.
 insights-preview-my-year = Preview my year
 insights-open-my-year = Open my year
-insights-your-first-preview-opens-december-15 = Your first preview opens December 15. Listen to music to build your story.
+insights-first-preview = Your first preview opens December 15. Listen to music to build your story.
 insights-previous-years = Previous years
 insights-saved = Saved
 insights-open-and-save = Open and save
 insights-still-taking-shape = Still taking shape
-insights-there-aren-t-enough-listening-patterns = There aren’t enough listening patterns for a story yet. No edition was saved.
+insights-insufficient-history = There aren’t enough listening patterns for a story yet. No edition was saved.
 insights-previous-card = Previous card
 insights-preview = Preview ·
 insights-next-card = Next card
@@ -57,7 +59,7 @@ insights-close-story = Close story
 insights-your-soundtrack = Your soundtrack
 insights-play-now = Play now
 insights-save-as-playlist = Save as playlist
-insights-could-not-update-your-soundtrack-try = Could not update your soundtrack. Try again.
+insights-soundtrack-error = Could not update your soundtrack. Try again.
 insights-skipping-1-unavailable-track = Skipping 1 unavailable track.
 insights-week = 7 days
 insights-month = 30 days

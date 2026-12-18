@@ -175,13 +175,13 @@ fn PlaylistView(id: i64) -> Element {
                                         target: id, title: playlist.name.clone(),
                                     }
                                     PlaylistHeaderAction {
-                                        label: tr("player-edit-tracks"),
+                                        label: tr("playlists-edit-tracks"),
                                         on_press: move |_| editing.set(Some(PlaylistEdit::Tracks(id))),
                                         ListOrdered { size: "1rem" }
                                     }
                                 }
                                 PlaylistHeaderAction {
-                                    label: tr("player-edit-playlist"),
+                                    label: tr("playlists-edit-playlist"),
                                     on_press: move |_| editing.set(Some(PlaylistEdit::Details(id))),
                                     Pencil { size: "1rem" }
                                 }
@@ -194,13 +194,13 @@ fn PlaylistView(id: i64) -> Element {
                 }
                 if page.items.is_empty() {
                     if page.offset > 0 {
-                        Button { onclick: move |_| offset.set(0), {tr("player-back-to-first-page")} }
+                        Button { onclick: move |_| offset.set(0), {tr("playlists-back-to-first-page")} }
                     } else {
                         EmptyState {
-                            title: tr("player-this-playlist-is-empty"),
+                            title: tr("playlists-this-playlist-is-empty"),
                             icon: rsx! { ListMusic { size: "1.25rem" } },
                             if *owned {
-                                p { {tr("player-use-add-to-playlist-on-any")} }
+                                p { {tr("playlists-use-add-to-playlist-on-any")} }
                             }
                         }
                     }

@@ -409,7 +409,7 @@ pub(crate) fn query_view<T: 'static>(
             let message = crate::i18n::error_message(error);
             rsx! {
                 p { role: "alert", class: "error", "{message}" }
-                Button { onclick: move |_| query.restart(), {tr("nav-try-again")} }
+                Button { onclick: move |_| query.restart(), {tr("common-try-again")} }
             }
         }
         None => rsx! {},

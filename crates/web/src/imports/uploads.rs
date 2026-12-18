@@ -170,7 +170,7 @@ pub(crate) fn UploadForm(
                     Err(error) => failure.set(Some(error_message(&error))),
                 }
             },
-            label { r#for: "import-audio-file", {tr("player-audio-file")} }
+            label { r#for: "import-audio-file", {tr("audio-file")} }
             input {
                 key: "{input_version}",
                 id: "import-audio-file", r#type: "file",
@@ -199,7 +199,7 @@ pub(crate) fn UploadForm(
                     variant: ButtonVariant::Primary,
                     disabled: busy() || selected.read().is_none(),
                     CloudUpload { size: "1rem" }
-                    {tr("discovery-upload-file")}
+                    {tr("wishlist-upload-file")}
                 }
                 FormatSelect { format, disabled: busy }
             }

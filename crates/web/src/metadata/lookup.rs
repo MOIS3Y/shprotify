@@ -137,8 +137,7 @@ pub(super) fn LookupMetadata(
                 }
                 Ok(details) => error.set(Some((
                     details.job.message.unwrap_or_else(|| {
-                        tr("metadata-metadata-lookup-did-not-finish")
-                            .to_owned()
+                        tr("metadata-lookup-incomplete").to_owned()
                     }),
                     false,
                 ))),
@@ -201,7 +200,7 @@ pub(super) fn LookupMetadata(
         div { class: "metadata-panel-body metadata-fields",
             if can_unlink {
                 p { class: "muted", role: "status",
-                    {tr("metadata-the-musicbrainz-link-will-be-removed")}
+                    {tr("metadata-unlink-pending")}
                 }
             } else if let Some(url) = saved_link {
                 div { class: "metadata-musicbrainz-link",
@@ -262,7 +261,7 @@ pub(super) fn LookupMetadata(
                         }
                     }
                 } else {
-                    small { class: "muted", {tr("metadata-online-search-is-disabled-you-can")} }
+                    small { class: "muted", {tr("metadata-online-disabled")} }
                 }
             }
             if searching() {
@@ -277,8 +276,8 @@ pub(super) fn LookupMetadata(
             if let Some(items) = found.read().as_ref() {
                 if items.is_empty() {
                     p { class: "muted",
-                        if identifying() { {tr("metadata-no-audio-matches-found-try-searching")} }
-                        else { {tr("metadata-no-matches-found-try-a-different")} }
+                        if identifying() { {tr("metadata-audio-no-matches")} }
+                        else { {tr("metadata-lookup-no-matches")} }
                     }
                 } else {
                     ul { class: "metadata-candidates", aria_label: tr("metadata-musicbrainz-matches"),
@@ -326,7 +325,7 @@ pub(super) fn LookupMetadata(
                             disabled: saving(),
                                 on_checked_change: move |state: CheckboxState| import_credits.set(state == CheckboxState::Checked),
                             }
-                            {tr("metadata-use-the-musicbrainz-artist-credits")}
+                            {tr("metadata-use-artist-credits")}
                         }
                     }
                     if let Some(year) = candidate_year {
@@ -350,7 +349,7 @@ pub(super) fn LookupMetadata(
                     disabled: searching() || saving()
                         || error.read().as_ref().is_some_and(|(_, conflict)| *conflict),
                     onclick: move |_| save_id.call(can_link.then(|| candidate_id.clone())),
-                    if can_unlink { {tr("account-save-changes")} } else { {tr("metadata-save-id")} }
+                    if can_unlink { {tr("common-save-changes")} } else { {tr("metadata-save-id")} }
                 }
             } else {
             Button { r#type: "button",
@@ -376,7 +375,7 @@ pub(super) fn LookupMetadata(
                         Err(error_value) => error.set(Some(edit_error(&error_value))),
                     }
                 },
-                {tr("account-save-changes")}
+                {tr("common-save-changes")}
             }
             }
         }

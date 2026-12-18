@@ -144,10 +144,10 @@ fn FormActions(
         div { class: "user-edit-actions",
             Button {
                 r#type: "button", variant: ButtonVariant::Outline,
-                disabled: busy(), onclick: move |_| on_close.call(()), {tr("account-cancel")}
+                disabled: busy(), onclick: move |_| on_close.call(()), {tr("common-cancel")}
             }
             Button { r#type: "submit", disabled: busy(),
-                if busy() { {tr("account-saving")} } else { "{action}" }
+                if busy() { {tr("common-saving")} } else { "{action}" }
             }
         }
     }
@@ -254,7 +254,7 @@ pub(crate) fn KeyManager(managed: Option<ManagedKeys>) -> Element {
             if items.is_empty() {
                 p { class: "muted key-hint",
                     if user.is_some() { {tr("account-no-active-api-keys")} }
-                    else { {tr("account-connect-a-trusted-app-without-sharing")} }
+                    else { {tr("account-keys-intro")} }
                 }
             }
             for item in items {
@@ -263,7 +263,7 @@ pub(crate) fn KeyManager(managed: Option<ManagedKeys>) -> Element {
                         strong { "{item.name}" }
                         small {
                             "#{item.id} · "
-                            {tr("account-created")} " " AccountTime { timestamp: item.created_at }
+                            {tr("common-created")} " " AccountTime { timestamp: item.created_at }
                         }
                     }
                     Button {
@@ -352,7 +352,7 @@ fn CreateKeyDialog(
             busy, on_close,
             if created {
                 div { class: "user-form security-form",
-                    p { {tr("account-copy-this-key-now-you-won")} }
+                    p { {tr("account-key-copy-warning")} }
                     code { class: "key-secret", "{token}" }
                     if !error.read().is_empty() {
                         p { class: "error", role: "alert", "{error}" }
@@ -377,7 +377,7 @@ fn CreateKeyDialog(
                             Copy { size: "1rem" }
                             if copied() { {tr("account-copied")} } else { {tr("account-copy-key")} }
                         }
-                        Button { onclick: move |_| on_close.call(()), {tr("account-done")} }
+                        Button { onclick: move |_| on_close.call(()), {tr("common-done")} }
                     }
                 }
             } else {
@@ -417,9 +417,7 @@ fn CreateKeyDialog(
                     }
                     if let Some(target) = &managed {
                         p { class: "muted",
-                            {tr("account-this-key-grants-access-to-the")} " "
-                            strong { "{target.name}" }
-                            " " {tr("account-until-revoked")} "."
+                            {crate::i18n::msg!("account-key-grant","name"=>target.name.as_str())}
                         }
                     } else {
                         PasswordInput {
@@ -427,8 +425,7 @@ fn CreateKeyDialog(
                             name: "current", value: password, busy
                         }
                         p { class: "muted",
-                            {tr("account-only-share-this-key-with-trusted")} " "
-                        {    tr("account-it-grants-access-until-you-revoke")}
+                            {tr("account-key-trust")}
                         }
                     }
                     FormActions { busy, error, on_close, action: tr("account-create-key") }

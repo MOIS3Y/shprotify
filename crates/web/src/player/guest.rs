@@ -41,7 +41,7 @@ impl Session {
 
 /// Read the link secret from the fragment and resolve it on this origin.
 async fn open() -> Result<Rc<Session>, &'static str> {
-    const MISSING: &str = "player-this-link-has-expired-was-revoked";
+    const MISSING: &str = "player-guest-expired";
     const FAILED: &str = "player-could-not-reach-the-server-try";
     let location = web_sys::window().ok_or(FAILED)?.location();
     let hash = location.hash().map_err(|_| MISSING)?;
@@ -98,7 +98,7 @@ pub(crate) fn GuestPage() -> Element {
                         Disc3 { size: "3rem" }
                         h1 { {tr("player-link-unavailable")} }
                         p { class: "muted", {tr(message)} }
-                        button { class: "icon-button", onclick: move |_| query.restart(), {tr("nav-try-again")} }
+                        button { class: "icon-button", onclick: move |_| query.restart(), {tr("common-try-again")} }
                     }
                 },
                 Some(Ok(_)) => rsx! {
@@ -418,7 +418,7 @@ fn GuestPlayer() -> Element {
                 }
                 if failed() {
                     p { role: "alert", class: "expanded-player-notice",
-                        {tr("player-audio-unavailable-retry-or-reopen-the")}
+                        {tr("player-guest-retry")}
                     }
                 }
             }

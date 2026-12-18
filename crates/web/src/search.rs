@@ -126,7 +126,7 @@ fn SearchPreview(phrase: String, on_select: EventHandler<()>) -> Element {
                 div { class: "header-search-message", role: "status",
                     span { {tr("library-could-not-load-search-results")} }
                     Button { variant: ButtonVariant::Outline,
-                        onclick: move |_| query.restart(), {tr("nav-try-again")}
+                        onclick: move |_| query.restart(), {tr("common-try-again")}
                     }
                 }
             },

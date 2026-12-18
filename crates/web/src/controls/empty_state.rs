@@ -55,7 +55,7 @@ pub(crate) fn NotFound(#[props(default)] page: bool) -> Element {
                 }
             } else {
                 h2 { {tr("feedback-resource-not-found")} }
-                p { {tr("feedback-this-item-may-have-been-removed")} }
+                p { {tr("feedback-missing-item-hint")} }
             }
         }
     }

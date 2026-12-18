@@ -241,7 +241,7 @@ pub(super) fn ExpandedPlayer(
                                     } else if let Some(job) = preview_job {
                                         LyricsPanel { key: "preview-{job}", source: LyricsTarget::Preview(job) }
                                     } else {
-                                        p { class: "lyrics-message", {tr("player-lyrics-will-appear-when-a-track")} }
+                                        p { class: "lyrics-message", {tr("player-lyrics-empty")} }
                                     }
                                 }
                             },
@@ -327,7 +327,7 @@ pub(super) fn LyricsView(
             },
             Some(Lyrics::Unavailable) => rsx! {
                 div { class: "lyrics-message", role: "status",
-                    p { {tr("player-lyrics-are-temporarily-unavailable")} }
+                    p { {tr("player-lyrics-unavailable")} }
                     button { class: "icon-button", onclick: move |_| lyrics.restart(), {tr("player-retry")} }
                 }
             },

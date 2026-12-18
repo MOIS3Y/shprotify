@@ -1,4 +1,5 @@
-nav-try-again = Try again
+## Nav
+
 nav-connecting-to-shprotify = Connecting to Shprotify…
 nav-skip-to-main-content = Skip to main content
 nav-main = Main
@@ -21,7 +22,6 @@ nav-history = History
 nav-system = System
 nav-light = Light
 nav-dark = Dark
-nav-close-dialog = Close dialog
 nav-project-links = Project links
 nav-documentation = Documentation
 nav-source-code = Source code

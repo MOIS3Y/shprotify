@@ -78,13 +78,13 @@ fn localized(
         }
         Discoveries => {
             args.set("time", time()?);
-            highlight = count("library-track-count", facts.tracks?)?;
+            highlight = count("common-track-count", facts.tracks?)?;
             ("year-discoveries", "year-discoveries-caption")
         }
         ActiveDays => {
-            highlight = count("player-days", facts.days?)?;
+            highlight = count("common-days", facts.days?)?;
             let caption = if facts.streak? >= 3 {
-                args.set("days", count("player-days", facts.streak?)?);
+                args.set("days", count("common-days", facts.streak?)?);
                 "year-streak"
             } else {
                 "year-active-caption"
@@ -96,7 +96,7 @@ fn localized(
             ("year-peak", "year-peak-caption")
         }
         UniqueTracks => {
-            highlight = count("library-track-count", facts.tracks?)?;
+            highlight = count("common-track-count", facts.tracks?)?;
             ("year-unique", "year-unique-caption")
         }
         FirstTrack => (
@@ -113,11 +113,11 @@ fn localized(
             ("year-release", "year-release-caption")
         }
         RediscoveredTrack => {
-            args.set("days", count("player-days", facts.days?)?);
+            args.set("days", count("common-days", facts.days?)?);
             ("year-return", "year-return-caption")
         }
         LibraryAdditions => {
-            highlight = count("library-track-count", facts.tracks?)?;
+            highlight = count("common-track-count", facts.tracks?)?;
             ("year-additions", "year-additions-caption")
         }
         _ => return None,

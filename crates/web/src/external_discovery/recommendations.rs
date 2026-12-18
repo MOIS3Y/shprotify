@@ -87,10 +87,10 @@ pub(super) fn Recommendations(
                         EmptyState {
                             title: tr("discovery-no-picks-yet"),
                             icon: rsx! { Compass { size: "1.25rem" } },
-                            p { {tr("discovery-no-recommendations-outside-your-library-were")} }
+                            p { {tr("discovery-recommendations-empty")} }
                         }
                     } else {
-                        p { class: "muted", {tr("discovery-no-tracks-are-available-for-this")} }
+                        p { class: "muted", {tr("discovery-selection-empty")} }
                     }
                 } else {
                     div { class: "table-frame recommendation-frame", tabindex: "0",
@@ -103,7 +103,7 @@ pub(super) fn Recommendations(
                                 if collection == ExternalCollection::Personal {
                                     th { scope: "col", {tr("discovery-why-this-track")} }
                                 }
-                                th { scope: "col", {tr("library-actions")} }
+                                th { scope: "col", {tr("history-actions")} }
                             } }
                             tbody { role: "rowgroup",
                                 for (index, item) in page.items.iter().enumerate() {
@@ -152,7 +152,7 @@ fn RecommendationSkeleton() -> Element {
             role: "status", aria_label: tr("discovery-loading-tracks"),
             table { class: "catalog-table recommendation-table", aria_hidden: "true",
                 thead { tr {
-                    for label in [tr("library-track"), tr("library-artist"), tr("library-release"), tr("library-duration"), tr("library-actions")] {
+                    for label in [tr("library-track"), tr("library-artist"), tr("library-release"), tr("library-duration"), tr("history-actions")] {
                         th { "{label}" }
                     }
                 } }
@@ -207,9 +207,9 @@ fn CandidateRow(
     let reaction = feedback.reaction;
     let wanted = feedback.wanted;
     let label = if wanted {
-        tr("library-remove-from-wishlist")
+        tr("history-remove-from-wishlist")
     } else {
-        tr("library-save-to-wishlist")
+        tr("history-save-to-wishlist")
     };
     let in_library = library_route(&item);
     let candidate = item.candidate;
@@ -254,7 +254,7 @@ fn CandidateRow(
     let action_label = move |action: PickAction| {
         if radio_reactions && action == PickAction::Dislike {
             if reaction == Some(Reaction::Dislike) {
-                tr("discovery-include-in-future-radio-queues")
+                tr("discovery-radio-include")
             } else {
                 tr("discovery-skip-in-future-radio-queues")
             }
@@ -566,7 +566,7 @@ fn RadioReaction(
     let pressed = item.feedback.reaction == reaction;
     let reaction_label = if shared && dislike {
         if pressed {
-            tr("discovery-include-in-future-radio-queues")
+            tr("discovery-radio-include")
         } else {
             tr("discovery-skip-in-future-radio-queues")
         }
@@ -574,7 +574,7 @@ fn RadioReaction(
         action.label()
     };
     let label = if item.feedback.wanted {
-        tr("library-remove-from-wishlist")
+        tr("history-remove-from-wishlist")
     } else {
         tr("discovery-add-to-wishlist")
     };

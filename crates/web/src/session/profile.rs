@@ -62,8 +62,7 @@ pub(super) fn EditProfile(
                 ProfileFields { profile, disabled: busy(), personal: true }
                 if gravatar && email_changed {
                     p { class: "muted",
-                        {tr("account-changing-your-email-turns-off-gravatar")} " "
-                        {tr("account-you-can-enable-it-again-after")}
+                        {tr("account-gravatar-email-change")}
                     }
                 }
                 if !error.read().is_empty() {
@@ -73,9 +72,9 @@ pub(super) fn EditProfile(
                     Button {
                         r#type: "button", variant: ButtonVariant::Outline,
                         disabled: busy(), onclick: move |_| on_close.call(()),
-                        {tr("account-cancel")}
+                        {tr("common-cancel")}
                     }
-                    Button { r#type: "submit", disabled, {tr("account-save-changes")} }
+                    Button { r#type: "submit", disabled, {tr("common-save-changes")} }
                 }
             }
         }

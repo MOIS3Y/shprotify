@@ -1,4 +1,5 @@
-nav-try-again = Повторить
+## Nav
+
 nav-connecting-to-shprotify = Подключение к Shprotify…
 nav-skip-to-main-content = Перейти к содержимому
 nav-main = Основное меню
@@ -21,7 +22,6 @@ nav-history = История
 nav-system = Системная
 nav-light = Светлая
 nav-dark = Тёмная
-nav-close-dialog = Закрыть окно
 nav-project-links = Ссылки проекта
 nav-documentation = Документация
 nav-source-code = Исходный код

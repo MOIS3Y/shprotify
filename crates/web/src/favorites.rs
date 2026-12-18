@@ -89,7 +89,7 @@ pub(crate) fn provide_favorites(player: Player) {
                 Err(error) => {
                     let message = crate::i18n::error_message(&error);
                     toast.error(
-                        tr("library-could-not-update-reaction").into(),
+                        tr("favorites-could-not-update-reaction").into(),
                         ToastOptions::new().description(message),
                     );
                 }
@@ -223,12 +223,12 @@ pub(crate) fn FavoriteButton(
     let liked = reaction.map(|reaction| reaction == Some(Reaction::Like));
     let disliked = show_dislike && reaction == Some(Some(Reaction::Dislike));
     let title = match reaction {
-        Some(Some(Reaction::Like)) => tr("library-remove-from-favorites"),
+        Some(Some(Reaction::Like)) => tr("favorites-remove-from-favorites"),
         Some(Some(Reaction::Dislike)) if disliked => {
-            tr("library-disliked-add-to-favorites")
+            tr("favorites-disliked-add-to-favorites")
         }
-        Some(_) => tr("library-add-to-favorites"),
-        None => tr("library-check-favorite-status"),
+        Some(_) => tr("favorites-add-to-favorites"),
+        None => tr("favorites-check-favorite-status"),
     };
     let label = if liked.is_some() {
         tr("library-favorite")
@@ -242,7 +242,7 @@ pub(crate) fn FavoriteButton(
             "data-size": "icon-sm",
             "data-disliked": disliked.then_some("true"),
             aria_label: label,
-            "aria-description": disliked.then_some(tr("library-disliked")),
+            "aria-description": disliked.then_some(tr("favorites-disliked")),
             aria_pressed: liked.map(|liked| liked.to_string()),
             title,
             disabled: disabled || favorites.pending.read().contains(&id),
@@ -264,9 +264,9 @@ pub(crate) fn DislikeButton(id: i64) -> Element {
             class: "dislike-toggle",
             variant: ButtonVariant::Ghost,
             "data-size": "icon-sm",
-            aria_label: tr("library-dislike"),
+            aria_label: tr("favorites-dislike"),
             aria_pressed: disliked,
-            title: if disliked { tr("library-undo-dislike") } else { tr("library-dislike-this-track") },
+            title: if disliked { tr("favorites-undo-dislike") } else { tr("favorites-dislike-this-track") },
             disabled: reaction.is_none() || favorites.is_pending(id),
             onclick: move |_| favorites.toggle.call((id, Reaction::Dislike)),
             HeartOff { size: "1rem" }

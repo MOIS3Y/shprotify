@@ -290,7 +290,7 @@ fn Search(q: String) -> Element {
     rsx! {
         h1 { {tr("imports-search")} }
         if phrase.is_empty() {
-            p { class: "muted", {tr("feedback-search-for-an-artist-release-or")} }
+            p { class: "muted", {tr("feedback-search-hint")} }
         } else {
             search::SearchResults { key: "{phrase}", phrase }
         }

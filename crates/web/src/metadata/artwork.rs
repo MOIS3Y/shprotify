@@ -78,7 +78,7 @@ pub(super) fn ArtworkEditor(
         Some("direct_url") => tr("metadata-added-from-an-image-link"),
         _ if has_cover => tr("metadata-stored-cover"),
         _ if kind == EntityKind::Recording => {
-            tr("metadata-uses-a-release-cover-when-available")
+            tr("metadata-release-art-fallback")
         }
         _ => tr("metadata-no-image-has-been-set"),
     };
@@ -171,12 +171,12 @@ pub(super) fn ArtworkEditor(
                             return;
                         }
                         let Some(blob) = file.inner().downcast_ref::<web_sys::File>() else {
-                            failure.set(Some(invalid(tr("metadata-could-not-read-the-selected-image"))));
+                            failure.set(Some(invalid(tr("metadata-read-image-error"))));
                             return;
                         };
                         let blob: web_sys::Blob = blob.clone().into();
                         let Some(preview) = ImageUrl::from_blob(&blob) else {
-                            failure.set(Some(invalid(tr("metadata-could-not-preview-the-selected-image"))));
+                            failure.set(Some(invalid(tr("metadata-preview-image-error"))));
                             return;
                         };
                         draft.set(Some(Draft {
@@ -221,7 +221,7 @@ pub(super) fn ArtworkEditor(
             if kind == EntityKind::Recording && !files.is_empty() {
                 div { class: "artwork-source",
                     if files.len() > 1 {
-                        label { r#for: "metadata-artwork-audio", {tr("player-audio-file")} }
+                        label { r#for: "metadata-artwork-audio", {tr("audio-file")} }
                         select {
                             id: "metadata-artwork-audio", class: "metadata-select",
                             value: file_id().map(|id| id.to_string()),
@@ -261,7 +261,7 @@ pub(super) fn ArtworkEditor(
                         }
                     }
                     if metadata.mbid.is_none() {
-                        small { class: "muted", {tr("metadata-link-this-edition-in-the-musicbrainz")} }
+                        small { class: "muted", {tr("metadata-edition-required")} }
                     }
                 }
             }
@@ -297,7 +297,7 @@ pub(super) fn ArtworkEditor(
                                     if !stale { failure.set(None); }
                                     input_key += 1;
                                 },
-                                {tr("account-cancel")}
+                                {tr("common-cancel")}
                             }
                         }
                     }
@@ -348,9 +348,9 @@ pub(super) fn ArtworkEditor(
                         })),
                     }
                 },
-                if saving() { {tr("account-saving")} }
+                if saving() { {tr("common-saving")} }
                 else if removing { {tr("metadata-remove-cover")} }
-                else { {tr("account-save-changes")} }
+                else { {tr("common-save-changes")} }
             }
         }
     }
@@ -396,9 +396,8 @@ async fn prepare_candidate(
     let image = app
         .check(revision, connection.preview_artwork(candidate.id).await)
         .map_err(|error| message(&error))?;
-    let preview = ImageUrl::new(image).ok_or_else(|| {
-        tr("metadata-could-not-display-the-artwork-preview").to_owned()
-    })?;
+    let preview = ImageUrl::new(image)
+        .ok_or_else(|| tr("metadata-artwork-preview-error").to_owned())?;
     Ok((candidate.id, preview))
 }
 

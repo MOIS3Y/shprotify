@@ -27,7 +27,7 @@ pub(crate) fn About(on_close: EventHandler<()>) -> Element {
             class: "metadata-overlay", open: true,
             on_open_change: move |open: bool| if !open { on_close.call(()) },
             DialogContent { class: "about-dialog", tabindex: "-1",
-                button { class: "icon-button", aria_label: tr("nav-close-dialog"),
+                button { class: "icon-button", aria_label: tr("common-close-dialog"),
                     onclick: move |_| on_close.call(()),
                     X { size: "1.1rem" }
                 }

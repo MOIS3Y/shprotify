@@ -164,9 +164,9 @@ pub(crate) fn Login() -> Element {
             div { class: "login-card",
                 h1 { {tr("account-sign-in")} }
                 if expired {
-                    p { role: "status", {tr("account-your-session-ended-sign-in-again")} }
+                    p { role: "status", {tr("account-session-expired")} }
                 }
-                label { r#for: "account-name", {tr("account-account-name")} }
+                label { r#for: "account-name", {tr("account-name")} }
                 Input {
                     id: "account-name", name: "username",
                     autocomplete: "username",
@@ -227,16 +227,13 @@ pub(crate) fn AccountPage() -> Element {
     let first = account
         .first_name
         .as_deref()
-        .unwrap_or(tr("account-not-set"));
-    let last = account
-        .last_name
-        .as_deref()
-        .unwrap_or(tr("account-not-set"));
-    let email = account.email.as_deref().unwrap_or(tr("account-not-set"));
+        .unwrap_or(tr("common-not-set"));
+    let last = account.last_name.as_deref().unwrap_or(tr("common-not-set"));
+    let email = account.email.as_deref().unwrap_or(tr("common-not-set"));
     let signing_out = (actions.signing_out)();
     rsx! {
         section { class: "account-page",
-            h1 { {tr("account-account")} }
+            h1 { {tr("account-heading")} }
             div { class: "account-layout",
                 Card { class: "account-identity",
                     div { class: "account-record",

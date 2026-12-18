@@ -359,10 +359,8 @@ impl Player {
         let result = self.execute(&connection, action).await;
         if let Err(error) = &result {
             if error.is_conflict() {
-                self.notice.set(Some(
-                    tr("player-the-server-changed-playback-state-queue")
-                        .into(),
-                ));
+                self.notice
+                    .set(Some(tr("player-server-state-changed").into()));
                 if let Ok(queue) = connection.queue().await {
                     self.wave.set(None);
                     self.radio.set(None);
@@ -384,9 +382,7 @@ impl Player {
                 if let Ok(queue) = connection.queue().await {
                     self.sync_queue(queue);
                 }
-                self.notice.set(Some(
-                    tr("player-this-track-is-no-longer-available").into(),
-                ));
+                self.notice.set(Some(tr("player-track-gone").into()));
             } else {
                 self.notice.set(Some(message(error)));
             }
@@ -396,10 +392,7 @@ impl Player {
             && !error.is_unauthorized()
             && self.notice.peek().is_none()
         {
-            self.notice.set(Some(
-                tr("player-listening-history-will-retry-automatically-for")
-                    .into(),
-            ));
+            self.notice.set(Some(tr("player-history-retry").into()));
         }
         drop(lock);
         if result.as_ref().is_err_and(Error::is_unauthorized) {
@@ -481,8 +474,7 @@ impl Player {
                 self.toggle(connection, &queue).await
             }
             Action::ToggleMix(_, []) => {
-                self.notice
-                    .set(Some(tr("player-no-tracks-in-this-mix-can").into()));
+                self.notice.set(Some(tr("player-unsupported-mix").into()));
                 Ok(())
             }
             Action::ToggleMix(mix, ids) => {
@@ -602,9 +594,7 @@ impl Player {
             .and_then(|wave| wave.file(recording.id))
             .filter(|id| recording.files.iter().any(|file| file.id == *id));
         let Some(file) = wave_file.or_else(|| compatible(&recording)) else {
-            self.notice.set(Some(
-                tr("player-this-recording-has-no-audio-this").into(),
-            ));
+            self.notice.set(Some(tr("player-unsupported-audio").into()));
             return Ok(());
         };
         let ticket = connection.media_ticket(recording.id, file).await?;
@@ -720,9 +710,7 @@ impl Player {
                 .map(|item| item.recording_id)
         };
         if changed && selected(&fresh, position) != selected(queue, current) {
-            self.notice.set(Some(
-                tr("player-the-queue-changed-and-was-reloaded").into(),
-            ));
+            self.notice.set(Some(tr("player-queue-reloaded").into()));
             return Ok(());
         }
         let queue = &fresh;
@@ -752,9 +740,7 @@ impl Player {
             return self.select(connection, queue, next, 0).await;
         }
         if !ended {
-            self.notice.set(Some(
-                tr("player-no-more-playable-tracks-in-this").into(),
-            ));
+            self.notice.set(Some(tr("player-queue-end").into()));
         }
         if ended {
             self.stop();

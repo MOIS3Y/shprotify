@@ -98,7 +98,7 @@ pub(crate) fn YoutubePage(history_only: bool) -> Element {
                     }
                 } else {
                     DownloadCard {
-                        p { {tr("imports-ask-your-server-administrator-to-enable")} }
+                        p { {tr("imports-enable-youtube")} }
                     }
                 }
             }
@@ -117,7 +117,7 @@ fn DownloadCard(children: Element) -> Element {
         Card { class: "for-you-wave download-card",
             div { class: "for-you-wave-copy",
                 h2 { {tr("imports-add-a-track")} }
-                p { {tr("imports-download-audio-from-a-video-into")} }
+                p { {tr("imports-youtube-intro")} }
                 {children}
             }
             div { class: "for-you-wave-art", aria_hidden: "true",
@@ -302,7 +302,7 @@ pub(crate) fn DownloadForm(
                                 }
                             }
                         } else if candidate.is_none() {
-                            label { r#for: "download-title-{id}", {tr("discovery-track-title")}
+                            label { r#for: "download-title-{id}", {tr("wishlist-track-title")}
                                 Input { id: "download-title-{id}", value: title(),
                                     readonly: candidate.is_some(), disabled: busy(),
                                     maxlength: "255", required: true,
@@ -427,11 +427,11 @@ fn FormatSelect(
             on_value_change: move |value| format.set(value),
             SelectTrigger {
                 class: SelectStyles::dx_select_trigger,
-                aria_label: format!("{} · {label}",tr("player-format")),
+                aria_label: format!("{} · {label}",tr("audio-format")),
                 SelectValue {}
                 span { aria_hidden: "true", ChevronDown { size: "1rem" } }
             }
-            SelectList { class: SelectStyles::dx_select_list, aria_label: tr("player-format"),
+            SelectList { class: SelectStyles::dx_select_list, aria_label: tr("audio-format"),
                 for (index, format) in FORMATS.into_iter().enumerate() {
                     SelectOption::<ImportFormat> {
                         index, value: format, text_value: format_label(format),
@@ -450,7 +450,7 @@ fn FormatSelect(
 /// Use the same format labels in acquisition and source replacement.
 fn format_label(format: ImportFormat) -> &'static str {
     match format {
-        ImportFormat::Original => tr("player-original"),
+        ImportFormat::Original => tr("audio-original"),
         ImportFormat::Mp3 => "MP3",
         ImportFormat::Flac => "FLAC",
     }
@@ -623,13 +623,11 @@ fn ImportState(status: ImportStatus, source: ImportSource) -> Element {
         ImportStatus::Verifying => (tr("imports-verifying"), "running"),
         ImportStatus::Ready => (tr("imports-ready-to-review"), "ready"),
         ImportStatus::Importing => (tr("imports-importing"), "running"),
-        ImportStatus::Completed => (tr("imports-completed"), "completed"),
-        ImportStatus::Failed => (tr("imports-failed"), "failed"),
+        ImportStatus::Completed => (tr("common-completed"), "completed"),
+        ImportStatus::Failed => (tr("common-failed"), "failed"),
         ImportStatus::Cancelled => (tr("imports-cancelled"), "interrupted"),
-        ImportStatus::Expired => (tr("player-expired"), "interrupted"),
-        ImportStatus::Interrupted => {
-            (tr("imports-interrupted"), "interrupted")
-        }
+        ImportStatus::Expired => (tr("common-expired"), "interrupted"),
+        ImportStatus::Interrupted => (tr("common-interrupted"), "interrupted"),
     };
     rsx! { span { class: "scan-state", "data-status": state, "{label}" } }
 }

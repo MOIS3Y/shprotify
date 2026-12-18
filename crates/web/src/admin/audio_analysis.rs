@@ -106,7 +106,7 @@ pub(super) fn AudioAnalysis() -> Element {
                                     disabled: active.is_some() || starting(),
                                     onclick: move |_| query.restart(),
                                     RefreshCw { size: "1rem" }
-                                    {tr("library-refresh")}
+                                    {tr("common-refresh")}
                                 }
                                 Button {
                                     disabled: !status.enabled || active.is_some() || starting(),
@@ -220,7 +220,7 @@ fn job_report(job: &AudioAnalysisJob) -> Element {
             dl { class: "scan-totals",
                 div { dt { {tr("admin-processed")} } dd { "{processed} / {job.total}" } }
                 div { dt { {tr("admin-analyzed")} } dd { "{job.analyzed}" } }
-                div { dt { {tr("imports-failed")} } dd { "{job.failed}" } }
+                div { dt { {tr("common-failed")} } dd { "{job.failed}" } }
             }
         }
     }
@@ -236,7 +236,7 @@ fn analysis_table(
             EmptyState {
                 title: tr("admin-no-finished-analysis-runs-yet"),
                 icon: rsx! { AudioLines { size: "1.25rem" } },
-                p { {tr("admin-completed-runs-will-show-how-many")} }
+                p { {tr("admin-analysis-empty-hint")} }
             }
         };
     }
@@ -248,10 +248,10 @@ fn analysis_table(
             table { class: "catalog-table scan-history-table", role: "table",
                 thead { role: "rowgroup", tr { role: "row",
                     th { scope: "col", {tr("admin-run")} }
-                    th { scope: "col", {tr("imports-started")} }
+                    th { scope: "col", {tr("common-started")} }
                     th { scope: "col", {tr("library-status")} }
                     th { scope: "col", {tr("account-profile")} }
-                    for label in [tr("imports-queued"), tr("admin-analyzed"), tr("imports-failed")] {
+                    for label in [tr("imports-queued"), tr("admin-analyzed"), tr("common-failed")] {
                         th { scope: "col", class: "table-number", "{label}" }
                     }
                 } }
@@ -278,7 +278,7 @@ fn analysis_table(
                                 }
                             }
                             td { role: "cell", class: "table-number scan-count-cell",
-                                span { class: "compact-cell-label", {tr("imports-failed")} }
+                                span { class: "compact-cell-label", {tr("common-failed")} }
                                 if job.failed > 0 {
                                     Button { variant: ButtonVariant::Link, "data-size": "inline",
                                         aria_label: format!("{} #{} · {} ({})",tr("admin-audio-analysis"),job.id,tr("admin-errors"),job.failed),
@@ -318,7 +318,7 @@ fn AnalysisErrors(id: i64) -> Element {
             h4 { id: "analysis-errors-heading", {tr("admin-errors")} " · " {tr("admin-audio-analysis")} " #{id}" }
             {query_view(query, |page| rsx! {
                 if page.total == Some(0) {
-                    p { class: "muted", {tr("admin-no-error-details-were-recorded-for")} }
+                    p { class: "muted", {tr("admin-analysis-no-details")} }
                 } else {
                     ul {
                         for issue in &page.items {

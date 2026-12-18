@@ -107,9 +107,9 @@ pub(super) fn LibraryScans() -> Element {
                         }
                         CardDescription {
                             if has_sources {
-                                {tr("admin-index-files-from-connected-folders-to")}
+                                {tr("admin-scan-description")}
                             } else {
-                                {tr("admin-configure-an-external-library-source-to")}
+                                {tr("admin-scan-setup")}
                             }
                         }
                     }
@@ -119,7 +119,7 @@ pub(super) fn LibraryScans() -> Element {
                             disabled: !can_refresh,
                             onclick: move |_| history.restart(),
                             RefreshCw { size: "1rem" }
-                            {tr("library-refresh")}
+                            {tr("common-refresh")}
                         }
                         Button {
                             disabled: !can_start,
@@ -250,7 +250,7 @@ fn scan_table<'a>(
             EmptyState {
                 title: empty_message.to_owned(),
                 icon: rsx! { ScanLine { size: "1.25rem" } },
-                p { {tr("admin-completed-scans-will-appear-here-with")} }
+                p { {tr("admin-scans-empty-hint")} }
             }
         };
     }
@@ -266,7 +266,7 @@ fn scan_table<'a>(
             table { class: "catalog-table scan-history-table", role: "table",
                 thead { role: "rowgroup", tr { role: "row",
                     th { scope: "col", {tr("admin-scan")} }
-                    th { scope: "col", {tr("imports-started")} }
+                    th { scope: "col", {tr("common-started")} }
                     th { scope: "col", {tr("library-status")} }
                     for label in [tr("admin-imported"), tr("admin-refreshed"), tr("admin-unchanged"), tr("admin-moved"), tr("admin-duplicates"), tr("admin-missing"), tr("admin-skipped"), tr("admin-issues")] {
                         th { scope: "col", class: "table-number", "{label}" }
@@ -365,10 +365,10 @@ fn ScanIssues(id: i64, total: i64) -> Element {
 #[component]
 pub(super) fn ScanState(status: ScanStatus) -> Element {
     let (label, state) = match status {
-        ScanStatus::Running => (tr("discovery-running"), "running"),
-        ScanStatus::Completed => (tr("imports-completed"), "completed"),
-        ScanStatus::Failed => (tr("imports-failed"), "failed"),
-        ScanStatus::Interrupted => (tr("imports-interrupted"), "interrupted"),
+        ScanStatus::Running => (tr("common-running"), "running"),
+        ScanStatus::Completed => (tr("common-completed"), "completed"),
+        ScanStatus::Failed => (tr("common-failed"), "failed"),
+        ScanStatus::Interrupted => (tr("common-interrupted"), "interrupted"),
     };
     rsx! { span { class: "scan-state", "data-status": state, "{label}" } }
 }

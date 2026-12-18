@@ -168,9 +168,9 @@ fn secret_details(unlock: &shprotify_core::SecretUnlock) -> Element {
                 }
                 if let Some(days) = track.gap_days {
                     if unlock.id == "secret.patience" {
-                        span { {msg!("insights-after","days"=>msg!("player-days","count"=>days))} }
+                        span { {msg!("insights-after","days"=>msg!("common-days","count"=>days))} }
                     } else {
-                        span { {msg!("insights-between","days"=>msg!("player-days","count"=>days))} }
+                        span { {msg!("insights-between","days"=>msg!("common-days","count"=>days))} }
                     }
                 } else if let Some(length) = duration(track.duration_ms) {
                     span { {tr("library-duration")} " · {length}" }
@@ -290,7 +290,7 @@ fn amount(value: i64, unit: &str) -> String {
         }
         "milliseconds" => super::elapsed(value),
         "files" => msg!("insights-files","count"=>value),
-        "tracks" => msg!("library-track-count","count"=>value),
+        "tracks" => msg!("common-track-count","count"=>value),
         _ => format!("{value} {unit}"),
     }
 }

@@ -60,7 +60,7 @@ pub(super) fn ManagedStorage() -> Element {
                         div { class: "scan-intro",
                             CardTitle { h2 { {tr("admin-managed-storage")} } }
                             CardDescription {
-                                {tr("admin-check-imported-audio-for-missing-or")}
+                                {tr("admin-storage-description")}
                             }
                         }
                         div { class: "scan-actions",
@@ -72,7 +72,7 @@ pub(super) fn ManagedStorage() -> Element {
                                     query.restart();
                                 },
                                 RefreshCw { size: "1rem" }
-                                {tr("library-refresh")}
+                                {tr("common-refresh")}
                             }
                             Button { disabled: busy() || running,
                                 onclick: move |_| start.call(None),
@@ -114,9 +114,9 @@ pub(super) fn ManagedStorage() -> Element {
                                     div { class: "server-schedule-value",
                                         {match check.status {
                                             ScanStatus::Running => format!("{} · {} / {}",tr("admin-checking"),check.checked,status.total),
-                                            ScanStatus::Completed => tr("imports-completed").into(),
-                                            ScanStatus::Failed => tr("imports-failed").into(),
-                                            ScanStatus::Interrupted => tr("imports-interrupted").into(),
+                                            ScanStatus::Completed => tr("common-completed").into(),
+                                            ScanStatus::Failed => tr("common-failed").into(),
+                                            ScanStatus::Interrupted => tr("common-interrupted").into(),
                                         }}
                                         span { class: "muted", "{displayed_date(check.started_at).0}" }
                                     }
@@ -128,13 +128,13 @@ pub(super) fn ManagedStorage() -> Element {
                         } else if !status.online {
                             div { class: "scan-stall-warning",
                                 TriangleAlert { size: "1rem" }
-                                {tr("admin-imports-are-paused-check-the-directory")}
+                                {tr("admin-storage-offline-hint")}
                             }
                             div { class: "scan-actions",
                                 if confirm() {
                                     p { {tr("admin-use-this-empty-directory-as-the")} }
                                     Button { variant: ButtonVariant::Outline,
-                                        onclick: move |_| confirm.set(false), {tr("account-cancel")}
+                                        onclick: move |_| confirm.set(false), {tr("common-cancel")}
                                     }
                                     Button { variant: ButtonVariant::Destructive,
                                         disabled: busy(),

@@ -122,9 +122,8 @@ impl Player {
             }
         };
         if items.is_empty() {
-            self.notice.set(Some(
-                tr("player-no-recommendations-are-available-to-play").into(),
-            ));
+            self.notice
+                .set(Some(tr("player-recommendations-empty").into()));
             return Ok(());
         }
         self.stop();
@@ -263,9 +262,11 @@ impl Player {
             match outcome {
                 Ok((job, review)) => {
                     self.install_preview(job, review, 0, true);
-                    self.notice.set(skipped.then(|| {
-                        tr("player-skipped-unavailable-recommendations").into()
-                    }));
+                    self.notice.set(
+                        skipped.then(|| {
+                            tr("player-recommendations-skipped").into()
+                        }),
+                    );
                     let next = self
                         .radio
                         .peek()
@@ -288,9 +289,10 @@ impl Player {
             };
             index = next;
         }
-        self.notice.set(Some(last_failure.unwrap_or_else(|| {
-            tr("player-could-not-prepare-the-selected-recommendations").into()
-        })));
+        self.notice
+            .set(Some(last_failure.unwrap_or_else(|| {
+                tr("player-recommendations-failed").into()
+            })));
         Ok(())
     }
 

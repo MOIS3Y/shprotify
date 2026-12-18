@@ -73,12 +73,12 @@ pub(crate) fn audio_details(
 
     rsx! {
         section { class: "audio-details", aria_labelledby: "audio-details",
-            h2 { id: "audio-details", {tr("player-audio-file")} }
+            h2 { id: "audio-details", {tr("audio-file")} }
             if file.is_some() || path.is_some() {
                 Card { "data-audio-file": "true",
                     if let Some(file) = file {
                         CardHeader {
-                            h3 { {tr("player-audio-properties")} }
+                            h3 { {tr("audio-properties")} }
                             div { class: "audio-file-header-actions",
                                 {quality_badge(std::slice::from_ref(file))}
                                 if editable {
@@ -135,7 +135,7 @@ fn MissingAudio(
                 if let Some(item) = page.items.first() {
                     Card { "data-audio-file": "true",
                         CardHeader {
-                            h3 { {tr("player-missing-or-changed-audio")} }
+                            h3 { {tr("audio-missing-or-changed-audio")} }
                             ManagedFileActions {
                                 file: item.file_id, title: recording.title.clone(),
                                 artist: recording.artists.iter()
@@ -144,13 +144,13 @@ fn MissingAudio(
                                 on_changed,
                             }
                         }
-                        p { class: "muted storage-details", {tr("player-expected-hash")} " {item.sha256}" }
+                        p { class: "muted storage-details", {tr("audio-expected-hash")} " {item.sha256}" }
                     }
                 } else {
-                    p { class: "muted", {tr("player-no-audio-file-is-registered-for")} }
+                    p { class: "muted", {tr("audio-no-audio-file-is-registered-for")} }
                 }
             } else {
-                p { class: "scan-stall-warning", {tr("player-managed-storage-is-offline-check-storage")} }
+                p { class: "scan-stall-warning", {tr("audio-storage-offline")} }
             }
         }
     })
@@ -184,7 +184,7 @@ fn ManagedFileActions(
     rsx! {
         if enabled {
             Button { variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                aria_label: tr("player-replace-audio"), title: tr("player-replace-audio"),
+                aria_label: tr("audio-replace-audio"), title: tr("audio-replace-audio"),
                 onclick: move |_| open.set(true),
                 Replace { size: "1rem" }
             }
@@ -222,22 +222,22 @@ fn properties_view(
     let properties = file.map(|file| {
         [
             (
-                tr("player-bitrate"),
+                tr("audio-bitrate"),
                 file.bitrate_bps
                     .map(|n| format!("{} {}", kbps(n), tr("unit-kbps"))),
             ),
             (
-                tr("player-sample-rate"),
+                tr("audio-sample-rate"),
                 file.sample_rate_hz
                     .map(|n| format!("{n} {}", tr("unit-hz"))),
             ),
             (
-                tr("player-bit-depth"),
+                tr("audio-bit-depth"),
                 file.bit_depth.map(|n| format!("{n} {}", tr("unit-bit"))),
             ),
-            (tr("player-channels"), file.channels.map(|n| n.to_string())),
+            (tr("audio-channels"), file.channels.map(|n| n.to_string())),
             (tr("library-duration"), duration(file.duration_ms)),
-            (tr("player-file-size"), file.size_bytes.map(file_size)),
+            (tr("audio-file-size"), file.size_bytes.map(file_size)),
         ]
     });
     rsx! {
@@ -250,7 +250,7 @@ fn properties_view(
                 }
             }
         } else {
-            p { class: "muted", class: if class == "audio-properties" { "audio-properties-empty" }, {tr("player-no-measured-properties")} }
+            p { class: "muted", class: if class == "audio-properties" { "audio-properties-empty" }, {tr("audio-no-measured-properties")} }
         }
     }
 }
@@ -278,7 +278,7 @@ fn FileLocation(
     rsx! {
         div { class: "audio-file-location",
             dl { class: "audio-file-path",
-                dt { if missing { {tr("player-last-known-file-path")} } else { {tr("player-file-path")} } }
+                dt { if missing { {tr("audio-last-known-file-path")} } else { {tr("audio-file-path")} } }
                 dd { code { "{path}" } }
                 if let Some(hash) = sha256 {
                     dt { "SHA-256" }
@@ -287,19 +287,19 @@ fn FileLocation(
             }
             Button {
                 variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                aria_label: tr("player-copy-file-path"), title: tr("player-copy-file-path"),
+                aria_label: tr("audio-copy-file-path"), title: tr("audio-copy-file-path"),
                 onclick: move |_| {
                     let writing = write_clipboard(&path);
                     spawn(async move {
                         if let Some(writing) = writing
                             && JsFuture::from(writing).await.is_ok()
                         {
-                            toast.success(tr("player-file-path-copied").into(), ToastOptions::new());
+                            toast.success(tr("audio-file-path-copied").into(), ToastOptions::new());
                         } else {
                             toast.error(
-                                tr("player-could-not-copy-file-path").into(),
+                                tr("audio-could-not-copy-file-path").into(),
                                 ToastOptions::new().description(
-                                    tr("player-select-the-path-and-copy-it"),
+                                    tr("audio-select-the-path-and-copy-it"),
                                 ),
                             );
                         }
@@ -322,7 +322,7 @@ fn SourceTags(recording_id: i64, file_id: i64) -> Element {
                 variant: ButtonVariant::Ghost, "data-size": "sm",
                 aria_expanded: expanded(), aria_controls: id.clone(),
                 onclick: move |_| expanded.toggle(),
-                {tr("player-source-tags")}
+                {tr("audio-source-tags")}
                 ChevronDown { size: "1rem" }
             }
             div { id, hidden: !expanded(),
@@ -346,26 +346,26 @@ fn SourceTagValues(recording_id: i64, file_id: i64) -> Element {
                 (tr("library-title"), tags.title.clone()),
                 (tr("library-artist"), tags.artist.clone()),
                 (tr("library-album"), tags.album.clone()),
-                (tr("player-album-artist"), tags.album_artist.clone()),
-                (tr("player-genre"), Some(tags.genres.join("; "))),
+                (tr("audio-album-artist"), tags.album_artist.clone()),
+                (tr("audio-genre"), Some(tags.genres.join("; "))),
                 (
-                    tr("player-release-year"),
+                    tr("audio-release-year"),
                     tags.release_year.map(|n| n.to_string()),
                 ),
                 (
-                    tr("player-original-release-year"),
+                    tr("audio-original-release-year"),
                     tags.original_release_year.map(|n| n.to_string()),
                 ),
                 (
-                    tr("player-track-number"),
+                    tr("audio-track-number"),
                     tags.track_number.map(|n| n.to_string()),
                 ),
                 (
-                    tr("player-disc-number"),
+                    tr("audio-disc-number"),
                     tags.disc_number.map(|n| n.to_string()),
                 ),
                 (
-                    tr("player-musicbrainz-recording-id"),
+                    tr("audio-musicbrainz-recording-id"),
                     tags.recording_mbid.clone(),
                 ),
             ]
@@ -380,7 +380,7 @@ fn SourceTagValues(recording_id: i64, file_id: i64) -> Element {
             })
             .peekable();
         if entries.peek().is_none() {
-            return rsx! { p { class: "muted", {tr("player-no-source-tags-available")} } };
+            return rsx! { p { class: "muted", {tr("audio-no-source-tags-available")} } };
         }
         rsx! {
             dl { class: "source-tag-values",

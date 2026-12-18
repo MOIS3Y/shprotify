@@ -108,11 +108,7 @@ fn use_account_change(
                             .await
                             .map(drop),
                         if password.is_some() {
-                            {
-                                tr(
-                                    "admin-account-updated-password-sessions-revoked",
-                                )
-                            }
+                            tr("admin-password-updated")
                         } else {
                             tr("admin-account-updated")
                         },
@@ -202,7 +198,7 @@ pub(super) fn CreateAccount(
                 RoleField { label_id: "create-user-role", role, disabled }
                 div { class: "user-edit-actions",
                     Button { r#type: "button", variant: ButtonVariant::Outline,
-                        disabled, onclick: move |_| on_close.call(()), {tr("account-cancel")}
+                        disabled, onclick: move |_| on_close.call(()), {tr("common-cancel")}
                     }
                     Button { r#type: "submit", disabled, {tr("admin-create-user")} }
                 }
@@ -267,18 +263,18 @@ fn EditAccount(
     let (title, description, action_label) = match confirmation() {
         Confirmation::DemoteSelf => (
             tr("admin-change-your-role"),
-            tr("admin-your-account-will-become-a-member").into(),
+            tr("admin-demote-warning").into(),
             tr("admin-change-role"),
         ),
         Confirmation::SavePassword => (
             tr("admin-save-password-change"),
             crate::i18n::msg!("admin-end-sessions","name"=>name.to_string()),
-            tr("account-save-changes"),
+            tr("common-save-changes"),
         ),
         Confirmation::RevokeSessions => (
             tr("admin-revoke-sessions"),
             crate::i18n::msg!("admin-end-sessions","name"=>name.to_string()),
-            tr("admin-revoke-sessions-alt"),
+            tr("admin-revoke-action"),
         ),
     };
     rsx! {
@@ -301,16 +297,16 @@ fn EditAccount(
                     PasswordField { password, required: false, disabled }
                 }
                 dl { class: "user-dates",
-                    div { dt { {tr("account-created")} } dd { AccountDate { timestamp: Some(account.created_at) } } }
-                    div { dt { {tr("discovery-updated")} } dd { AccountDate { timestamp: Some(account.updated_at) } } }
+                    div { dt { {tr("common-created")} } dd { AccountDate { timestamp: Some(account.created_at) } } }
+                    div { dt { {tr("common-updated")} } dd { AccountDate { timestamp: Some(account.updated_at) } } }
                     div { dt { {tr("account-last-sign-in")} } dd { AccountDate { timestamp: account.last_login_at } } }
                 }
                 div { class: "user-edit-actions",
                     Button { r#type: "button", variant: ButtonVariant::Outline, disabled,
                         onclick: move |_| ask(Confirmation::RevokeSessions),
-                        {tr("admin-revoke-sessions-alt")}
+                        {tr("admin-revoke-action")}
                     }
-                    Button { r#type: "submit", disabled: disabled || !dirty, {tr("account-save-changes")} }
+                    Button { r#type: "submit", disabled: disabled || !dirty, {tr("common-save-changes")} }
                 }
             }
         }

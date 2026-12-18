@@ -119,12 +119,12 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
                 let loaded = match result {
                     Ok(Some(ids)) if !ids.is_empty() => Ok(ids),
                     Ok(Some(_)) => {
-                        Err(tr("player-this-collection-has-no-tracks").into())
+                        Err(tr("playlists-this-collection-has-no-tracks")
+                            .into())
                     }
-                    Ok(None) => Err(tr(
-                        "player-this-collection-exceeds-the-playlist-track",
-                    )
-                    .into()),
+                    Ok(None) => {
+                        Err(tr("playlists-collection-overflow").into())
+                    }
                     Err(error) => Err(error_message(&error)),
                 };
                 match loaded {
@@ -167,7 +167,7 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
             .all(|(_, outcome)| matches!(outcome, Outcome::Added))
         {
             let count = outcomes.len();
-            let message = crate::i18n::msg!("player-added-summary","tracks"=>recordings.len(),"count"=>count);
+            let message = crate::i18n::msg!("playlists-added-summary","tracks"=>recordings.len(),"count"=>count);
             toast.success(message, ToastOptions::new());
             ui.target.set(None);
         }
@@ -182,17 +182,17 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
             }
             if !busy() && !outcomes.is_empty() {
                 section { class: "playlist-picker-results", aria_live: "polite",
-                    h3 { {tr("player-results")} }
+                    h3 { {tr("playlists-results")} }
                     ul {
                         for (id, (name, outcome)) in outcomes.iter() {
                             li { key: "{id}",
                                 strong { "{name}" }
                                 match outcome {
-                                    Outcome::Added => rsx! { span { class: "muted", {tr("player-added")} } },
+                                    Outcome::Added => rsx! { span { class: "muted", {tr("playlists-added")} } },
                                     Outcome::Rejected(message) => rsx! { span { class: "error", "{message}" } },
                                     Outcome::Unconfirmed(message) => rsx! {
                                         span { class: "error",
-                                            {tr("player-check")} " {message}"
+                                            {tr("playlists-check")} " {message}"
                                         }
                                     },
                                 }
@@ -204,10 +204,10 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
             div { inert: busy().then_some(""),
                 {query_view(query, |(page, has_more)| rsx! {
                     if page.items.is_empty() && page.offset == 0 {
-                        p { class: "muted", {tr("player-no-playlists-yet-alt")} }
+                        p { class: "muted", {tr("playlists-picker-empty")} }
                         Link { to: Route::CreatePlaylist {},
                             onclick: move |_| ui.target.set(None),
-                            {tr("player-create-a-playlist")}
+                            {tr("playlists-create-a-playlist")}
                         }
                     } else {
                         ul { class: "playlist-picker-list",
@@ -248,12 +248,12 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
             Button { variant: ButtonVariant::Outline,
                 disabled: busy(),
                 onclick: move |_| ui.target.set(None),
-                if outcomes.is_empty() { {tr("account-cancel")} } else { {tr("library-close")} }
+                if outcomes.is_empty() { {tr("common-cancel")} } else { {tr("common-close")} }
             }
             Button { disabled: count == 0 || busy(), onclick: submit,
-                if busy() { {tr("player-adding")} }
-                else if count == 0 { {tr("player-add")} }
-                else { {crate::i18n::msg!("player-choose","count"=>count)} }
+                if busy() { {tr("playlists-adding")} }
+                else if count == 0 { {tr("playlists-add")} }
+                else { {crate::i18n::msg!("playlists-choose","count"=>count)} }
             }
         }
     }

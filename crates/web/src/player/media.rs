@@ -65,30 +65,28 @@ impl Player {
             }
             None => return Ok(()),
         };
-        let (file, ticket) =
-            match connection.media_ticket(recording, file).await {
-                Ok(ticket) => (file, ticket),
-                Err(Error::Http(error)) if error.status().as_u16() == 404 => {
-                    // A managed replacement publishes a fresh file ID.
-                    let current = connection.recording(recording).await?;
-                    let Some(replacement) =
-                        compatible(&current).filter(|id| *id != file)
-                    else {
-                        self.media_error.set(true);
-                        self.notice.set(Some(
-                        tr("player-audio-unavailable-restore-the-file-and")
-                            .into(),
-                    ));
-                        return Ok(());
-                    };
-                    let ticket = connection
-                        .media_ticket(recording, replacement)
-                        .await?;
-                    self.duration.set(current.duration_ms);
-                    (replacement, ticket)
-                }
-                Err(error) => return Err(error),
-            };
+        let (file, ticket) = match connection
+            .media_ticket(recording, file)
+            .await
+        {
+            Ok(ticket) => (file, ticket),
+            Err(Error::Http(error)) if error.status().as_u16() == 404 => {
+                // A managed replacement publishes a fresh file ID.
+                let current = connection.recording(recording).await?;
+                let Some(replacement) =
+                    compatible(&current).filter(|id| *id != file)
+                else {
+                    self.media_error.set(true);
+                    self.notice.set(Some(tr("player-restore-audio").into()));
+                    return Ok(());
+                };
+                let ticket =
+                    connection.media_ticket(recording, replacement).await?;
+                self.duration.set(current.duration_ms);
+                (replacement, ticket)
+            }
+            Err(error) => return Err(error),
+        };
         self.interrupt();
         self.install(
             MediaSource::Library { recording, file },
@@ -155,9 +153,7 @@ impl Player {
                 && audio.src() == src
                 && !*self.media_error.peek()
             {
-                self.notice.set(Some(
-                    tr("player-playback-could-not-start-press-play").into(),
-                ));
+                self.notice.set(Some(tr("player-start-failed").into()));
             }
         });
     }

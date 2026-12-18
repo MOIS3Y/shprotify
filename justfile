@@ -47,7 +47,7 @@ admin name="admin": setup
 # Validate shared and browser translation catalogs.
 check-translations:
     cargo test --locked -p shprotify-i18n
-    cargo test --locked -p shprotify-web translations_match
+    cargo test --locked -p shprotify-web i18n::
 
 # Run all workspace tests, including HTTP integration tests.
 test:

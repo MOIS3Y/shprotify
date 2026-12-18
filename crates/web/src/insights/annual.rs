@@ -68,9 +68,9 @@ pub(super) fn Archive() -> Element {
                     if let Some(year)=latest {
                         h2 {{msg!("insights-your-year","year"=>year.to_string())}}
                         if preview {
-                            p {{tr("insights-keep-listening-your-final-edition-opens")}}
+                            p {{tr("insights-preview-hint")}}
                         } else if saved {
-                            p {{tr("insights-revisit-the-music-that-shaped-your")}}
+                            p {{tr("insights-archive-hint")}}
                         } else {
                             p {{tr("insights-open-this-edition-to-save-it")}}
                         }
@@ -80,7 +80,7 @@ pub(super) fn Archive() -> Element {
                         }
                     }else{
                         h2 {{msg!("insights-your-year","year"=>current.to_string())}}
-                        p {{tr("insights-your-first-preview-opens-december-15")}}
+                        p {{tr("insights-first-preview")}}
                     }
                 }
                 if years.iter().any(|&year|Some(year)!=latest) {
@@ -126,7 +126,7 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
                 div {class:"year-copy",
                     h3 {{tr("insights-still-taking-shape")}}
                     p {"{elapsed(edition.listened_ms)} · " {msg!("insights-plays-count","count"=>edition.plays)}}
-                    p {{tr("insights-there-aren-t-enough-listening-patterns")}}
+                    p {{tr("insights-insufficient-history")}}
                 }
             };
         }
@@ -184,7 +184,7 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
                         "{edition.through} · {edition.timezone}"
                     }
                     if index==last {
-                        Button {onclick:move |_|close.call(()),{tr("account-done")}}
+                        Button {onclick:move |_|close.call(()),{tr("common-done")}}
                     }else{
                         Button {onclick:move |_|page.set(index+1),aria_label:tr("insights-next-card"),
                             ArrowRight {size:"1rem"}
@@ -330,7 +330,7 @@ fn Soundtrack(
     rsx! {
         section {class:"year-songs",
             h3 {{tr("insights-your-soundtrack")}}
-            p {{msg!("library-track-count","count"=>tracks.len())}
+            p {{msg!("common-track-count","count"=>tracks.len())}
                 if let Some(ms)=total { " · {elapsed(ms)}" }
             }
             {query_view(query,|ids|{
@@ -350,7 +350,7 @@ fn Soundtrack(
                             }
                         }
                     }
-                    if failed() {p {role:"alert",{tr("insights-could-not-update-your-soundtrack-try")}}}
+                    if failed() {p {role:"alert",{tr("insights-soundtrack-error")}}}
                     if skipped>0 {p {"{skip_text(skipped)}"}}
                     ol {
                         for t in &tracks {

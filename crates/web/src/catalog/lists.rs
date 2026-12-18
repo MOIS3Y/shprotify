@@ -86,9 +86,9 @@ pub(super) fn Releases(
                     icon: rsx! { Disc3 { size: "1.25rem" } },
                     if !browse.is_some_and(|query| query.page.is_some()) {
                         p { if browse.is_some_and(|query| query.external) {
-                            {tr("library-scan-your-connected-folders-to-update")}
+                            {tr("library-scan-hint")}
                         } else {
-                            {tr("library-releases-appear-here-when-you-add")}
+                            {tr("library-releases-empty-hint")}
                         } }
                     }
                 }
@@ -169,7 +169,7 @@ fn ReleaseTable(
                                 }
                                 div { class: "collection-table-summary muted",
                                     div { {credits(&release.artists)} }
-                                    span { "{release_type(&release.kind)} · " {crate::i18n::msg!("library-track-count", "count" => release.track_count)} }
+                                    span { "{release_type(&release.kind)} · " {crate::i18n::msg!("common-track-count", "count" => release.track_count)} }
                                     if let Some(length) = duration(release.duration_ms) { " · {length}" }
                                 }
                             }
@@ -217,7 +217,7 @@ fn ReleaseCard(release: Release) -> Element {
             CardDescription {
                 if names.is_empty() { {tr("library-unknown-artist")} } else { "{names}" }
             }
-            span { class: "release-format", "{release_type(&release.kind)} · " {crate::i18n::msg!("library-track-count", "count" => release.track_count)} }
+            span { class: "release-format", "{release_type(&release.kind)} · " {crate::i18n::msg!("common-track-count", "count" => release.track_count)} }
         }
     }
 }
@@ -257,9 +257,9 @@ pub(crate) fn ArtistList(browse: BrowseQuery) -> Element {
                     icon: rsx! { UserRound { size: "1.25rem" } },
                     if !browse.page.is_some() {
                         p { if browse.external {
-                            {tr("library-scan-your-connected-folders-to-update")}
+                            {tr("library-scan-hint")}
                         } else {
-                            {tr("library-artists-appear-here-when-you-add")}
+                            {tr("library-artists-empty-hint")}
                         } }
                     }
                 }

@@ -62,13 +62,13 @@ pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
                     EmptyState {
-                    title: if browse.page.is_some() { {tr("library-no-tracks-on-this-page-alt")} } else { {tr("library-no-tracks-yet")} },
+                    title: if browse.page.is_some() { {tr("library-tracks-page-empty")} } else { {tr("library-no-tracks-yet")} },
                     icon: rsx! { AudioLines { size: "1.25rem" } },
                     if !browse.page.is_some() {
                         p { if browse.external {
-                            {tr("library-scan-your-connected-folders-to-update")}
+                            {tr("library-scan-hint")}
                         } else {
-                            {tr("library-import-music-to-start-building-your")}
+                            {tr("library-import-hint")}
                         } }
                     }
                 }

@@ -1,15 +1,17 @@
+## Feedback
+
 feedback-page-not-found = Страница не найдена
 feedback-this-side-is-silent-check-the = На этой стороне тишина. Проверьте ссылку или воспользуйтесь поиском.
 feedback-back-to-library = Вернуться в медиатеку
 feedback-resource-not-found = Ничего не найдено
-feedback-this-item-may-have-been-removed = Возможно, этот объект удалён или недоступен.
+feedback-missing-item-hint = Возможно, этот объект удалён или недоступен.
 feedback-catalog-pages = Страницы каталога
 feedback-previous-page = Предыдущая страница
 feedback-previous = Назад
 feedback-next-page = Следующая страница
 feedback-next = Далее
-feedback-search-for-an-artist-release-or = Введите исполнителя, релиз или трек в строку поиска.
+feedback-search-hint = Введите исполнителя, релиз или трек в строку поиска.
 feedback-mix-not-found = Микс не найден.
-feedback-the-browser-origin-is-unavailable = Адрес страницы недоступен.
+feedback-origin-unavailable = Адрес страницы недоступен.
 feedback-the-browser-origin-is-invalid = Некорректный адрес страницы.
 feedback-page = Страница { $number }

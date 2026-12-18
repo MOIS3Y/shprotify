@@ -195,7 +195,7 @@ pub(super) fn CatalogSourceTabs(browse: BrowseQuery) -> Element {
     };
     rsx! {
         if enabled {
-            nav { class: "for-you-tabs catalog-source-tabs", aria_label: tr("library-library-source"),
+            nav { class: "for-you-tabs catalog-source-tabs", aria_label: tr("library-source"),
                 Link { to: managed, aria_current: (!browse.external).then_some("page"), {tr("nav-library")} }
                 Link { to: external, aria_current: browse.external.then_some("page"), {tr("library-external-library")} }
             }
@@ -277,7 +277,7 @@ pub(super) fn CompactSort(
     let sort = browse.sort;
     let selected = use_memo(use_reactive!(|sort| sort));
     let library_order = (sort == Some(CatalogSort::Id))
-        .then_some((CatalogSort::Id, tr("library-library-order")));
+        .then_some((CatalogSort::Id, tr("library-order")));
     rsx! {
         div { class: "compact-table-sort",
             span { class: "compact-table-sort-label", aria_hidden: "true", {tr("library-sort-by")} }

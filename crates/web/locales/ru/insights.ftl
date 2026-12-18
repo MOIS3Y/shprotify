@@ -1,3 +1,5 @@
+## Insights
+
 insights-overview = Обзор
 insights-achievements = Достижения
 insights-year-in-music = Итоги года
@@ -37,17 +39,17 @@ insights-secret-achievement-unlocked = Открыто секретное дос�
 insights-locked = Закрыто
 insights-unavailable = Недоступно
 insights-all-levels-unlocked = Все уровни открыты
-insights-keep-listening-your-final-edition-opens = Продолжайте слушать. Итоги откроются 1 января.
-insights-revisit-the-music-that-shaped-your = Вспомните музыку, которая звучала в этом году.
+insights-preview-hint = Продолжайте слушать. Итоги откроются 1 января.
+insights-archive-hint = Вспомните музыку, которая звучала в этом году.
 insights-open-this-edition-to-save-it = Откройте итоги, чтобы сохранить их в личном архиве.
 insights-preview-my-year = Предварительные итоги
 insights-open-my-year = Открыть итоги
-insights-your-first-preview-opens-december-15 = Первые итоги появятся 15 декабря. Слушайте музыку, чтобы собрать свою историю.
+insights-first-preview = Первые итоги появятся 15 декабря. Слушайте музыку, чтобы собрать свою историю.
 insights-previous-years = Прошлые годы
 insights-saved = Сохранено
 insights-open-and-save = Открыть и сохранить
 insights-still-taking-shape = История ещё складывается
-insights-there-aren-t-enough-listening-patterns = Пока недостаточно прослушиваний для истории. Итоги не сохранены.
+insights-insufficient-history = Пока недостаточно прослушиваний для истории. Итоги не сохранены.
 insights-previous-card = Предыдущая карточка
 insights-preview = Предпросмотр ·
 insights-next-card = Следующая карточка
@@ -57,7 +59,7 @@ insights-close-story = Закрыть итоги
 insights-your-soundtrack = Ваш саундтрек
 insights-play-now = Слушать
 insights-save-as-playlist = Сохранить как плейлист
-insights-could-not-update-your-soundtrack-try = Не удалось обновить саундтрек. Повторите попытку.
+insights-soundtrack-error = Не удалось обновить саундтрек. Повторите попытку.
 insights-skipping-1-unavailable-track = Один недоступный трек пропущен.
 insights-week = 7 дней
 insights-month = 30 дней

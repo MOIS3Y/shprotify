@@ -52,13 +52,13 @@ pub(crate) fn GenreEditor(
         fieldset { class: "metadata-fields placement-editor genre-editor", disabled,
             legend { {tr("discovery-genres")} }
             if restore() {
-                p { class: "muted", {tr("metadata-the-recording-will-use-genres-from")} }
+                p { class: "muted", {tr("metadata-genres-reset")} }
                 Button { class: "genre-mode-action", r#type: "button", variant: ButtonVariant::Ghost,
                     onclick: move |_| restore.set(false), {tr("metadata-undo")}
                 }
             } else {
                 if automatic {
-                    small { class: "muted", {tr("metadata-from-file-tags-editing-this-selection")} }
+                    small { class: "muted", {tr("metadata-genres-hint")} }
                 }
                 if !selected.read().is_empty() {
                     ul { class: "genre-badges",

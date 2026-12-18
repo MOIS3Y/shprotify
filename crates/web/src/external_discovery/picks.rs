@@ -43,17 +43,11 @@ pub(super) fn CollectionContents() -> Element {
                 .provider_picks(PicksProvider::ListenBrainz)
                 .await?;
             let notice = if !picks.provider_enabled {
-                Some(
-                    tr("discovery-ask-your-server-administrator-to-enable-alt")
-                        .into(),
-                )
+                Some(tr("discovery-enable-listenbrainz").into())
             } else if !picks.has_taste {
-                Some(tr("discovery-add-tracks-with-genres-or-linked").into())
+                Some(tr("discovery-picks-start").into())
             } else if picks.needs_artist_link {
-                Some(
-                    tr("discovery-personal-picks-needs-track-genres-or")
-                        .into(),
-                )
+                Some(tr("discovery-picks-requirements").into())
             } else {
                 None
             };
@@ -184,10 +178,7 @@ fn CollectionHeading(
                 }
                 Ok(_) => on_finish.call(()),
                 Err(err) if err.is_conflict() => {
-                    error.set(Some(
-                        tr("discovery-a-refresh-is-running-or-recently")
-                            .into(),
-                    ));
+                    error.set(Some(tr("discovery-refresh-busy").into()));
                 }
                 Err(err) => error.set(Some(message(&err))),
             }
@@ -208,7 +199,7 @@ fn CollectionHeading(
             && let Some(job) = &failed
         {
             p { role: "status", class: "error",
-                {job.message.as_deref().unwrap_or(tr("discovery-the-previous-refresh-did-not-finish"))}
+                {job.message.as_deref().unwrap_or(tr("discovery-refresh-incomplete"))}
             }
         }
     };
@@ -220,7 +211,7 @@ fn CollectionHeading(
                     if generated && let Some(notice) = notice {
                         p { "{notice}" }
                     } else {
-                        p { {tr("discovery-discover-music-beyond-your-library-based")} }
+                        p { {tr("discovery-beyond-intro")} }
                     }
                     div { class: "picks-refresh-actions",
                         if audio_enabled {
@@ -269,7 +260,7 @@ fn PicksProgressPanel(
         div { class: "scan-live picks-progress-panel",
             div { class: "scan-live-heading",
                 strong { {tr("discovery-refreshing-picks")} }
-                span { class: "scan-state", "data-status": "running", {tr("discovery-running")} }
+                span { class: "scan-state", "data-status": "running", {tr("common-running")} }
             }
             PicksSpinner { label }
             if let Some((checked, total)) = counts {
@@ -325,7 +316,7 @@ fn RefreshStatus(
     let phase = progress();
     let label = match phase {
         Some(DiscoveryProgress::Profile) => {
-            tr("discovery-getting-to-know-your-music-taste").into()
+            tr("discovery-progress-profile").into()
         }
         Some(DiscoveryProgress::Sources { checked, total }) => format!(
             "{} · {checked} / {total}",
@@ -337,14 +328,14 @@ fn RefreshStatus(
             retrying,
         }) if total > 0 => {
             let action = if retrying {
-                tr("discovery-retrying-missing-track-details")
+                tr("discovery-retry-metadata")
             } else {
                 tr("discovery-getting-the-track-details")
             };
             format!("{action} · {checked} / {total}")
         }
         Some(DiscoveryProgress::Metadata { .. }) => {
-            tr("discovery-getting-the-track-details-alt").into()
+            tr("discovery-progress-metadata").into()
         }
         Some(DiscoveryProgress::Ranking) => {
             tr("discovery-putting-your-picks-together").into()

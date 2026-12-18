@@ -102,7 +102,7 @@ pub(crate) fn PlacementEditor(
                             }
                             label { {tr("library-track")}
                                 Input { r#type: "number", min: "1", required: !append_missing,
-                                    aria_label: format!("{} · {}",tr("player-track-number"),placement.release.name),
+                                    aria_label: format!("{} · {}",tr("audio-track-number"),placement.release.name),
                                     value: placement.position.map(|value| value.to_string()),
                                     placeholder: if append_missing { tr("metadata-auto") } else { "" },
                                     oninput: move |event: FormEvent| {

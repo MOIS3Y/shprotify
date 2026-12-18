@@ -53,10 +53,10 @@ pub(crate) fn ReplaceManagedAudio(
             DialogContent { class: "metadata-dialog import-review-dialog",
                 tabindex: "-1",
                 header {
-                    DialogTitle { {tr("player-replace-audio")} }
+                    DialogTitle { {tr("audio-replace-audio")} }
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        aria_label: tr("library-close"), disabled: busy() || saving(),
+                        aria_label: tr("common-close"), disabled: busy() || saving(),
                         onclick: move |_| close.call(()),
                         X { size: "1rem" }
                     }
@@ -269,7 +269,7 @@ pub(super) fn SourceChooser(
                 }
             }
             if kind() == SourceKind::File {
-                label { class: "import-field", {tr("player-audio-file")}
+                label { class: "import-field", {tr("audio-file")}
                     input {
                         class: "import-file-picker", r#type: "file",
                         accept: "audio/*,.flac,.mp3,.m4a,.aac,.wav,.ogg,.opus",
@@ -297,7 +297,7 @@ pub(super) fn SourceChooser(
                         SourceKind::File => {
                             if let Some(file) = file() {
                                 if file.size() == 0 || limit.is_some_and(|limit| file.size() > limit) {
-                                    failure.set(Some(tr("imports-choose-a-nonempty-audio-file-within").into()));
+                                    failure.set(Some(tr("imports-file-validation").into()));
                                 } else if let Some(blob) = file.inner().downcast_ref::<web_sys::File>() {
                                     stage.call(ReplacementAudio::Upload { filename: file.name(), audio: blob.clone().into() });
                                 }
@@ -308,10 +308,10 @@ pub(super) fn SourceChooser(
                     },
                     if kind() == SourceKind::File {
                         dioxus_icons::lucide::Upload { size: "1rem" }
-                        {tr("discovery-upload-file")}
+                        {tr("wishlist-upload-file")}
                     } else {
                         Download { size: "1rem" }
-                        {tr("player-download")}
+                        {tr("audio-download")}
                     }
                 }
                 FormatSelect { format, disabled: busy }

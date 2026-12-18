@@ -113,23 +113,23 @@ pub(crate) fn PlaylistsPage(#[props(default)] shared: bool) -> Element {
     rsx! {
         section { class: "playlist-page",
             h1 { {tr("nav-playlists")} }
-            nav { class: "for-you-tabs playlist-tabs", aria_label: tr("player-playlist-visibility"),
-                Link { to: Route::Playlists {}, aria_current: (!shared).then_some("page"), {tr("player-my-playlists")} }
-                Link { to: Route::SharedPlaylists {}, aria_current: shared.then_some("page"), {tr("player-shared-playlists")} }
+            nav { class: "for-you-tabs playlist-tabs", aria_label: tr("playlists-playlist-visibility"),
+                Link { to: Route::Playlists {}, aria_current: (!shared).then_some("page"), {tr("playlists-my-playlists")} }
+                Link { to: Route::SharedPlaylists {}, aria_current: shared.then_some("page"), {tr("playlists-shared-playlists")} }
             }
             Card { class: "for-you-wave playlist-hero playlist-list-hero",
                 div { class: "for-you-wave-copy",
                     if shared {
-                        h2 { {tr("player-shared-playlists")} }
-                        p { {tr("player-playlists-shared-by-people-on-this")} }
+                        h2 { {tr("playlists-shared-playlists")} }
+                        p { {tr("playlists-shared-intro")} }
                     } else {
-                        h2 { {tr("player-your-playlists")} }
-                        p { {tr("player-collect-tracks-for-any-mood-and")} }
+                        h2 { {tr("playlists-your-playlists")} }
+                        p { {tr("playlists-collect-tracks-for-any-mood-and")} }
                     }
                     if !shared {
                         Button { onclick: move |_| creating.set(true),
                             Plus { size: "1rem" }
-                            {tr("player-new-playlist")}
+                            {tr("playlists-new-playlist")}
                         }
                     }
                 }
@@ -141,7 +141,7 @@ pub(crate) fn PlaylistsPage(#[props(default)] shared: bool) -> Element {
             PlaylistList { key: "{shared}", shared }
             if creating() {
                 EditDialog {
-                    title: tr("player-new-playlist"), busy,
+                    title: tr("playlists-new-playlist"), busy,
                     on_close: move |_| creating.set(false),
                     PlaylistForm {
                         busy,
@@ -189,12 +189,12 @@ fn PlaylistList(shared: bool) -> Element {
         {query_view(query, |(page, has_more)| rsx! {
             if page.items.is_empty() {
                 EmptyState {
-                    title: if shared { {tr("player-no-shared-playlists-yet")} } else { {tr("player-no-playlists-yet")} },
+                    title: if shared { {tr("playlists-no-shared-playlists-yet")} } else { {tr("playlists-no-playlists-yet")} },
                     icon: rsx! { ListMusic { size: "1.25rem" } },
                     if shared {
-                        p { {tr("player-share-a-playlist-from-my-playlists")} }
+                        p { {tr("playlists-share-hint")} }
                     } else {
-                        p { {tr("player-create-a-playlist-to-keep-tracks")} }
+                        p { {tr("playlists-empty-hint")} }
                     }
                 }
             } else {
@@ -227,9 +227,9 @@ fn PlaylistList(shared: bool) -> Element {
             ConfirmDialog {
                 open: open(),
                 on_open_change: move |visible| open.set(visible),
-                title: tr("player-delete-playlist").to_owned(),
-                description: crate::i18n::msg!("player-delete-confirm","name"=>playlist.name.as_str()),
-                action_label: tr("player-delete-playlist-alt").to_owned(),
+                title: tr("playlists-delete-prompt").to_owned(),
+                description: crate::i18n::msg!("playlists-delete-confirm","name"=>playlist.name.as_str()),
+                action_label: tr("playlists-delete-action").to_owned(),
                 on_confirm: {
                     let (id, version) = (playlist.id, playlist.version);
                     move |_| async move {
@@ -246,8 +246,8 @@ fn PlaylistList(shared: bool) -> Element {
                         open.set(false);
                         query.restart();
                         match result {
-                            Ok(()) => toast.success(tr("player-playlist-deleted").into(), ToastOptions::new()),
-                            Err(error) => toast.error(tr("player-could-not-delete-playlist").into(),
+                            Ok(()) => toast.success(tr("playlists-playlist-deleted").into(), ToastOptions::new()),
+                            Err(error) => toast.error(tr("playlists-could-not-delete-playlist").into(),
                                 ToastOptions::new().description(error_message(&error))),
                         }
                     }
@@ -295,21 +295,21 @@ fn PlaylistCard(
                 if !shared {
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        aria_label: format!("{} · {}", tr("player-edit-playlist"),playlist.name), title: tr("player-edit-playlist"),
+                        aria_label: format!("{} · {}", tr("playlists-edit-playlist"),playlist.name), title: tr("playlists-edit-playlist"),
                         onclick: move |_| on_edit.call(PlaylistEdit::Details(id)),
                         Pencil { size: "1rem" }
                     }
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
                         disabled: playlist.track_count == Some(0),
-                        aria_label: format!("{} · {}", tr("player-edit-tracks"),playlist.name), title: tr("player-edit-tracks"),
+                        aria_label: format!("{} · {}", tr("playlists-edit-tracks"),playlist.name), title: tr("playlists-edit-tracks"),
                         onclick: move |_| on_edit.call(PlaylistEdit::Tracks(id)),
                         ListOrdered { size: "1rem" }
                     }
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        disabled, aria_label: format!("{} · {}", tr("player-delete-playlist-alt"),playlist.name),
-                        title: tr("player-delete-playlist-alt"),
+                        disabled, aria_label: format!("{} · {}", tr("playlists-delete-action"),playlist.name),
+                        title: tr("playlists-delete-action"),
                         onclick: move |_| on_delete.call(playlist.clone()),
                         Trash2 { size: "1rem" }
                     }
@@ -328,8 +328,8 @@ fn PlaylistBadge(#[props(default)] owner: Option<String>) -> Element {
                 if owner.is_some() { UserRound { size: ".875rem" } }
                 else { Users { size: ".875rem" } }
             }
-            if let Some(owner) = owner { {crate::i18n::msg!("player-by","owner"=>owner.to_string())} }
-            else { {tr("player-shared")} }
+            if let Some(owner) = owner { {crate::i18n::msg!("playlists-by","owner"=>owner.to_string())} }
+            else { {tr("playlists-shared")} }
         }
     }
 }
@@ -346,9 +346,11 @@ fn PlaylistPlaybackButton(
     let ui: PlaylistUi = use_context();
     let playback = player.playlist_playing(id);
     let (label, caption) = match playback {
-        Some(true) => (tr("player-pause-playlist"), tr("player-pause")),
-        Some(false) => (tr("player-resume-playlist"), tr("player-resume")),
-        None => (tr("player-play-playlist"), tr("player-play")),
+        Some(true) => (tr("playlists-pause-playlist"), tr("player-pause")),
+        Some(false) => {
+            (tr("playlists-resume-playlist"), tr("playlists-resume"))
+        }
+        None => (tr("playlists-play-playlist"), tr("player-play")),
     };
     rsx! {
         Button {
@@ -411,13 +413,13 @@ fn PlaylistStats(
     rsx! {
         p { class: "playlist-stats muted",
             if let Some(count) = track_count {
-                span { {crate::i18n::msg!("library-track-count","count"=>count)} }
+                span { {crate::i18n::msg!("common-track-count","count"=>count)} }
             }
             if let Some(length) = length {
                 if track_count.is_some() {
                     span { aria_hidden: "true", "·" }
                 }
-                span { aria_label: crate::i18n::msg!("player-total","length"=>length.as_str()), "{length}" }
+                span { aria_label: crate::i18n::msg!("playlists-total","length"=>length.as_str()), "{length}" }
             }
         }
     }
@@ -433,8 +435,8 @@ fn PlaylistEditDialog(
     let busy = use_signal(|| false);
     let mut ui: PlaylistUi = use_context();
     let title = match edit {
-        PlaylistEdit::Details(_) => tr("player-edit-playlist"),
-        PlaylistEdit::Tracks(_) => tr("player-edit-tracks"),
+        PlaylistEdit::Details(_) => tr("playlists-edit-playlist"),
+        PlaylistEdit::Tracks(_) => tr("playlists-edit-tracks"),
     };
     let saved = use_callback(move |()| {
         on_saved.call(());
@@ -464,7 +466,7 @@ fn BackToPlaylists(#[props(default)] shared: bool) -> Element {
             to: if shared { Route::SharedPlaylists {} } else { Route::Playlists {} },
             class: "playlist-link",
             ArrowLeft { size: "1rem" }
-            if shared { {tr("player-shared-playlists")} } else { {tr("nav-playlists")} }
+            if shared { {tr("playlists-shared-playlists")} } else { {tr("nav-playlists")} }
         }
     }
 }
@@ -477,7 +479,7 @@ pub(crate) fn CreatePlaylistPage() -> Element {
     rsx! {
         section { class: "playlist-page",
             BackToPlaylists {}
-            h1 { {tr("player-new-playlist")} }
+            h1 { {tr("playlists-new-playlist")} }
             Card { class: "playlist-form-card",
                 PlaylistForm { busy,
                     on_saved: move |playlist: Playlist| {
@@ -497,7 +499,7 @@ pub(crate) fn EditPlaylistPage(id: i64) -> Element {
     rsx! {
         section { class: "playlist-page",
             BackToPlaylists {}
-            h1 { {tr("player-edit-playlist")} }
+            h1 { {tr("playlists-edit-playlist")} }
             Card { class: "playlist-form-card",
                 EditPlaylistForm { id, busy,
                     on_saved: move |_| { nav.push(Route::Playlists {}); },
@@ -585,13 +587,13 @@ fn PlaylistForm(
                 match result {
                     Ok(playlist) => {
                         if target.is_some() {
-                            toast.success(tr("player-playlist-updated").into(), ToastOptions::new());
+                            toast.success(tr("playlists-playlist-updated").into(), ToastOptions::new());
                         }
                         on_saved.call(playlist);
                     }
                     Err(error) if target.is_some() && error.is_conflict() => conflict.set(true),
                     Err(error) => toast.error(
-                        tr("player-could-not-save-playlist").into(),
+                        tr("playlists-could-not-save-playlist").into(),
                         ToastOptions::new().description(error_message(&error)),
                     ),
                 }
@@ -601,7 +603,7 @@ fn PlaylistForm(
                 maxlength: "255", value: name(), disabled: busy(),
                 oninput: move |event: FormEvent| name.set(event.value()),
             }
-            label { r#for: "playlist-description", {tr("player-description-optional")} }
+            label { r#for: "playlist-description", {tr("playlists-description-optional")} }
             textarea { id: "playlist-description", name: "description",
                 rows: "3", maxlength: "2000", value: description(),
                 disabled: busy(),
@@ -610,23 +612,23 @@ fn PlaylistForm(
             if target.is_some() {
                 div { class: "playlist-publication",
                     div {
-                        strong { {tr("player-share-with-everyone-on-this-server")} }
-                        p { class: "muted", {tr("player-members-can-find-and-play-this")} }
+                        strong { {tr("playlists-share-all")} }
+                        p { class: "muted", {tr("playlists-members-can-find-and-play-this")} }
                     }
                     Switch {
                         checked: Some(publish()), disabled: busy(),
-                        aria_label: tr("player-share-with-everyone-on-this-server"),
+                        aria_label: tr("playlists-share-all"),
                         on_checked_change: move |checked| publish.set(checked),
                     }
                 }
             }
             if conflict() {
                 p { class: "error", role: "alert",
-                    {tr("player-this-playlist-changed-on-the-server")}
+                    {tr("playlists-edit-conflict")}
                 }
                 if let Some(reload) = on_reload {
                     Button { r#type: "button", variant: ButtonVariant::Outline,
-                        onclick: move |_| reload.call(()), {tr("player-reload-playlist")}
+                        onclick: move |_| reload.call(()), {tr("playlists-reload-playlist")}
                     }
                 }
             }
@@ -634,12 +636,12 @@ fn PlaylistForm(
                 if let Some(cancel) = on_cancel {
                     Button { r#type: "button", variant: ButtonVariant::Outline,
                         disabled: busy(), onclick: move |_| cancel.call(()),
-                        {tr("account-cancel")}
+                        {tr("common-cancel")}
                     }
                 }
                 Button { r#type: "submit",
                     disabled: busy() || conflict() || name.read().trim().is_empty(),
-                    if target.is_some() { {tr("account-save-changes")} } else { {tr("player-create-playlist")} }
+                    if target.is_some() { {tr("common-save-changes")} } else { {tr("playlists-create-playlist")} }
                 }
             }
         }

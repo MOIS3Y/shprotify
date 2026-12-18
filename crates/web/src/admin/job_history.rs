@@ -83,7 +83,7 @@ pub(super) fn ClearOldRuns(
                         }
                     },
                     for (index, days) in RETENTION_DAYS.into_iter().enumerate() {
-                        ToggleItem { index, {crate::i18n::msg!("player-days","count"=>days)} }
+                        ToggleItem { index, {crate::i18n::msg!("common-days","count"=>days)} }
                     }
                 }
             },

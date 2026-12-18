@@ -28,7 +28,7 @@ pub(crate) fn AccountApp() -> Element {
                 main { class: "center", role: "alert",
                     h1 { "Shprotify" }
                     p { "{error}" }
-                    controls::button::Button { onclick: move |_| startup.restart(), {tr("nav-try-again")} }
+                    controls::button::Button { onclick: move |_| startup.restart(), {tr("common-try-again")} }
                 }
             } else if state.connection.read().is_none() {
                 main { class: "center", role: "status", {tr("nav-connecting-to-shprotify")} }
@@ -119,7 +119,7 @@ fn Library() -> Element {
                         {navigation}
                     }
                     SidebarFooter {
-                        nav { aria_label: tr("account-account"),
+                        nav { aria_label: tr("account-heading"),
                             SidebarMenu {
                                 SidebarAccount {
                                     name: name.clone(),

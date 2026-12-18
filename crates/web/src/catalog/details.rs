@@ -456,7 +456,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                                 if recording.confirmed { {confirmed_icon()} }
                                 if external {
                                     span { class: "recording-external-icon", role: "img",
-                                        aria_label: tr("library-external-library-alt"), title: tr("library-external-library-alt"),
+                                        aria_label: tr("library-external-badge"), title: tr("library-external-badge"),
                                         FolderSymlink { size: "1.1em" }
                                     }
                                 }
@@ -576,7 +576,7 @@ fn SimilarRecordings(
             h2 { id: "similar-tracks", {tr("library-similar-tracks")} }
             {query_view(query, |tracks| match tracks.status {
                 SimilarStatus::Unanalyzed => rsx! {
-                    p { class: "muted", {tr("library-this-track-is-waiting-for-audio")} }
+                    p { class: "muted", {tr("library-pending-analysis")} }
                 },
                 SimilarStatus::Ready if !tracks.items.is_empty() => {
                     let shown = if expanded() {

@@ -165,16 +165,12 @@ impl Player {
             }
         };
         let Some(ids) = ids else {
-            self.notice.set(Some(
-                tr("player-this-collection-exceeds-the-available-queue")
-                    .into(),
-            ));
+            self.notice.set(Some(tr("player-queue-overflow").into()));
             return Ok(());
         };
         if ids.is_empty() {
-            self.notice.set(Some(
-                tr("player-no-tracks-in-this-collection-can").into(),
-            ));
+            self.notice
+                .set(Some(tr("player-unsupported-collection").into()));
             return Ok(());
         }
         let release = group.release_id();
@@ -199,10 +195,7 @@ impl Player {
     ) -> Result<(), Error> {
         let existing = queue.items.len();
         if existing + ids.len() > connection.capabilities().collection_limit {
-            self.notice.set(Some(
-                tr("player-this-collection-exceeds-the-available-queue")
-                    .into(),
-            ));
+            self.notice.set(Some(tr("player-queue-overflow").into()));
             return Ok(());
         }
         let recordings: Vec<_> = queue
@@ -255,10 +248,8 @@ impl Player {
                 ids.extend(Self::mix_ids(&recordings.items));
             }
             if ids.len() > capabilities.collection_limit {
-                self.notice.set(Some(
-                    tr("player-favorites-exceed-the-playback-queue-limit")
-                        .into(),
-                ));
+                self.notice
+                    .set(Some(tr("player-favorites-overflow").into()));
                 return Ok(());
             }
             offset = page.offset + count;
@@ -329,9 +320,9 @@ impl Player {
         let Some(start) = start.filter(|_| !ids.is_empty()) else {
             self.notice.set(Some(
                 if position.is_some() {
-                    tr("player-the-selected-playlist-track-cannot-play")
+                    tr("player-unsupported-selection")
                 } else {
-                    tr("player-no-tracks-in-this-playlist-can")
+                    tr("player-unsupported-playlist")
                 }
                 .into(),
             ));

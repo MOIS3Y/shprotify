@@ -124,7 +124,7 @@ pub(super) fn AvatarPreference() -> Element {
                         }
                         TooltipContent {
                             class: "picks-warning-tooltip account-avatar-tooltip",
-                            {tr("account-the-server-shares-a-hash-of")}
+                            {tr("account-gravatar-privacy")}
                         }
                     }
                 }
@@ -158,10 +158,10 @@ pub(super) fn AvatarPreference() -> Element {
                 }
             }
             if !preference.has_email {
-                p { {tr("account-your-account-needs-an-email-address")} }
+                p { {tr("account-gravatar-email")} }
             }
             if save_failed() {
-                p { role: "alert", {tr("account-could-not-save-your-avatar-setting")} }
+                p { role: "alert", {tr("account-gravatar-save-error")} }
             }
         }
     }

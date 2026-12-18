@@ -64,16 +64,10 @@ impl ExternalCollection {
     /// Explain where each external feed gets its recommendations.
     fn description(self) -> &'static str {
         match self {
-            Self::Personal => {
-                tr("discovery-discover-music-beyond-your-library-based")
-            }
-            Self::CountryChart => {
-                tr("discovery-the-most-played-songs-by-country")
-            }
-            Self::GenreMix => {
-                tr("discovery-explore-tracks-by-genre-with-listenbrainz")
-            }
-            Self::Trending => tr("discovery-editorial-playlists-from-deezer"),
+            Self::Personal => tr("discovery-beyond-intro"),
+            Self::CountryChart => tr("discovery-charts-intro"),
+            Self::GenreMix => tr("discovery-listenbrainz-intro"),
+            Self::Trending => tr("discovery-trending-intro"),
         }
     }
 }
@@ -89,10 +83,10 @@ pub(crate) fn BeyondLibrary() -> Element {
             Card { class: "for-you-wave personal-picks",
                 div { class: "for-you-wave-copy",
                     h2 { {tr("discovery-personal-picks")} }
-                    p { {tr("discovery-find-music-beyond-your-library-based")} }
+                    p { {tr("discovery-picks-intro")} }
                     {query_view(query, |picks| rsx! {
                         if picks.providers.is_empty() {
-                            p { {tr("discovery-ask-your-server-administrator-to-enable")} }
+                            p { {tr("discovery-enable-source")} }
                         } else {
                             div { class: "picks-source-actions",
                                 Link { to: Route::ListenBrainzPicks {}, class: "picks-source-link",
@@ -154,7 +148,7 @@ fn CollectionPage(collection: ExternalCollection) -> Element {
             nav { aria_label: tr("discovery-external-recommendations"),
                 Link { to: Route::BeyondLibrary {}, class: "for-you-link",
                     ArrowLeft { size: "1rem" }
-                    {tr("library-beyond-your-library")}
+                    {tr("history-beyond-your-library")}
                 }
             }
             if collection == ExternalCollection::CountryChart {
@@ -228,9 +222,8 @@ fn use_copy_track(artists: &str, title: &str) -> Callback<()> {
             } else {
                 toast.error(
                     tr("discovery-could-not-copy-track").into(),
-                    ToastOptions::new().description(tr(
-                        "discovery-select-the-artist-and-title-to",
-                    )),
+                    ToastOptions::new()
+                        .description(tr("discovery-copy-manually")),
                 );
             }
         });

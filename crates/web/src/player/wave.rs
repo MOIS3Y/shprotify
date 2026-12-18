@@ -74,9 +74,7 @@ impl Player {
             })
             .await?;
         if tracks.is_empty() {
-            self.notice.set(Some(
-                tr("player-no-playable-library-tracks-are-available").into(),
-            ));
+            self.notice.set(Some(tr("player-wave-empty").into()));
             return Ok(());
         }
         let ids: Vec<_> =

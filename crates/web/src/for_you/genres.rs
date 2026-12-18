@@ -55,7 +55,7 @@ pub(crate) fn GenreIndex() -> Element {
             h1 { {tr("discovery-genres")} }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
-                    p { class: "muted", {tr("discovery-no-tracks-with-genres-on-this")} }
+                    p { class: "muted", {tr("discovery-genres-empty")} }
                 } else {
                     GenreCards { items: page.items.clone() }
                 }
@@ -77,7 +77,7 @@ fn GenreCards(items: Vec<GenreCollection>) -> Element {
                     }
                     div { class: "mix-preview-copy",
                         h3 { "{genre.name}" }
-                        p { {crate::i18n::msg!("library-track-count","count"=>genre.recording_count)} }
+                        p { {crate::i18n::msg!("common-track-count","count"=>genre.recording_count)} }
                         Link { class: "for-you-link",
                             to: Route::GenreDetail { id: genre.id },
                             {tr("discovery-view-mix")}
@@ -125,7 +125,7 @@ pub(crate) fn GenrePage(id: i64) -> Element {
                     Card { class: "for-you-wave mix-hero",
                         div { class: "for-you-wave-copy",
                             h1 { "{name}" }
-                            p { {tr("discovery-in-your-library")} " · " {crate::i18n::msg!("library-track-count","count"=>count)} }
+                            p { {tr("discovery-in-your-library")} " · " {crate::i18n::msg!("common-track-count","count"=>count)} }
                             PlayCollection { group: CatalogGroup::Genre(id), available: count > 0 }
                         }
                         div { class: "for-you-wave-art", aria_hidden: "true", Music2 { size: "3.25rem" } }

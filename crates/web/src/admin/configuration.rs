@@ -38,7 +38,7 @@ pub(super) fn Configuration() -> Element {
                         h2 { {tr("admin-configuration")} }
                         p { class: "muted",
                             {tr("admin-read-only-settings-from-the-last")} " "
-                            {tr("admin-restart-the-server-to-apply-changes")}
+                            {tr("admin-restart-hint")}
                         }
                     }
                     label { class: "configuration-search",
@@ -64,7 +64,7 @@ pub(super) fn Configuration() -> Element {
                         header {
                             h3 { "[{section}]" }
                             span { {tr("admin-value")} }
-                            span { {tr("discovery-source")} }
+                            span { {tr("common-source")} }
                         }
                         dl {
                             for row in rows {
@@ -130,12 +130,12 @@ fn SettingRow(row: Setting) -> Element {
                     }
                 } else if row.redacted {
                     LockKeyhole { size: ".95rem" }
-                    if row.value == true { {tr("admin-configured")} } else { {tr("account-not-set")} }
+                    if row.value == true { {tr("admin-configured")} } else { {tr("common-not-set")} }
                 } else {
                     {display_value(&row.value)}
                 }
             }
-            dd { class: "configuration-source", aria_label: tr("discovery-source"),
+            dd { class: "configuration-source", aria_label: tr("common-source"),
                 span {
                     "data-default": row.source == SettingSource::Default,
                     "{source}"
@@ -171,7 +171,7 @@ fn display_value(value: &Value) -> Element {
             .join("\n"),
         Value::String(s) if !s.is_empty() => s.clone(),
         Value::Null | Value::String(_) => {
-            return rsx! {span {class:"muted",{tr("account-not-set")}}};
+            return rsx! {span {class:"muted",{tr("common-not-set")}}};
         }
         Value::Object(map) => map
             .iter()

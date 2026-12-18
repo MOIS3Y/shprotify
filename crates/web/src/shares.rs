@@ -25,7 +25,7 @@ fn kind_name(kind: ShareKind) -> &'static str {
         ShareKind::Recording => tr("library-track"),
         ShareKind::Artist => tr("library-artist"),
         ShareKind::Release => tr("library-release"),
-        ShareKind::Playlist => tr("player-playlist"),
+        ShareKind::Playlist => tr("playlists-playlist"),
     }
 }
 
@@ -54,8 +54,8 @@ pub(crate) fn ShareButton(
         Button {
             variant: ButtonVariant::Ghost,
             "data-size": "icon-sm",
-            aria_label: tr("player-share-link"),
-            title: tr("player-share-link"),
+            aria_label: tr("shares-share-link"),
+            title: tr("shares-share-link"),
             onclick: move |_| open.set(true),
             Share2 { size: "1rem" }
         }
@@ -78,8 +78,8 @@ fn CopyLink(url: String, #[props(default)] label: bool) -> Element {
         Button {
             variant: if label { ButtonVariant::Primary } else { ButtonVariant::Ghost },
             "data-size": if label { "default" } else { "icon-sm" },
-            aria_label: tr("player-copy-link"),
-            title: tr("player-copy-link"),
+            aria_label: tr("shares-copy-link"),
+            title: tr("shares-copy-link"),
             r#type: "button",
             onclick: move |_| {
                 let copied = browser::write_clipboard(&url);
@@ -87,11 +87,11 @@ fn CopyLink(url: String, #[props(default)] label: bool) -> Element {
                     if let Some(task) = copied
                         && wasm_bindgen_futures::JsFuture::from(task).await.is_ok()
                     {
-                        toast.success(tr("player-link-copied").into(), ToastOptions::new());
+                        toast.success(tr("shares-link-copied").into(), ToastOptions::new());
                     } else {
                         toast
                             .error(
-                                tr("player-clipboard-unavailable-select-the-link-to").into(),
+                                tr("shares-copy-manually").into(),
                                 ToastOptions::new(),
                             );
                     }
@@ -99,7 +99,7 @@ fn CopyLink(url: String, #[props(default)] label: bool) -> Element {
             },
             Copy { size: "1rem" }
             if label {
-                {tr("player-copy-link")}
+                {tr("shares-copy-link")}
             }
         }
     }
@@ -137,32 +137,32 @@ fn ShareEditor(
     let default = u32::from(policy.default_expiration_days) * 24;
     let mut hours = use_signal(|| edit.is_none().then_some(default));
     let mut choices = vec![
-        (Some(1), tr("player-hour").to_string()),
-        (Some(24), crate::i18n::msg!("player-days","count"=>1)),
-        (Some(168), crate::i18n::msg!("player-days","count"=>7)),
-        (Some(720), crate::i18n::msg!("player-days","count"=>30)),
+        (Some(1), tr("common-hour").to_string()),
+        (Some(24), crate::i18n::msg!("common-days","count"=>1)),
+        (Some(168), crate::i18n::msg!("common-days","count"=>7)),
+        (Some(720), crate::i18n::msg!("common-days","count"=>30)),
     ];
     if edit.is_some() {
-        choices.insert(0, (None, tr("player-keep-expiry").into()));
+        choices.insert(0, (None, tr("shares-keep-expiry").into()));
     } else if !choices.iter().any(|(value, _)| *value == Some(default)) {
         choices.push((
             Some(default),
-            crate::i18n::msg!("player-days","count"=>default / 24),
+            crate::i18n::msg!("common-days","count"=>default / 24),
         ));
         choices.sort_by_key(|(value, _)| *value);
     }
     if policy.allow_permanent {
-        choices.push((Some(0), tr("player-never").into()));
+        choices.push((Some(0), tr("shares-never").into()));
     }
     let current = existing
         .as_ref()
         .and_then(|link| link.url(&policy, connection.address()));
     let heading = if created().is_some() {
-        tr("player-link-created")
+        tr("shares-link-created")
     } else if edit.is_some() {
-        tr("player-edit-link")
+        tr("shares-edit-link")
     } else {
-        tr("player-share-link")
+        tr("shares-share-link")
     };
     rsx! {
         EditDialog { title: heading, busy, on_close,
@@ -170,14 +170,14 @@ fn ShareEditor(
                 span { class: "muted", "{kind_name(kind)}" }
                 strong { "{title}" }
                 p { class: "muted",
-                    {tr("player-anyone-with-the-link-can-play")}
+                    {tr("shares-anyone-with-the-link-can-play")}
                 }
             }
             if let Some(url) = created().or(current) {
                 div { class: "share-address",
                     input {
                         readonly: true,
-                        aria_label: tr("player-public-link"),
+                        aria_label: tr("shares-public-link"),
                         value: url.clone(),
                     }
                     CopyLink { url: url.clone(), label: true }
@@ -224,7 +224,7 @@ fn ShareEditor(
                             Err(err) => error.set(Some(message(err))),
                         }
                     },
-                    label { r#for: "share-description", {tr("player-description-optional")} }
+                    label { r#for: "share-description", {tr("playlists-description-optional")} }
                     textarea {
                         id: "share-description",
                         maxlength: "500",
@@ -251,20 +251,20 @@ fn ShareEditor(
                     }
                     if policy.allow_downloads {
                         div { class: "playlist-publication",
-                            strong { {tr("player-allow-downloads")} }
+                            strong { {tr("shares-allow-downloads")} }
                             Switch {
                                 checked: Some(downloads()),
                                 disabled: busy(),
-                                aria_label: tr("player-allow-downloads"),
+                                aria_label: tr("shares-allow-downloads"),
                                 on_checked_change: move |checked| downloads.set(checked),
                             }
                         }
                     }
                     p { class: "muted share-note",
                         if edit.is_none() && kind != ShareKind::Recording {
-                            {tr("player-only-playable-tracks-are-included-later")} " "
+                            {tr("shares-snapshot-hint")} " "
                         }
-                        {tr("player-playback-uses-original-files-listeners-can")}
+                        {tr("shares-downloads-warning")}
                     }
                     if let Some(text) = error() {
                         p { class: "error", role: "alert", "{text}" }
@@ -272,9 +272,9 @@ fn ShareEditor(
                     div { class: "playlist-edit-actions",
                         Button { r#type: "submit", disabled: busy(),
                             if edit.is_some() {
-                                {tr("account-save-changes")}
+                                {tr("common-save-changes")}
                             } else {
-                                {tr("player-create-link")}
+                                {tr("shares-create-link")}
                             }
                         }
                     }
@@ -317,7 +317,7 @@ pub(crate) fn SharedLinksPage() -> Element {
     });
     if !policy.enabled {
         return rsx! {
-            p { class: "muted", {tr("player-public-links-are-disabled")} }
+            p { class: "muted", {tr("shares-public-links-are-disabled")} }
         };
     }
     let admin = connection.account().is_some_and(|u| u.role == "admin");
@@ -327,12 +327,12 @@ pub(crate) fn SharedLinksPage() -> Element {
             {query_view(query, |(page, _, limit)| rsx! {
                 if page.items.is_empty() {
                     EmptyState {
-                        title: tr("player-no-shared-links-yet"),
+                        title: tr("shares-no-shared-links-yet"),
                         icon: rsx! {
                             Share2 { size: "1.2rem" }
                         },
                         p { class: "muted",
-                            {tr("player-use-share-link-on-a-track")}
+                            {tr("shares-use-share-link-on-a-track")}
                         }
                     }
                 } else {
@@ -344,10 +344,10 @@ pub(crate) fn SharedLinksPage() -> Element {
                                     span { class: "muted",
                                         "{kind_name(link.kind)}"
                                         if link.kind != ShareKind::Recording {
-                                            " · " {crate::i18n::msg!("library-track-count","count"=>link.track_count)}
+                                            " · " {crate::i18n::msg!("common-track-count","count"=>link.track_count)}
                                         }
                                         if admin {
-                                            " · " {crate::i18n::msg!("player-by","owner"=>link.owner.as_str())}
+                                            " · " {crate::i18n::msg!("playlists-by","owner"=>link.owner.as_str())}
                                         }
                                     }
                                     if !link.description.is_empty() {
@@ -357,25 +357,25 @@ pub(crate) fn SharedLinksPage() -> Element {
                                 div { class: "share-data",
                                     span { class: "muted", {tr("account-expires")} }
                                     if link.expired {
-                                        span { class: "share-expired", {tr("player-expired")} }
+                                        span { class: "share-expired", {tr("common-expired")} }
                                     } else if let Some(time) = link.expires_at {
                                         "{displayed_date(time).0}"
                                     } else {
-                                        {tr("player-never")}
+                                        {tr("shares-never")}
                                     }
                                 }
                                 div {
                                     class: "share-data",
-                                    title: link.last_visited_at.map(|time| crate::i18n::msg!("player-last-visit","time"=>displayed_date(time).0)),
-                                    span { class: "muted", {tr("player-visits")} }
+                                    title: link.last_visited_at.map(|time| crate::i18n::msg!("shares-last-visit","time"=>displayed_date(time).0)),
+                                    span { class: "muted", {tr("shares-visits")} }
                                     "{link.visits}"
                                 }
                                 div { class: "share-data",
-                                    span { class: "muted", {tr("player-downloads")} }
+                                    span { class: "muted", {tr("shares-downloads")} }
                                     if link.downloads && policy.allow_downloads {
-                                        {tr("player-allowed")}
+                                        {tr("shares-allowed")}
                                     } else {
-                                        {tr("player-off")}
+                                        {tr("common-off")}
                                     }
                                 }
                                 div { class: "share-actions",
@@ -384,8 +384,8 @@ pub(crate) fn SharedLinksPage() -> Element {
                                         Button {
                                             variant: ButtonVariant::Ghost,
                                             "data-size": "icon-sm",
-                                            aria_label: tr("player-edit-link"),
-                                            title: tr("player-edit-link"),
+                                            aria_label: tr("shares-edit-link"),
+                                            title: tr("shares-edit-link"),
                                             onclick: {
                                                 let item = link.clone();
                                                 move |_| editing.set(Some(item.clone()))
@@ -396,8 +396,8 @@ pub(crate) fn SharedLinksPage() -> Element {
                                     Button {
                                         variant: ButtonVariant::Ghost,
                                         "data-size": "icon-sm",
-                                        aria_label: tr("player-revoke-link"),
-                                        title: tr("player-revoke-link"),
+                                        aria_label: tr("shares-revoke-link"),
+                                        title: tr("shares-revoke-link"),
                                         onclick: {
                                             let item = link.clone();
                                             move |_| remove.set(Some(item.clone()))
@@ -426,9 +426,9 @@ pub(crate) fn SharedLinksPage() -> Element {
             if let Some(link) = remove() {
                 ConfirmDialog {
                     open: true,
-                    title: tr("player-revoke-link-alt").to_owned(),
-                    description: crate::i18n::msg!("player-stop-sharing","title"=>link.title.as_str()),
-                    action_label: tr("player-revoke-link").to_owned(),
+                    title: tr("shares-revoke-confirm").to_owned(),
+                    description: crate::i18n::msg!("shares-stop-sharing","title"=>link.title.as_str()),
+                    action_label: tr("shares-revoke-link").to_owned(),
                     on_open_change: move |visible: bool| {
                         if !visible {
                             remove.set(None)

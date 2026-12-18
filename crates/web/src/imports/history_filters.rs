@@ -26,10 +26,10 @@ const STATUSES: [(Option<ImportHistoryStatus>, &str); 7] = [
     (None, "imports-all-statuses"),
     (Some(Ready), "imports-ready-to-review"),
     (Some(InProgress), "imports-in-progress"),
-    (Some(Completed), "imports-completed"),
-    (Some(Failed), "imports-failed"),
+    (Some(Completed), "common-completed"),
+    (Some(Failed), "common-failed"),
     (Some(Cancelled), "imports-cancelled"),
-    (Some(Expired), "player-expired"),
+    (Some(Expired), "common-expired"),
 ];
 
 const ORDERS: [((ImportHistorySort, ImportHistoryDirection), &str); 6] = [

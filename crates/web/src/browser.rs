@@ -16,7 +16,7 @@ const SESSION_KEY: &str = "shprotify.session";
 pub(crate) async fn connect() -> Result<(Connection, bool), String> {
     let origin = web_sys::window()
         .and_then(|window| window.location().origin().ok())
-        .ok_or(tr("feedback-the-browser-origin-is-unavailable"))?;
+        .ok_or(tr("feedback-origin-unavailable"))?;
     let address: ServerAddress = origin
         .parse()
         .map_err(|_| tr("feedback-the-browser-origin-is-invalid"))?;

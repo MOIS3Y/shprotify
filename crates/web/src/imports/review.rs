@@ -120,7 +120,7 @@ pub(crate) fn ReviewFlow(
                     Button {
                         variant: ButtonVariant::Ghost,
                         "data-size": "icon-sm",
-                        aria_label: tr("discovery-close-import"),
+                        aria_label: tr("wishlist-close-import"),
                         disabled: locked,
                         onclick: move |_| close.call(()),
                         X { size: "1rem" }
@@ -247,7 +247,7 @@ fn ReviewJob(
                         }
                     }
                     div { class: "import-review-actions",
-                        Button { onclick: move |_| on_changed.call(()), {tr("account-done")} }
+                        Button { onclick: move |_| on_changed.call(()), {tr("common-done")} }
                     }
                 }
             }
@@ -492,7 +492,7 @@ fn ReviewForm(
                         if replace_file.is_some() {
                             tr("imports-audio-replaced")
                         } else {
-                            tr("imports-saved-to-library-alt")
+                            tr("imports-saved-label")
                         }
                         .into(),
                         dioxus_primitives::toast::ToastOptions::new(),
@@ -594,9 +594,9 @@ fn ReviewForm(
             on_value_change: move |value: String| tab.set(Some(value)),
             TabList { class: "for-you-tabs", aria_label: tr("imports-import-review"),
                 TabTrigger { value: "review", index: 0usize, {tr("imports-review")} }
-                TabTrigger { value: "properties", index: 1usize, {tr("player-audio-properties")} }
+                TabTrigger { value: "properties", index: 1usize, {tr("audio-properties")} }
                 if show_replace {
-                    TabTrigger { value: "replace", index: 2usize, {tr("player-replace-audio")} }
+                    TabTrigger { value: "replace", index: 2usize, {tr("audio-replace-audio")} }
                 }
                 if !locked {
                     TabTrigger { value: "musicbrainz", index: mbid_index, "MusicBrainz" }
@@ -605,7 +605,7 @@ fn ReviewForm(
             if !locked {
                 TabContent { value: "musicbrainz", index: mbid_index, class: "import-review-panel",
                     div { class: "import-review-form",
-                        label { class: "import-field", {tr("player-musicbrainz-recording-id")}
+                        label { class: "import-field", {tr("audio-musicbrainz-recording-id")}
                             Input { value: mbid, maxlength: "36", autocomplete: "off",
                                 "spellcheck": "false", disabled,
                                 placeholder: tr("imports-recording-mbid"),
@@ -662,7 +662,7 @@ fn ReviewForm(
                     },
                     if replace_file.is_some() {
                         p { class: "muted",
-                            {tr("imports-this-replaces-the-selected-file-for")}
+                            {tr("imports-replacement-warning")}
                         }
                     } else if let Some(recording) = review.recording_id {
                         div { class: "metadata-fields",
@@ -670,7 +670,7 @@ fn ReviewForm(
                             Link { class: "for-you-link", to: Route::RecordingDetail { id: recording },
                                 {review.recording_title.as_deref().unwrap_or(&review.metadata.title)}
                             }
-                            p { class: "muted", {tr("imports-the-track-keeps-its-current-metadata")} }
+                            p { class: "muted", {tr("imports-existing-hint")} }
                         }
                     } else {
                         div { class: "metadata-title-row",
@@ -730,7 +730,7 @@ fn ReviewForm(
                 if confirm_preview {
                     {tr("imports-cancel-replacement")}
                 } else if replace_file.is_some() {
-                    {tr("account-cancel")}
+                    {tr("common-cancel")}
                 } else {
                     {tr("imports-discard-import")}
                 }
@@ -743,9 +743,9 @@ fn ReviewForm(
                 },
                 disabled: disabled || (!confirm_preview && metadata.read().title.trim().is_empty()),
                 if saving() {
-                    {tr("account-saving")}
+                    {tr("common-saving")}
                 } else if confirm_preview {
-                    {tr("player-replace-audio")}
+                    {tr("audio-replace-audio")}
                 } else if replace_file.is_some() {
                     {tr("imports-replace-library-audio")}
                 } else {

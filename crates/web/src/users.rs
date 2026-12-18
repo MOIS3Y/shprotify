@@ -124,7 +124,7 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
         Card { class: "for-you-wave users-hero",
             div { class: "for-you-wave-copy",
                 h2 { {tr("admin-user-accounts")} }
-                p { {tr("admin-control-who-can-access-your-server")} }
+                p { {tr("admin-users-description")} }
                 Button { onclick: move |_| dialog.set(Some(AccountDialog::Create)),
                     Plus { size: "1rem" }
                     {tr("admin-add-user")}
@@ -140,10 +140,10 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                         thead { role: "rowgroup", tr { role: "row",
                             th { scope: "col", {tr("account-username")} }
                             th { scope: "col", class: "user-role-col", {tr("admin-role")} }
-                            th { scope: "col", class: "user-date-col", {tr("account-created")} }
-                            th { scope: "col", class: "user-date-col", {tr("discovery-updated")} }
+                            th { scope: "col", class: "user-date-col", {tr("common-created")} }
+                            th { scope: "col", class: "user-date-col", {tr("common-updated")} }
                             th { scope: "col", class: "user-date-col", {tr("account-last-sign-in")} }
-                            th { scope: "col", class: "user-actions-col", {tr("library-actions")} }
+                            th { scope: "col", class: "user-actions-col", {tr("history-actions")} }
                         } }
                         tbody { role: "rowgroup",
                             for account in &page.items {
@@ -170,8 +170,8 @@ fn UserList(admin_id: i64, initial_dialog: Option<AccountDialog>) -> Element {
                                             }
                                             td { role: "cell", class: "user-role", "{role}" }
                                             for (label, timestamp) in [
-                                                (tr("account-created"), Some(account.created_at)),
-                                                (tr("discovery-updated"), Some(account.updated_at)),
+                                                (tr("common-created"), Some(account.created_at)),
+                                                (tr("common-updated"), Some(account.updated_at)),
                                                 (tr("account-last-sign-in"), account.last_login_at),
                                             ] {
                                                 td { role: "cell", class: "user-date-col",
@@ -266,14 +266,14 @@ fn DeleteAccount(
             {query_view(account, |account| {
                 if account.role != "member" {
                     return rsx! {
-                        p { role: "alert", {tr("admin-administrator-accounts-cannot-be-deleted")} }
+                        p { role: "alert", {tr("admin-protected-admin")} }
                     };
                 }
                 let name = &account.name;
                 let expected_name = name.clone();
                 let matches_name = *confirmation.read() == *name;
                 rsx! {
-                    p { {tr("admin-this-permanently-deletes-the-account-its")} }
+                    p { {tr("admin-delete-warning")} }
                     form { class: "user-form", aria_label: tr("admin-delete-user"),
                         onsubmit: move |event: FormEvent| {
                             event.prevent_default();
@@ -319,7 +319,7 @@ fn DeleteAccount(
                         }
                         div { class: "user-edit-actions",
                             Button { r#type: "button", variant: ButtonVariant::Outline,
-                                disabled: busy(), onclick: move |_| on_close.call(()), {tr("account-cancel")}
+                                disabled: busy(), onclick: move |_| on_close.call(()), {tr("common-cancel")}
                             }
                             Button { r#type: "submit", variant: ButtonVariant::Destructive,
                                 disabled: busy() || !matches_name, {tr("admin-delete-user")}
@@ -353,7 +353,7 @@ fn UserDialog(
                     DialogTitle { "{title}" }
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        disabled: busy, aria_label: tr("nav-close-dialog"),
+                        disabled: busy, aria_label: tr("common-close-dialog"),
                         onclick: move |_| on_close.call(()),
                         X { size: "1rem" }
                     }

@@ -129,7 +129,7 @@ fn Overview() -> Element {
                             (Period::Week, tr("insights-week")),
                             (Period::Month, tr("insights-month")),
                             (Period::Year, tr("insights-this-year")),
-                            (Period::All, tr("library-all-time")),
+                            (Period::All, tr("history-all-time")),
                         ]
                         {
                             button {
@@ -234,7 +234,7 @@ fn Overview() -> Element {
                 if data.discovery_ms > 0 {
                     div { class: "insights-radio",
                         Radio { size: "1.2rem" }
-                        strong { {tr("library-beyond-your-library")} }
+                        strong { {tr("history-beyond-your-library")} }
                         span {
                             {crate::i18n::msg!("insights-discovery","time"=>elapsed(data.discovery_ms),"count"=>data.discoveries)}
                         }
