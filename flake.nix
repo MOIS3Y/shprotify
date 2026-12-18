@@ -146,12 +146,19 @@
           # buildPackage already runs every server test before installation.
           tests = server;
 
-          translations = craneLib.cargoTest (
-            commonArgs
-            // {
-              cargoExtraArgs = "--locked -p shprotify-i18n -p shprotify-web";
-            }
-          );
+          translations =
+            let
+              # Native catalog tests use a different crate set than the server.
+              args = commonArgs // {
+                cargoExtraArgs = "--locked -p shprotify-i18n -p shprotify-web";
+              };
+            in
+            craneLib.cargoTest (
+              args
+              // {
+                cargoArtifacts = craneLib.buildDepsOnly args;
+              }
+            );
 
           # Exercise installed files and startup without the source checkout.
           runtime = pkgs.runCommand "shprotify-runtime" { } ''
