@@ -214,3 +214,4 @@ player-days = { $count ->
     }
 player-last-visit = Последнее посещение — { $time }
 player-stop-sharing = Ссылка на «{ $title }» перестанет работать. Уже сохранённые файлы останутся на устройствах слушателей.
+player-expected-hash = Ожидаемый SHA-256

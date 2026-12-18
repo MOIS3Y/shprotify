@@ -240,7 +240,7 @@ fn ShareEditor(
                         aria_labelledby: "share-lifetime",
                         for (value, label) in choices {
                             button {
-                                key: "{label}",
+                                key: "{value:?}",
                                 r#type: "button",
                                 aria_pressed: hours() == value,
                                 disabled: busy(),

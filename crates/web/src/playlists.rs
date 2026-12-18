@@ -308,7 +308,7 @@ fn PlaylistCard(
                     }
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        disabled, aria_label: format!("{} · {}", tr("player-delete-playlist"),playlist.name),
+                        disabled, aria_label: format!("{} · {}", tr("player-delete-playlist-alt"),playlist.name),
                         title: tr("player-delete-playlist-alt"),
                         onclick: move |_| on_delete.call(playlist.clone()),
                         Trash2 { size: "1rem" }
@@ -596,7 +596,7 @@ fn PlaylistForm(
                     ),
                 }
             },
-            label { r#for: "playlist-name", {tr("library-name")} }
+            label { r#for: "playlist-name", {tr("library-title")} }
             Input { id: "playlist-name", name: "name", required: true,
                 maxlength: "255", value: name(), disabled: busy(),
                 oninput: move |event: FormEvent| name.set(event.value()),

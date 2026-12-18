@@ -25,7 +25,7 @@ pub(crate) fn EditDialog(
                     DialogTitle { "{title}" }
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        disabled: busy(), aria_label: "Close dialog",
+                        disabled: busy(), aria_label: crate::i18n::tr("nav-close-dialog"),
                         onclick: move |_| on_close.call(()),
                         X { size: "1rem" }
                     }

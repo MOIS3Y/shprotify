@@ -167,3 +167,4 @@ discovery-no-tracks-with-genres-on-this = No tracks with genres on this page.
 discovery-back-to-genres = Back to genres
 discovery-no-tracks-in-this-genre-on = No tracks in this genre on this page.
 discovery-open-provider = Open on { $provider }
+discovery-dark = Dark

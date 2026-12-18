@@ -43,14 +43,14 @@ pub(crate) fn audio_quality_badge(
         span { class: "audio-quality",
             "{format}"
             if let Some(bitrate) = bitrate {
-                span { title: "{bitrate} kbps", " {bitrate}" }
+                span { title: format!("{bitrate} {}",tr("unit-kbps")), " {bitrate}" }
             }
             if !lossy {
                 if let Some(hz) = sample_rate_hz {
-                    {" · "} {format!("{} kHz", hz as f64 / 1000.0)}
+                    {" · "} {format!("{} {}", hz as f64 / 1000.0,tr("unit-khz"))}
                 }
                 if let Some(bits) = bit_depth {
-                    " · {bits} bit"
+                    " · {bits} " {tr("unit-bit")}
                 }
             }
         }
@@ -144,7 +144,7 @@ fn MissingAudio(
                                 on_changed,
                             }
                         }
-                        p { class: "muted storage-details", "Expected SHA-256 {item.sha256}" }
+                        p { class: "muted storage-details", {tr("player-expected-hash")} " {item.sha256}" }
                     }
                 } else {
                     p { class: "muted", {tr("player-no-audio-file-is-registered-for")} }
@@ -223,15 +223,17 @@ fn properties_view(
         [
             (
                 tr("player-bitrate"),
-                file.bitrate_bps.map(|n| format!("{} kbps", kbps(n))),
+                file.bitrate_bps
+                    .map(|n| format!("{} {}", kbps(n), tr("unit-kbps"))),
             ),
             (
                 tr("player-sample-rate"),
-                file.sample_rate_hz.map(|n| format!("{n} Hz")),
+                file.sample_rate_hz
+                    .map(|n| format!("{n} {}", tr("unit-hz"))),
             ),
             (
                 tr("player-bit-depth"),
-                file.bit_depth.map(|n| format!("{n} bit")),
+                file.bit_depth.map(|n| format!("{n} {}", tr("unit-bit"))),
             ),
             (tr("player-channels"), file.channels.map(|n| n.to_string())),
             (tr("library-duration"), duration(file.duration_ms)),
@@ -241,9 +243,9 @@ fn properties_view(
     rsx! {
         if let Some(properties) = properties.filter(|row| row.iter().any(|(_, value)| value.is_some())) {
             dl { class,
-                for (label, value) in properties {
+                for (index,(label, value)) in properties.into_iter().enumerate() {
                     if let Some(value) = value {
-                        div { key: "{label}", dt { "{label}" } dd { "{value}" } }
+                        div { key: "{index}", dt { "{label}" } dd { "{value}" } }
                     }
                 }
             }
@@ -382,8 +384,8 @@ fn SourceTagValues(recording_id: i64, file_id: i64) -> Element {
         }
         rsx! {
             dl { class: "source-tag-values",
-                for (label, value) in entries {
-                    div { key: "{label}", dt { "{label}" } dd { "{value}" } }
+                for (index,(label, value)) in entries.enumerate() {
+                    div { key: "{index}", dt { "{label}" } dd { "{value}" } }
                 }
             }
         }
@@ -399,10 +401,10 @@ fn kbps(bitrate: i64) -> i64 {
 pub(crate) fn file_size(bytes: i64) -> String {
     const MIB: i64 = 1024 * 1024;
     if bytes >= MIB {
-        format!("{:.2} MiB", bytes as f64 / MIB as f64)
+        format!("{:.2} {}", bytes as f64 / MIB as f64, tr("unit-mib"))
     } else if bytes >= 1024 {
-        format!("{:.1} KiB", bytes as f64 / 1024.0)
+        format!("{:.1} {}", bytes as f64 / 1024.0, tr("unit-kib"))
     } else {
-        format!("{bytes} B")
+        format!("{bytes} {}", tr("unit-byte"))
     }
 }

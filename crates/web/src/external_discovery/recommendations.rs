@@ -334,7 +334,7 @@ fn CandidateRow(
                         }
                         for action in actions.into_iter().flatten() {
                             Button {
-                                key: "{action.label()}",
+                                key: "{action:?}",
                                 variant: ButtonVariant::Ghost, "data-size": "icon",
                                 aria_label: action_label(action), title: action_label(action),
                                 aria_pressed: action.pressed(reaction),
@@ -362,7 +362,7 @@ fn CandidateRow(
                             DropdownMenuContent { class: "track-menu-popup",
                                 for (index, action) in actions.into_iter().flatten().enumerate() {
                                     DropdownMenuItem::<()> {
-                                        key: "{action.label()}", class: "track-menu-item", index, value: (),
+                                        key: "{action:?}", class: "track-menu-item", index, value: (),
                                         aria_pressed: action.pressed(reaction),
                                         "data-dislike": action == PickAction::Dislike,
                                         disabled: saving() && action != PickAction::Copy,
@@ -420,7 +420,7 @@ fn RecommendationReason(reason: String) -> Element {
 }
 
 /// Secondary actions appear inline on desktop and in the mobile menu.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum PickAction {
     Like,
     Dislike,

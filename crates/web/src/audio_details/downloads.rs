@@ -112,7 +112,7 @@ fn DownloadDialog(
                             current: bitrate().to_string(),
                             options: [32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
                                 .into_iter().map(|rate| (
-                                    rate.to_string(), format!("{rate} kbps"),
+                                    rate.to_string(), format!("{rate} {}",tr("unit-kbps")),
                                 )).collect::<Vec<_>>(),
                             on_change: move |value: String| {
                                 if let Ok(value) = value.parse() { bitrate.set(value); }
@@ -244,13 +244,15 @@ fn download_source_label(file: &AudioFile) -> String {
     let mut parts = vec![file.format.to_uppercase()];
     if matches!(file.format.as_str(), "mp3" | "aac" | "opus" | "vorbis") {
         if let Some(rate) = file.bitrate_bps {
-            parts.push(format!("{} kbps", kbps(rate)));
+            parts.push(format!("{} {}", kbps(rate), tr("unit-kbps")));
         }
     } else {
         let properties = [
-            file.bit_depth.map(|bits| format!("{bits} bit")),
-            file.sample_rate_hz
-                .map(|hz| format!("{} kHz", hz as f64 / 1000.0)),
+            file.bit_depth
+                .map(|bits| format!("{bits} {}", tr("unit-bit"))),
+            file.sample_rate_hz.map(|hz| {
+                format!("{} {}", hz as f64 / 1000.0, tr("unit-khz"))
+            }),
         ]
         .into_iter()
         .flatten()

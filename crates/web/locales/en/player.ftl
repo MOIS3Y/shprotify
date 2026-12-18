@@ -212,3 +212,4 @@ player-days = { $count ->
     }
 player-last-visit = Last visit { $time }
 player-stop-sharing = This link to “{ $title }” will stop working. Files already saved will stay on listeners’ devices.
+player-expected-hash = Expected SHA-256

@@ -83,3 +83,4 @@ metadata-find-genre = Найти или добавить жанр
 metadata-create = Создать «{ $name }»
 metadata-remove = Убрать { $name }
 metadata-use-year = Использовать год первого выпуска ({ $year })
+metadata-worldwide = Весь мир

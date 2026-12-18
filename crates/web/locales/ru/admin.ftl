@@ -132,3 +132,6 @@ admin-checking = Проверка
 admin-since = С
 admin-errors = Ошибки
 admin-started = Запуск
+admin-inactive = Неактивно
+admin-analysis-moods = Также анализирует треки для «Моей волны» и миксов по настроению.
+admin-analysis-wave = Также анализирует треки для «Моей волны».

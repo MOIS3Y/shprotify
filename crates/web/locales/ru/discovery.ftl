@@ -167,3 +167,4 @@ discovery-no-tracks-with-genres-on-this = На этой странице нет 
 discovery-back-to-genres = К жанрам
 discovery-no-tracks-in-this-genre-on = На этой странице нет треков этого жанра.
 discovery-open-provider = Открыть в { $provider }
+discovery-dark = Мрачное настроение

@@ -126,7 +126,7 @@ fn SettingRow(row: Setting) -> Element {
                         if row.redacted { {tr("admin-configured")} }
                         else if row.value == true { {tr("admin-enabled")} }
                         else { {display_value(&row.value)} }
-                        " · Inactive ({reason})"
+                        " · " {tr("admin-inactive")} " ({reason})"
                     }
                 } else if row.redacted {
                     LockKeyhole { size: ".95rem" }

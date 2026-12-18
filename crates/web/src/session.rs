@@ -133,7 +133,7 @@ impl AppState {
 pub(crate) fn Login() -> Element {
     let state: AppState = use_context();
     let mut busy = use_signal(|| false);
-    let mut error = use_signal(|| None::<String>);
+    let mut error = use_signal(|| None::<Error>);
     let mut name = use_signal(String::new);
     let mut password = use_signal(String::new);
     let expired = (state.expired)();
@@ -156,10 +156,7 @@ pub(crate) fn Login() -> Element {
                 busy.set(false);
                 match result {
                     Ok(()) => state.update(connection, false),
-                    Err(source) if source.is_unauthorized() => {
-                        error.set(Some(tr("error-auth-invalid-credentials").into()));
-                    }
-                    Err(source) => error.set(Some(source.to_string())),
+                    Err(source) => error.set(Some(source)),
                 }
             },
             crate::controls::turntable::Turntable {}
@@ -184,8 +181,14 @@ pub(crate) fn Login() -> Element {
                     value: password(),
                     oninput: move |event: FormEvent| password.set(event.value()),
                 }
-                if let Some(message) = error() {
-                    p { class: "error", role: "alert", "{message}" }
+                if let Some(source) = error.read().as_ref() {
+                    p { class: "error", role: "alert",
+                        if source.is_unauthorized() {
+                            {tr("error-auth-invalid-credentials")}
+                        } else {
+                            {crate::i18n::error_message(source)}
+                        }
+                    }
                 }
                 Button { r#type: "submit", disabled: busy(),
                     if busy() { {tr("account-signing-in")} } else { {tr("account-sign-in")} }

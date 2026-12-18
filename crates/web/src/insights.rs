@@ -79,7 +79,7 @@ pub(crate) fn InsightsPage() -> Element {
             ]
             {
                 Link {
-                    key: "{label}",
+                    key: "{to}",
                     aria_current: (route == to).then_some("page"),
                     to: to.clone(),
                     "{label}"

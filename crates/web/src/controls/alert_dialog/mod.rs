@@ -36,7 +36,7 @@ pub(crate) fn ConfirmDialog(
                 }
                 {content}
                 AlertDialogActions { class: Styles::dx_alert_dialog_actions,
-                    AlertDialogCancel { class: Styles::dx_alert_dialog_cancel, "Cancel" }
+                    AlertDialogCancel { class: Styles::dx_alert_dialog_cancel, {crate::i18n::tr("account-cancel")} }
                     AlertDialogAction {
                         class: Styles::dx_alert_dialog_action,
                         on_click: move |_| on_confirm.call(()),

@@ -77,7 +77,7 @@ pub(super) fn AudioAnalysis() -> Element {
                 let active = status.latest.as_ref()
                     .filter(|job| job.status == ScanStatus::Running);
                 let mode = if status.enabled {
-                    analysis_mode(status.max_audio_seconds).to_ascii_lowercase()
+                    analysis_mode(status.max_audio_seconds).to_lowercase()
                 } else {
                     tr("admin-disabled").into()
                 };
@@ -95,9 +95,9 @@ pub(super) fn AudioAnalysis() -> Element {
                                 CardDescription {
                                     {crate::i18n::msg!("admin-analysis-mode","mode"=>mode.to_string())}
                                     if status.mood_enabled {
-                                        " Also analyzes tracks for My Wave and Mood Mixes."
+                                        " " {tr("admin-analysis-moods")}
                                     } else if status.neural_enabled {
-                                        " Also analyzes tracks for My Wave."
+                                        " " {tr("admin-analysis-wave")}
                                     }
                                 }
                             }

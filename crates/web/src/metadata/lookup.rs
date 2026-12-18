@@ -430,7 +430,7 @@ fn CandidateChoice(
                             "{release.title}"
                             if let Some(year) = release.year { " · {year}" }
                             if let Some(country) = release.country {
-                                if country == "XW" { " · Worldwide" }
+                                if country == "XW" { " · " {tr("metadata-worldwide")} }
                                 else { " · {country}" }
                             }
                         }

@@ -50,7 +50,7 @@ impl Mix {
             Self::Mood(Mood::Focus) => tr("discovery-focus"),
             Self::Mood(Mood::NightMix) => tr("discovery-night-mix"),
             Self::Mood(Mood::Workout) => tr("discovery-workout"),
-            Self::Mood(Mood::Dark) => tr("nav-dark"),
+            Self::Mood(Mood::Dark) => tr("discovery-dark"),
             Self::Mood(Mood::Party) => tr("discovery-party"),
             Self::Mood(Mood::Cinematic) => tr("discovery-cinematic"),
             Self::Mood(Mood::Romantic) => tr("discovery-romantic"),
@@ -422,7 +422,7 @@ fn mix_card(
     };
     let ids = Player::mix_ids(items);
     rsx! {
-        Card { key: "{title}", class,
+        Card { key: "{mix.route()}", class,
             div { class: "mix-preview-art", aria_hidden: "true",
                 {mix.icon("2.25rem")}
             }

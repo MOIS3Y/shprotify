@@ -132,3 +132,6 @@ admin-checking = Checking
 admin-since = Since
 admin-errors = Errors
 admin-started = Started
+admin-inactive = Inactive
+admin-analysis-moods = Also analyzes tracks for My Wave and Mood Mixes.
+admin-analysis-wave = Also analyzes tracks for My Wave.
