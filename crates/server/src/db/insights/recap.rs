@@ -24,6 +24,36 @@ pub(crate) enum YearCardKind {
     LibraryAdditions,
 }
 
+/// Frozen values for localizing a year card. Interpret only the fields
+/// associated with its kind. Keep the original text for unknown cards.
+#[derive(Default, Serialize, Deserialize, ToSchema)]
+pub(crate) struct YearCardFacts {
+    /// Listening time for this card, in milliseconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub(crate) listened_ms: Option<i64>,
+    /// Counted plays of the year, track or release.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub(crate) plays: Option<i64>,
+    /// Tracks discovered, played or added.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub(crate) tracks: Option<i64>,
+    /// Active days or days between two plays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub(crate) days: Option<i64>,
+    /// Longest run of active days.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub(crate) streak: Option<i64>,
+    /// Artist credit captured for a track card.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub(crate) artist: Option<String>,
+}
+
 /// A single self-contained story with its original display copy.
 #[derive(Serialize, Deserialize, ToSchema)]
 pub(crate) struct YearCard {
@@ -35,6 +65,10 @@ pub(crate) struct YearCard {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub(crate) recording_id: Option<i64>,
+    /// Absent on legacy cards. Fall back to the original display copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub(crate) facts: Option<YearCardFacts>,
     /// Short heading.
     pub(crate) heading: String,
     /// Main fact, track title or artist name.
@@ -176,6 +210,7 @@ async fn build(
 impl YearCard {
     fn new(
         kind: YearCardKind,
+        facts: YearCardFacts,
         highlight: impl Into<String>,
         caption: String,
     ) -> Self {
@@ -194,6 +229,7 @@ impl YearCard {
         };
         Self {
             kind: Some(kind),
+            facts: Some(facts),
             recording_id: None,
             heading: heading.into(),
             highlight: highlight.into(),
@@ -224,6 +260,11 @@ async fn story(
 ) -> anyhow::Result<Vec<YearCard>> {
     let mut cards = vec![YearCard::new(
         YearCardKind::ListeningTime,
+        YearCardFacts {
+            listened_ms: Some(data.listened_ms),
+            plays: Some(data.plays),
+            ..Default::default()
+        },
         time(data.listened_ms),
         format!("You clocked {} plays in {}.", data.plays, data.year),
     )];
@@ -236,6 +277,11 @@ async fn story(
         cards.push(
             YearCard::new(
                 YearCardKind::MostPlayedTrack,
+                YearCardFacts {
+                    artist: track.artist.clone(),
+                    plays: Some(track.plays),
+                    ..Default::default()
+                },
                 &track.title,
                 format!(
                     "You played this track{artist} {} times.",
@@ -250,6 +296,10 @@ async fn story(
     {
         let mut card = YearCard::new(
             YearCardKind::TopArtist,
+            YearCardFacts {
+                listened_ms: Some(artist.listened_ms),
+                ..Default::default()
+            },
             &artist.name,
             format!(
                 "You spent {} with this artist in your library.",
@@ -263,6 +313,11 @@ async fn story(
     if data.discoveries >= 2 {
         cards.push(YearCard::new(
             YearCardKind::Discoveries,
+            YearCardFacts {
+                tracks: Some(data.discoveries as i64),
+                listened_ms: Some(data.discovery_ms),
+                ..Default::default()
+            },
             format!("{} tracks", data.discoveries),
             format!(
                 "Different finds in {} of Discovery Radio.",
@@ -284,6 +339,11 @@ async fn story(
         };
         cards.push(YearCard::new(
             YearCardKind::ActiveDays,
+            YearCardFacts {
+                days: Some(data.active_days as i64),
+                streak: Some(longest),
+                ..Default::default()
+            },
             format!("{} days", data.active_days),
             caption,
         ));
@@ -300,6 +360,10 @@ async fn story(
             };
             let mut card = YearCard::new(
                 YearCardKind::PeakDay,
+                YearCardFacts {
+                    listened_ms: Some(peak.listened_ms),
+                    ..Default::default()
+                },
                 &peak.date,
                 format!(
                     "You fit {} of music into one day.",
@@ -343,6 +407,10 @@ async fn add_library_facts(
     if distinct >= 3 {
         cards.push(YearCard::new(
             YearCardKind::UniqueTracks,
+            YearCardFacts {
+                tracks: Some(distinct),
+                ..Default::default()
+            },
             format!("{distinct} tracks"),
             format!(
                 "Different songs you played from your library in {}.",
@@ -360,11 +428,18 @@ async fn add_library_facts(
         .fetch_one(&mut *db)
         .await?;
         if !has_track_card(cards, id) {
-            let artist =
-                artist.map(|a| format!(" by {a}")).unwrap_or_default();
+            let credit = artist;
+            let artist = credit
+                .as_deref()
+                .map(|a| format!(" by {a}"))
+                .unwrap_or_default();
             cards.push(
                 YearCard::new(
                     YearCardKind::FirstTrack,
+                    YearCardFacts {
+                        artist: credit,
+                        ..Default::default()
+                    },
                     title,
                     format!(
                         "Your first library play of {}{artist}.",
@@ -406,6 +481,11 @@ async fn add_library_facts(
         cards.push(
             YearCard::new(
                 YearCardKind::TopRelease,
+                YearCardFacts {
+                    plays: Some(plays),
+                    tracks: Some(tracks),
+                    ..Default::default()
+                },
                 title,
                 format!(
                     "{plays} plays across {tracks} tracks from this release."
@@ -436,6 +516,10 @@ async fn add_library_facts(
         cards.push(
             YearCard::new(
                 YearCardKind::RediscoveredTrack,
+                YearCardFacts {
+                    days: Some(days),
+                    ..Default::default()
+                },
                 title,
                 format!("{days} days passed between two plays of this track."),
             )
@@ -455,6 +539,10 @@ async fn add_library_facts(
     if added >= 3 {
         cards.push(YearCard::new(
             YearCardKind::LibraryAdditions,
+            YearCardFacts {
+                tracks: Some(added),
+                ..Default::default()
+            },
             format!("{added} tracks"),
             format!(
                 "New additions you brought to the library in {}.",
@@ -709,6 +797,10 @@ mod tests {
             .unwrap();
         assert!(preview.preview);
         assert_eq!(preview.plays, 23);
+        let facts = preview.cards[0].facts.as_ref().unwrap();
+        assert_eq!(facts.plays, Some(preview.plays));
+        assert_eq!(facts.listened_ms, Some(preview.listened_ms));
+        assert!(preview.cards.iter().all(|card| card.facts.is_some()));
         let radio = build(&mut db, 2, 2024, &at("2025-01-01"))
             .await
             .unwrap()

@@ -120,7 +120,7 @@ pub use shprotify_sdk::{
 };
 pub use shprotify_sdk::{
     Insights, ListeningDay, ListeningPeriod, TopArtist, TopTrack, YearCard,
-    YearCardKind, YearInMusic,
+    YearCardFacts, YearCardKind, YearInMusic,
 };
 pub use shprotify_sdk::{
     LyricLine, Lyrics, LyricsSource, Mood, MoodMix, MoodShelfItem, MoodStatus,

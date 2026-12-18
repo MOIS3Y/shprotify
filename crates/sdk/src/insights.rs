@@ -124,6 +124,24 @@ pub enum YearCardKind {
     Unknown,
 }
 
+/// Frozen values for localizing a year card. Interpret only the fields
+/// associated with its kind. Keep the original text for unknown cards.
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct YearCardFacts {
+    /// Listening time for this card, in milliseconds.
+    pub listened_ms: Option<i64>,
+    /// Counted plays of the year, track or release.
+    pub plays: Option<i64>,
+    /// Tracks discovered, played or added.
+    pub tracks: Option<i64>,
+    /// Active days or days between two plays.
+    pub days: Option<i64>,
+    /// Longest run of active days.
+    pub streak: Option<i64>,
+    /// Artist credit captured for a track card.
+    pub artist: Option<String>,
+}
+
 /// A single self-contained story with its original display copy.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct YearCard {
@@ -132,6 +150,8 @@ pub struct YearCard {
     pub kind: YearCardKind,
     /// Optional excerpt. Skip playback if the recording is unavailable.
     pub recording_id: Option<i64>,
+    /// Absent on legacy cards. Fall back to the original display copy.
+    pub facts: Option<YearCardFacts>,
     /// Short heading.
     pub heading: String,
     /// Main fact, track title or artist name.
@@ -242,6 +262,7 @@ mod tests {
         });
         let decode =
             |value| serde_json::from_value::<YearCard>(value).unwrap();
+        assert!(decode(data.clone()).facts.is_none());
         assert_eq!(decode(data.clone()).kind, YearCardKind::Unknown);
         data["kind"] = "future_card".into();
         assert_eq!(decode(data.clone()).kind, YearCardKind::Unknown);

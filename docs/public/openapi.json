@@ -7944,6 +7944,10 @@
             "description": "Explanation at the time of generation.",
             "type": "string"
           },
+          "facts": {
+            "$ref": "#/components/schemas/YearCardFacts",
+            "description": "Absent on legacy cards. Fall back to the original display copy."
+          },
           "heading": {
             "description": "Short heading.",
             "type": "string"
@@ -7967,6 +7971,41 @@
           "highlight",
           "caption"
         ],
+        "type": "object"
+      },
+      "YearCardFacts": {
+        "description": "Frozen values for localizing a year card. Interpret only the fields\nassociated with its kind. Keep the original text for unknown cards.",
+        "properties": {
+          "artist": {
+            "description": "Artist credit captured for a track card.",
+            "type": "string"
+          },
+          "days": {
+            "description": "Active days or days between two plays.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "listened_ms": {
+            "description": "Listening time for this card, in milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "plays": {
+            "description": "Counted plays of the year, track or release.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "streak": {
+            "description": "Longest run of active days.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tracks": {
+            "description": "Tracks discovered, played or added.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "YearCardKind": {

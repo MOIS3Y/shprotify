@@ -127,7 +127,7 @@ pub use imports::{
 };
 pub use insights::{
     Insights, ListeningDay, ListeningPeriod, TopArtist, TopTrack, YearCard,
-    YearCardKind, YearInMusic,
+    YearCardFacts, YearCardKind, YearInMusic,
 };
 pub use lyrics::{LyricLine, Lyrics, LyricsSource};
 pub use metadata::{
