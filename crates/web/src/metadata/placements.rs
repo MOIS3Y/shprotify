@@ -1,5 +1,6 @@
 //! Draft release positions for the recording metadata editor.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::Pencil;
 use shprotify_core::{ImportPlacement, RecordingPlacement};
@@ -37,7 +38,10 @@ impl From<&RecordingPlacement> for PlacementDraft {
 impl From<&ImportPlacement> for PlacementDraft {
     fn from(value: &ImportPlacement) -> Self {
         Self {
-            release: CatalogChoice::from_import(&value.release, "Release"),
+            release: CatalogChoice::from_import(
+                &value.release,
+                tr("library-release"),
+            ),
             disc: value.disc,
             position: value.position,
         }
@@ -66,20 +70,20 @@ pub(crate) fn PlacementEditor(
     let max = if append_missing { 100 } else { 1000 };
     rsx! {
         fieldset { class: "metadata-fields placement-editor metadata-release-placements", disabled,
-            legend { "Releases" }
+            legend { {tr("nav-releases")} }
             for (index, placement) in placements().into_iter().enumerate() {
                 div { class: "metadata-fields placement-entry",
                     div { class: "metadata-placement-row",
                         div { class: "metadata-placement-header",
                             strong { "{placement.release.name}" }
                             if placement.release.id.is_none() {
-                                small { class: "metadata-new-label", "New" }
+                                small { class: "metadata-new-label", {tr("metadata-new")} }
                             }
                             Button { r#type: "button", variant: ButtonVariant::Ghost,
                                 "data-size": "icon-xs", disabled,
-                                aria_label: "Change release {placement.release.name}",
+                                aria_label: format!("{} · {}",tr("metadata-change-release"),placement.release.name),
                                 aria_expanded: replacing() == Some(index),
-                                title: "Change release",
+                                title: tr("metadata-change-release"),
                                 onclick: move |_| {
                                     replacing.set((replacing() != Some(index)).then_some(index));
                                 },
@@ -87,20 +91,20 @@ pub(crate) fn PlacementEditor(
                             }
                         }
                         div { class: "placement-numbers",
-                            label { "Disc"
+                            label { {tr("metadata-disc")}
                                 Input { r#type: "number", min: "1", required: !append_missing,
-                                    aria_label: "Disc for {placement.release.name}",
+                                    aria_label: format!("{} · {}",tr("metadata-disc"),placement.release.name),
                                     value: placement.disc.map(|value| value.to_string()),
                                     oninput: move |event: FormEvent| {
                                         placements.write()[index].disc = event.value().parse().ok();
                                     },
                                 }
                             }
-                            label { "Track"
+                            label { {tr("library-track")}
                                 Input { r#type: "number", min: "1", required: !append_missing,
-                                    aria_label: "Track number for {placement.release.name}",
+                                    aria_label: format!("{} · {}",tr("player-track-number"),placement.release.name),
                                     value: placement.position.map(|value| value.to_string()),
-                                    placeholder: if append_missing { "Auto" } else { "" },
+                                    placeholder: if append_missing { tr("metadata-auto") } else { "" },
                                     oninput: move |event: FormEvent| {
                                         placements.write()[index].position = event.value().parse().ok();
                                     },
@@ -126,7 +130,7 @@ pub(crate) fn PlacementEditor(
                             },
                         }
                         Button { class: "genre-mode-action", r#type: "button", variant: ButtonVariant::Ghost,
-                            onclick: move |_| replacing.set(None), "Cancel replacement"
+                            onclick: move |_| replacing.set(None), {tr("imports-cancel-replacement")}
                         }
                     }
                 }

@@ -1,5 +1,6 @@
 //! Genre selection and deferred creation in the metadata form.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use shprotify_core::{Genre, GenreSelection};
 
@@ -49,15 +50,15 @@ pub(crate) fn GenreEditor(
 ) -> Element {
     rsx! {
         fieldset { class: "metadata-fields placement-editor genre-editor", disabled,
-            legend { "Genres" }
+            legend { {tr("discovery-genres")} }
             if restore() {
-                p { class: "muted", "The recording will use genres from its audio files." }
+                p { class: "muted", {tr("metadata-the-recording-will-use-genres-from")} }
                 Button { class: "genre-mode-action", r#type: "button", variant: ButtonVariant::Ghost,
-                    onclick: move |_| restore.set(false), "Undo"
+                    onclick: move |_| restore.set(false), {tr("metadata-undo")}
                 }
             } else {
                 if automatic {
-                    small { class: "muted", "From file tags. Editing this selection overrides the file tags." }
+                    small { class: "muted", {tr("metadata-from-file-tags-editing-this-selection")} }
                 }
                 if !selected.read().is_empty() {
                     ul { class: "genre-badges",
@@ -65,7 +66,7 @@ pub(crate) fn GenreEditor(
                             li {
                                 GenreBadge { name: genre.name().to_owned() }
                                 if !automatic && matches!(genre, Choice::New(_)) {
-                                    small { class: "metadata-new-label", "New" }
+                                    small { class: "metadata-new-label", {tr("metadata-new")} }
                                 }
                                 RemoveChoice {
                                     name: genre.name().to_owned(),
@@ -100,7 +101,7 @@ pub(crate) fn GenreEditor(
                 }
                 if can_restore {
                     Button { class: "genre-mode-action", r#type: "button", variant: ButtonVariant::Ghost,
-                        onclick: move |_| restore.set(true), "Use file tags"
+                        onclick: move |_| restore.set(true), {tr("metadata-use-file-tags")}
                     }
                 }
             }

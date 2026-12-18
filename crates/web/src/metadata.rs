@@ -6,6 +6,7 @@ mod lookup;
 mod picker;
 pub(crate) mod placements;
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{Check, ChevronDown, Pencil, Trash2, X};
 use dioxus_primitives::{
@@ -44,18 +45,18 @@ fn ReleaseTypeSelect(
     disabled: ReadSignal<bool>,
 ) -> Element {
     const OPTIONS: [(&str, &str); 5] = [
-        ("album", "Album"),
-        ("single", "Single"),
-        ("ep", "EP"),
-        ("compilation", "Compilation"),
-        ("other", "Other"),
+        ("album", "library-album"),
+        ("single", "library-single"),
+        ("ep", "library-ep"),
+        ("compilation", "library-compilation"),
+        ("other", "metadata-other"),
     ];
     let selected = use_memo(move || draft.read().release_kind.clone());
     let current = selected.read();
     let label = OPTIONS
         .iter()
         .find(|(value, _)| Some(*value) == current.as_deref())
-        .map_or("Select release type", |(_, label)| *label);
+        .map_or(tr("metadata-select-release-type"), |(_, label)| tr(label));
 
     rsx! {
         Select::<String> {
@@ -77,12 +78,12 @@ fn ReleaseTypeSelect(
                     "{} metadata-release-type-options",
                     SelectStyles::dx_select_list,
                 ),
-                aria_label: "Release type",
+                aria_label: tr("metadata-release-type"),
                 for (index, (value, label)) in OPTIONS.into_iter().enumerate() {
                     SelectOption::<String> {
                         key: "{value}", class: SelectStyles::dx_select_option,
-                        index, value: value.to_owned(), text_value: label,
-                        "{label}"
+                        index, value: value.to_owned(), text_value: tr(label),
+                        {tr(label)}
                         SelectItemIndicator {
                             span { aria_hidden: "true", Check { size: "1rem" } }
                         }
@@ -97,7 +98,7 @@ fn ReleaseTypeSelect(
 pub(crate) fn genre_badges(genres: &[Genre]) -> Element {
     rsx! {
         if !genres.is_empty() {
-            ul { class: "genre-badges", aria_label: "Genres",
+            ul { class: "genre-badges", aria_label: tr("discovery-genres"),
                 for genre in genres {
                     li { key: "{genre.id}", GenreBadge { name: genre.name.clone() } }
                 }
@@ -129,7 +130,7 @@ pub(crate) fn EditMetadata(
     rsx! {
         Button {
             variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-            aria_label: "Edit metadata", title: "Edit metadata",
+            aria_label: tr("library-edit-metadata"), title: tr("library-edit-metadata"),
             onclick: move |_| open.set(true),
             Pencil { size: "1rem" }
         }
@@ -167,10 +168,10 @@ pub(crate) fn MetadataDialog(
             },
             DialogContent { class: "metadata-dialog catalog-metadata-dialog", tabindex: "-1",
                 header {
-                    DialogTitle { "Edit metadata" }
+                    DialogTitle { {tr("library-edit-metadata")} }
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        aria_label: "Close metadata editor", disabled: saving(),
+                        aria_label: tr("metadata-close-metadata-editor"), disabled: saving(),
                         onclick: move |_| open.set(false),
                         X { size: "1rem" }
                     }
@@ -222,16 +223,16 @@ fn MetadataBody(
             {query_view(query, |metadata| rsx! {
                 Tabs { class: "metadata-tabs", default_value: "manual", disabled: saving,
                     hidden: deleting(),
-                    TabList { class: "for-you-tabs", aria_label: "Metadata editor",
-                        TabTrigger { value: "manual", index: 0usize, "Details" }
+                    TabList { class: "for-you-tabs", aria_label: tr("metadata-metadata-editor"),
+                        TabTrigger { value: "manual", index: 0usize, {tr("metadata-details")} }
                         TabTrigger { value: "lookup", index: 1usize, "MusicBrainz" }
-                        TabTrigger { value: "artwork", index: 2usize, "Artwork" }
+                        TabTrigger { value: "artwork", index: 2usize, {tr("metadata-artwork")} }
                     }
                     TabContent { class: "metadata-panel", value: "manual", index: 0usize,
                         ManualMetadata {
                             key: "{metadata.version}", kind, id,
                             metadata: metadata.clone(), artists, saving,
-                            on_saved: move |_| on_saved.call("Metadata saved".into()),
+                            on_saved: move |_| on_saved.call(tr("metadata-metadata-saved").into()),
                             on_reload: reload, on_delete,
                         }
                     }
@@ -239,7 +240,7 @@ fn MetadataBody(
                         LookupMetadata {
                             key: "{metadata.version}", kind, id,
                             metadata: metadata.clone(), saving, artist_name,
-                            on_saved: move |_| on_saved.call("Metadata saved".into()),
+                            on_saved: move |_| on_saved.call(tr("metadata-metadata-saved").into()),
                             on_reload: reload, on_delete,
                         }
                     }
@@ -276,7 +277,7 @@ fn MetadataFooter(
                 r#type: "button", variant: ButtonVariant::Outline,
                 disabled: saving, onclick: move |_| on_delete.call(()),
                 Trash2 { size: "1rem" }
-                "Delete from library"
+                {tr("metadata-delete-from-library")}
             }
             {children}
         }
@@ -307,11 +308,11 @@ fn DeleteCatalogEntity(
                         onmounted: move |event: MountedEvent| async move {
                             let _ = event.set_focus(true).await;
                         },
-                        "Delete “{metadata.name}” from the library?"
+                        {crate::i18n::msg!("metadata-delete-confirm","name"=>metadata.name.as_str())}
                     }
-                    p { "Audio files stay on disk." }
+                    p { {tr("metadata-audio-files-stay-on-disk")} }
                     if kind == EntityKind::Recording {
-                        p { "Listening history is kept. This track is removed from favorites, playlists, and playback queues for everyone." }
+                        p { {tr("metadata-listening-history-is-kept-this-track")} }
                     }
                     if let Some((text, conflict)) = error() {
                         EditError { text, conflict, on_reload }
@@ -321,7 +322,7 @@ fn DeleteCatalogEntity(
             footer { class: "metadata-footer metadata-delete-footer",
                 Button { r#type: "button", variant: ButtonVariant::Ghost, disabled: saving(),
                     onclick: move |_| on_cancel.call(()),
-                    "Cancel"
+                    {tr("account-cancel")}
                 }
                 Button { r#type: "button", variant: ButtonVariant::Destructive,
                     disabled: saving() || conflict,
@@ -336,7 +337,7 @@ fn DeleteCatalogEntity(
                         saving.set(false);
                         match result {
                             Ok(()) => {
-                                toast.success("Deleted from library".into(), ToastOptions::new());
+                                toast.success(tr("metadata-deleted-from-library").into(), ToastOptions::new());
                                 let browse = crate::catalog::BrowseQuery::default();
                                 navigator.push(match kind {
                                     EntityKind::Artist => Route::Artists { browse },
@@ -347,7 +348,7 @@ fn DeleteCatalogEntity(
                             Err(failure) => error.set(Some(edit_error(&failure))),
                         }
                     },
-                    "Delete from library"
+                    {tr("metadata-delete-from-library")}
                 }
             }
         }
@@ -386,7 +387,7 @@ fn ManualMetadata(
                     .iter()
                     .find(|artist| artist.id == id)
                     .map_or_else(
-                        || format!("Artist #{id}"),
+                        || format!("{} #{id}", tr("library-artist")),
                         |artist| artist.name.clone(),
                     ),
             })
@@ -446,7 +447,7 @@ fn ManualMetadata(
 
     let description = || {
         rsx! {
-            label { r#for: "catalog-description", "Description" }
+            label { r#for: "catalog-description", {tr("metadata-description")} }
             textarea {
                 id: "catalog-description", rows: "4", maxlength: "4000",
                 disabled: saving(),
@@ -479,7 +480,7 @@ fn ManualMetadata(
                 },
                 div { class: "metadata-title-row",
                     div { class: "metadata-fields",
-                        label { r#for: "metadata-name", if kind == EntityKind::Artist { "Name" } else { "Title" } }
+                        label { r#for: "metadata-name", if kind == EntityKind::Artist { {tr("library-name")} } else { {tr("library-title")} } }
                         Input { id: "metadata-name", value: draft.read().name.clone(),
                             disabled: saving(), required: true, maxlength: "255",
                             oninput: move |event: FormEvent| draft.write().name = event.value(),
@@ -487,7 +488,7 @@ fn ManualMetadata(
                     }
                     if kind == EntityKind::Recording {
                         div { class: "metadata-fields metadata-title-year",
-                            label { r#for: "metadata-first-release-year", "First release year" }
+                            label { r#for: "metadata-first-release-year", {tr("imports-first-release-year")} }
                             Input { id: "metadata-first-release-year", r#type: "number", min: "1", max: "9999",
                                 disabled: saving(),
                                 value: draft.read().first_release_year.map(|year| year.to_string()).unwrap_or_default(),
@@ -496,7 +497,7 @@ fn ManualMetadata(
                         }
                     } else if kind == EntityKind::Release {
                         div { class: "metadata-fields metadata-title-year",
-                            label { r#for: "metadata-release-year", "Release year" }
+                            label { r#for: "metadata-release-year", {tr("player-release-year")} }
                             Input { id: "metadata-release-year", r#type: "number", min: "1", max: "9999",
                                 disabled: saving(),
                                 value: draft.read().release_year.map(|year| year.to_string()).unwrap_or_default(),
@@ -506,7 +507,7 @@ fn ManualMetadata(
                     }
                 }
                 if kind == EntityKind::Release {
-                    label { r#for: "metadata-release-kind", "Release type" }
+                    label { r#for: "metadata-release-kind", {tr("metadata-release-type")} }
                     ReleaseTypeSelect { draft, disabled: saving }
                 }
                 if kind == EntityKind::Artist {
@@ -542,7 +543,7 @@ fn ManualMetadata(
         MetadataFooter { saving: saving(), on_delete,
             Button { r#type: "submit", form: "metadata-details-form",
                 disabled: !can_save || saving(),
-                "Save changes"
+                {tr("account-save-changes")}
             }
         }
     }
@@ -558,13 +559,13 @@ pub(crate) fn ReviewStatus(
     rsx! {
         div { class: "metadata-review-status",
             div {
-                strong { "Review status" }
+                strong { {tr("metadata-review-status")} }
                 span { class: "muted",
-                    if confirmed { "Confirmed" } else { "Needs review" }
+                    if confirmed { {tr("library-confirmed")} } else { {tr("metadata-needs-review")} }
                 }
             }
             Switch {
-                aria_label: "Mark as confirmed", checked: Some(confirmed),
+                aria_label: tr("metadata-mark-as-confirmed"), checked: Some(confirmed),
                 disabled, on_checked_change: on_change,
             }
         }
@@ -619,13 +620,13 @@ pub(crate) fn ArtistCredits(
 ) -> Element {
     rsx! {
         fieldset { class: "metadata-fields placement-editor", disabled,
-            legend { "Artists" }
+            legend { {tr("nav-artists")} }
             if !credits.read().is_empty() {
                 ul { class: "metadata-credit-list",
                     for (index, artist) in credits.read().iter().enumerate() {
                         li {
                             span { "{artist.name}" }
-                            if artist.id.is_none() { small { class: "metadata-new-label", "New" } }
+                            if artist.id.is_none() { small { class: "metadata-new-label", {tr("metadata-new")} } }
                             RemoveChoice {
                                 name: artist.name.clone(),
                                 on_remove: move |_| { credits.write().remove(index); },
@@ -664,7 +665,7 @@ fn EditError(
         if conflict {
             Button { r#type: "button", variant: ButtonVariant::Outline,
                 onclick: move |_| on_reload.call(()),
-                "Reload metadata"
+                {tr("metadata-reload-metadata")}
             }
         }
     }
@@ -697,8 +698,7 @@ fn looks_like_mbid(value: &str) -> bool {
 fn edit_error(error: &Error) -> (String, bool) {
     if error.is_conflict() {
         (
-            "Metadata changed. Reload the latest version before saving."
-                .into(),
+            tr("metadata-metadata-changed-reload-the-latest-version").into(),
             true,
         )
     } else {

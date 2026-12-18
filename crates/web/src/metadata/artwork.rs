@@ -1,5 +1,6 @@
 //! Preview and confirm versioned artwork edits from the metadata dialog.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{Archive, FileMusic, ImagePlus, Link2, Trash2};
 use gloo_timers::future::TimeoutFuture;
@@ -71,15 +72,15 @@ pub(super) fn ArtworkEditor(
         .is_some_and(|next| matches!(next.change, Change::Remove));
     let version = metadata.version;
     let current_source = match metadata.artwork_source.as_deref() {
-        Some("manual_artwork") => "Uploaded image",
-        Some("embedded") => "Embedded in an audio file",
+        Some("manual_artwork") => tr("metadata-uploaded-image"),
+        Some("embedded") => tr("metadata-embedded-in-an-audio-file"),
         Some("cover_art_archive") => "Cover Art Archive",
-        Some("direct_url") => "Added from an image link",
-        _ if has_cover => "Stored cover",
+        Some("direct_url") => tr("metadata-added-from-an-image-link"),
+        _ if has_cover => tr("metadata-stored-cover"),
         _ if kind == EntityKind::Recording => {
-            "Uses a release cover when available."
+            tr("metadata-uses-a-release-cover-when-available")
         }
-        _ => "No image has been set.",
+        _ => tr("metadata-no-image-has-been-set"),
     };
 
     let prepare = move |lookup: MetadataLookup<'static>,
@@ -125,7 +126,7 @@ pub(super) fn ArtworkEditor(
             div { class: "artwork-current",
                 Cover { kind, id, available: has_cover }
                 div {
-                    h3 { "Current cover" }
+                    h3 { {tr("metadata-current-cover")} }
                     p { class: "muted", "{current_source}" }
                     if has_cover {
                         Button {
@@ -137,11 +138,11 @@ pub(super) fn ArtworkEditor(
                                 draft.set(Some(Draft {
                                     change: Change::Remove,
                                     preview: None,
-                                    label: "Remove current cover?".into(),
+                                    label: tr("metadata-remove-current-cover").into(),
                                 }));
                             },
                             Trash2 { size: "1rem" }
-                            "Remove cover"
+                            {tr("metadata-remove-cover")}
                         }
                     }
                 }
@@ -149,7 +150,7 @@ pub(super) fn ArtworkEditor(
             div { class: "artwork-source",
                 label { r#for: "metadata-artwork-file",
                     ImagePlus { size: "1rem" }
-                    "Choose an image"
+                    {tr("metadata-choose-an-image")}
                 }
                 input {
                     key: "{input_key}",
@@ -166,16 +167,16 @@ pub(super) fn ArtworkEditor(
                             message: message.to_owned(), stale: false,
                         };
                         if file.size() == 0 || file.size() > ARTWORK_LIMIT_BYTES {
-                            failure.set(Some(invalid("Choose a JPEG or PNG up to 5 MiB.")));
+                            failure.set(Some(invalid(tr("metadata-choose-a-jpeg-or-png-up"))));
                             return;
                         }
                         let Some(blob) = file.inner().downcast_ref::<web_sys::File>() else {
-                            failure.set(Some(invalid("Could not read the selected image.")));
+                            failure.set(Some(invalid(tr("metadata-could-not-read-the-selected-image"))));
                             return;
                         };
                         let blob: web_sys::Blob = blob.clone().into();
                         let Some(preview) = ImageUrl::from_blob(&blob) else {
-                            failure.set(Some(invalid("Could not preview the selected image.")));
+                            failure.set(Some(invalid(tr("metadata-could-not-preview-the-selected-image"))));
                             return;
                         };
                         draft.set(Some(Draft {
@@ -185,19 +186,19 @@ pub(super) fn ArtworkEditor(
                         }));
                     },
                 }
-                small { id: "metadata-artwork-limit", class: "muted", "JPEG or PNG, up to 5 MiB" }
+                small { id: "metadata-artwork-limit", class: "muted", {tr("metadata-jpeg-or-png-up-to-5")} }
             }
             form { class: "artwork-source",
                 onsubmit: move |event: FormEvent| {
                     event.prevent_default();
                     let url = image_url.read().trim().to_owned();
                     if !blocked && !url.is_empty() {
-                        choose_url(MetadataLookup::ArtworkUrl(url), "Image from link");
+                        choose_url(MetadataLookup::ArtworkUrl(url), tr("metadata-image-from-link"));
                     }
                 },
                 label { r#for: "metadata-artwork-url",
                     Link2 { size: "1rem" }
-                    "Image URL"
+                    {tr("metadata-image-url")}
                 }
                 div { class: "metadata-input-action",
                     Input {
@@ -213,14 +214,14 @@ pub(super) fn ArtworkEditor(
                         r#type: "submit",
                         variant: ButtonVariant::Outline,
                         disabled: blocked || image_url.read().trim().is_empty(),
-                        "Preview"
+                        {tr("metadata-preview")}
                     }
                 }
             }
             if kind == EntityKind::Recording && !files.is_empty() {
                 div { class: "artwork-source",
                     if files.len() > 1 {
-                        label { r#for: "metadata-artwork-audio", "Audio file" }
+                        label { r#for: "metadata-artwork-audio", {tr("player-audio-file")} }
                         select {
                             id: "metadata-artwork-audio", class: "metadata-select",
                             value: file_id().map(|id| id.to_string()),
@@ -228,7 +229,7 @@ pub(super) fn ArtworkEditor(
                             onchange: move |event| file_id.set(event.value().parse().ok()),
                             for (index, file) in files.iter().enumerate() {
                                 option { key: "{file.id}", value: "{file.id}",
-                                    "File {index + 1} · {file.format.to_ascii_uppercase()}"
+                                    {tr("imports-file")} " {index + 1} · {file.format.to_ascii_uppercase()}"
                                 }
                             }
                         }
@@ -239,11 +240,11 @@ pub(super) fn ArtworkEditor(
                             disabled: blocked || file_id().is_none(),
                             onclick: move |_| {
                                 if let Some(file) = file_id() {
-                                    choose_embedded(MetadataLookup::EmbeddedArtwork(file), "Embedded artwork");
+                                    choose_embedded(MetadataLookup::EmbeddedArtwork(file), tr("metadata-embedded-artwork"));
                                 }
                             },
                             FileMusic { size: "1rem" }
-                            "Read from audio file"
+                            {tr("metadata-read-from-audio-file")}
                         }
                     }
                 }
@@ -256,27 +257,27 @@ pub(super) fn ArtworkEditor(
                             disabled: blocked || metadata.mbid.is_none(),
                             onclick: move |_| choose_archive(MetadataLookup::CoverArt, "Cover Art Archive"),
                             Archive { size: "1rem" }
-                            "Fetch from Cover Art Archive"
+                            {tr("metadata-fetch-from-cover-art-archive")}
                         }
                     }
                     if metadata.mbid.is_none() {
-                        small { class: "muted", "Link this edition in the MusicBrainz tab to fetch its cover." }
+                        small { class: "muted", {tr("metadata-link-this-edition-in-the-musicbrainz")} }
                     }
                 }
             }
             if fetching() {
-                p { role: "status", class: "muted", "Looking for artwork…" }
+                p { role: "status", class: "muted", {tr("metadata-looking-for-artwork")} }
             }
             if let Some(next) = draft.read().as_ref() {
                 div { class: "artwork-review",
                     if let Some(image) = &next.preview {
                         div { class: "cover artwork-preview",
-                            img { src: image.as_str(), alt: "Proposed cover",
+                            img { src: image.as_str(), alt: tr("metadata-proposed-cover"),
                                 onload: move |_| preview_ready.set(true),
                                 onerror: move |_| {
                                     preview_ready.set(false);
                                     failure.set(Some(Failure {
-                                        message: "Could not display this image.".into(),
+                                        message: tr("metadata-could-not-display-this-image").into(),
                                         stale: false,
                                     }));
                                 },
@@ -284,7 +285,7 @@ pub(super) fn ArtworkEditor(
                         }
                     }
                     div { class: "artwork-review-copy",
-                        h3 { if removing { "Remove current cover?" } else { "Preview" } }
+                        h3 { if removing { {tr("metadata-remove-current-cover")} } else { {tr("metadata-preview")} } }
                         if !removing {
                             p { class: "muted", "{next.label}" }
                         }
@@ -296,7 +297,7 @@ pub(super) fn ArtworkEditor(
                                     if !stale { failure.set(None); }
                                     input_key += 1;
                                 },
-                                "Cancel"
+                                {tr("account-cancel")}
                             }
                         }
                     }
@@ -307,7 +308,7 @@ pub(super) fn ArtworkEditor(
                 if error.stale {
                     div {
                         Button { variant: ButtonVariant::Outline, onclick: move |_| on_reload.call(()),
-                            "Reload metadata"
+                            {tr("metadata-reload-metadata")}
                         }
                     }
                 }
@@ -347,9 +348,9 @@ pub(super) fn ArtworkEditor(
                         })),
                     }
                 },
-                if saving() { "Saving…" }
-                else if removing { "Remove cover" }
-                else { "Save changes" }
+                if saving() { {tr("account-saving")} }
+                else if removing { {tr("metadata-remove-cover")} }
+                else { {tr("account-save-changes")} }
             }
         }
     }
@@ -380,10 +381,9 @@ async fn prepare_candidate(
         TimeoutFuture::new(1_000).await;
     };
     if result.job.status != MetadataJobStatus::Completed {
-        return Err(result
-            .job
-            .message
-            .unwrap_or_else(|| "Artwork lookup did not finish.".to_owned()));
+        return Err(result.job.message.unwrap_or_else(|| {
+            tr("metadata-artwork-lookup-did-not-finish").to_owned()
+        }));
     }
     let candidate = result
         .candidates
@@ -392,12 +392,13 @@ async fn prepare_candidate(
             candidate.state == "pending"
                 && candidate.proposal.artwork_digest.is_some()
         })
-        .ok_or_else(|| "No artwork was found.".to_owned())?;
+        .ok_or_else(|| tr("metadata-no-artwork-was-found").to_owned())?;
     let image = app
         .check(revision, connection.preview_artwork(candidate.id).await)
         .map_err(|error| message(&error))?;
-    let preview = ImageUrl::new(image)
-        .ok_or_else(|| "Could not display the artwork preview.".to_owned())?;
+    let preview = ImageUrl::new(image).ok_or_else(|| {
+        tr("metadata-could-not-display-the-artwork-preview").to_owned()
+    })?;
     Ok((candidate.id, preview))
 }
 
@@ -428,8 +429,8 @@ async fn save(
         }
         Change::Remove => {
             connection.delete_artwork(kind, id, version).await?;
-            return Ok("Artwork removed");
+            return Ok(tr("metadata-artwork-removed"));
         }
     }
-    Ok("Artwork saved")
+    Ok(tr("metadata-artwork-saved"))
 }

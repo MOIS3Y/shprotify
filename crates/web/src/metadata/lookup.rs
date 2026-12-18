@@ -1,5 +1,6 @@
 //! Find external matches and apply only the fields chosen by the editor.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{AudioLines, ExternalLink, LoaderCircle, Search};
 use dioxus_primitives::checkbox::CheckboxState;
@@ -136,7 +137,8 @@ pub(super) fn LookupMetadata(
                 }
                 Ok(details) => error.set(Some((
                     details.job.message.unwrap_or_else(|| {
-                        "Metadata lookup did not finish.".to_owned()
+                        tr("metadata-metadata-lookup-did-not-finish")
+                            .to_owned()
                     }),
                     false,
                 ))),
@@ -199,13 +201,13 @@ pub(super) fn LookupMetadata(
         div { class: "metadata-panel-body metadata-fields",
             if can_unlink {
                 p { class: "muted", role: "status",
-                    "The MusicBrainz link will be removed when you save."
+                    {tr("metadata-the-musicbrainz-link-will-be-removed")}
                 }
             } else if let Some(url) = saved_link {
                 div { class: "metadata-musicbrainz-link",
                     a { class: "recording-musicbrainz-link", href: url,
                         target: "_blank", rel: "noopener noreferrer",
-                        "Open on MusicBrainz"
+                        {tr("metadata-open-on-musicbrainz")}
                         ExternalLink { size: ".875rem" }
                     }
                     Button { r#type: "button", variant: ButtonVariant::Ghost,
@@ -215,7 +217,7 @@ pub(super) fn LookupMetadata(
                             selected.set(None);
                             found.set(None);
                         },
-                        "Clear link"
+                        {tr("metadata-clear-link")}
                     }
                 }
             }
@@ -225,7 +227,7 @@ pub(super) fn LookupMetadata(
                     if can_lookup {lookup.call(false);}
                 },
                 label { r#for: "metadata-lookup-query",
-                    if can_lookup {"Name or MusicBrainz ID"} else {"MusicBrainz ID"}
+                    if can_lookup {{tr("metadata-name-or-musicbrainz-id")}} else {{tr("metadata-musicbrainz-id")}}
                 }
                 Input { id: "metadata-lookup-query", r#type: "search", maxlength: "255",
                     value: input(), disabled: searching() || saving(),
@@ -236,7 +238,7 @@ pub(super) fn LookupMetadata(
                     },
                 }
                 if can_lookup && kind == EntityKind::Recording {
-                    label { r#for: "metadata-lookup-artist", "Artist (optional)" }
+                    label { r#for: "metadata-lookup-artist", {tr("metadata-artist-optional")} }
                     Input { id: "metadata-lookup-artist", r#type: "search", maxlength: "255",
                         value: artist(), disabled: searching() || saving() || looks_like_mbid(input().trim()),
                         oninput: move |event: FormEvent| artist.set(event.value()),
@@ -249,18 +251,18 @@ pub(super) fn LookupMetadata(
                                 disabled: searching() || saving(),
                                 onclick: move |_| lookup.call(true),
                                 AudioLines { size: "1rem" }
-                                "Identify by audio"
+                                {tr("metadata-identify-by-audio")}
                             }
                         }
                         Button { r#type: "submit",
                             disabled: searching() || saving(),
                             Search { size: "1rem" }
-                            if looks_like_mbid(input.read().trim()) { "Look up ID" }
-                            else { "Search" }
+                            if looks_like_mbid(input.read().trim()) { {tr("metadata-look-up-id")} }
+                            else { {tr("imports-search")} }
                         }
                     }
                 } else {
-                    small { class: "muted", "Online search is disabled. You can still link an ID manually." }
+                    small { class: "muted", {tr("metadata-online-search-is-disabled-you-can")} }
                 }
             }
             if searching() {
@@ -268,18 +270,18 @@ pub(super) fn LookupMetadata(
                     span { class: "picks-spinner", aria_hidden: "true",
                         LoaderCircle { size: "1rem" }
                     }
-                    if identifying() { "Identifying audio…" }
-                    else { "Searching MusicBrainz…" }
+                    if identifying() { {tr("metadata-identifying-audio")} }
+                    else { {tr("metadata-searching-musicbrainz")} }
                 }
             }
             if let Some(items) = found.read().as_ref() {
                 if items.is_empty() {
                     p { class: "muted",
-                        if identifying() { "No audio matches found. Try searching by name." }
-                        else { "No matches found. Try a different name or a MusicBrainz ID." }
+                        if identifying() { {tr("metadata-no-audio-matches-found-try-searching")} }
+                        else { {tr("metadata-no-matches-found-try-a-different")} }
                     }
                 } else {
-                    ul { class: "metadata-candidates", aria_label: "MusicBrainz matches",
+                    ul { class: "metadata-candidates", aria_label: tr("metadata-musicbrainz-matches"),
                         for item in items {
                             li { key: "{item.id}", class: "metadata-candidate-row",
                                 CandidateChoice { item: item.id, name: item.proposal.name.clone(),
@@ -299,8 +301,8 @@ pub(super) fn LookupMetadata(
                                 if let Some(url) = item.proposal.mbid.as_deref().and_then(|mbid| musicbrainz_url(kind, mbid)) {
                                     a { class: "metadata-candidate-link",
                                         href: url, target: "_blank", rel: "noopener noreferrer",
-                                        aria_label: "Open on MusicBrainz (new tab)",
-                                        title: "Open on MusicBrainz (new tab)",
+                                        aria_label: tr("metadata-open-on-musicbrainz-new-tab"),
+                                        title: tr("metadata-open-on-musicbrainz-new-tab"),
                                         span { aria_hidden: "true", ExternalLink { size: "1rem" } }
                                     }
                                 }
@@ -316,7 +318,7 @@ pub(super) fn LookupMetadata(
                             disabled: saving(),
                             on_checked_change: move |state: CheckboxState| import_name.set(state == CheckboxState::Checked),
                         }
-                        "Use the MusicBrainz name"
+                        {tr("metadata-use-the-musicbrainz-name")}
                     }
                     if can_import_credits {
                         label {
@@ -324,7 +326,7 @@ pub(super) fn LookupMetadata(
                             disabled: saving(),
                                 on_checked_change: move |state: CheckboxState| import_credits.set(state == CheckboxState::Checked),
                             }
-                            "Use the MusicBrainz artist credits"
+                            {tr("metadata-use-the-musicbrainz-artist-credits")}
                         }
                     }
                     if let Some(year) = candidate_year {
@@ -333,7 +335,7 @@ pub(super) fn LookupMetadata(
                                 disabled: saving(),
                                 on_checked_change: move |state: CheckboxState| import_year.set(state == CheckboxState::Checked),
                             }
-                            "Use first release year ({year})"
+                            {crate::i18n::msg!("metadata-use-year","year"=>year.to_string())}
                         }
                     }
                 }
@@ -348,7 +350,7 @@ pub(super) fn LookupMetadata(
                     disabled: searching() || saving()
                         || error.read().as_ref().is_some_and(|(_, conflict)| *conflict),
                     onclick: move |_| save_id.call(can_link.then(|| candidate_id.clone())),
-                    if can_unlink { "Save changes" } else { "Save ID" }
+                    if can_unlink { {tr("account-save-changes")} } else { {tr("metadata-save-id")} }
                 }
             } else {
             Button { r#type: "button",
@@ -374,7 +376,7 @@ pub(super) fn LookupMetadata(
                         Err(error_value) => error.set(Some(edit_error(&error_value))),
                     }
                 },
-                "Save changes"
+                {tr("account-save-changes")}
             }
             }
         }
@@ -406,7 +408,7 @@ fn CandidateChoice(
             "data-size": "content",
             aria_pressed: selected, disabled,
             onclick: move |_| on_select.call(item),
-            strong { {name.as_deref().unwrap_or("MusicBrainz match")} }
+            strong { {name.as_deref().unwrap_or(tr("metadata-musicbrainz-match"))} }
             if !credits.is_empty() || length.is_some() {
                 span {
                     "{credits}"
