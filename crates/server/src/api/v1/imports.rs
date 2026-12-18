@@ -2227,6 +2227,10 @@ mod tests {
         assert_eq!(repeated.file_id, first.file_id);
         assert_eq!(repeated.recording_id, first.recording_id);
         assert_eq!(repeated.message.as_deref(), Some("Already in library"));
+        assert!(matches!(
+            repeated.outcome,
+            Some(crate::imports::ImportOutcome::Reused)
+        ));
 
         let (_, _, history) = call(
             &app,

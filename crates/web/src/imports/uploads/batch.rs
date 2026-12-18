@@ -5,7 +5,8 @@ use dioxus_icons::lucide::{ClipboardCheck, RotateCw, Trash2, Upload};
 use dioxus_primitives::checkbox::CheckboxState;
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    Connection, ImportFormat, ImportJob, ImportSource, ImportStatus,
+    Connection, ImportFormat, ImportJob, ImportOutcome, ImportSource,
+    ImportStatus,
 };
 use wasm_bindgen::JsCast;
 
@@ -68,11 +69,11 @@ impl Row {
         matches!(self.state, State::Ready(..))
     }
 
-    /// Recognize completed jobs that reused a library entry by message.
+    /// Use the publication outcome regardless of the diagnostic language.
     fn is_duplicate(&self) -> bool {
         matches!(&self.state, State::Finished(job)
             if job.status == ImportStatus::Completed
-                && job.message.as_deref() == Some("Already in library"))
+                && job.outcome == Some(ImportOutcome::Reused))
     }
 }
 
