@@ -1,5 +1,6 @@
 //! Personal listening history and playback from past events.
 
+use crate::i18n::tr;
 use std::collections::{HashMap, HashSet};
 
 use dioxus::prelude::*;
@@ -40,14 +41,14 @@ pub(crate) fn HistoryPage() -> Element {
     let discovery = use_history_browse();
     rsx! {
         section { class: "tracks-page",
-            header { class: "catalog-toolbar", h1 { "History" } }
+            header { class: "catalog-toolbar", h1 { {tr("nav-history")} } }
             Tabs { default_value: "library",
-                TabList { class: "for-you-tabs", aria_label: "History",
+                TabList { class: "for-you-tabs", aria_label: tr("nav-history"),
                     TabTrigger { value: "library", index: 0usize, id: "history-library-tab",
-                        "From your library"
+                        {tr("library-from-your-library")}
                     }
                     TabTrigger { value: "discovery", index: 1usize, id: "history-discovery-tab",
-                        "Beyond your library"
+                        {tr("library-beyond-your-library")}
                     }
                 }
                 TabContent { value: "library", index: 0usize, class: "for-you-panel listening-history-panel",
@@ -113,7 +114,7 @@ fn ListeningHistory(browse: HistoryBrowse) -> Element {
 
     rsx! {
         HistoryCard {
-            description: "Revisit tracks you played and see when and how long you listened.",
+            description: tr("library-revisit-tracks-you-played-and-see"),
             on_refresh: move |_| {
                 if *offset.peek() == 0 { query.restart(); }
                 else { offset.set(0); }
@@ -127,25 +128,25 @@ fn ListeningHistory(browse: HistoryBrowse) -> Element {
                         HistoryNoMatches { browse }
                     } else if page.items.is_empty() {
                         EmptyState {
-                            title: if offset() == 0 { "No library plays yet" } else { "No plays on this page" },
+                            title: if offset() == 0 { {tr("library-no-library-plays-yet")} } else { {tr("library-no-plays-on-this-page")} },
                             icon: rsx! { History { size: "1.25rem" } },
                             if offset() == 0 {
-                                p { "Tracks you play from your library will appear here." }
+                                p { {tr("library-tracks-you-play-from-your-library")} }
                                 Link { to: Route::Tracks { browse: Default::default() }, class: "for-you-link",
-                                    "Browse tracks"
+                                    {tr("library-browse-tracks")}
                                 }
                             }
                         }
                     } else {
                         div { class: "table-frame",
-                            table { class: "catalog-table tracks-table history-table", aria_label: "Listening history",
+                            table { class: "catalog-table tracks-table history-table", aria_label: tr("library-listening-history"),
                                 thead { tr {
-                                    th { scope: "col", "Title" }
-                                    th { scope: "col", class: "track-artist-cell", "Artist" }
-                                    HistorySortHeader { browse, descending: HistoryOrder::Newest, label: "Played at", class: "history-date-cell" }
-                                    HistorySortHeader { browse, descending: HistoryOrder::MostListened, label: "Listened", class: "history-listened-cell" }
-                                    th { scope: "col", class: "track-quality-cell", "Quality" }
-                                    th { scope: "col", class: "track-controls-cell", "Playback" }
+                                    th { scope: "col", {tr("library-title")} }
+                                    th { scope: "col", class: "track-artist-cell", {tr("library-artist")} }
+                                    HistorySortHeader { browse, descending: HistoryOrder::Newest, label: tr("library-played-at"), class: "history-date-cell" }
+                                    HistorySortHeader { browse, descending: HistoryOrder::MostListened, label: tr("library-listened"), class: "history-listened-cell" }
+                                    th { scope: "col", class: "track-quality-cell", {tr("library-quality")} }
+                                    th { scope: "col", class: "track-controls-cell", {tr("library-playback")} }
                                 } }
                                 tbody {
                                     for event in &page.items {
@@ -173,11 +174,11 @@ fn HistoryCard(
     rsx! {
         Card { class: "for-you-wave history-card",
             div { class: "for-you-wave-copy",
-                h2 { "Listening history" }
+                h2 { {tr("library-listening-history")} }
                 p { "{description}" }
                 Button { variant: ButtonVariant::Primary, onclick: on_refresh,
                     RefreshCw { size: "1rem" }
-                    "Refresh"
+                    {tr("library-refresh")}
                 }
             }
             div { class: "for-you-wave-art", aria_hidden: "true",
@@ -192,10 +193,10 @@ fn HistoryCard(
 fn HistoryNoMatches(browse: HistoryBrowse) -> Element {
     rsx! {
         EmptyState {
-            title: "No matching plays",
+            title: tr("library-no-matching-plays"),
             icon: rsx! { dioxus_icons::lucide::Search { size: "1.25rem" } },
             Button { variant: ButtonVariant::Ghost, onclick: move |_| browse.clear(),
-                "Clear filters"
+                {tr("library-clear-filters")}
             }
         }
     }
@@ -204,7 +205,7 @@ fn HistoryNoMatches(browse: HistoryBrowse) -> Element {
 /// Distinguish a subsecond listen from a full second in the table.
 fn heard_duration(listened_ms: i64) -> String {
     if listened_ms < 1000 {
-        "<1 s".to_owned()
+        tr("library-short-duration").to_owned()
     } else {
         duration(Some(listened_ms)).unwrap_or_default()
     }
@@ -217,9 +218,9 @@ fn history_row(
     current: Option<i64>,
 ) -> Element {
     let status = if event.recording_id.is_none() {
-        "Removed from library"
+        tr("library-removed-from-library")
     } else {
-        "Audio unavailable"
+        tr("library-audio-unavailable")
     };
     let (local, utc) = displayed_date(event.started_at);
     let heard = heard_duration(event.listened_ms);
@@ -270,10 +271,14 @@ fn history_row(
 /// Pair elapsed listening time with the playback classification.
 fn listened(heard: &str, kind: PlaybackKind) -> Element {
     let (label, title) = match kind {
-        PlaybackKind::Full => {
-            ("Counted", "Counted toward your listening profile")
-        }
-        PlaybackKind::Short => ("Short", "Below the listening threshold"),
+        PlaybackKind::Full => (
+            tr("library-counted"),
+            tr("library-counted-toward-your-listening-profile"),
+        ),
+        PlaybackKind::Short => (
+            tr("library-short"),
+            tr("library-below-the-listening-threshold"),
+        ),
     };
     rsx! {
         span { class: "history-listened",

@@ -5,6 +5,7 @@ pub(crate) use collection::{
     FavoriteBrowse, FavoriteSortHeader, FavoritesPage,
 };
 
+use crate::i18n::tr;
 use std::collections::{HashMap, HashSet};
 
 use dioxus::prelude::*;
@@ -92,7 +93,7 @@ pub(crate) fn provide_favorites(player: Player) {
                     }
                     .map_or_else(|| error.to_string(), str::to_owned);
                     toast.error(
-                        "Could not update reaction".into(),
+                        tr("library-could-not-update-reaction").into(),
                         ToastOptions::new().description(message),
                     );
                 }
@@ -226,14 +227,18 @@ pub(crate) fn FavoriteButton(
     let liked = reaction.map(|reaction| reaction == Some(Reaction::Like));
     let disliked = show_dislike && reaction == Some(Some(Reaction::Dislike));
     let title = match reaction {
-        Some(Some(Reaction::Like)) => "Remove from favorites",
+        Some(Some(Reaction::Like)) => tr("library-remove-from-favorites"),
         Some(Some(Reaction::Dislike)) if disliked => {
-            "Disliked. Add to favorites"
+            tr("library-disliked-add-to-favorites")
         }
-        Some(_) => "Add to favorites",
-        None => "Check favorite status",
+        Some(_) => tr("library-add-to-favorites"),
+        None => tr("library-check-favorite-status"),
     };
-    let label = if liked.is_some() { "Favorite" } else { title };
+    let label = if liked.is_some() {
+        tr("library-favorite")
+    } else {
+        title
+    };
     rsx! {
         Button {
             class: "favorite-toggle",
@@ -241,7 +246,7 @@ pub(crate) fn FavoriteButton(
             "data-size": "icon-sm",
             "data-disliked": disliked.then_some("true"),
             aria_label: label,
-            "aria-description": disliked.then_some("Disliked"),
+            "aria-description": disliked.then_some(tr("library-disliked")),
             aria_pressed: liked.map(|liked| liked.to_string()),
             title,
             disabled: disabled || favorites.pending.read().contains(&id),
@@ -263,9 +268,9 @@ pub(crate) fn DislikeButton(id: i64) -> Element {
             class: "dislike-toggle",
             variant: ButtonVariant::Ghost,
             "data-size": "icon-sm",
-            aria_label: "Dislike",
+            aria_label: tr("library-dislike"),
             aria_pressed: disliked,
-            title: if disliked { "Undo dislike" } else { "Dislike this track" },
+            title: if disliked { tr("library-undo-dislike") } else { tr("library-dislike-this-track") },
             disabled: reaction.is_none() || favorites.is_pending(id),
             onclick: move |_| favorites.toggle.call((id, Reaction::Dislike)),
             HeartOff { size: "1rem" }

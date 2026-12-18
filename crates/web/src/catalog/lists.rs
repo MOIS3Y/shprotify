@@ -1,5 +1,6 @@
 //! Release and artist collections shared by library and embedded views.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{Disc3, UserRound};
 use shprotify_core::{ArtistSummary, CatalogSort, EntityKind, Release};
@@ -71,9 +72,9 @@ pub(super) fn Releases(
         section {
             header { class: "catalog-toolbar",
                 if artist_id.is_some() {
-                    h2 { "Releases" }
+                    h2 { {tr("nav-releases")} }
                 } else {
-                    h1 { "Releases" }
+                    h1 { {tr("nav-releases")} }
                     LayoutPicker { section: LayoutSection::Releases }
                 }
             }
@@ -81,13 +82,13 @@ pub(super) fn Releases(
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
                     EmptyState {
-                    title: if browse.is_some_and(|query| query.page.is_some()) { "No releases on this page" } else { "No releases yet" },
+                    title: if browse.is_some_and(|query| query.page.is_some()) { {tr("library-no-releases-on-this-page")} } else { {tr("library-no-releases-yet")} },
                     icon: rsx! { Disc3 { size: "1.25rem" } },
                     if !browse.is_some_and(|query| query.page.is_some()) {
                         p { if browse.is_some_and(|query| query.external) {
-                            "Scan your connected folders to update this library."
+                            {tr("library-scan-your-connected-folders-to-update")}
                         } else {
-                            "Releases appear here when you add music with album tags."
+                            {tr("library-releases-appear-here-when-you-add")}
                         } }
                     }
                 }
@@ -129,27 +130,27 @@ fn ReleaseTable(
     browse: Option<BrowseQuery>,
 ) -> Element {
     rsx! {
-        div { class: "table-frame", tabindex: "0", role: "region", aria_label: "Releases table",
+        div { class: "table-frame", tabindex: "0", role: "region", aria_label: tr("library-releases-table"),
             if let Some(browse) = browse {
                 CompactSort { browse, options: vec![
-                    (CatalogSort::Title, "Title"),
-                    (CatalogSort::Artist, "Artist"),
-                    (CatalogSort::Kind, "Type"),
-                    (CatalogSort::TrackCount, "Tracks"),
-                    (CatalogSort::Duration, "Duration"),
+                    (CatalogSort::Title, tr("library-title")),
+                    (CatalogSort::Artist, tr("library-artist")),
+                    (CatalogSort::Kind, tr("library-type")),
+                    (CatalogSort::TrackCount, tr("nav-tracks")),
+                    (CatalogSort::Duration, tr("library-duration")),
                 ] }
             }
-            table { class: "catalog-table collection-table", aria_label: "Releases",
+            table { class: "catalog-table collection-table", aria_label: tr("nav-releases"),
                 thead {
                     tr {
-                        SortHeader { label: "Title", field: CatalogSort::Title, browse }
-                        SortHeader { label: "Artist", field: CatalogSort::Artist, browse, class: "collection-detail-cell" }
-                        SortHeader { label: "Type", field: CatalogSort::Kind, browse, class: "collection-detail-cell" }
-                        SortHeader { label: "Tracks", field: CatalogSort::TrackCount, browse,
+                        SortHeader { label: tr("library-title"), field: CatalogSort::Title, browse }
+                        SortHeader { label: tr("library-artist"), field: CatalogSort::Artist, browse, class: "collection-detail-cell" }
+                        SortHeader { label: tr("library-type"), field: CatalogSort::Kind, browse, class: "collection-detail-cell" }
+                        SortHeader { label: tr("nav-tracks"), field: CatalogSort::TrackCount, browse,
                             class: "table-number collection-detail-cell" }
-                        SortHeader { label: "Duration", field: CatalogSort::Duration, browse,
+                        SortHeader { label: tr("library-duration"), field: CatalogSort::Duration, browse,
                             class: "table-number collection-detail-cell" }
-                        th { scope: "col", class: "track-controls-cell", "Playback" }
+                        th { scope: "col", class: "track-controls-cell", {tr("library-playback")} }
                     }
                 }
                 tbody {
@@ -168,7 +169,7 @@ fn ReleaseTable(
                                 }
                                 div { class: "collection-table-summary muted",
                                     div { {credits(&release.artists)} }
-                                    span { "{release_type(&release.kind)} · {release.track_count} tracks" }
+                                    span { "{release_type(&release.kind)} · " {crate::i18n::msg!("library-track-count", "count" => release.track_count)} }
                                     if let Some(length) = duration(release.duration_ms) { " · {length}" }
                                 }
                             }
@@ -214,9 +215,9 @@ fn ReleaseCard(release: Release) -> Element {
                 CatalogActions { group: CatalogGroup::Release(release.id), available: release.track_count > 0 }
             },
             CardDescription {
-                if names.is_empty() { "Unknown artist" } else { "{names}" }
+                if names.is_empty() { {tr("library-unknown-artist")} } else { "{names}" }
             }
-            span { class: "release-format", "{release_type(&release.kind)} · {release.track_count} tracks" }
+            span { class: "release-format", "{release_type(&release.kind)} · " {crate::i18n::msg!("library-track-count", "count" => release.track_count)} }
         }
     }
 }
@@ -245,20 +246,20 @@ pub(crate) fn ArtistList(browse: BrowseQuery) -> Element {
     rsx! {
         section {
             header { class: "catalog-toolbar",
-                h1 { "Artists" }
+                h1 { {tr("nav-artists")} }
                 LayoutPicker { section: LayoutSection::Artists }
             }
             CatalogSourceTabs { browse }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
                     EmptyState {
-                    title: if browse.page.is_some() { "No artists on this page" } else { "No artists yet" },
+                    title: if browse.page.is_some() { {tr("library-no-artists-on-this-page")} } else { {tr("library-no-artists-yet")} },
                     icon: rsx! { UserRound { size: "1.25rem" } },
                     if !browse.page.is_some() {
                         p { if browse.external {
-                            "Scan your connected folders to update this library."
+                            {tr("library-scan-your-connected-folders-to-update")}
                         } else {
-                            "Artists appear here when you add music with artist tags."
+                            {tr("library-artists-appear-here-when-you-add")}
                         } }
                     }
                 }
@@ -307,8 +308,8 @@ fn ArtistCard(artist: ArtistSummary) -> Element {
                 CatalogActions { group: CatalogGroup::Artist(artist.id), available: artist.recording_count > 0 }
             },
             CardDescription {
-                span { "Releases: {artist.release_count}" }
-                span { "Recordings: {artist.recording_count}" }
+                span { {tr("nav-releases")} ": {artist.release_count}" }
+                span { {tr("library-recordings")} ": {artist.recording_count}" }
             }
         }
     }
@@ -321,23 +322,23 @@ fn ArtistTable(
     browse: Option<BrowseQuery>,
 ) -> Element {
     rsx! {
-        div { class: "table-frame", tabindex: "0", role: "region", aria_label: "Artists table",
+        div { class: "table-frame", tabindex: "0", role: "region", aria_label: tr("library-artists-table"),
             if let Some(browse) = browse {
                 CompactSort { browse, options: vec![
-                    (CatalogSort::Name, "Name"),
-                    (CatalogSort::ReleaseCount, "Releases"),
-                    (CatalogSort::RecordingCount, "Recordings"),
+                    (CatalogSort::Name, tr("library-name")),
+                    (CatalogSort::ReleaseCount, tr("nav-releases")),
+                    (CatalogSort::RecordingCount, tr("library-recordings")),
                 ] }
             }
-            table { class: "catalog-table artist-table collection-table", aria_label: "Artists",
+            table { class: "catalog-table artist-table collection-table", aria_label: tr("nav-artists"),
                 thead {
                     tr {
-                        SortHeader { label: "Name", field: CatalogSort::Name, browse }
-                        SortHeader { label: "Releases", field: CatalogSort::ReleaseCount,
+                        SortHeader { label: tr("library-name"), field: CatalogSort::Name, browse }
+                        SortHeader { label: tr("nav-releases"), field: CatalogSort::ReleaseCount,
                             browse, class: "table-number collection-detail-cell" }
-                        SortHeader { label: "Recordings", field: CatalogSort::RecordingCount,
+                        SortHeader { label: tr("library-recordings"), field: CatalogSort::RecordingCount,
                             browse, class: "table-number collection-detail-cell" }
-                        th { scope: "col", class: "track-controls-cell", "Playback" }
+                        th { scope: "col", class: "track-controls-cell", {tr("library-playback")} }
                     }
                 }
                 tbody {
@@ -354,7 +355,7 @@ fn ArtistTable(
                                     span { "{artist.name}" }
                                 }
                                 div { class: "collection-table-summary muted",
-                                    "{artist.release_count} releases · {artist.recording_count} recordings"
+                                    {tr("nav-releases")} ": {artist.release_count} · " {tr("library-recordings")} ": {artist.recording_count}"
                                 }
                             }
                             td { class: "table-number collection-detail-cell", "{artist.release_count}" }

@@ -1,5 +1,6 @@
 //! Shared engagement counters and reactions on catalog detail pages.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{Heart, HeartOff};
 use shprotify_core::{EntityKind, Reaction};
@@ -72,25 +73,25 @@ pub(super) fn CatalogEngagement(kind: EntityKind, id: i64) -> Element {
         div { class: "catalog-engagement",
             div { class: "catalog-count-group",
                 span { class: "catalog-count",
-                    CountLabel { count: counts.personal_plays, label: "personal plays" }
+                    CountLabel { count: counts.personal_plays, label: tr("library-personal") }
                 }
                 span { class: "catalog-count",
-                    CountLabel { count: counts.server_plays, label: "server plays" }
+                    CountLabel { count: counts.server_plays, label: tr("library-server") }
                 }
             }
             div { class: "catalog-count-group",
                 Button { class: "catalog-count", variant: ButtonVariant::Ghost,
                     "data-size": "sm", disabled,
-                    aria_label: format!("{} likes. Toggle like", counts.likes),
-                    title: "Toggle like",
+                    aria_label: crate::i18n::msg!("library-like-count", "count" => counts.likes),
+                    title: tr("library-toggle-like"),
                     aria_pressed: (reaction == Some(Reaction::Like)).to_string(),
                     onclick: move |_| set(Reaction::Like),
                     ReactionCount { count: counts.likes, disliked: false }
                 }
                 Button { class: "catalog-count catalog-count-dislike", variant: ButtonVariant::Ghost,
                     "data-size": "sm", disabled,
-                    aria_label: format!("{} dislikes. Toggle dislike", counts.dislikes),
-                    title: "Toggle dislike",
+                    aria_label: crate::i18n::msg!("library-dislike-count", "count" => counts.dislikes),
+                    title: tr("library-toggle-dislike"),
                     aria_pressed: (reaction == Some(Reaction::Dislike)).to_string(),
                     onclick: move |_| set(Reaction::Dislike),
                     ReactionCount { count: counts.dislikes, disliked: true }

@@ -1,5 +1,6 @@
 //! Catalog route parameters, source tabs, sort controls, and pagination.
 
+use crate::i18n::tr;
 use dioxus::{prelude::*, router::Navigator};
 use dioxus_icons::lucide::{ArrowDown, ArrowUp, Check, ChevronDown};
 use dioxus_primitives::select::{
@@ -28,18 +29,29 @@ pub(super) const ARTIST_SORTS: &[CatalogSort] = &[
     CatalogSort::RecordingCount,
 ];
 pub(super) const TRACK_COLUMNS: &[(CatalogSort, &str, &str)] = &[
-    (CatalogSort::Title, "Title", ""),
-    (CatalogSort::Artist, "Artist", "track-artist-cell"),
-    (CatalogSort::Release, "Release", "track-release-cell"),
-    (CatalogSort::Year, "Year", "track-year-cell table-number"),
+    (CatalogSort::Title, "library-title", ""),
+    (CatalogSort::Artist, "library-artist", "track-artist-cell"),
+    (
+        CatalogSort::Release,
+        "library-release",
+        "track-release-cell",
+    ),
+    (
+        CatalogSort::Year,
+        "library-year",
+        "track-year-cell table-number",
+    ),
     (
         CatalogSort::Duration,
-        "Duration",
+        "library-duration",
         "table-number track-duration-cell",
     ),
 ];
-pub(super) const TRACK_STATUS: (CatalogSort, &str, &str) =
-    (CatalogSort::Confirmed, "Status", "track-status-cell");
+pub(super) const TRACK_STATUS: (CatalogSort, &str, &str) = (
+    CatalogSort::Confirmed,
+    "library-status",
+    "track-status-cell",
+);
 
 /// Include the confirmation field only when its column is visible.
 pub(super) fn track_sort_columns(
@@ -183,9 +195,9 @@ pub(super) fn CatalogSourceTabs(browse: BrowseQuery) -> Element {
     };
     rsx! {
         if enabled {
-            nav { class: "for-you-tabs catalog-source-tabs", aria_label: "Library source",
-                Link { to: managed, aria_current: (!browse.external).then_some("page"), "Library" }
-                Link { to: external, aria_current: browse.external.then_some("page"), "External Library" }
+            nav { class: "for-you-tabs catalog-source-tabs", aria_label: tr("library-library-source"),
+                Link { to: managed, aria_current: (!browse.external).then_some("page"), {tr("nav-library")} }
+                Link { to: external, aria_current: browse.external.then_some("page"), {tr("library-external-library")} }
             }
         }
     }
@@ -257,18 +269,18 @@ pub(super) fn CompactSort(
     let navigator = use_navigator();
     let route = use_route::<Route>();
     let direction = if browse.descending {
-        "Sort ascending"
+        tr("library-sort-ascending")
     } else {
-        "Sort descending"
+        tr("library-sort-descending")
     };
     let route_for_field = route.clone();
     let sort = browse.sort;
     let selected = use_memo(use_reactive!(|sort| sort));
     let library_order = (sort == Some(CatalogSort::Id))
-        .then_some((CatalogSort::Id, "Library order"));
+        .then_some((CatalogSort::Id, tr("library-library-order")));
     rsx! {
         div { class: "compact-table-sort",
-            span { class: "compact-table-sort-label", aria_hidden: "true", "Sort by" }
+            span { class: "compact-table-sort-label", aria_hidden: "true", {tr("library-sort-by")} }
             Select::<CatalogSort> {
                 class: SelectStyles::dx_select,
                 value: Some(ReadSignal::from(selected)),
@@ -279,11 +291,11 @@ pub(super) fn CompactSort(
                 },
                 SelectTrigger {
                     class: SelectStyles::dx_select_trigger,
-                    aria_label: "Sort by",
+                    aria_label: tr("library-sort-by"),
                     SelectValue {}
                     span { aria_hidden: "true", ChevronDown { size: "1rem" } }
                 }
-                SelectList { class: SelectStyles::dx_select_list, aria_label: "Sort by",
+                SelectList { class: SelectStyles::dx_select_list, aria_label: tr("library-sort-by"),
                     for (index, (field, label)) in library_order.into_iter().chain(options).enumerate() {
                         SelectOption::<CatalogSort> {
                             key: "{field.as_str()}",

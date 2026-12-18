@@ -1,5 +1,6 @@
 //! Artist, release, and recording pages with their related collections.
 
+use crate::i18n::tr;
 use dioxus::{hooks::UseResourceState, prelude::*};
 use dioxus_icons::lucide::{
     ChevronRight, ExternalLink, FolderSymlink, Pencil, TriangleAlert,
@@ -83,7 +84,7 @@ fn CatalogDescription(text: String) -> Element {
                 Button { variant: ButtonVariant::Link,
                     aria_expanded: expanded().to_string(),
                     onclick: move |_| expanded.toggle(),
-                    if expanded() { "Read less" } else { "Read more" }
+                    if expanded() { {tr("library-read-less")} } else { {tr("library-read-more")} }
                 }
             }
         }
@@ -113,7 +114,7 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
                     Route::ExternalArtists { browse: Default::default() }
                 } else {
                     Route::Artists { browse: Default::default() }
-                }, "Back to artists" }
+                }, {tr("library-back-to-artists")} }
             }
             {query_view(query, |artist| rsx! {
                 CatalogDetailCard {
@@ -123,7 +124,7 @@ pub(crate) fn ArtistInfo(id: i64) -> Element {
                     },
                     identity: rsx! {
                         h1 { "{artist.name}" }
-                        p { class: "muted", "Releases: {artist.release_count} · Recordings: {artist.recording_count}" }
+                        p { class: "muted", {tr("nav-releases")} ": {artist.release_count} · " {tr("library-recordings")} ": {artist.recording_count}" }
                     },
                     actions: rsx! {
                         div { class: "recording-actions",
@@ -196,12 +197,16 @@ fn ArtistTracks(id: i64, recording_count: i64) -> Element {
     });
 
     query_view(query, |(page, preview)| {
-        let title = if *preview { "Popular tracks" } else { "Tracks" };
+        let title = if *preview {
+            tr("library-popular-tracks")
+        } else {
+            tr("nav-tracks")
+        };
         rsx! {
             section { aria_labelledby: "artist-tracks",
                 h2 { id: "artist-tracks", "{title}" }
                 if page.items.is_empty() {
-                    p { "No recordings on this page." }
+                    p { {tr("library-no-recordings-on-this-page")} }
                 } else if layout() == CatalogLayout::Grid {
                     {recording_grid(&page.items, false)}
                 } else {
@@ -218,8 +223,8 @@ fn ArtistTracks(id: i64, recording_count: i64) -> Element {
                                 offset.set(0);
                                 expanded.toggle();
                             },
-                            if expanded() { "Show popular tracks" }
-                            else { "View all tracks" }
+                            if expanded() { {tr("library-show-popular-tracks")} }
+                            else { {tr("library-view-all-tracks")} }
                         }
                     }
                 }
@@ -266,7 +271,7 @@ pub(crate) fn Detail(id: i64) -> Element {
                     Route::ExternalReleases { browse: Default::default() }
                 } else {
                     Route::Releases { browse: Default::default() }
-                }, "Back to releases" }
+                }, {tr("library-back-to-releases")} }
             {query_view(query, |release| rsx! {
                 CatalogDetailCard {
                     kind: EntityKind::Release, id, description: release.description.clone(),
@@ -278,7 +283,7 @@ pub(crate) fn Detail(id: i64) -> Element {
                         p { class: "muted", {credits(&release.artists)} }
                         p { class: "release-format", "{release_type(&release.kind)}"
                             if let Some(year) = release.release_year { " · {year}" }
-                            " · Tracks: {release.track_count}"
+                            " · " {tr("nav-tracks")} ": {release.track_count}"
                             if let Some(length) = duration(release.duration_ms) { " · {length}" }
                         }
                     },
@@ -322,9 +327,9 @@ fn TrackList(id: i64) -> Element {
     query_view(query, |page| {
         rsx! {
             if page.items.is_empty() {
-                p { "No tracks on this page." }
+                p { {tr("library-no-tracks-on-this-page")} }
             } else {
-                ul { class: "catalog-list tracklist", aria_label: "Tracks",
+                ul { class: "catalog-list tracklist", aria_label: tr("nav-tracks"),
                     for track in &page.items {
                         TrackRow {
                             key: "{track.id}",
@@ -364,7 +369,7 @@ fn TrackRow(
                     strong { "{recording.title}" }
                     {quality_badge(&recording.files)}
                     if !recording.has_audio {
-                        span { class: "track-availability-note muted", "Audio unavailable" }
+                        span { class: "track-availability-note muted", {tr("library-audio-unavailable")} }
                     }
                 }
                 span { class: "muted row-meta track-entry-meta",
@@ -426,7 +431,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                     Route::ExternalTracks { browse: Default::default() }
                 } else {
                     Route::Tracks { browse: Default::default() }
-                }, "Back to tracks" }
+                }, {tr("library-back-to-tracks")} }
             }
             {query_view(query, |recording| {
                 let external = recording.external_source.is_some();
@@ -451,7 +456,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                                 if recording.confirmed { {confirmed_icon()} }
                                 if external {
                                     span { class: "recording-external-icon", role: "img",
-                                        aria_label: "External library", title: "External library",
+                                        aria_label: tr("library-external-library-alt"), title: tr("library-external-library-alt"),
                                         FolderSymlink { size: "1.1em" }
                                     }
                                 }
@@ -466,11 +471,11 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                             if !recording.has_audio {
                                 p { class: "recording-availability",
                                     TriangleAlert { size: "1rem", "aria-hidden": "true" }
-                                    "Audio unavailable"
+                                    {tr("library-audio-unavailable")}
                                 }
                             }
                             if let Some(year) = recording.first_release_year {
-                                p { class: "release-format", "First released in {year}" }
+                                p { class: "release-format", {crate::i18n::msg!("library-first-release", "year" => year.to_string())} }
                             }
                         },
                         actions: rsx! {
@@ -498,7 +503,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                                     Button {
                                         class: "track-edit-action",
                                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                                        aria_label: "Edit metadata", title: "Edit metadata",
+                                        aria_label: tr("library-edit-metadata"), title: tr("library-edit-metadata"),
                                         onclick: move |_| open_metadata.call(()),
                                         Pencil { size: "1rem" }
                                     }
@@ -568,10 +573,10 @@ fn SimilarRecordings(
 
     rsx! {
         section { class: "similar-tracks", aria_labelledby: "similar-tracks",
-            h2 { id: "similar-tracks", "Similar tracks" }
+            h2 { id: "similar-tracks", {tr("library-similar-tracks")} }
             {query_view(query, |tracks| match tracks.status {
                 SimilarStatus::Unanalyzed => rsx! {
-                    p { class: "muted", "This track is waiting for audio analysis." }
+                    p { class: "muted", {tr("library-this-track-is-waiting-for-audio")} }
                 },
                 SimilarStatus::Ready if !tracks.items.is_empty() => {
                     let shown = if expanded() {
@@ -584,7 +589,7 @@ fn SimilarRecordings(
                             if grid {
                                 {recording_grid(&tracks.items[..shown], false)}
                             } else {
-                                {recording_table(&tracks.items[..shown], "Similar tracks", true)}
+                                {recording_table(&tracks.items[..shown], tr("library-similar-tracks"), true)}
                             }
                         }
                         if tracks.items.len() > INITIAL_TRACKS {
@@ -592,12 +597,12 @@ fn SimilarRecordings(
                                 class: "similar-tracks-toggle", variant: ButtonVariant::Outline,
                                 aria_expanded: expanded(), aria_controls: "similar-track-results",
                                 onclick: move |_| expanded.toggle(),
-                                if expanded() { "Show less" } else { "Show more" }
+                                if expanded() { {tr("library-show-less")} } else { {tr("library-show-more")} }
                             }
                         }
                     }
                 },
-                _ => rsx! { p { class: "muted", "No similar tracks available." } },
+                _ => rsx! { p { class: "muted", {tr("library-no-similar-tracks-available")} } },
             })}
         }
     }
@@ -613,10 +618,10 @@ fn RecordingReleases(id: i64) -> Element {
     });
     rsx! {
         section { aria_labelledby: "recording-releases",
-            h2 { id: "recording-releases", "Appears on" }
+            h2 { id: "recording-releases", {tr("library-appears-on")} }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
-                    p { class: "muted", "This recording is not part of a release." }
+                    p { class: "muted", {tr("library-this-recording-is-not-part-of")} }
                 } else {
                     ul { class: "catalog-list",
                         for release in &page.items {

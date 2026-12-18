@@ -1,5 +1,6 @@
 //! Shared history controls and conversion of local dates to API bounds.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowDown, ArrowUp, CalendarDays, Check, ChevronDown, ChevronLeft,
@@ -151,9 +152,9 @@ pub(super) fn HistoryToolbar(browse: HistoryBrowse) -> Element {
         "listened"
     };
     let direction = if descending_order(current_order) == current_order {
-        "Sort ascending"
+        tr("library-sort-ascending")
     } else {
-        "Sort descending"
+        tr("library-sort-descending")
     };
     rsx! {
         div { class: "history-toolbar",
@@ -166,15 +167,15 @@ pub(super) fn HistoryToolbar(browse: HistoryBrowse) -> Element {
             div { class: "history-search", role: "search",
                 span { class: "history-search-icon", aria_hidden: "true", Search { size: "1rem" } }
                 Input {
-                    r#type: "search", placeholder: "Search history",
-                    aria_label: "Search history", maxlength: "255",
+                    r#type: "search", placeholder: tr("library-search-history"),
+                    aria_label: tr("library-search-history"), maxlength: "255",
                     autocomplete: "off", value: (browse.term)(),
                     oninput: move |event: FormEvent| browse.set_term(event.value()),
                 }
             }
             div { class: "history-range",
                 HistorySelect {
-                    label: "Period", value: period_value, options: PERIOD_OPTIONS,
+                    label: tr("library-period"), value: period_value, options: PERIOD_OPTIONS,
                     on_change: move |value| match value {
                         "week" => browse.set_period(Period::Week),
                         "month" => browse.set_period(Period::Month),
@@ -201,9 +202,9 @@ pub(super) fn HistoryToolbar(browse: HistoryBrowse) -> Element {
                 }
             }
             div { class: "compact-table-sort history-compact-sort",
-                span { class: "compact-table-sort-label", aria_hidden: "true", "Sort by" }
+                span { class: "compact-table-sort-label", aria_hidden: "true", {tr("library-sort-by")} }
                 HistorySelect {
-                    label: "Sort by", value: field, options: SORT_OPTIONS,
+                    label: tr("library-sort-by"), value: field, options: SORT_OPTIONS,
                     on_change: move |value| {
                         if value != field {
                             browse.set_order(if value == "date" {
@@ -228,7 +229,7 @@ pub(super) fn HistoryToolbar(browse: HistoryBrowse) -> Element {
                 Button { variant: ButtonVariant::Ghost, onclick: move |_| {
                     open.set(false);
                     browse.clear();
-                }, "Clear filters" }
+                }, {tr("library-clear-filters")} }
             }
         }
     }
@@ -273,14 +274,14 @@ fn HistoryRangeDialog(
             DialogContent { class: "metadata-dialog history-calendar", tabindex: "-1",
                 "data-wide": wide(),
                 header {
-                    DialogTitle { "Choose a date range" }
+                    DialogTitle { {tr("library-choose-a-date-range")} }
                     Button { variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        aria_label: "Close", onclick: move |_| on_close.call(()),
+                        aria_label: tr("library-close"), onclick: move |_| on_close.call(()),
                         X { size: "1rem" }
                     }
                 }
                 div { class: "history-calendar-body",
-                    p { class: "muted", "Select the first and last day." }
+                    p { class: "muted", {tr("library-select-the-first-and-last-day")} }
                     RangeCalendar {
                         class: "history-calendar-months",
                         view_date: month,
@@ -303,13 +304,13 @@ fn HistoryRangeDialog(
                             }
                         }
                         Button { variant: ButtonVariant::Ghost, onclick: move |_| on_close.call(()),
-                            "Cancel"
+                            {tr("account-cancel")}
                         }
                         Button { variant: ButtonVariant::Primary, disabled: draft().is_none(),
                             onclick: move |_| {
                                 if let Some(range) = draft() { on_apply.call(range); }
                             },
-                            "Apply"
+                            {tr("library-apply")}
                         }
                     }
                 }
@@ -332,7 +333,7 @@ fn HistoryCalendarMonth(
             CalendarHeader {
                 CalendarNavigation { class: "history-calendar-nav",
                     if offset == 0 {
-                        button { r#type: "button", aria_label: "Previous month",
+                        button { r#type: "button", aria_label: tr("library-previous-month"),
                             disabled: previous.is_none(),
                             onclick: move |_| if let Some(date) = previous { on_navigate.call(date); },
                             ChevronLeft { size: "1rem" }
@@ -343,7 +344,7 @@ fn HistoryCalendarMonth(
                         CalendarSelectYear { CalendarSelectYearSelect {} }
                     }
                     if offset == count - 1 {
-                        button { r#type: "button", aria_label: "Next month",
+                        button { r#type: "button", aria_label: tr("library-next-month"),
                             disabled: next.is_none(),
                             onclick: move |_| if let Some(date) = next { on_navigate.call(date); },
                             ChevronRight { size: "1rem" }
@@ -379,13 +380,15 @@ fn calendar_view(date: Date, today: Date, wide: bool) -> Date {
 }
 
 const PERIOD_OPTIONS: &[(&str, &str)] = &[
-    ("all", "All time"),
-    ("week", "Last 7 days"),
-    ("month", "Last 30 days"),
-    ("custom", "Custom range"),
+    ("all", "library-all-time"),
+    ("week", "library-last-7-days"),
+    ("month", "library-last-30-days"),
+    ("custom", "library-custom-range"),
 ];
-const SORT_OPTIONS: &[(&str, &str)] =
-    &[("date", "Played at"), ("listened", "Listened")];
+const SORT_OPTIONS: &[(&str, &str)] = &[
+    ("date", "library-played-at"),
+    ("listened", "library-listened"),
+];
 
 /// Expose the active filter choice through a controlled select.
 #[component]
@@ -414,8 +417,8 @@ fn HistorySelect(
                 for (index, &(value, text)) in options.iter().enumerate() {
                     SelectOption::<&'static str> {
                         key: "{value}", class: SelectStyles::dx_select_option,
-                        index, value, text_value: text,
-                        "{text}"
+                        index, value, text_value: tr(text),
+                        {tr(text)}
                         SelectItemIndicator { span { aria_hidden: "true", Check { size: "1rem" } } }
                     }
                 }

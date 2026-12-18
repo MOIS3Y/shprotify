@@ -1,5 +1,6 @@
 //! Track grids, tables, and actions shared across catalog and personal views.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{AudioLines, BadgeCheck, Heart, TriangleAlert};
 use dioxus_primitives::tooltip::{Tooltip, TooltipContent, TooltipTrigger};
@@ -54,20 +55,20 @@ pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
     rsx! {
         section { class: "tracks-page",
             header { class: "catalog-toolbar",
-                h1 { "Tracks" }
+                h1 { {tr("nav-tracks")} }
                 LayoutPicker { section: LayoutSection::Tracks }
             }
             CatalogSourceTabs { browse }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
                     EmptyState {
-                    title: if browse.page.is_some() { "No tracks on this page" } else { "No tracks yet" },
+                    title: if browse.page.is_some() { {tr("library-no-tracks-on-this-page-alt")} } else { {tr("library-no-tracks-yet")} },
                     icon: rsx! { AudioLines { size: "1.25rem" } },
                     if !browse.page.is_some() {
                         p { if browse.external {
-                            "Scan your connected folders to update this library."
+                            {tr("library-scan-your-connected-folders-to-update")}
                         } else {
-                            "Import music to start building your library."
+                            {tr("library-import-music-to-start-building-your")}
                         } }
                     }
                 }
@@ -76,7 +77,7 @@ pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
                 } else {
                     {render_recordings(
                         page.items.iter().map(|r| (r.id, r)),
-                        "Tracks", None, Some(browse), true, None,
+                        tr("nav-tracks"), None, Some(browse), true, None,
                     )}
                 }
                 BrowsePagination { browse, limit: page.limit, total: page.total }
@@ -165,7 +166,7 @@ fn TrackCard(
                     {quality_badge(&track.files)}
                     if show_status && track.confirmed { {confirmed_icon()} }
                     if !track.has_audio {
-                        span { class: "track-availability-note muted", "Audio unavailable" }
+                        span { class: "track-availability-note muted", {tr("library-audio-unavailable")} }
                     }
                 }
                 FavoriteButton { id, load: false, disabled: !track.has_audio }
@@ -204,7 +205,7 @@ pub(crate) fn playlist_recordings<'a>(
     } else {
         render_recordings(
             recordings,
-            "Playlist tracks",
+            tr("library-playlist-tracks"),
             Some(playlist),
             None,
             true,
@@ -220,7 +221,7 @@ pub(crate) fn favorite_recording_table(
 ) -> Element {
     render_recordings(
         recordings.iter().map(|recording| (recording.id, recording)),
-        "Favorites",
+        tr("nav-favorites"),
         None,
         None,
         true,
@@ -249,7 +250,7 @@ fn render_recordings<'a>(
                 CompactSort {
                     browse,
                     options: track_sort_columns(show_status)
-                        .map(|(field, label, _)| (field, label)).collect::<Vec<_>>(),
+                        .map(|(field, label, _)| (field, tr(label))).collect::<Vec<_>>(),
                 }
             }
             table {
@@ -259,34 +260,34 @@ fn render_recordings<'a>(
                 thead { tr {
                     if browse.is_some() {
                         for &(field, label, class) in TRACK_COLUMNS {
-                            SortHeader { label, field, browse, class }
+                            SortHeader { label: tr(label), field, browse, class }
                         }
                     } else if let Some(browse) = favorites {
                         for (sort, label, class) in [
-                            (shprotify_core::FavoriteSort::Title, "Title", ""),
-                            (shprotify_core::FavoriteSort::Artist, "Artist", "track-artist-cell"),
-                            (shprotify_core::FavoriteSort::Release, "Release", "track-release-cell"),
+                            (shprotify_core::FavoriteSort::Title, tr("library-title"), ""),
+                            (shprotify_core::FavoriteSort::Artist, tr("library-artist"), "track-artist-cell"),
+                            (shprotify_core::FavoriteSort::Release, tr("library-release"), "track-release-cell"),
                         ] {
                             crate::favorites::FavoriteSortHeader { browse, sort, label, class }
                         }
-                        th { scope: "col", class: "table-number track-duration-cell", "Duration" }
+                        th { scope: "col", class: "table-number track-duration-cell", {tr("library-duration")} }
                     } else {
-                        th { scope: "col", "Title" }
-                        th { scope: "col", class: "track-artist-cell", "Artist" }
+                        th { scope: "col", {tr("library-title")} }
+                        th { scope: "col", class: "track-artist-cell", {tr("library-artist")} }
                         if show_release {
-                            th { scope: "col", class: "track-release-cell", "Release" }
+                            th { scope: "col", class: "track-release-cell", {tr("library-release")} }
                         }
-                        th { scope: "col", class: "table-number track-duration-cell", "Duration" }
+                        th { scope: "col", class: "table-number track-duration-cell", {tr("library-duration")} }
                     }
-                    th { scope: "col", class: "track-quality-cell", "Quality" }
+                    th { scope: "col", class: "track-quality-cell", {tr("library-quality")} }
                     if show_status {
                         SortHeader {
-                            label: TRACK_STATUS.1, field: TRACK_STATUS.0,
+                            label: tr(TRACK_STATUS.1), field: TRACK_STATUS.0,
                             class: TRACK_STATUS.2, browse,
                         }
                     }
                     th { scope: "col", class: "track-controls-cell",
-                        "Playback"
+                        {tr("library-playback")}
                     }
                 } }
                 tbody {
@@ -303,7 +304,7 @@ fn render_recordings<'a>(
 pub(super) fn confirmed_icon() -> Element {
     rsx! {
         span { class: "track-confirmed", role: "img",
-            aria_label: "Confirmed", title: "Confirmed",
+            aria_label: tr("library-confirmed"), title: tr("library-confirmed"),
             BadgeCheck { size: "1.1em" }
         }
     }
@@ -412,7 +413,7 @@ fn recording_title_with_metadata(
                 class: "table-title", "{recording.title}"
             }
             if !recording.has_audio {
-                {availability_warning("Audio unavailable")}
+                {availability_warning(tr("library-audio-unavailable"))}
             }
             if confirmed {
                 span { class: "track-status-inline", {confirmed_icon()} }
@@ -446,7 +447,7 @@ pub(crate) fn recording_actions(
             } else {
                 Button {
                     class: "favorite-toggle", variant: ButtonVariant::Ghost,
-                    "data-size": "icon-sm", aria_label: "Favorite", disabled: true,
+                    "data-size": "icon-sm", aria_label: tr("library-favorite"), disabled: true,
                     Heart { size: "1rem" }
                 }
             }

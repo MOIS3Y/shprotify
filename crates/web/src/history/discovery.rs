@@ -1,5 +1,6 @@
 //! Listening events for external candidates, including their latest feedback.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     Bookmark, BookmarkCheck, EllipsisVertical, ExternalLink, Headphones,
@@ -50,7 +51,7 @@ pub(super) fn DiscoveryHistory(browse: HistoryBrowse) -> Element {
     });
     rsx! {
         HistoryCard {
-            description: "Find tracks you heard in Discovery Radio.",
+            description: tr("library-find-tracks-you-heard-in-discovery"),
             on_refresh: move |_| {
                 if *offset.peek() == 0 { query.restart(); }
                 else { offset.set(0); }
@@ -62,25 +63,25 @@ pub(super) fn DiscoveryHistory(browse: HistoryBrowse) -> Element {
                 HistoryNoMatches { browse }
             } else if page.items.is_empty() {
                 EmptyState {
-                    title: if offset() == 0 { "No Discovery Radio plays yet" } else { "No plays on this page" },
+                    title: if offset() == 0 { {tr("library-no-discovery-radio-plays-yet")} } else { {tr("library-no-plays-on-this-page")} },
                     icon: rsx! { Headphones { size: "1.25rem" } },
                     if offset() == 0 {
-                        p { "Tracks you hear on Discovery Radio will appear here." }
+                        p { {tr("library-tracks-you-hear-on-discovery-radio")} }
                         Link { to: Route::BeyondLibrary {}, class: "for-you-link",
-                            "Explore Beyond your library"
+                            {tr("library-explore-beyond-your-library")}
                         }
                     }
                 }
             } else {
                 div { class: "table-frame",
-                    table { class: "catalog-table tracks-table history-table", aria_label: "Discovery listening history",
+                    table { class: "catalog-table tracks-table history-table", aria_label: tr("library-discovery-listening-history"),
                         thead { tr {
-                            th { scope: "col", "Title" }
-                            th { scope: "col", class: "track-artist-cell", "Artist" }
-                            th { scope: "col", class: "track-release-cell", "Collection" }
-                            HistorySortHeader { browse, descending: HistoryOrder::Newest, label: "Played at", class: "history-date-cell" }
-                            HistorySortHeader { browse, descending: HistoryOrder::MostListened, label: "Listened", class: "history-listened-cell" }
-                            th { scope: "col", class: "track-controls-cell", "Actions" }
+                            th { scope: "col", {tr("library-title")} }
+                            th { scope: "col", class: "track-artist-cell", {tr("library-artist")} }
+                            th { scope: "col", class: "track-release-cell", {tr("library-collection")} }
+                            HistorySortHeader { browse, descending: HistoryOrder::Newest, label: tr("library-played-at"), class: "history-date-cell" }
+                            HistorySortHeader { browse, descending: HistoryOrder::MostListened, label: tr("library-listened"), class: "history-listened-cell" }
+                            th { scope: "col", class: "track-controls-cell", {tr("library-actions")} }
                         } }
                         tbody {
                             for event in &page.items {
@@ -146,9 +147,9 @@ fn DiscoveryRow(
     let update = state.update;
     let reactions = [Reaction::Like, Reaction::Dislike];
     let label = if wanted {
-        "Remove from wishlist"
+        tr("library-remove-from-wishlist")
     } else {
-        "Save to wishlist"
+        tr("library-save-to-wishlist")
     };
     let source = event
         .candidate
@@ -188,12 +189,12 @@ fn DiscoveryRow(
                 div { class: "history-discovery-actions",
                     match reaction {
                         Some(Reaction::Like) => rsx! {
-                            span { class: "history-reaction-like history-mobile-reaction", role: "img", title: "Liked", aria_label: "Liked",
+                            span { class: "history-reaction-like history-mobile-reaction", role: "img", title: tr("library-liked"), aria_label: tr("library-liked"),
                                 Heart { size: "1rem" }
                             }
                         },
                         Some(Reaction::Dislike) => rsx! {
-                            span { class: "history-reaction-dislike history-mobile-reaction", role: "img", title: "Disliked", aria_label: "Disliked",
+                            span { class: "history-reaction-dislike history-mobile-reaction", role: "img", title: tr("library-disliked"), aria_label: tr("library-disliked"),
                                 HeartOff { size: "1rem" }
                             }
                         },
@@ -203,7 +204,7 @@ fn DiscoveryRow(
                         if let Some(url) = source.clone() {
                             a { href: "{url}", target: "_blank", rel: "noopener noreferrer",
                                 class: "external-provider-link",
-                                title: "Open track at source", aria_label: "Open track at source",
+                                title: tr("library-open-track-at-source"), aria_label: tr("library-open-track-at-source"),
                                 ExternalLink { size: "1rem" }
                             }
                         }
@@ -235,7 +236,7 @@ fn DiscoveryRow(
                     DropdownMenu { class: "track-menu external-row-menu",
                         DropdownMenuTrigger {
                             class: "icon-button track-menu-trigger",
-                            aria_label: if wanted { "Track actions, saved to wishlist" } else { "Track actions" },
+                            aria_label: if wanted { tr("library-track-actions-saved-to-wishlist") } else { tr("library-track-actions") },
                             "data-wanted": wanted,
                             if wanted { BookmarkCheck { size: "1rem" } }
                             else { EllipsisVertical { size: "1rem" } }
@@ -278,7 +279,7 @@ fn DiscoveryRow(
                                         }
                                     },
                                     ExternalLink { size: "1rem" }
-                                    "Open track at source"
+                                    {tr("library-open-track-at-source")}
                                 }
                             }
                         }
@@ -295,10 +296,10 @@ fn DiscoveryRow(
 /// Describe the next action, including removal of an existing reaction.
 fn reaction_label(reaction: Reaction, active: bool) -> &'static str {
     match (reaction, active) {
-        (Reaction::Like, false) => "Like",
-        (Reaction::Like, true) => "Remove like",
-        (Reaction::Dislike, false) => "Dislike",
-        (Reaction::Dislike, true) => "Remove dislike",
+        (Reaction::Like, false) => tr("library-like"),
+        (Reaction::Like, true) => tr("library-remove-like"),
+        (Reaction::Dislike, false) => tr("library-dislike"),
+        (Reaction::Dislike, true) => tr("library-remove-dislike"),
     }
 }
 

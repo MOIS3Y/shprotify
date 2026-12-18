@@ -1,5 +1,6 @@
 //! Filtered favorites pages and order controls for each catalog entity.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowDown, ArrowUp, Check, ChevronDown, Disc3, Heart, Pause, Play, Search,
@@ -40,18 +41,18 @@ pub(crate) fn FavoritesPage(kind: EntityKind) -> Element {
     rsx! {
         section { class: "tracks-page",
             header { class: "catalog-toolbar",
-                h1 { "Favorites" }
+                h1 { {tr("nav-favorites")} }
                 LayoutPicker { section: LayoutSection::Favorites }
             }
-            nav { class: "for-you-tabs catalog-source-tabs", aria_label: "Favorites",
+            nav { class: "for-you-tabs catalog-source-tabs", aria_label: tr("nav-favorites"),
                 Link { to: Route::Favorites {},
-                    aria_current: (kind == EntityKind::Recording).then_some("page"), "Tracks"
+                    aria_current: (kind == EntityKind::Recording).then_some("page"), {tr("nav-tracks")}
                 }
                 Link { to: Route::FavoriteArtists {},
-                    aria_current: (kind == EntityKind::Artist).then_some("page"), "Artists"
+                    aria_current: (kind == EntityKind::Artist).then_some("page"), {tr("nav-artists")}
                 }
                 Link { to: Route::FavoriteReleases {},
-                    aria_current: (kind == EntityKind::Release).then_some("page"), "Releases"
+                    aria_current: (kind == EntityKind::Release).then_some("page"), {tr("nav-releases")}
                 }
             }
             FavoriteList { kind }
@@ -66,14 +67,14 @@ struct SelectStyles;
 type OrderOption = ((FavoriteSort, FavoriteDirection), &'static str);
 
 const FAVORITE_ORDERS: &[OrderOption] = &[
-    ((AddedAt, Desc), "Recently added"),
-    ((AddedAt, Asc), "Oldest added"),
-    ((Artist, Asc), "Artist A–Z"),
-    ((Artist, Desc), "Artist Z–A"),
-    ((Release, Asc), "Release A–Z"),
-    ((Release, Desc), "Release Z–A"),
-    ((Title, Asc), "Title A–Z"),
-    ((Title, Desc), "Title Z–A"),
+    ((AddedAt, Desc), "library-recently-added"),
+    ((AddedAt, Asc), "library-oldest-added"),
+    ((Artist, Asc), "library-artist-a-z"),
+    ((Artist, Desc), "library-artist-z-a"),
+    ((Release, Asc), "library-release-a-z"),
+    ((Release, Desc), "library-release-z-a"),
+    ((Title, Asc), "library-title-a-z"),
+    ((Title, Desc), "library-title-z-a"),
 ];
 
 /// Pair the active filter with the offset that must reset on sort changes.
@@ -157,8 +158,8 @@ fn FavoriteControls(
         div { class: "history-toolbar favorites-toolbar",
             div { class: "history-search", role: "search",
                 span { class: "history-search-icon", aria_hidden: "true", Search { size: "1rem" } }
-                Input { r#type: "search", placeholder: "Search favorites",
-                    aria_label: "Search favorites", maxlength: "255",
+                Input { r#type: "search", placeholder: tr("library-search-favorites"),
+                    aria_label: tr("library-search-favorites"), maxlength: "255",
                     autocomplete: "off", value: text(),
                     oninput: move |event: FormEvent| text.set(event.value()),
                 }
@@ -199,7 +200,8 @@ fn FavoriteOrderSelect(
             .iter()
             .position(|(order, _)| *order == (current.sort, direction))
     });
-    let label = selected().map_or("Added date", |index| options[index].1);
+    let label = selected()
+        .map_or(tr("library-added-date"), |index| tr(options[index].1));
     rsx! {
         Select::<usize> {
             class: SelectStyles::dx_select,
@@ -211,16 +213,16 @@ fn FavoriteOrderSelect(
                 }
             },
             SelectTrigger {
-                class: SelectStyles::dx_select_trigger, aria_label: "Sort favorites: {label}",
+                class: SelectStyles::dx_select_trigger, aria_label: format!("{} · {label}",tr("library-sort-favorites")),
                 span { "{label}" }
                 span { aria_hidden: "true", ChevronDown { size: "1rem" } }
             }
-            SelectList { class: SelectStyles::dx_select_list, aria_label: "Sort favorites",
+            SelectList { class: SelectStyles::dx_select_list, aria_label: tr("library-sort-favorites"),
                 for (index, (_, label)) in options.iter().copied().enumerate() {
                     SelectOption::<usize> {
                         key: "{index}", class: SelectStyles::dx_select_option,
-                        index, value: index, text_value: label,
-                        "{label}"
+                        index, value: index, text_value: tr(label),
+                        {tr(label)}
                         SelectItemIndicator {
                             span { aria_hidden: "true", Check { size: "1rem" } }
                         }
@@ -380,7 +382,7 @@ fn FavoriteList(kind: EntityKind) -> Element {
                 EmptyFavorites { kind }
             } else if page.count == 0 && !filter.read().query.is_empty() {
                 EmptyState {
-                    title: "No matching favorites",
+                    title: tr("library-no-matching-favorites"),
                     icon: rsx! { Search { size: "1.25rem" } },
                 }
             } else if page.count > 0 {
@@ -407,21 +409,21 @@ fn EmptyFavorites(kind: EntityKind) -> Element {
     let browse = Default::default();
     let (title, hint, link, route) = match kind {
         EntityKind::Artist => (
-            "No favorite artists yet",
-            "Tap the heart on an artist’s page to add them here.",
-            "Browse artists",
+            tr("library-no-favorite-artists-yet"),
+            tr("library-tap-the-heart-on-an-artist"),
+            tr("library-browse-artists"),
             Route::Artists { browse },
         ),
         EntityKind::Release => (
-            "No favorite releases yet",
-            "Tap the heart on a release page to add it here.",
-            "Browse releases",
+            tr("library-no-favorite-releases-yet"),
+            tr("library-tap-the-heart-on-a-release"),
+            tr("library-browse-releases"),
             Route::Releases { browse },
         ),
         EntityKind::Recording => (
-            "No favorite tracks yet",
-            "Tap the heart next to a track to add it here.",
-            "Browse tracks",
+            tr("library-no-favorite-tracks-yet"),
+            tr("library-tap-the-heart-next-to-a"),
+            tr("library-browse-tracks"),
             Route::Tracks { browse },
         ),
     };
@@ -439,18 +441,18 @@ fn EmptyFavorites(kind: EntityKind) -> Element {
 fn FavoritesCard(kind: EntityKind, has_favorites: Option<bool>) -> Element {
     let (title, subtitle, icon) = match kind {
         EntityKind::Artist => (
-            "Your favorite artists",
-            "Explore music by the artists you’ve liked.",
+            tr("library-your-favorite-artists"),
+            tr("library-explore-music-by-the-artists-you"),
             rsx! { UserRound { size: "3.25rem" } },
         ),
         EntityKind::Release => (
-            "Your favorite releases",
-            "Revisit albums, EPs and singles you’ve liked.",
+            tr("library-your-favorite-releases"),
+            tr("library-revisit-albums-eps-and-singles-you"),
             rsx! { Disc3 { size: "3.25rem" } },
         ),
         EntityKind::Recording => (
-            "Your favorite tracks",
-            "Listen to all the tracks you’ve liked in one queue.",
+            tr("library-your-favorite-tracks"),
+            tr("library-listen-to-all-the-tracks-you"),
             rsx! { Heart { size: "3.25rem" } },
         ),
     };
@@ -459,11 +461,11 @@ fn FavoritesCard(kind: EntityKind, has_favorites: Option<bool>) -> Element {
     let active = player.favorites_active();
     let playing = player.favorites_playing();
     let label = if playing {
-        "Pause favorites"
+        tr("library-pause-favorites")
     } else if active {
-        "Resume favorites"
+        tr("library-resume-favorites")
     } else {
-        "Play favorites"
+        tr("library-play-favorites")
     };
 
     rsx! {

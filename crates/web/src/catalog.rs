@@ -23,6 +23,7 @@ pub(crate) use tracks::{
     recording_title,
 };
 
+use crate::i18n::tr;
 use std::{collections::HashSet, future::Future};
 
 use dioxus::{hooks::UseResourceState, prelude::*};
@@ -174,7 +175,7 @@ pub(crate) fn LayoutPicker(section: LayoutSection) -> Element {
     });
     rsx! {
         ToggleGroup {
-            class: "catalog-layout", role: "group", aria_label: "Catalog layout",
+            class: "catalog-layout", role: "group", aria_label: tr("library-catalog-layout"),
             horizontal: true,
             pressed,
             on_pressed_change: move |items: HashSet<usize>| {
@@ -188,11 +189,11 @@ pub(crate) fn LayoutPicker(section: LayoutSection) -> Element {
             },
             ToggleItem { index: GRID,
                 LayoutGrid { size: "1rem" }
-                "Grid"
+                {tr("library-grid")}
             }
             ToggleItem { index: TABLE,
                 Table2 { size: "1rem" }
-                "Table"
+                {tr("library-table")}
             }
         }
     }
@@ -206,7 +207,7 @@ pub(crate) fn DetailNavigation(
 ) -> Element {
     rsx! {
         div { class: "detail-navigation",
-            nav { aria_label: "Breadcrumb", {children} }
+            nav { aria_label: tr("library-breadcrumb"), {children} }
             if let Some(section) = layout {
                 LayoutPicker { section }
             }
@@ -292,7 +293,7 @@ pub(crate) fn Cover(
 /// Render ordered, linked artist credits.
 pub(crate) fn credits(artists: &[shprotify_core::Artist]) -> Element {
     if artists.is_empty() {
-        return rsx! { "Unknown artist" };
+        return rsx! { {tr("library-unknown-artist")} };
     }
     rsx! {
         for (index, artist) in artists.iter().enumerate() {
@@ -307,11 +308,11 @@ pub(crate) fn credits(artists: &[shprotify_core::Artist]) -> Element {
 /// Use a generic label for release kinds the client does not recognize.
 fn release_type(kind: &str) -> &str {
     match kind {
-        "album" => "Album",
-        "single" => "Single",
-        "ep" => "EP",
-        "compilation" => "Compilation",
-        _ => "Release",
+        "album" => tr("library-album"),
+        "single" => tr("library-single"),
+        "ep" => tr("library-ep"),
+        "compilation" => tr("library-compilation"),
+        _ => tr("library-release"),
     }
 }
 
@@ -386,7 +387,7 @@ where
 #[component]
 pub(crate) fn CatalogLoading() -> Element {
     rsx! {
-        div { role: "status", aria_label: "Loading catalog", class: "loading",
+        div { role: "status", aria_label: tr("library-loading-catalog"), class: "loading",
             Skeleton {}
             Skeleton {}
         }
@@ -412,7 +413,7 @@ pub(crate) fn query_view<T: 'static>(
             .unwrap_or_else(|| error.to_string());
             rsx! {
                 p { role: "alert", class: "error", "{message}" }
-                Button { onclick: move |_| query.restart(), "Try again" }
+                Button { onclick: move |_| query.restart(), {tr("nav-try-again")} }
             }
         }
         None => rsx! {},

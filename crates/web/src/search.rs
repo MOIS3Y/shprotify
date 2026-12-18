@@ -1,5 +1,6 @@
 //! Search the shared catalog and link each match to its detail page.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{ArrowRight, Disc3, Music2, Search, Users};
 use dioxus_primitives::popover::{PopoverContent, PopoverRoot};
@@ -51,14 +52,14 @@ pub(crate) fn HeaderSearch() -> Element {
                     }
                 },
                 label { id: "catalog-search-label", class: "sidebar-sr-only",
-                    r#for: "catalog-query", "Search library"
+                    r#for: "catalog-query", {tr("library-search-library")}
                 }
                 span { class: "header-search-icon", aria_hidden: "true",
                     Search { size: "1rem" }
                 }
                 Input {
                     id: "catalog-query",
-                    r#type: "search", placeholder: "Search library",
+                    r#type: "search", placeholder: tr("library-search-library"),
                     maxlength: "255", autocomplete: "off", enterkeyhint: "search",
                     aria_controls: show_preview.then_some("catalog-search-preview"),
                     value: input(),
@@ -102,7 +103,7 @@ fn SearchPreview(phrase: String, on_select: EventHandler<()>) -> Element {
     rsx! {
         match (finished, response.as_ref().and_then(Option::as_ref)) {
             (true, Some(Ok(page))) if !page.items.is_empty() => rsx! {
-                ul { class: "catalog-list", aria_label: "Search results",
+                ul { class: "catalog-list", aria_label: tr("library-search-results"),
                     for hit in &page.items {
                         li { key: "{hit.kind:?}-{hit.id}",
                             SearchLink {
@@ -114,23 +115,23 @@ fn SearchPreview(phrase: String, on_select: EventHandler<()>) -> Element {
                 }
                 Link { to: Route::Search { q: phrase }, class: "header-search-all",
                     onclick: move |_| on_select.call(()),
-                    "View all results"
+                    {tr("library-view-all-results")}
                     ArrowRight { size: "1rem" }
                 }
             },
             (true, Some(Ok(_))) => rsx! {
-                p { class: "header-search-message muted", role: "status", "No matches." }
+                p { class: "header-search-message muted", role: "status", {tr("library-no-matches")} }
             },
             (true, Some(Err(_))) => rsx! {
                 div { class: "header-search-message", role: "status",
-                    span { "Could not load search results." }
+                    span { {tr("library-could-not-load-search-results")} }
                     Button { variant: ButtonVariant::Outline,
-                        onclick: move |_| query.restart(), "Try again"
+                        onclick: move |_| query.restart(), {tr("nav-try-again")}
                     }
                 }
             },
             _ => rsx! {
-                p { class: "header-search-message muted", role: "status", "Searching…" }
+                p { class: "header-search-message muted", role: "status", {tr("library-searching")} }
             },
         }
     }
@@ -148,9 +149,9 @@ pub(crate) fn SearchResults(phrase: String) -> Element {
     query_view(query, |page| {
         rsx! {
             if page.items.is_empty() {
-                p { "No matches on this page." }
+                p { {tr("library-no-matches-on-this-page")} }
             } else {
-                ul { class: "catalog-list", aria_label: "Search results",
+                ul { class: "catalog-list", aria_label: tr("library-search-results"),
                     for hit in &page.items {
                         li { key: "{hit.kind:?}-{hit.id}",
                             SearchLink {
@@ -175,9 +176,15 @@ fn SearchLink(
     on_select: Option<EventHandler<()>>,
 ) -> Element {
     let (to, label) = match kind {
-        EntityKind::Artist => (Route::ArtistDetail { id }, "Artist"),
-        EntityKind::Release => (Route::ReleaseDetail { id }, "Release"),
-        EntityKind::Recording => (Route::RecordingDetail { id }, "Track"),
+        EntityKind::Artist => {
+            (Route::ArtistDetail { id }, tr("library-artist"))
+        }
+        EntityKind::Release => {
+            (Route::ReleaseDetail { id }, tr("library-release"))
+        }
+        EntityKind::Recording => {
+            (Route::RecordingDetail { id }, tr("library-track"))
+        }
     };
     rsx! {
         Link { to, class: "catalog-row",
@@ -194,7 +201,7 @@ fn SearchLink(
             strong { "{title}" }
             span { class: "muted row-meta",
                 "{label}"
-                if external { " · External" }
+                if external { " · " {tr("library-external")} }
             }
         }
     }
