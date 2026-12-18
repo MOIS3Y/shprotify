@@ -1,5 +1,6 @@
 //! Browser stream renewal, audio events and listening boundaries.
 
+use crate::i18n::tr;
 use dioxus::{core::Runtime, prelude::*};
 use shprotify_core::{
     Connection, Error, Listening, MediaTicket, PlaybackTarget,
@@ -75,7 +76,7 @@ impl Player {
                     else {
                         self.media_error.set(true);
                         self.notice.set(Some(
-                        "Audio unavailable. Restore the file and scan again."
+                        tr("player-audio-unavailable-restore-the-file-and")
                             .into(),
                     ));
                         return Ok(());
@@ -155,7 +156,7 @@ impl Player {
                 && !*self.media_error.peek()
             {
                 self.notice.set(Some(
-                    "Playback could not start. Press Play to retry.".into(),
+                    tr("player-playback-could-not-start-press-play").into(),
                 ));
             }
         });

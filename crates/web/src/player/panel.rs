@@ -1,5 +1,6 @@
 //! Persistent transport controls and the account's queue.
 
+use crate::i18n::tr;
 use std::{cell::RefCell, rc::Rc};
 
 use dioxus::{core::use_drop, prelude::*};
@@ -45,11 +46,11 @@ pub(crate) fn PlayActions(
     let app: AppState = use_context();
     let playing = available && current && (player.playing)();
     let label = if playlist.is_some() {
-        "Play from this track"
+        tr("player-play-from-this-track")
     } else if playing {
-        "Pause track"
+        tr("player-pause-track")
     } else {
-        "Play track"
+        tr("player-play-track")
     };
     let size = if show_labels { "default" } else { "icon-sm" };
     let play_variant = if show_labels || card {
@@ -91,7 +92,7 @@ pub(crate) fn PlayActions(
             Button {
                 variant: ButtonVariant::Ghost, "data-size": "icon-sm",
                 class: "track-queue-action",
-                aria_label: "Add to queue", title: "Add to queue",
+                aria_label: tr("player-add-to-queue"), title: tr("player-add-to-queue"),
                 disabled,
                 onclick: move |_| async move {
                     if let Some(recording) = recording_id {
@@ -118,7 +119,7 @@ pub(crate) fn TrackMoreActions(
     let recording = recording_id.filter(|_| available);
     rsx! {
         PlaybackMoreActions {
-            label: "More track actions",
+            label: tr("player-more-track-actions"),
             on_enqueue: recording.map(|recording| EventHandler::new(move |_| {
                 player.dispatch(app, Action::Enqueue { recording, release: release_id });
             })),
@@ -156,7 +157,7 @@ fn PlaybackMoreActions(
                         index: 0usize, value: (), disabled: player.busy(),
                         on_select: move |()| enqueue.call(()),
                         ListPlus { size: "1rem" }
-                        "Add to queue"
+                        {tr("player-add-to-queue")}
                     }
                 }
                 if let Some(playlist) = on_playlist {
@@ -165,7 +166,7 @@ fn PlaybackMoreActions(
                         index: playlist_index, value: (),
                         on_select: move |()| playlist.call(()),
                         ListMusic { size: "1rem" }
-                        "Add to playlist"
+                        {tr("player-add-to-playlist")}
                     }
                 }
                 if let Some(edit) = on_edit_metadata {
@@ -174,7 +175,7 @@ fn PlaybackMoreActions(
                         index: edit_index, value: (),
                         on_select: move |()| edit.call(()),
                         Pencil { size: "1rem" }
-                        "Edit metadata"
+                        {tr("library-edit-metadata")}
                     }
                 }
             }
@@ -208,12 +209,12 @@ fn PlayCatalog(
         == Some(super::QueueSource::Catalog(group))
         && (player.playing)();
     let label = match (group, playing) {
-        (CatalogGroup::Artist(_), true) => "Pause artist",
-        (CatalogGroup::Artist(_), false) => "Play artist",
-        (CatalogGroup::Genre(_), true) => "Pause genre",
-        (CatalogGroup::Genre(_), false) => "Play genre",
-        (CatalogGroup::Release(_), true) => "Pause release",
-        (CatalogGroup::Release(_), false) => "Play release",
+        (CatalogGroup::Artist(_), true) => tr("player-pause-artist"),
+        (CatalogGroup::Artist(_), false) => tr("player-play-artist"),
+        (CatalogGroup::Genre(_), true) => tr("player-pause-genre"),
+        (CatalogGroup::Genre(_), false) => tr("player-play-genre"),
+        (CatalogGroup::Release(_), true) => tr("player-pause-release"),
+        (CatalogGroup::Release(_), false) => tr("player-play-release"),
     };
     rsx! {
         Button {
@@ -250,20 +251,20 @@ pub(crate) fn CatalogActions(
             Button {
                 variant: ButtonVariant::Ghost, "data-size": "icon-sm",
                 class: "track-queue-action",
-                aria_label: "Add to queue", title: "Add to queue",
+                aria_label: tr("player-add-to-queue"), title: tr("player-add-to-queue"),
                 disabled: player.busy(), onclick: enqueue,
                 ListPlus { size: "1rem" }
             }
             Button {
                 variant: ButtonVariant::Ghost, "data-size": "icon-sm",
                 class: "track-playlist-action",
-                aria_label: "Add to playlist", title: "Add to playlist",
+                aria_label: tr("player-add-to-playlist"), title: tr("player-add-to-playlist"),
                 onclick: move |_| playlists.open_catalog(group),
                 ListMusic { size: "1rem" }
             }
             if table {
                 PlaybackMoreActions {
-                    label: "More playback actions",
+                    label: tr("player-more-playback-actions"),
                     on_enqueue: move |_| player.dispatch(app, Action::EnqueueCatalog(group)),
                     on_playlist: move |_| menu_playlists.open_catalog(group),
                 }
@@ -320,7 +321,7 @@ pub(crate) fn PlayerBar() -> Element {
     let in_radio = radio.is_some();
     let show_queue = (player.show_queue)();
     rsx! {
-        footer { class: "player-bar", aria_label: "Playback",
+        footer { class: "player-bar", aria_label: tr("library-playback"),
             audio {
                 id: AUDIO_ID, preload: "metadata", hidden: true,
                 onmounted: move |_| {
@@ -359,7 +360,7 @@ pub(crate) fn PlayerBar() -> Element {
                             }
                             player.paused();
                             player.media_error.set(true);
-                            player.notice.set(Some("Audio could not be loaded. Retry playback.".into()));
+                            player.notice.set(Some(tr("player-audio-could-not-be-loaded-retry").into()));
                         }
 
                         None => {}
@@ -375,10 +376,10 @@ pub(crate) fn PlayerBar() -> Element {
                     if (player.media_error)() && size > 0 {
                         button { class: "icon-button", disabled: busy,
                             onclick: move |_| async move { player.run(app, Action::Retry).await },
-                            "Retry playback"
+                            {tr("player-retry-playback")}
                         }
                     }
-                    button { class: "icon-button", aria_label: "Dismiss message",
+                    button { class: "icon-button", aria_label: tr("player-dismiss-message"),
                         onclick: move |_| player.notice.set(None),
                         X { size: "1rem" }
                     }
@@ -397,7 +398,7 @@ pub(crate) fn PlayerBar() -> Element {
             } else {
                 div { class: "player-track",
                     span { class: "player-mark", aria_hidden: "true", AudioLines { size: "1.1rem" } }
-                    strong { "Nothing playing" }
+                    strong { {tr("player-nothing-playing")} }
                 }
             }
             div { class: "player-center",
@@ -407,12 +408,12 @@ pub(crate) fn PlayerBar() -> Element {
             div { class: "player-extra",
                 if in_radio {
                     Link { class: "icon-button wave-indicator", to: Route::BeyondLibrary {},
-                        aria_label: "Discovery radio", title: "Discovery radio",
+                        aria_label: tr("player-discovery-radio"), title: tr("player-discovery-radio"),
                         Radio { size: "1rem" }
                     }
                 } else if wave {
                     Link { class: "icon-button wave-indicator", to: Route::ForYou {},
-                        aria_label: "My Wave is active", title: "My Wave is active",
+                        aria_label: tr("player-my-wave-is-active"), title: tr("player-my-wave-is-active"),
                         Radio { size: "1rem" }
                     }
                 }
@@ -424,7 +425,7 @@ pub(crate) fn PlayerBar() -> Element {
                 }
                 VolumeControl { volume }
                 button {
-                    class: "icon-button", aria_label: "Expand player", title: "Expand player",
+                    class: "icon-button", aria_label: tr("player-expand-player"), title: tr("player-expand-player"),
                     disabled: current.is_none() && !in_radio,
                     onclick: move |_| {
                         player.show_queue.set(false);
@@ -433,7 +434,7 @@ pub(crate) fn PlayerBar() -> Element {
                     Maximize { size: "1.05rem" }
                 }
                 button {
-                    class: "icon-button", aria_label: "Queue", aria_expanded: show_queue, title: "Queue",
+                    class: "icon-button", aria_label: tr("player-queue"), aria_expanded: show_queue, title: tr("player-queue"),
                     onclick: move |_| {
                         player.show_queue.set(!show_queue);
                         if !show_queue {
@@ -479,9 +480,9 @@ pub(super) fn Transport(id: Option<i64>, reactions: bool) -> Element {
     let reaction_pending =
         wave && id.is_some_and(|id| favorites.is_pending(id));
     let repeat_label = match repeat {
-        Repeat::Off => "Repeat off",
-        Repeat::All => "Repeat all",
-        Repeat::One => "Repeat one",
+        Repeat::Off => tr("player-repeat-off"),
+        Repeat::All => tr("player-repeat-all"),
+        Repeat::One => tr("player-repeat-one"),
     };
     rsx! {
         div { class: "transport",
@@ -493,27 +494,27 @@ pub(super) fn Transport(id: Option<i64>, reactions: bool) -> Element {
                 }
             }
             button {
-                class: "icon-button", aria_label: "Shuffle", aria_pressed: shuffle, title: "Shuffle",
+                class: "icon-button", aria_label: tr("player-shuffle"), aria_pressed: shuffle, title: tr("player-shuffle"),
                 disabled: wave || radio,
                 onclick: move |_| player.order.write().set_shuffle(!shuffle),
                 Shuffle { size: "1rem" }
             }
             button {
-                class: "icon-button", aria_label: "Previous track", title: "Previous track",
+                class: "icon-button", aria_label: tr("player-previous-track"), title: tr("player-previous-track"),
                 disabled: busy || reaction_pending || (id.is_none() && !radio),
                 onclick: move |_| player.dispatch(app, Action::Move { previous: true, ended: false }),
                 SkipBack { size: "1.05rem" }
             }
             button {
                 class: "icon-button primary-transport",
-                aria_label: if playing { "Pause" } else { "Play" },
-                title: if playing { "Pause" } else { "Play" },
+                aria_label: if playing { tr("player-pause") } else { tr("player-play") },
+                title: if playing { tr("player-pause") } else { tr("player-play") },
                 disabled: busy || !has_items,
                 onclick: move |_| player.dispatch(app, Action::Toggle),
                 if playing { Pause { size: "1.125rem" } } else { Play { size: "1.125rem" } }
             }
             button {
-                class: "icon-button", aria_label: "Next track", title: "Next track",
+                class: "icon-button", aria_label: tr("player-next-track"), title: tr("player-next-track"),
                 disabled: busy || reaction_pending || (id.is_none() && !radio),
                 onclick: move |_| player.dispatch(app, Action::Move { previous: false, ended: false }),
                 SkipForward { size: "1.05rem" }
@@ -553,7 +554,7 @@ pub(super) fn PlaybackPosition(mut scrub: Signal<Option<i64>>) -> Element {
         div { class: "player-positions",
             span { "{stamp(position)}" }
             input {
-                r#type: "range", aria_label: "Playback position", min: "0",
+                r#type: "range", aria_label: tr("player-playback-position"), min: "0",
                 max: "{duration.unwrap_or(1)}", value: "{position}", step: "100",
                 disabled: busy || duration.is_none() || player.loaded.read().is_none(),
                 oninput: move |event| scrub.set(event.value().parse().ok()),
@@ -773,19 +774,19 @@ pub(super) fn QueuePanel(
     let radio = player.radio.read();
     let busy = player.busy();
     rsx! {
-        section { class: if expanded { "queue-panel queue-panel-expanded" } else { "queue-panel" }, aria_label: "Playback queue",
+        section { class: if expanded { "queue-panel queue-panel-expanded" } else { "queue-panel" }, aria_label: tr("player-playback-queue"),
             header {
-                h2 { "Queue" }
+                h2 { {tr("player-queue")} }
                 if radio.is_some() || queue.as_ref().is_some_and(|queue| !queue.items.is_empty()) {
                     Button { variant: ButtonVariant::Ghost, disabled: busy,
-                        title: "Clear queue",
+                        title: tr("player-clear-queue"),
                         onclick: move |_| player.dispatch(app, Action::Clear),
                         BrushCleaning { size: "1rem" }
-                        "Clear"
+                        {tr("player-clear")}
                     }
                 }
                 button {
-                    class: "icon-button", aria_label: "Close queue",
+                    class: "icon-button", aria_label: tr("player-close-queue"),
                     onclick: move |_| on_close.call(()),
                     X { size: "1rem" }
                 }
@@ -810,7 +811,7 @@ pub(super) fn QueuePanel(
                             button { class: "queue-item",
                                 aria_current: (queue.current_position == Some(item.position)).then_some("true"),
                                 disabled: busy || !item.has_audio,
-                                title: (!item.has_audio).then_some("Audio unavailable"),
+                                title: (!item.has_audio).then_some(tr("library-audio-unavailable")),
                                 onclick: {
                                     let position = item.position;
                                     move |_| player.dispatch(app, Action::Select(position))
@@ -818,8 +819,8 @@ pub(super) fn QueuePanel(
                                 span { class: "muted", "{item.position}" }
                                 strong { "{item.title}" }
                             }
-                            button { class: "icon-button", aria_label: "Remove from queue",
-                                title: "Remove from queue", disabled: busy,
+                            button { class: "icon-button", aria_label: tr("player-remove-from-queue"),
+                                title: tr("player-remove-from-queue"), disabled: busy,
                                 onclick: {
                                     let position = item.position;
                                     move |_| player.dispatch(app, Action::Remove(position))
@@ -830,7 +831,7 @@ pub(super) fn QueuePanel(
                     }
                 }
             } else {
-                p { class: "muted", "Queue is empty." }
+                p { class: "muted", {tr("player-queue-is-empty")} }
             }
         }
     }

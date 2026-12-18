@@ -1,6 +1,7 @@
 //! Build queue edits against the version fetched by the command handler.
 //! Queue positions count occurrences, including repeated recordings.
 
+use crate::i18n::tr;
 use std::collections::HashSet;
 
 use dioxus::prelude::*;
@@ -63,7 +64,8 @@ impl Player {
             return Ok(());
         }
         if queue.items.len() >= connection.capabilities().collection_limit {
-            self.notice.set(Some("The playback queue is full.".into()));
+            self.notice
+                .set(Some(tr("player-the-playback-queue-is-full").into()));
             return Ok(());
         }
         let mut ids: Vec<_> = queue
@@ -86,7 +88,7 @@ impl Player {
         if play {
             self.select(connection, &updated, ids.len() as i64, 0).await
         } else {
-            self.notice.set(Some("Added to queue.".into()));
+            self.notice.set(Some(tr("player-added-to-queue").into()));
             Ok(())
         }
     }
@@ -164,14 +166,14 @@ impl Player {
         };
         let Some(ids) = ids else {
             self.notice.set(Some(
-                "This collection exceeds the available queue space.".into(),
+                tr("player-this-collection-exceeds-the-available-queue")
+                    .into(),
             ));
             return Ok(());
         };
         if ids.is_empty() {
             self.notice.set(Some(
-                "No tracks in this collection can play in this browser."
-                    .into(),
+                tr("player-no-tracks-in-this-collection-can").into(),
             ));
             return Ok(());
         }
@@ -198,7 +200,8 @@ impl Player {
         let existing = queue.items.len();
         if existing + ids.len() > connection.capabilities().collection_limit {
             self.notice.set(Some(
-                "This collection exceeds the available queue space.".into(),
+                tr("player-this-collection-exceeds-the-available-queue")
+                    .into(),
             ));
             return Ok(());
         }
@@ -219,7 +222,7 @@ impl Player {
         self.source.set(None);
         self.queue.set(Some(updated));
         self.notice
-            .set(Some(format!("Added {} tracks to queue.", ids.len())));
+            .set(Some(crate::i18n::msg!("player-queued", "count"=>ids.len())));
         Ok(())
     }
 
@@ -253,7 +256,8 @@ impl Player {
             }
             if ids.len() > capabilities.collection_limit {
                 self.notice.set(Some(
-                    "Favorites exceed the playback queue limit.".into(),
+                    tr("player-favorites-exceed-the-playback-queue-limit")
+                        .into(),
                 ));
                 return Ok(());
             }
@@ -266,7 +270,7 @@ impl Player {
         }
         if ids.is_empty() {
             self.notice
-                .set(Some("No favorites can play in this browser.".into()));
+                .set(Some(tr("player-no-favorites-can-play-in-this").into()));
             return Ok(());
         }
         self.start_collection(connection, queue, &ids, None, 1)
@@ -325,9 +329,9 @@ impl Player {
         let Some(start) = start.filter(|_| !ids.is_empty()) else {
             self.notice.set(Some(
                 if position.is_some() {
-                    "The selected playlist track cannot play in this browser."
+                    tr("player-the-selected-playlist-track-cannot-play")
                 } else {
-                    "No tracks in this playlist can play in this browser."
+                    tr("player-no-tracks-in-this-playlist-can")
                 }
                 .into(),
             ));

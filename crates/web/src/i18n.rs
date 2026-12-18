@@ -20,6 +20,8 @@ macro_rules! resources {
             "\n",
             include_str!(concat!("../locales/", $lang, "/library.ftl")),
             "\n",
+            include_str!(concat!("../locales/", $lang, "/player.ftl")),
+            "\n",
         )
     };
 }

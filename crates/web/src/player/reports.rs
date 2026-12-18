@@ -1,5 +1,6 @@
 //! Per-tab recovery points and immutable, account-scoped playback reports.
 
+use crate::i18n::tr;
 use std::collections::VecDeque;
 
 use dioxus::prelude::*;
@@ -182,7 +183,7 @@ impl Player {
                     warn!("Rejected playback report: {error}");
                     if self.notice.peek().is_none() {
                         self.notice.set(Some(
-                            "One play could not be saved to history.".into(),
+                            tr("player-one-play-could-not-be-saved").into(),
                         ));
                     }
                 }

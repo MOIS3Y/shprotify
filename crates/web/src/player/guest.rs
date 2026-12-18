@@ -9,6 +9,7 @@ use super::{
     milliseconds, stamp,
     volume::{Volume, VolumeControl},
 };
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     Disc3, Download, ListMusic, Pause, Play, Repeat as RepeatIcon, Repeat1,
@@ -40,9 +41,8 @@ impl Session {
 
 /// Read the link secret from the fragment and resolve it on this origin.
 async fn open() -> Result<Rc<Session>, &'static str> {
-    const MISSING: &str =
-        "This link has expired, was revoked or has no available audio.";
-    const FAILED: &str = "Could not reach the server. Try again in a moment.";
+    const MISSING: &str = "player-this-link-has-expired-was-revoked";
+    const FAILED: &str = "player-could-not-reach-the-server-try";
     let location = web_sys::window().ok_or(FAILED)?.location();
     let hash = location.hash().map_err(|_| MISSING)?;
     let secret = hash
@@ -91,14 +91,14 @@ pub(crate) fn GuestPage() -> Element {
         main { class: "expanded-player guest-player", "data-has-track": "true",
             match query.read().as_ref() {
                 None => rsx! {
-                    p { class: "center", role: "status", "Opening shared music…" }
+                    p { class: "center", role: "status", {tr("player-opening-shared-music")} }
                 },
                 Some(Err(message)) => rsx! {
                     div { class: "guest-unavailable", role: "alert",
                         Disc3 { size: "3rem" }
-                        h1 { "Link unavailable" }
-                        p { class: "muted", "{message}" }
-                        button { class: "icon-button", onclick: move |_| query.restart(), "Try again" }
+                        h1 { {tr("player-link-unavailable")} }
+                        p { class: "muted", {tr(message)} }
+                        button { class: "icon-button", onclick: move |_| query.restart(), {tr("nav-try-again")} }
                     }
                 },
                 Some(Ok(_)) => rsx! {
@@ -205,19 +205,19 @@ fn GuestPlayer() -> Element {
     let end = duration().or(track.duration_ms);
     let initial = session.url(0, SharedMedia::Stream);
     let play_label = if playing() {
-        "Pause"
+        tr("player-pause")
     } else if failed() {
-        "Retry"
+        tr("player-retry")
     } else {
-        "Play"
+        tr("player-play")
     };
     let controls = rsx! {
         div { class: "transport",
             if size > 1 {
                 button {
                     class: "icon-button",
-                    title: "Shuffle",
-                    aria_label: "Shuffle",
+                    title: tr("player-shuffle"),
+                    aria_label: tr("player-shuffle"),
                     aria_pressed: shuffle,
                     onclick: move |_| {
                         let mut state = order.write();
@@ -228,8 +228,8 @@ fn GuestPlayer() -> Element {
                 }
                 button {
                     class: "icon-button",
-                    aria_label: "Previous track",
-                    title: "Previous track",
+                    aria_label: tr("player-previous-track"),
+                    title: tr("player-previous-track"),
                     onclick: prev,
                     SkipBack { size: "1.05rem" }
                 }
@@ -258,15 +258,15 @@ fn GuestPlayer() -> Element {
             if size > 1 {
                 button {
                     class: "icon-button",
-                    aria_label: "Next track",
-                    title: "Next track",
+                    aria_label: tr("player-next-track"),
+                    title: tr("player-next-track"),
                     onclick: move |_| advance.call(false),
                     SkipForward { size: "1.05rem" }
                 }
                 button {
                     class: "icon-button",
-                    aria_label: "Repeat",
-                    title: "Repeat",
+                    aria_label: tr("player-repeat"),
+                    title: tr("player-repeat"),
                     aria_pressed: repeat != Repeat::Off,
                     onclick: move |_| {
                         order.write().repeat = match repeat {
@@ -375,7 +375,7 @@ fn GuestPlayer() -> Element {
                         step: "100",
                         max: end.unwrap_or(1),
                         value: position(),
-                        aria_label: "Playback position",
+                        aria_label: tr("player-playback-position"),
                         disabled: end.is_none() || failed(),
                         oninput: move |event| {
                             if let Ok(ms) = event.value().parse() {
@@ -388,8 +388,8 @@ fn GuestPlayer() -> Element {
                 div { class: "expanded-actions",
                     button {
                         class: "icon-button",
-                        aria_label: "Lyrics",
-                        title: "Lyrics",
+                        aria_label: tr("player-lyrics"),
+                        title: tr("player-lyrics"),
                         aria_pressed: panel() == Some(Panel::Lyrics),
                         onclick: move |_| toggle(Panel::Lyrics),
                         TextAlignStart { size: "1.2rem" }
@@ -397,8 +397,8 @@ fn GuestPlayer() -> Element {
                     if size > 1 {
                         button {
                             class: "icon-button",
-                            aria_label: "Queue",
-                            title: "Queue",
+                            aria_label: tr("player-queue"),
+                            title: tr("player-queue"),
                             aria_pressed: panel() == Some(Panel::Queue),
                             onclick: move |_| toggle(Panel::Queue),
                             ListMusic { size: "1.2rem" }
@@ -408,8 +408,8 @@ fn GuestPlayer() -> Element {
                     if session.music.downloads {
                         a {
                             class: "icon-button",
-                            aria_label: "Download track",
-                            title: "Download track",
+                            aria_label: tr("player-download-track"),
+                            title: tr("player-download-track"),
                             href: session.url(current, SharedMedia::Download),
                             download: true,
                             Download { size: "1.2rem" }
@@ -418,7 +418,7 @@ fn GuestPlayer() -> Element {
                 }
                 if failed() {
                     p { role: "alert", class: "expanded-player-notice",
-                        "Audio unavailable. Retry or reopen the link."
+                        {tr("player-audio-unavailable-retry-or-reopen-the")}
                     }
                 }
             }
@@ -428,14 +428,14 @@ fn GuestPlayer() -> Element {
                         header {
                             h2 {
                                 if view == Panel::Queue {
-                                    "Queue"
+                                    {tr("player-queue")}
                                 } else {
-                                    "Lyrics"
+                                    {tr("player-lyrics")}
                                 }
                             }
                             button {
                                 class: "icon-button",
-                                aria_label: "Close panel",
+                                aria_label: tr("player-close-panel"),
                                 onclick: move |_| panel.set(None),
                                 X { size: "1rem" }
                             }

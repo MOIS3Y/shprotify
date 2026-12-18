@@ -1,5 +1,6 @@
 //! A private Personal Picks queue using the shared playback element.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
@@ -121,8 +122,9 @@ impl Player {
             }
         };
         if items.is_empty() {
-            self.notice
-                .set(Some("No recommendations are available to play.".into()));
+            self.notice.set(Some(
+                tr("player-no-recommendations-are-available-to-play").into(),
+            ));
             return Ok(());
         }
         self.stop();
@@ -218,7 +220,7 @@ impl Player {
             }
             self.position.set(0);
             self.notice
-                .set(Some("You’ve reached the end of Personal Picks.".into()));
+                .set(Some(tr("player-you-ve-reached-the-end-of").into()));
             return Ok(());
         }
         self.play_radio_at(connection, next, if previous { -1 } else { 1 })
@@ -248,7 +250,7 @@ impl Player {
                 radio.finished = false;
             }
             self.notice
-                .set(Some("Preparing recommendation audio…".into()));
+                .set(Some(tr("player-preparing-recommendation-audio").into()));
             let outcome = prepare(connection, id, |job| {
                 if job.status.is_active() {
                     let label = crate::imports::review::preparation_label(job);
@@ -262,7 +264,7 @@ impl Player {
                 Ok((job, review)) => {
                     self.install_preview(job, review, 0, true);
                     self.notice.set(skipped.then(|| {
-                        "Skipped unavailable recommendations.".into()
+                        tr("player-skipped-unavailable-recommendations").into()
                     }));
                     let next = self
                         .radio
@@ -287,7 +289,7 @@ impl Player {
             index = next;
         }
         self.notice.set(Some(last_failure.unwrap_or_else(|| {
-            "Could not prepare the selected recommendations. Try another track.".into()
+            tr("player-could-not-prepare-the-selected-recommendations").into()
         })));
         Ok(())
     }

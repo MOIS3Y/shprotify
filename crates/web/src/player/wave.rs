@@ -1,5 +1,6 @@
 //! Automatic playback using short batches from the server's local catalog.
 
+use crate::i18n::tr;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use dioxus::prelude::{ReadableExt, WritableExt};
@@ -74,8 +75,7 @@ impl Player {
             .await?;
         if tracks.is_empty() {
             self.notice.set(Some(
-                "No playable library tracks are available for the wave."
-                    .into(),
+                tr("player-no-playable-library-tracks-are-available").into(),
             ));
             return Ok(());
         }
@@ -154,7 +154,7 @@ impl Player {
             self.wave.set(None);
             self.position.set(0);
             self.notice
-                .set(Some("No more playable tracks in the wave.".into()));
+                .set(Some(tr("player-no-more-playable-tracks-in-the").into()));
             return self.checkpoint(connection, queue).await;
         }
         ids.extend(upcoming);
@@ -250,8 +250,7 @@ impl Player {
             }
             Err(error) if !upcoming.is_empty() && !error.is_unauthorized() => {
                 self.notice.set(Some(
-                    "The wave could not refill yet. Playing the queued tracks."
-                        .into(),
+                    tr("player-the-wave-could-not-refill-yet").into(),
                 ));
                 Ok(Vec::new())
             }

@@ -1,5 +1,6 @@
 //! An expanded view of the existing player and its playback position.
 
+use crate::i18n::tr;
 use std::rc::Rc;
 
 use dioxus::{
@@ -126,7 +127,7 @@ pub(super) fn ExpandedPlayer(
     rsx! {
         dialog {
             id: DIALOG_ID, class: "expanded-player",
-            aria_label: "Now playing",
+            aria_label: tr("player-now-playing"),
             "data-closing": closing(),
             "data-has-track": id.is_some() || radio.is_some(),
             ontransitionend: move |event| {
@@ -159,7 +160,7 @@ pub(super) fn ExpandedPlayer(
             },
             header { class: "expanded-header",
                 button { class: "icon-button expanded-close", autofocus: true,
-                    aria_label: "Collapse player", title: "Collapse player",
+                    aria_label: tr("player-collapse-player"), title: tr("player-collapse-player"),
                     onclick: move |_| close(),
                     ChevronDown { size: "1.35rem" }
                 }
@@ -192,7 +193,7 @@ pub(super) fn ExpandedPlayer(
                                 }
                             }
                             div { class: "expanded-track-copy",
-                                h2 { "Nothing playing" }
+                                h2 { {tr("player-nothing-playing")} }
                             }
                         }
                     }
@@ -203,13 +204,13 @@ pub(super) fn ExpandedPlayer(
                         } else if let Some(id) = id {
                             FavoriteButton { key: "{id}", id, show_dislike: false }
                         }
-                        button { class: "icon-button", aria_label: "Lyrics", title: "Lyrics",
+                        button { class: "icon-button", aria_label: tr("player-lyrics"), title: tr("player-lyrics"),
                             disabled: id.is_none() && preview_job.is_none() && !lyrics_open,
                             aria_pressed: lyrics_open, aria_controls: "expanded-details",
                             onclick: move |_| toggle(Panel::Lyrics),
                             TextAlignStart { size: "1.2rem" }
                         }
-                        button { class: "icon-button", aria_label: "Queue", title: "Queue",
+                        button { class: "icon-button", aria_label: tr("player-queue"), title: tr("player-queue"),
                             aria_pressed: queue_open, aria_controls: "expanded-details",
                             onclick: move |_| toggle(Panel::Queue),
                             ListMusic { size: "1.2rem" }
@@ -224,10 +225,10 @@ pub(super) fn ExpandedPlayer(
                     div { id: "expanded-details", class: "expanded-details",
                         match panel_kind {
                             Panel::Lyrics => rsx! {
-                                section { class: "expanded-lyrics", aria_label: "Lyrics",
+                                section { class: "expanded-lyrics", aria_label: tr("player-lyrics"),
                                     header {
-                                        h2 { "Lyrics" }
-                                        button { class: "icon-button", aria_label: "Close lyrics",
+                                        h2 { {tr("player-lyrics")} }
+                                        button { class: "icon-button", aria_label: tr("player-close-lyrics"),
                                             onclick: move |_| panel.set(None),
                                             X { size: "1rem" }
                                         }
@@ -240,7 +241,7 @@ pub(super) fn ExpandedPlayer(
                                     } else if let Some(job) = preview_job {
                                         LyricsPanel { key: "preview-{job}", source: LyricsTarget::Preview(job) }
                                     } else {
-                                        p { class: "lyrics-message", "Lyrics will appear when a track loads." }
+                                        p { class: "lyrics-message", {tr("player-lyrics-will-appear-when-a-track")} }
                                     }
                                 }
                             },
@@ -304,7 +305,7 @@ pub(super) fn LyricsView(
         match result.as_ref().filter(|_| !loading) {
             None => rsx! {
                 p { class: "lyrics-message lyrics-loading", role: "status",
-                    LoaderCircle { size: "1rem" } "Looking for lyrics…"
+                    LoaderCircle { size: "1rem" } {tr("player-looking-for-lyrics")}
                 }
             },
             Some(Lyrics::Synced { source, lines }) => rsx! {
@@ -313,21 +314,21 @@ pub(super) fn LyricsView(
             },
             Some(Lyrics::Plain { source, text }) => rsx! {
                 div { class: "plain-lyrics", tabindex: "0",
-                    span { class: "lyrics-intro", "Unsynced" }
+                    span { class: "lyrics-intro", {tr("player-unsynced")} }
                     "{text}"
                 }
                 LyricsCredit { source: *source }
             },
             Some(Lyrics::Instrumental { .. }) => rsx! {
-                p { class: "lyrics-message", "Instrumental" }
+                p { class: "lyrics-message", {tr("player-instrumental")} }
             },
             Some(Lyrics::NotFound) => rsx! {
-                p { class: "lyrics-message", "No lyrics found for this track." }
+                p { class: "lyrics-message", {tr("player-no-lyrics-found-for-this-track")} }
             },
             Some(Lyrics::Unavailable) => rsx! {
                 div { class: "lyrics-message", role: "status",
-                    p { "Lyrics are temporarily unavailable." }
-                    button { class: "icon-button", onclick: move |_| lyrics.restart(), "Retry" }
+                    p { {tr("player-lyrics-are-temporarily-unavailable")} }
+                    button { class: "icon-button", onclick: move |_| lyrics.restart(), {tr("player-retry")} }
                 }
             },
         }
@@ -341,7 +342,7 @@ fn LyricsCredit(source: LyricsSource) -> Element {
         if source == LyricsSource::Lrclib {
             div { class: "lyrics-credit",
                 a { href: "https://lrclib.net/", target: "_blank",
-                    rel: "noopener noreferrer", "Lyrics from LRCLIB"
+                    rel: "noopener noreferrer", {tr("player-lyrics-from-lrclib")}
                 }
             }
         }
@@ -368,7 +369,7 @@ fn TimedLyrics(
     let lines = lines.read();
     let first_cue = lines.iter().find(|line| !line.text.is_empty());
     rsx! {
-        ol { class: "timed-lyrics", aria_label: "Synchronized lyrics",
+        ol { class: "timed-lyrics", aria_label: tr("player-synchronized-lyrics"),
             if let Some(first) = first_cue.filter(|line| line.start_ms > 0) {
                 IntroProgress { end_ms: first.start_ms,position }
             }
@@ -393,8 +394,8 @@ fn IntroProgress(end_ms: i64, position: Signal<i64>) -> Element {
     rsx! {
         if position < end_ms {
             li { class: "lyrics-intro",
-                span { "Intro" }
-                progress { aria_label: "Intro progress", max: "{end_ms}", value: "{position}" }
+                span { {tr("player-intro")} }
+                progress { aria_label: tr("player-intro-progress"), max: "{end_ms}", value: "{position}" }
             }
         }
     }

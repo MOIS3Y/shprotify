@@ -1,5 +1,6 @@
 //! Version-consistent playlist pages for owners and other listeners.
 
+use crate::i18n::tr;
 use std::collections::{HashMap, HashSet};
 
 use dioxus::prelude::*;
@@ -157,12 +158,12 @@ fn PlaylistView(id: i64) -> Element {
                             }
                             if has_tracks {
                                 PlaylistHeaderAction {
-                                    label: "Shuffle", disabled: player.busy(),
+                                    label: tr("player-shuffle"), disabled: player.busy(),
                                     on_press: move |_| player.shuffle_playlist(app, id),
                                     Shuffle { size: "1rem" }
                                 }
                                 PlaylistHeaderAction {
-                                    label: "Add to queue", disabled: player.busy(),
+                                    label: tr("player-add-to-queue"), disabled: player.busy(),
                                     on_press: move |_| player.enqueue_playlist(app, id),
                                     ListPlus { size: "1rem" }
                                 }
@@ -174,13 +175,13 @@ fn PlaylistView(id: i64) -> Element {
                                         target: id, title: playlist.name.clone(),
                                     }
                                     PlaylistHeaderAction {
-                                        label: "Edit tracks",
+                                        label: tr("player-edit-tracks"),
                                         on_press: move |_| editing.set(Some(PlaylistEdit::Tracks(id))),
                                         ListOrdered { size: "1rem" }
                                     }
                                 }
                                 PlaylistHeaderAction {
-                                    label: "Edit playlist",
+                                    label: tr("player-edit-playlist"),
                                     on_press: move |_| editing.set(Some(PlaylistEdit::Details(id))),
                                     Pencil { size: "1rem" }
                                 }
@@ -193,13 +194,13 @@ fn PlaylistView(id: i64) -> Element {
                 }
                 if page.items.is_empty() {
                     if page.offset > 0 {
-                        Button { onclick: move |_| offset.set(0), "Back to first page" }
+                        Button { onclick: move |_| offset.set(0), {tr("player-back-to-first-page")} }
                     } else {
                         EmptyState {
-                            title: "This playlist is empty",
+                            title: tr("player-this-playlist-is-empty"),
                             icon: rsx! { ListMusic { size: "1.25rem" } },
                             if *owned {
-                                p { "Use Add to playlist on any track to put it here." }
+                                p { {tr("player-use-add-to-playlist-on-any")} }
                             }
                         }
                     }

@@ -48,7 +48,17 @@ pub(crate) fn init() {
 
 /// Reading the signal subscribes the rendering component to changes.
 pub(crate) fn language() -> Language {
-    let preference: Preference = consume_context();
+    // Native audio events can run outside the component tree.
+    let Some(preference) = dioxus::dioxus_core::Runtime::try_current()
+        .and_then(|rt| rt.try_current_scope_id())
+        .and_then(|_| try_consume_context::<Preference>())
+    else {
+        return storage()
+            .and_then(|s| s.get_item(KEY).ok().flatten())
+            .as_deref()
+            .and_then(Language::from_tag)
+            .unwrap_or_else(detected);
+    };
     (preference.selected)().unwrap_or(preference.system)
 }
 

@@ -1,5 +1,6 @@
 //! Draft reordering and removal through Dioxus DragAndDropList.
 
+use crate::i18n::tr;
 use std::collections::{HashMap, HashSet};
 
 use dioxus::prelude::*;
@@ -57,13 +58,13 @@ pub(super) fn PlaylistEditor(
 
     rsx! {
         div { class: "playlist-editor",
-            p { class: "muted", "Drag to reorder, or use Enter and the arrow keys." }
+            p { class: "muted", {tr("player-drag-to-reorder-or-use-enter")} }
             {query_view(query, |(snapshot, recordings)| {
                 let items = snapshot.tracks.iter()
                     .map(|track| draft_track(track, recordings.get(&track.recording_id)))
                     .collect::<Vec<_>>();
                 rsx! {
-                    DragAndDropList { key: "{snapshot.version}", items, aria_label: "Playlist order",
+                    DragAndDropList { key: "{snapshot.version}", items, aria_label: tr("player-playlist-order"),
                         DragAndDropInstructions { class: "sidebar-sr-only" }
                         div { inert: busy().then_some(""), SortableTracks {} }
                         DragAndDropLiveRegion { class: "sidebar-sr-only" }
@@ -106,7 +107,7 @@ fn draft_track(
                 strong { class: "playlist-draft-title", "{track.title}" }
                 if let Some(artists) = artists {
                     div { class: "playlist-draft-meta muted",
-                        span { if artists.is_empty() { "Unknown artist" } else { "{artists}" } }
+                        span { if artists.is_empty() { {tr("library-unknown-artist")} } else { "{artists}" } }
                         if let Some(length) = length {
                             span { aria_hidden: "true", "·" }
                             span { "{length}" }
@@ -127,10 +128,10 @@ fn draft_track(
 fn SortableTracks() -> Element {
     let items = use_drag_and_drop_list_items();
     if items.is_empty() {
-        return rsx! { p { class: "muted", "This playlist will be empty." } };
+        return rsx! { p { class: "muted", {tr("player-this-playlist-will-be-empty")} } };
     }
     rsx! {
-        DragAndDropListItems { class: "playlist-draft", aria_label: "Playlist order",
+        DragAndDropListItems { class: "playlist-draft", aria_label: tr("player-playlist-order"),
             for item in items {
                 Fragment { key: "{item.key}",
                     DragAndDropDropIndicator {
@@ -162,7 +163,7 @@ fn RemoveTrack() -> Element {
     let position = index + 1;
     rsx! {
         button { class: "icon-button", r#type: "button", draggable: "false",
-            aria_label: "Remove track at position {position}",
+            aria_label: crate::i18n::msg!("player-remove-at","position"=>position),
             onpointerdown: move |event| event.stop_propagation(),
             onmousedown: move |event| event.stop_propagation(),
             onmouseup: move |event| event.stop_propagation(),
@@ -223,15 +224,15 @@ fn OrderActions(
         div { class: "playlist-edit-actions",
             if conflict() {
                 p { class: "error", role: "alert",
-                    "This playlist changed on the server. Reload it to edit the latest order."
+                    {tr("player-this-playlist-changed-on-the-server-alt")}
                 }
                 Button { variant: ButtonVariant::Outline,
                     onclick: move |_| on_reload.call(()),
-                    "Reload playlist"
+                    {tr("player-reload-playlist")}
                 }
             }
             Button { variant: ButtonVariant::Outline, disabled: busy(),
-                onclick: move |_| on_close.call(()), "Cancel"
+                onclick: move |_| on_close.call(()), {tr("account-cancel")}
             }
             Button {
                 disabled: busy() || conflict() || !changed,
@@ -250,16 +251,16 @@ fn OrderActions(
                         busy.set(false);
                         match result {
                             Ok(_) => {
-                                toast.success("Playlist saved".into(), ToastOptions::new());
+                                toast.success(tr("player-playlist-saved").into(), ToastOptions::new());
                                 on_saved.call(());
                             }
                             Err(error) if error.is_conflict() => conflict.set(true),
-                            Err(error) => toast.error("Could not save playlist".into(),
+                            Err(error) => toast.error(tr("player-could-not-save-playlist").into(),
                                 ToastOptions::new().description(error_message(&error))),
                         }
                     }
                 },
-                "Save order"
+                {tr("player-save-order")}
             }
         }
     }

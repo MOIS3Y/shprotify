@@ -1,5 +1,6 @@
 //! Browser audio lifecycle and the versioned playback queue.
 
+use crate::i18n::tr;
 use dioxus::{
     core::{Runtime, ScopeId, current_scope_id},
     prelude::*,
@@ -358,7 +359,7 @@ impl Player {
         if let Err(error) = &result {
             if error.is_conflict() {
                 self.notice.set(Some(
-                    "The server changed playback state. Queue reloaded."
+                    tr("player-the-server-changed-playback-state-queue")
                         .into(),
                 ));
                 if let Ok(queue) = connection.queue().await {
@@ -382,8 +383,9 @@ impl Player {
                 if let Ok(queue) = connection.queue().await {
                     self.sync_queue(queue);
                 }
-                self.notice
-                    .set(Some("This track is no longer available.".into()));
+                self.notice.set(Some(
+                    tr("player-this-track-is-no-longer-available").into(),
+                ));
             } else {
                 self.notice.set(Some(message(error)));
             }
@@ -394,7 +396,7 @@ impl Player {
             && self.notice.peek().is_none()
         {
             self.notice.set(Some(
-                "Listening history will retry automatically for this account."
+                tr("player-listening-history-will-retry-automatically-for")
                     .into(),
             ));
         }
@@ -478,9 +480,8 @@ impl Player {
                 self.toggle(connection, &queue).await
             }
             Action::ToggleMix(_, []) => {
-                self.notice.set(Some(
-                    "No tracks in this mix can play in this browser.".into(),
-                ));
+                self.notice
+                    .set(Some(tr("player-no-tracks-in-this-mix-can").into()));
                 Ok(())
             }
             Action::ToggleMix(mix, ids) => {
@@ -601,7 +602,7 @@ impl Player {
             .filter(|id| recording.files.iter().any(|file| file.id == *id));
         let Some(file) = wave_file.or_else(|| compatible(&recording)) else {
             self.notice.set(Some(
-                "This recording has no audio this browser can play.".into(),
+                tr("player-this-recording-has-no-audio-this").into(),
             ));
             return Ok(());
         };
@@ -718,8 +719,9 @@ impl Player {
                 .map(|item| item.recording_id)
         };
         if changed && selected(&fresh, position) != selected(queue, current) {
-            self.notice
-                .set(Some("The queue changed and was reloaded.".into()));
+            self.notice.set(Some(
+                tr("player-the-queue-changed-and-was-reloaded").into(),
+            ));
             return Ok(());
         }
         let queue = &fresh;
@@ -750,7 +752,7 @@ impl Player {
         }
         if !ended {
             self.notice.set(Some(
-                "No more playable tracks in this direction.".into(),
+                tr("player-no-more-playable-tracks-in-this").into(),
             ));
         }
         if ended {

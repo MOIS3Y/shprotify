@@ -1,5 +1,6 @@
 //! Browser-local volume and the player's volume controls.
 
+use crate::i18n::tr;
 use dioxus::{core::Task, prelude::*};
 use dioxus_icons::lucide::{Volume2, VolumeX};
 use dioxus_primitives::{
@@ -142,9 +143,9 @@ pub(super) fn VolumeControl(mut volume: Signal<Volume>) -> Element {
                 },
                 button {
                     r#type: "button", class: "icon-button",
-                    aria_label: "Mute", aria_pressed: settings.muted,
+                    aria_label: tr("player-mute"), aria_pressed: settings.muted,
                     aria_controls: open().then_some(POPOVER_ID),
-                    title: if settings.muted { "Unmute" } else { "Mute" },
+                    title: if settings.muted { tr("player-unmute") } else { tr("player-mute") },
                     onfocus: move |_| {
                         cancel_close();
                         open.set(true);
@@ -172,12 +173,12 @@ pub(super) fn VolumeControl(mut volume: Signal<Volume>) -> Element {
                     id: POPOVER_ID.to_owned(),
                     class: "player-volume-popover",
                     side: ContentSide::Top,
-                    aria_label: "Volume",
+                    aria_label: tr("player-volume"),
                     div { class: "player-volume-surface",
                         input {
                             id: "player-volume-level", r#type: "range",
                             min: "0", max: "100", step: "1", value: "{value}",
-                            aria_label: "Volume", aria_orientation: "vertical",
+                            aria_label: tr("player-volume"), aria_orientation: "vertical",
                             oninput: move |event| {
                                 if let Ok(value) = event.value().parse::<u8>() {
                                     let mut next = *volume.peek();

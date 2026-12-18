@@ -1,5 +1,6 @@
 //! Select and update multiple playlists from one dialog.
 
+use crate::i18n::tr;
 use std::collections::BTreeMap;
 
 use dioxus::prelude::*;
@@ -71,7 +72,7 @@ pub(crate) fn PlaylistPicker() -> Element {
                 if !open && !*busy.peek() { ui.target.set(None); }
             },
             DialogContent { class: "playlist-dialog", tabindex: "-1",
-                DialogTitle { "Add to playlist" }
+                DialogTitle { {tr("player-add-to-playlist")} }
                 if let Some(target) = target {
                     PickPlaylists { target, busy }
                 }
@@ -118,12 +119,12 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
                 let loaded = match result {
                     Ok(Some(ids)) if !ids.is_empty() => Ok(ids),
                     Ok(Some(_)) => {
-                        Err("This collection has no tracks.".into())
+                        Err(tr("player-this-collection-has-no-tracks").into())
                     }
-                    Ok(None) => Err(
-                        "This collection exceeds the playlist track limit."
-                            .into(),
-                    ),
+                    Ok(None) => Err(tr(
+                        "player-this-collection-exceeds-the-playlist-track",
+                    )
+                    .into()),
                     Err(error) => Err(error_message(&error)),
                 };
                 match loaded {
@@ -166,14 +167,7 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
             .all(|(_, outcome)| matches!(outcome, Outcome::Added))
         {
             let count = outcomes.len();
-            let message = match (recordings.len(), count) {
-                (1, 1) => "Track added to 1 playlist".into(),
-                (1, _) => format!("Track added to {count} playlists"),
-                (tracks, 1) => format!("{tracks} tracks added to 1 playlist"),
-                (tracks, _) => {
-                    format!("{tracks} tracks added to {count} playlists")
-                }
-            };
+            let message = crate::i18n::msg!("player-added-summary","tracks"=>recordings.len(),"count"=>count);
             toast.success(message, ToastOptions::new());
             ui.target.set(None);
         }
@@ -188,17 +182,17 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
             }
             if !busy() && !outcomes.is_empty() {
                 section { class: "playlist-picker-results", aria_live: "polite",
-                    h3 { "Results" }
+                    h3 { {tr("player-results")} }
                     ul {
                         for (id, (name, outcome)) in outcomes.iter() {
                             li { key: "{id}",
                                 strong { "{name}" }
                                 match outcome {
-                                    Outcome::Added => rsx! { span { class: "muted", "Added" } },
+                                    Outcome::Added => rsx! { span { class: "muted", {tr("player-added")} } },
                                     Outcome::Rejected(message) => rsx! { span { class: "error", "{message}" } },
                                     Outcome::Unconfirmed(message) => rsx! {
                                         span { class: "error",
-                                            "Check this playlist before adding again. {message}"
+                                            {tr("player-check")} " {message}"
                                         }
                                     },
                                 }
@@ -210,10 +204,10 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
             div { inert: busy().then_some(""),
                 {query_view(query, |(page, has_more)| rsx! {
                     if page.items.is_empty() && page.offset == 0 {
-                        p { class: "muted", "No playlists yet." }
+                        p { class: "muted", {tr("player-no-playlists-yet-alt")} }
                         Link { to: Route::CreatePlaylist {},
                             onclick: move |_| ui.target.set(None),
-                            "Create a playlist"
+                            {tr("player-create-a-playlist")}
                         }
                     } else {
                         ul { class: "playlist-picker-list",
@@ -254,13 +248,12 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
             Button { variant: ButtonVariant::Outline,
                 disabled: busy(),
                 onclick: move |_| ui.target.set(None),
-                if outcomes.is_empty() { "Cancel" } else { "Close" }
+                if outcomes.is_empty() { {tr("account-cancel")} } else { {tr("library-close")} }
             }
             Button { disabled: count == 0 || busy(), onclick: submit,
-                if busy() { "Adding…" }
-                else if count == 0 { "Add" }
-                else if count == 1 { "Add to 1 playlist" }
-                else { "Add to {count} playlists" }
+                if busy() { {tr("player-adding")} }
+                else if count == 0 { {tr("player-add")} }
+                else { {crate::i18n::msg!("player-choose","count"=>count)} }
             }
         }
     }

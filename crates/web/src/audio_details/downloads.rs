@@ -1,5 +1,6 @@
 //! Download tickets for tracks and collection archives.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{Check, ChevronDown, Download, X};
 use dioxus_primitives::{
@@ -56,8 +57,14 @@ fn DownloadDialog(
         .or_else(|| files.first());
     let file = audio_file.map(|file| file.id);
     let original = audio_file.map_or_else(
-        || "Original".to_owned(),
-        |source| format!("Original ({})", download_source_label(source)),
+        || tr("player-original").to_owned(),
+        |source| {
+            format!(
+                "{} ({})",
+                tr("player-original"),
+                download_source_label(source)
+            )
+        },
     );
     rsx! {
         DialogRoot {
@@ -68,14 +75,14 @@ fn DownloadDialog(
                     DialogTitle { {source.label()} }
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        aria_label: "Close", onclick: move |_| on_close.call(()),
+                        aria_label: tr("library-close"), onclick: move |_| on_close.call(()),
                         X { size: "1rem" }
                     }
                 }
                 div { class: "audio-download-list",
                     if files.len() > 1 {
                         DownloadSelect {
-                            label: "Source file",
+                            label: tr("player-source-file"),
                             current: file.map(|id| id.to_string()).unwrap_or_default(),
                             options: files.iter().enumerate().map(|(index, source)| (
                                 source.id.to_string(),
@@ -85,7 +92,7 @@ fn DownloadDialog(
                         }
                     }
                     DownloadSelect {
-                        label: "Format",
+                        label: tr("player-format"),
                         current: format(),
                         options: vec![
                             (String::new(), original),
@@ -101,7 +108,7 @@ fn DownloadDialog(
                     }
                     if matches!(format().as_str(), "mp3" | "aac" | "opus") {
                         DownloadSelect {
-                            label: "Bitrate",
+                            label: tr("player-bitrate"),
                             current: bitrate().to_string(),
                             options: [32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
                                 .into_iter().map(|rate| (
@@ -114,9 +121,9 @@ fn DownloadDialog(
                     }
                 }
                 div { class: "metadata-review-status",
-                    span { "Include library metadata" }
+                    span { {tr("player-include-library-metadata")} }
                     Switch {
-                        aria_label: "Include library metadata",
+                        aria_label: tr("player-include-library-metadata"),
                         checked: Some(library_metadata()),
                         disabled: busy(),
                         on_checked_change: move |checked| library_metadata.set(checked),
@@ -124,7 +131,7 @@ fn DownloadDialog(
                 }
                 footer { class: "audio-download-actions",
                     Button { variant: ButtonVariant::Ghost,
-                        onclick: move |_| on_close.call(()), "Cancel" }
+                        onclick: move |_| on_close.call(()), {tr("account-cancel")} }
                     Button { variant: ButtonVariant::Primary,
                         disabled: busy() || matches!(source, DownloadSource::Track(_)) && file.is_none(),
                         onclick: move |_| async move {
@@ -175,9 +182,9 @@ fn DownloadDialog(
                                 on_close.call(());
                                 return;
                             }
-                            toast.error("Could not start download".into(), ToastOptions::new());
+                            toast.error(tr("player-could-not-start-download").into(), ToastOptions::new());
                         },
-                        "Download"
+                        {tr("player-download")}
                     }
                 }
             }
@@ -279,9 +286,9 @@ impl DownloadSource {
     /// Identify the audio source in the download dialog.
     fn label(self) -> &'static str {
         match self {
-            Self::Track(_) => "Download audio",
-            Self::Release(_) => "Download release",
-            Self::Artist(_) => "Download artist",
+            Self::Track(_) => tr("player-download-audio"),
+            Self::Release(_) => tr("player-download-release"),
+            Self::Artist(_) => tr("player-download-artist"),
         }
     }
 }
