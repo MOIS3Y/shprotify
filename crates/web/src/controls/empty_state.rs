@@ -1,5 +1,6 @@
 //! Shared empty states for catalog and activity pages.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 
 use super::card::Card;
@@ -44,17 +45,17 @@ pub(crate) fn NotFound(#[props(default)] page: bool) -> Element {
                 }
             }
             if page {
-                h1 { "Page not found" }
-                p { "This side is silent. Check the link or try a search." }
+                h1 { {tr("feedback-page-not-found")} }
+                p { {tr("feedback-this-side-is-silent-check-the")} }
                 Link {
                     class: "not-found-link",
                     to: Route::Home { browse: Default::default() },
                     ArrowLeft { size: "1rem" }
-                    "Back to library"
+                    {tr("feedback-back-to-library")}
                 }
             } else {
-                h2 { "Resource not found" }
-                p { "This item may have been removed or is unavailable." }
+                h2 { {tr("feedback-resource-not-found")} }
+                p { {tr("feedback-this-item-may-have-been-removed")} }
             }
         }
     }

@@ -63,7 +63,7 @@ pub(super) fn CatalogEngagement(kind: EntityKind, id: i64) -> Element {
                 .await;
             match app.check(revision, response) {
                 Ok(_) => favorites.catalog_reaction_changed(),
-                Err(err) => error.set(Some(err.to_string())),
+                Err(err) => error.set(Some(crate::i18n::error_message(&err))),
             }
             pending.set(false);
             query.restart();

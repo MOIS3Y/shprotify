@@ -1,5 +1,6 @@
 //! YouTube acquisition, recent activity and account-owned history.
 
+use crate::i18n::error_message;
 use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
@@ -17,8 +18,7 @@ use dioxus_primitives::{
 };
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::{
-    Error, ImportFormat, ImportSource, ImportStatus, YoutubeSearch,
-    YoutubeSource,
+    ImportFormat, ImportSource, ImportStatus, YoutubeSearch, YoutubeSource,
 };
 
 use crate::{
@@ -632,14 +632,4 @@ fn ImportState(status: ImportStatus, source: ImportSource) -> Element {
         }
     };
     rsx! { span { class: "scan-state", "data-status": state, "{label}" } }
-}
-
-/// Use the server explanation when an import fails with an HTTP error.
-fn error_message(error: &Error) -> String {
-    if let Error::Http(response) = error
-        && let Some(message) = response.message()
-    {
-        return message.to_owned();
-    }
-    error.to_string()
 }

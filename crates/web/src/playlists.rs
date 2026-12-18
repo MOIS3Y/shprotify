@@ -662,15 +662,10 @@ pub(crate) fn AddToPlaylist(id: Option<i64>) -> Element {
     }
 }
 
-/// Choose the user-facing explanation for a failed playlist operation.
+/// Re-fetch the playlist order after a version conflict.
 fn error_message(error: &Error) -> String {
     if error.is_conflict() {
-        return Error::PlaylistChanged.to_string();
+        return tr("error-playlist-version-conflict").into();
     }
-    if let Error::Http(response) = error
-        && let Some(message) = response.message()
-    {
-        return message.to_owned();
-    }
-    error.to_string()
+    crate::i18n::error_message(error)
 }

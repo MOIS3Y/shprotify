@@ -2,6 +2,7 @@
 
 mod editor;
 
+use crate::i18n::error_message;
 use crate::i18n::tr;
 use std::time::Duration;
 
@@ -372,15 +373,6 @@ fn AccountDate(timestamp: Option<i64>) -> Element {
     } else {
         rsx! { span { title: tr("admin-not-recorded"), aria_label: tr("admin-not-recorded"), "—" } }
     }
-}
-
-/// Prefer the explanation provided by the server when available.
-fn error_message(error: &Error) -> String {
-    let message = match error {
-        Error::Http(response) => response.message().map(str::to_owned),
-        _ => None,
-    };
-    message.unwrap_or_else(|| error.to_string())
 }
 
 /// Give administrators time to read the server’s explanation.

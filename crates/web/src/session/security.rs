@@ -19,14 +19,8 @@ use dioxus_primitives::toast::{ToastOptions, use_toast};
 use shprotify_core::{Error, PersonalKey};
 use wasm_bindgen_futures::JsFuture;
 
-/// Prefer the server’s explanation for rejected account changes.
 pub(super) fn message(error: Error) -> String {
-    if let Error::Http(response) = &error
-        && let Some(message) = response.message()
-    {
-        return message.into();
-    }
-    error.to_string()
+    crate::i18n::error_message(&error)
 }
 
 /// Mount password fields only while the dialog is open.

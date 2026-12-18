@@ -406,11 +406,7 @@ pub(crate) fn query_view<T: 'static>(
         Some(Ok(data)) => render(data),
         Some(Err(error)) if error.is_not_found() => rsx! { NotFound {} },
         Some(Err(error)) => {
-            let message = match error {
-                Error::Http(response) => response.message().map(str::to_owned),
-                _ => None,
-            }
-            .unwrap_or_else(|| error.to_string());
+            let message = crate::i18n::error_message(error);
             rsx! {
                 p { role: "alert", class: "error", "{message}" }
                 Button { onclick: move |_| query.restart(), {tr("nav-try-again")} }

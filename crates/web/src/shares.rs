@@ -29,14 +29,8 @@ fn kind_name(kind: ShareKind) -> &'static str {
     }
 }
 
-/// Prefer details supplied by the sharing API.
 fn message(err: Error) -> String {
-    if let Error::Http(response) = &err
-        && let Some(message) = response.message()
-    {
-        return message.into();
-    }
-    err.to_string()
+    crate::i18n::error_message(&err)
 }
 
 /// Shown only for eligible library entries and playlists owned by the caller.

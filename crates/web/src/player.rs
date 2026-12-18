@@ -1,5 +1,6 @@
 //! Browser audio lifecycle and the versioned playback queue.
 
+use crate::i18n::error_message as message;
 use crate::i18n::tr;
 use dioxus::{
     core::{Runtime, ScopeId, current_scope_id},
@@ -908,13 +909,4 @@ fn milliseconds(value: f64) -> i64 {
 fn stamp(value: i64) -> String {
     let seconds = value / 1000;
     format!("{}:{:02}", seconds / 60, seconds % 60)
-}
-
-/// Prefer a server explanation for a rejected playback action.
-fn message(error: &Error) -> String {
-    match error {
-        Error::Http(response) => response.message().map(str::to_owned),
-        _ => None,
-    }
-    .unwrap_or_else(|| error.to_string())
 }

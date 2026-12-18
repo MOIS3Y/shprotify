@@ -7,6 +7,7 @@ mod scans;
 mod schedule;
 mod storage;
 
+use crate::i18n::error_message;
 use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::ArrowLeft;
@@ -150,14 +151,4 @@ where
         on_finish.call(());
     });
     (current, notice)
-}
-
-/// Prefer server explanations when reporting administrative failures.
-fn error_message(error: &Error) -> String {
-    if let Error::Http(response) = error
-        && let Some(message) = response.message()
-    {
-        return message.to_owned();
-    }
-    error.to_string()
 }

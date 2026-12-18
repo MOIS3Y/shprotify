@@ -3,6 +3,7 @@
 //! Keep route parameters here. The page owns its queries and rendering.
 //! Key editors by resource ID so a new URL cannot reuse a previous draft.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 
 use crate::{
@@ -287,9 +288,9 @@ fn RecordingDetail(id: i64) -> Element {
 fn Search(q: String) -> Element {
     let phrase = q.trim().to_owned();
     rsx! {
-        h1 { "Search" }
+        h1 { {tr("imports-search")} }
         if phrase.is_empty() {
-            p { class: "muted", "Search for an artist, release, or track using the search bar." }
+            p { class: "muted", {tr("feedback-search-for-an-artist-release-or")} }
         } else {
             search::SearchResults { key: "{phrase}", phrase }
         }
@@ -363,7 +364,7 @@ fn PersonalMixPage(mix: String) -> Element {
         Some(mix) => {
             rsx! { for_you::MixPage { mix: player::Mix::Personal(mix) } }
         }
-        None => rsx! { p { "Mix not found." } },
+        None => rsx! { p { {tr("feedback-mix-not-found")} } },
     }
 }
 

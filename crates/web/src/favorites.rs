@@ -87,11 +87,7 @@ pub(crate) fn provide_favorites(player: Player) {
                     }
                 }
                 Err(error) => {
-                    let message = match &error {
-                        Error::Http(response) => response.message(),
-                        _ => None,
-                    }
-                    .map_or_else(|| error.to_string(), str::to_owned);
+                    let message = crate::i18n::error_message(&error);
                     toast.error(
                         tr("library-could-not-update-reaction").into(),
                         ToastOptions::new().description(message),

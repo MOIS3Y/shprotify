@@ -94,7 +94,7 @@ fn Library() -> Element {
         sign_out_error.set(None);
         spawn(async move {
             if let Err(error) = state.sign_out(player).await {
-                sign_out_error.set(Some(error.to_string()));
+                sign_out_error.set(Some(crate::i18n::error_message(&error)));
             }
             signing_out.set(false);
         });

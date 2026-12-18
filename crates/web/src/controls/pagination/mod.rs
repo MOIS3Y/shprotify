@@ -1,5 +1,6 @@
 //! Styled Dioxus pagination slots with buttons for in-page data changes.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{ChevronLeft, ChevronRight, Ellipsis};
 
@@ -17,7 +18,7 @@ pub(crate) fn Pagination(
 ) -> Element {
     rsx! {
         nav { class: format!("{} catalog-pagination", Styles::dx_pagination),
-            "data-slot": "pagination", aria_label: "Catalog pages",
+            "data-slot": "pagination", aria_label: tr("feedback-catalog-pages"),
             ul { class: Styles::dx_pagination_content,
                 "data-slot": "pagination-content",
                 li { "data-slot": "pagination-item",
@@ -25,10 +26,10 @@ pub(crate) fn Pagination(
                         class: Styles::dx_pagination_link,
                         "data-slot": "pagination-link", "data-size": "default",
                         "data-kind": "previous", "data-active": "false",
-                        aria_label: "Previous page", disabled: page <= 1,
+                        aria_label: tr("feedback-previous-page"), disabled: page <= 1,
                         onclick: move |_| on_page.call((page - 1).min(last)),
                         ChevronLeft { size: "1rem" }
-                        span { class: Styles::dx_pagination_label, "Previous" }
+                        span { class: Styles::dx_pagination_label, {tr("feedback-previous")} }
                     }
                 }
                 for item in page_items(page, last) {
@@ -45,7 +46,7 @@ pub(crate) fn Pagination(
                                     button {
                                         class: Styles::dx_pagination_link,
                                         "data-slot": "pagination-link", "data-size": "icon",
-                                        "data-active": "false", aria_label: "Page {number}",
+                                        "data-active": "false", aria_label: crate::i18n::msg!("feedback-page","number"=>number),
                                         onclick: move |_| on_page.call(number),
                                         "{number}"
                                     }
@@ -67,9 +68,9 @@ pub(crate) fn Pagination(
                         class: Styles::dx_pagination_link,
                         "data-slot": "pagination-link", "data-size": "default",
                         "data-kind": "next", "data-active": "false",
-                        aria_label: "Next page", disabled: page >= last,
+                        aria_label: tr("feedback-next-page"), disabled: page >= last,
                         onclick: move |_| on_page.call(page.saturating_add(1)),
-                        span { class: Styles::dx_pagination_label, "Next" }
+                        span { class: Styles::dx_pagination_label, {tr("feedback-next")} }
                         ChevronRight { size: "1rem" }
                     }
                 }

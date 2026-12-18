@@ -6,6 +6,7 @@ mod lookup;
 mod picker;
 pub(crate) mod placements;
 
+use crate::i18n::error_message as message;
 use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{Check, ChevronDown, Pencil, Trash2, X};
@@ -704,14 +705,4 @@ fn edit_error(error: &Error) -> (String, bool) {
     } else {
         (message(error), false)
     }
-}
-
-/// Prefer details supplied by the catalog API when available.
-fn message(error: &Error) -> String {
-    if let Error::Http(response) = error
-        && let Some(message) = response.message()
-    {
-        return message.to_owned();
-    }
-    error.to_string()
 }

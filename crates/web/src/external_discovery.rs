@@ -13,6 +13,7 @@ pub(crate) use shared::{
 };
 pub(crate) use wishlist::WishlistPage;
 
+use crate::i18n::error_message as message;
 use crate::i18n::tr;
 use picks::CollectionContents;
 use shared::CountryPicker;
@@ -23,7 +24,7 @@ use dioxus_icons::lucide::{
     LoaderCircle, Music2,
 };
 use dioxus_primitives::toast::{ToastOptions, use_toast};
-use shprotify_core::{CandidateKind, Error, Recommendation};
+use shprotify_core::{CandidateKind, Recommendation};
 use wasm_bindgen_futures::JsFuture;
 
 use crate::catalog::{query_view, use_catalog};
@@ -234,14 +235,4 @@ fn use_copy_track(artists: &str, title: &str) -> Callback<()> {
             }
         });
     })
-}
-
-/// Prefer the server's explanation when an HTTP error includes one.
-fn message(error: &Error) -> String {
-    if let Error::Http(response) = error
-        && let Some(message) = response.message()
-    {
-        return message.to_owned();
-    }
-    error.to_string()
 }

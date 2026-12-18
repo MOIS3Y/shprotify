@@ -6,8 +6,11 @@ use std::sync::OnceLock;
 
 #[cfg(target_arch = "wasm32")]
 mod browser;
+mod errors;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use browser::{LanguagePicker, init, language};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use errors::error_message;
 
 macro_rules! resources {
     ($lang:literal) => {
@@ -29,6 +32,8 @@ macro_rules! resources {
             include_str!(concat!("../locales/", $lang, "/metadata.ftl")),
             "\n",
             include_str!(concat!("../locales/", $lang, "/admin.ftl")),
+            "\n",
+            include_str!(concat!("../locales/", $lang, "/feedback.ftl")),
             "\n",
         )
     };

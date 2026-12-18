@@ -1,5 +1,6 @@
 //! Browser origin, session storage, clipboard, and artwork URLs.
 
+use crate::i18n::tr;
 use shprotify_core::{Artwork, Connection, Credential, ServerAddress};
 
 const SESSION_KEY: &str = "shprotify.session";
@@ -15,13 +16,13 @@ const SESSION_KEY: &str = "shprotify.session";
 pub(crate) async fn connect() -> Result<(Connection, bool), String> {
     let origin = web_sys::window()
         .and_then(|window| window.location().origin().ok())
-        .ok_or("The browser origin is unavailable.")?;
+        .ok_or(tr("feedback-the-browser-origin-is-unavailable"))?;
     let address: ServerAddress = origin
         .parse()
-        .map_err(|_| "The browser origin is invalid.")?;
+        .map_err(|_| tr("feedback-the-browser-origin-is-invalid"))?;
     let mut connection = Connection::connect(address)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| crate::i18n::error_message(&error))?;
     let Some(credential) = load_session() else {
         return Ok((connection, false));
     };
@@ -31,7 +32,7 @@ pub(crate) async fn connect() -> Result<(Connection, bool), String> {
     match connection.restore_session(credential).await {
         Ok(()) => Ok((connection, false)),
         Err(error) if error.is_unauthorized() => Ok((connection, true)),
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(crate::i18n::error_message(&error)),
     }
 }
 
