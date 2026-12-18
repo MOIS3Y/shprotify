@@ -91,6 +91,7 @@ engine can use the same stream. An HTML audio element can use a
 - [Authentication](./authentication.md) for sign-in, sign-out and errors.
 - [Catalog and playback](./playback.md) for search, seeking and artwork.
 - [Personal collections](./collections.md) for favorites, queue and history.
-- [Discovery and downloads](./discovery.md) for finding new music.
+- [Discovery and imports](./discovery.md) for finding new music.
 
-See the [API reference](../reference/api.md) for the request and response schemas.
+See the [API reference](../reference/api.md) for the request and response
+schemas.

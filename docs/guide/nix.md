@@ -16,8 +16,8 @@ You need the `nix-command` and `flakes` features. If they're off, add
 ## Built-in Web client
 
 Open `http://localhost:3000/` after starting the full package. Web and the
-versioned API share one HTTP port. A private catalog requires a Shprotify
-password. Reloading the tab restores the session from browser session storage.
+versioned API share one HTTP port. Sign in with your account name and password.
+Reloading the tab restores the session from browser session storage.
 Sign out to clear it. Opening a fresh tab normally starts a new session.
 
 | Nix output | Contents |
@@ -41,23 +41,13 @@ mkdir -p shprotify-server/data shprotify-server/music
 cd shprotify-server
 ```
 
-Save this as `shprotify.toml`. This example makes the server available on
+Save the **TOML** tab as `shprotify.toml`. This example makes the server available on
 this computer and requires users to sign in to browse the catalog.
 
-```toml
-[http]
-bind = "127.0.0.1:3000"
+If you choose **Shell**, run the exports in each terminal where you will
+run Shprotify. Omit `--config shprotify.toml` in the following steps.
 
-[database]
-path = "data/shprotify.db"
-
-[library]
-directories = ["music"]
-public_catalog = false
-
-[docs]
-enabled = true
-```
+<!--@include: @/.vitepress/config-examples.md#nix-->
 
 Add files to `music/` or point the setting at your existing collection
 using an absolute path. Relative paths start from the folder you launch
@@ -127,7 +117,8 @@ shprotify --config shprotify.toml user password --name alice
 
 Then [sign in and scan your music](./quick-start.md#sign-in).
 The package includes yt-dlp, FFmpeg, Deno, Chromaprint and CA certificates.
-Optional integrations are enabled separately in your [settings](./configuration.md).
+Optional integrations are enabled separately in your
+[settings](./configuration.md).
 
 ## Build a Docker image locally {#docker-image}
 
@@ -150,7 +141,8 @@ docker load -i result-image
 ```
 
 Docker prints the image name and tag. Nix uses the project version for
-the tag. Prepare the folders and `compose.yaml` from the [quick start](./quick-start.md).
+the tag. Prepare the folders and `compose.yaml` from the
+[quick start](./quick-start.md).
 Save the loaded tag in a `.env` file next to `compose.yaml`:
 
 ```dotenv
@@ -169,7 +161,7 @@ Check that the server responds with `{"status":"ok"}`:
 curl -fsS http://localhost:3000/api/v1/health
 ```
 
-Then [create an administrator](./quick-start.md#_4-create-an-administrator)
+Then [create an administrator](./quick-start.md#admin)
 and add music to the catalog.
 
 ## Build the docs and run checks

@@ -1,7 +1,3 @@
-# Docker supplies the HTTP, database and logging defaults.
 [[library.external.sources]]
 id = "music"
 directory = "/music"
-
-[library.managed]
-directory = "/data/downloads"

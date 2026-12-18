@@ -8,7 +8,7 @@
 | --- | --- |
 | Запустить сервер без клона | [Запустить приложение с GitHub](#с-github) |
 | Собрать или запустить свою копию исходников | [Работать из клона](#из-клона) |
-| Получить образ для Docker Compose | [Собрать образ локально](#образ-docker) |
+| Получить образ для Docker Compose | [Собрать образ локально](#docker-image) |
 
 Нужны возможности `nix-command` и `flakes`. Если они выключены, добавьте
 `experimental-features = nix-command flakes` в свой `nix.conf`.
@@ -17,11 +17,11 @@
 ## Встроенный Web-клиент
 
 Откройте `http://localhost:3000/` после запуска полной поставки.
-Web и версионный API используют один HTTP-порт. При закрытом каталоге
-войдите паролем Shprotify. При обновлении вкладки Web восстанавливает сессию из
+Web и версионный API используют один HTTP-порт. Для входа укажите имя и пароль.
+При обновлении вкладки Web восстанавливает сессию из
 хранилища вкладки. Чтобы завершить сессию, выйдите через меню аккаунта.
 
-| Выход Nix | Содержимое |
+| Пакет Nix | Содержимое |
 | --- | --- |
 | `nix build .#server`, `nix run .#server` | Сервер с API, сборка без Dioxus CLI и WASM |
 | `nix build .#web` | Статические файлы браузерного клиента |
@@ -31,7 +31,7 @@ Web и версионный API используют один HTTP-порт. П�
 Для headless-режима задайте `SHPROTIFY_WEB__ENABLED=false` или
 `enabled = false` в секции `[web]` файла TOML. Чтобы включить Web в
 пакете `server` или заменить комплектный bundle, задайте `enabled = true`
-и `directory` с путём к bundle. В каталоге нужен читаемый `index.html`.
+и `directory` с путём к сборке. В каталоге нужен читаемый `index.html`.
 
 ## Подготовьте папку сервера
 
@@ -42,23 +42,13 @@ mkdir -p shprotify-server/data shprotify-server/music
 cd shprotify-server
 ```
 
-Сохраните здесь `shprotify.toml`. Пример открывает сервер на этом
+Сохраните вкладку **TOML** в `shprotify.toml`. Пример открывает сервер на этом
 компьютере и требует входа для просмотра каталога.
 
-```toml
-[http]
-bind = "127.0.0.1:3000"
+Если выбрали **Shell**, выполните команды в каждом терминале, где будете
+запускать Shprotify. В следующих шагах опустите `--config shprotify.toml`.
 
-[database]
-path = "data/shprotify.db"
-
-[library]
-directories = ["music"]
-public_catalog = false
-
-[docs]
-enabled = true
-```
+<!--@include: @/.vitepress/config-examples.md#nix-->
 
 Добавьте файлы в `music/` или укажите абсолютный путь к своей коллекции.
 Относительные пути отсчитываются от папки, в которой запускаете сервер.
@@ -126,11 +116,11 @@ shprotify --config shprotify.toml user role --name alice --role admin
 shprotify --config shprotify.toml user password --name alice
 ```
 
-Теперь можно [войти и запустить сканирование](./quick-start.md#воидите).
+Теперь можно [войти и запустить сканирование](./quick-start.md#sign-in).
 В пакет входят yt-dlp, FFmpeg, Deno, Chromaprint и сертификаты CA.
 Внешние возможности включаются отдельно в [настройках](./configuration.md).
 
-## Соберите Docker-образ локально {#образ-docker}
+## Соберите Docker-образ локально {#docker-image}
 
 На Linux выберите источник. Для локальной сборки из клона выполните
 команду в папке с `flake.nix`.
@@ -151,7 +141,8 @@ docker load -i result-image
 ```
 
 Docker напечатает имя и тег образа. Nix берёт тег из версии проекта.
-Для Compose подготовьте папки и `compose.yaml` из [быстрого старта](./quick-start.md).
+Для Compose подготовьте папки и `compose.yaml` из
+[быстрого старта](./quick-start.md).
 Рядом с `compose.yaml` сохраните `.env` с загруженным тегом:
 
 ```dotenv
@@ -170,7 +161,7 @@ docker compose up -d --pull never
 curl -fsS http://localhost:3000/api/v1/health
 ```
 
-Затем [создайте администратора](./quick-start.md#_4-создаите-администратора)
+Затем [создайте администратора](./quick-start.md#admin)
 и добавьте музыку в каталог.
 
 ## Соберите сайт и запустите проверки

@@ -18,7 +18,8 @@ This example assumes the following Traefik setup:
 
 Traefik needs its Docker provider enabled. Run `docker network inspect proxy`
 to check the network and see which containers are attached.
-For help setting up the proxy, see the [Traefik Docker guide](https://doc.traefik.io/traefik/reference/install-configuration/providers/docker/).
+For help setting up the proxy, see the
+[Traefik Docker guide](https://doc.traefik.io/traefik/reference/install-configuration/providers/docker/).
 
 ## 2. Connect Shprotify to the shared network
 
@@ -57,20 +58,14 @@ you can reach it at `https://music.example.org/docs`.
 
 ## If a web player uses another domain {#if-a-web-player-uses-another-domain}
 
+The built-in player uses the API on its own origin. Configure CORS only for
+another client that can explicitly connect to a different API origin.
+
 If the player page is at `https://player.example.org`, add that address
 to the server's CORS settings. This lets the browser send requests to
 Shprotify from the player page.
 
-::: code-group
-```yaml [Compose]
-# Under environment for the shprotify service
-SHPROTIFY_HTTP__CORS_ORIGINS: '["https://player.example.org"]'
-```
-```toml [TOML]
-[http]
-cors_origins = ["https://player.example.org"]
-```
-:::
+<!--@include: @/.vitepress/config-examples.md#cors-->
 
 Include the scheme and any non-default port. Leave out the path and
 trailing slash. If you use TOML, add the setting to the existing `[http]`

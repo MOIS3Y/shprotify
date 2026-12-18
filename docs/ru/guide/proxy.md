@@ -18,7 +18,8 @@ Shprotify должен запускаться по [быстрому старт�
 
 У Traefik должен быть включён Docker provider. Проверить сеть и увидеть
 подключённые контейнеры можно командой `docker network inspect proxy`.
-Настройка самого прокси описана в [руководстве Traefik для Docker](https://doc.traefik.io/traefik/reference/install-configuration/providers/docker/).
+Настройка самого прокси описана в
+[руководстве Traefik для Docker](https://doc.traefik.io/traefik/reference/install-configuration/providers/docker/).
 
 ## 2. Подключите Shprotify к общей сети
 
@@ -56,20 +57,14 @@ curl -fsS https://music.example.org/api/v1/health
 
 ## Если веб-плеер на другом домене {#если-веб-плеер-на-другом-домене}
 
+Встроенный плеер обращается к API по адресу страницы. CORS нужен стороннему
+клиенту, который умеет явно задавать другой адрес API.
+
 Если страница плеера находится на `https://player.example.org`, добавьте
 этот адрес в настройки CORS сервера. Так браузер сможет отправлять
 запросы к Shprotify со страницы плеера.
 
-::: code-group
-```yaml [Compose]
-# В блоке environment сервиса shprotify
-SHPROTIFY_HTTP__CORS_ORIGINS: '["https://player.example.org"]'
-```
-```toml [TOML]
-[http]
-cors_origins = ["https://player.example.org"]
-```
-:::
+<!--@include: @/.vitepress/config-examples.md#cors-->
 
 Укажите адрес со схемой и портом, если он нестандартный. Путь и
 завершающий слеш опустите. В TOML добавьте строку в существующую секцию
@@ -91,4 +86,5 @@ cors_origins = ["https://player.example.org"]
 | Ошибка сертификата | Проверьте DNS домена, имя `certResolver` и журнал Traefik. |
 | Ошибка CORS в браузере | Сверьте адрес страницы плеера с `http.cors_origins`, включая схему и порт. |
 
-Журнал Shprotify можно открыть командой `docker compose logs --tail 50 shprotify`.
+Журнал Shprotify можно открыть командой
+`docker compose logs --tail 50 shprotify`.

@@ -8,7 +8,7 @@ const selected = ref('catalog')
 const groups = computed(() => [
   { id: 'catalog', name: ru.value ? 'Каталог' : 'Catalog' },
   { id: 'personal', name: ru.value ? 'Личные данные' : 'Personal data' },
-  { id: 'discovery', name: 'Discovery' },
+  { id: 'discovery', name: ru.value ? 'Рекомендации' : 'Discovery' },
   { id: 'processing', name: ru.value ? 'Фоновые процессы' : 'Background work' },
 ])
 const image = computed(() => withBase(`/diagrams/${selected.value}.svg`))

@@ -1,21 +1,29 @@
-# Web player
+# Start listening
 
-Open your server's address in a browser. If you followed the
-[Docker quick start](../guide/quick-start.md) on this computer,
-open <a href="http://localhost:3000/" target="_blank" rel="noreferrer">localhost:3000</a>. If someone invited you
-to their server, ask them for the address and your sign-in details.
+You'll need the address of your Shprotify server and an account. If someone invited you, ask them for both. With the [quick start](../guide/quick-start.md) on this computer, open <a href="http://localhost:3000/" target="_blank" rel="noreferrer">localhost:3000</a>.
 
-## Play your first track
+Got a link to a song instead? Open it directly. The guest player works without
+signing in and gives access to [the shared selection](./organize.md) only.
 
-Sign in with your account name and password. Use the search box at the
-top of the page to find a song or artist. Open a track and select
-**Play track**. The controls at the bottom of the screen stay available
-while you browse the library.
+## Play your first album
 
-If the library is empty, ask the administrator to
-[scan the music folder](../guide/quick-start.md#_5-add-music-to-the-library).
+In the browser sign in with your account name and password. Search for an
+artist, open a release and press **Play release**. The bottom bar stays with
+you as you browse. Open the queue to see what's next.
 
-## Other clients
+Looking for an album from your music folder? Open
+**Releases → External Library**. If it is empty, ask the administrator to
+[run a scan](../guide/library.md#import-a-folder). To add a file from your
+device, choose [Upload files](../guide/downloads.md).
 
-Desktop and Android apps are planned. To build your own player, start
-with [your first API requests](./overview.md).
+<div class="paths">
+
+[**Keep listening** Queue tracks and follow the lyrics.](./listening.md)
+
+[**Make a collection** Save favorites and share playlists.](./organize.md)
+
+[**Find something new** Try a mix or a chart.](./explore.md)
+
+[**Personalize** Choose a language and connect another client.](./profile.md)
+
+</div>

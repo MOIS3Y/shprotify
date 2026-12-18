@@ -1,119 +1,75 @@
-# Discovery and downloads
+# Discovery and imports
 
-Add recommendations once [playback](./playback.md) and
-[personal collections](./collections.md) work. A feed helps listeners
-find music. The player can open it when a matching audio file is in the library.
+Start with `GET /api/v1/me/discovery/rediscover` or
+`GET /api/v1/me/discovery/unheard`. These use the existing library. For
+external suggestions check the [enabled providers](../guide/discovery.md).
 
-## Create a feed and read its results
+## Request a feed
 
-Send one of the requests below to `POST /api/v1/me/discovery/feeds`.
-A personal feed can use the local library. A tag feed needs Last.fm enabled.
-[Sources and setup](../guide/discovery.md)
+Use the variables from [first requests](./overview.md).
 
-::: code-group
-```json [Personal feed]
-{"kind":"personal"}
+```sh
+curl -i -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"kind":"personal"}' "$API/me/discovery/feeds"
 ```
-```json [Last.fm tag]
-{"kind":"tag","tag":"jazz"}
-```
-:::
 
-1. After `202 Accepted`, poll the URL from `Location`. In the response
-   body, `id` is the job ID and `feed_id` identifies the feed.
-2. Once the job is `completed`, read
-   `GET /api/v1/me/discovery/feeds/{id}/items` with the feed ID.
-3. For a later refresh, send `POST /api/v1/me/discovery/feeds/{id}/refresh`.
-   Follow the new job's status. You can keep showing the previous results
-   if it fails.
+After `202 Accepted` poll `GET /api/v1/me/discovery/jobs/{id}` with the job ID.
+Use `feed_id` for `GET /api/v1/me/discovery/feeds/{id}/items`. A later
+`POST /api/v1/me/discovery/feeds/{id}/refresh` creates another job. Keep
+existing results visible while it runs.
 
-## Explain why a suggestion appeared {#display-recommendations}
+## Save a suggestion {#display-recommendations}
 
-| Field | How to use it |
-| --- | --- |
-| `candidate.provider` and `candidate.url` | Show the source and, when there's a URL, offer to open its page. |
-| `reasons` | Display explanations from the server, such as "From the shared library" or "Matches your interest in an artist". Use structured fields to decide which actions to offer. |
-| `id` | Use it for actions on the suggestion, such as adding it to the wishlist. |
-| `candidate.kind` and `local_id` | Use the kind to choose the local recording or release screen. An unmatched result has a `null` local ID. |
-| `has_registered_audio` | For a recording, this means a file is registered. The server checks the actual file when streaming. |
-
-Keep the order returned by the server. The `score` helps rank results.
-It isn't a percentage or a track rating.
-[How recommendations are chosen](../guide/discovery.md#how-recommendations-work)
-
-For a recording with a `local_id` and `has_registered_audio: true`,
-list its files and offer playback. For a matched release, you can show
-its tracks. If the audio is missing, offer to save the suggestion.
-
-## Save or hide a suggestion
-
-Read `GET /api/v1/me/discovery/candidates/{id}` first. Send the current
-feedback with your changes to
-`PUT /api/v1/me/discovery/candidates/{id}/feedback`. This example saves
-a suggestion to the wishlist when it hasn't been rated yet:
+Read `GET /api/v1/me/discovery/candidates/{id}`. Use the candidate ID for
+feedback and the matching local recording ID for library playback. Send the
+latest `feedback.version` and preserve other choices when changing `wanted` via
+`PUT /api/v1/me/discovery/candidates/{id}/feedback`.
 
 ```json
 {"version":0,"reaction":null,"hidden":false,"wanted":true}
 ```
 
-Use the version in `feedback.version`. Set `hidden: true` to hide it or
-`wanted: true` to keep it in `GET /api/v1/me/discovery/wishlist`.
-A reaction to a suggestion is separate from a like on the library recording.
-Use `feedback` when editing the suggestion. The top-level `reaction`
-shows the reaction the server uses for the feed.
+Read the list with `GET /api/v1/me/discovery/wishlist`. Keep feedback on
+suggestions separate from reactions to catalog recordings.
 
-To create a regular playlist, send
-`POST /api/v1/me/discovery/feeds/{id}/playlist` with the current feed version:
+## Import audio
 
-```json
-{"version":1,"name":"Jazz discoveries"}
-```
-
-Check `included` and `skipped` for the number of recordings added or
-skipped. The playlist contains eligible catalog recordings and stays the
-same when the feed refreshes.
-
-## Find audio for a track
-
-Before offering downloads, check `downloads_enabled` in capabilities and
-the provider's `enabled` flag from `GET /api/v1/downloads/providers`.
-An enabled provider can still be temporarily unavailable.
-
-Send one of these requests to `POST /api/v1/me/downloads/searches`:
-
-::: code-group
-```json [From a suggestion]
-{"kind":"candidate","id":42}
-```
-```json [Catalog recording]
-{"kind":"recording","id":12}
-```
-```json [By title]
-{"kind":"query","title":"Track title","artists":["Artist name"]}
-```
-:::
-
-Use actual IDs or search terms. A discovery candidate must refer to one
-recording. Once the search job is `completed`, read
-`GET /api/v1/me/downloads/{id}/sources` with the job ID. Show the
-video title, channel and duration so the listener can choose a version.
-
-## Download the selected result
-
-Send `POST /api/v1/me/downloads` with the ID of the selected search result:
+Check `GET /api/v1/imports/providers` before showing source actions. For direct
+links send `POST /api/v1/me/imports/links` with a public audio URL you control.
+Replace the example address.
 
 ```json
-{"source_id":17}
+{"url":"https://media.example.org/song.flac","stage_audio":true}
 ```
 
-Use a source from this account's recent successful search. After
-acceptance, poll `GET /api/v1/me/downloads/{id}` with the **new** job ID.
-Show download, verification and import as separate stages. The total size
-can be unknown, in which case `total_bytes` is `null`.
+- Uploads go to `POST /api/v1/me/imports/uploads`. Check `upload_limit_bytes` before reading a large file.
+- For YouTube, post to `/api/v1/me/imports/youtube/searches`, list `/api/v1/me/imports/{id}/sources` and let the user choose a source for `POST /api/v1/me/imports/youtube`.
+- Follow `GET /api/v1/me/imports/{id}`. When review is required, read and submit `/api/v1/me/imports/{id}/review`. Keep the job ID so a user can return after closing the client. [Request schemas](../reference/api.md)
 
-After `completed`, use the returned `recording_id` and `file_id` to
-[play the file](./playback.md). On failure, show the job's `message`.
-Use `POST /api/v1/me/downloads/{id}/cancel` or
-`POST /api/v1/me/downloads/{id}/retry` when the job's state allows it.
+## Upload a file for review
 
-[Administrator setup for YouTube downloads](../guide/downloads.md)
+Place `song.mp3` in the working directory. Send the bytes directly. Use a URL-encoded filename for other names.
+
+```sh
+curl -fsS -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/octet-stream' --data-binary @song.mp3 \
+  "$API/me/imports/uploads?filename=song.mp3&stage_audio=true"
+```
+
+Replace `1` with the job ID. Wait for `status` to become `ready` before requesting the draft.
+
+```sh
+job="$API/me/imports/1"
+curl -fsS -H "Authorization: Bearer $ACCESS_TOKEN" "$job"
+curl -fsS -H "Authorization: Bearer $ACCESS_TOKEN" "$job/review"
+```
+
+After the user checks the details, submit the chosen title and credits. This publishes the recording to the shared catalog. A completed job returns `recording_id` and `file_id`.
+
+```sh
+curl -fsS -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Midnight Echo","artists":[{"name":"Moon Lantern"}]}' \
+  "$job/review"
+```

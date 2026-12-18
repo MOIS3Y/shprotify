@@ -1,133 +1,91 @@
-# Settings and files
+# Server settings
 
-After following the [quick start](./quick-start.md), you can change
-Shprotify's settings in `compose.yaml`. If you prefer a separate settings
-file, [use a TOML file](#use-a-toml-file).
+Start with the defaults. You can already upload files, stream music and build
+playlists. To change one thing, set just that option. In
+**Server → Configuration**, administrators can search the current settings and
+see where a value came from. This view is read-only.
 
-## Where the files are
+## Try a change
 
-This is the installation folder on the host. You create `.env` and
-`config/` if you need them. The contents of `data/` appear as the
-server uses them.
+Scan a connected folder every hour. Choose one format for each example.
 
-```text
-shprotify/
-├─ compose.yaml
-├─ .env                    # optional: image tag
-├─ config/
-│  └─ shprotify.toml       # optional: server settings
-├─ music/                  # your audio files
-└─ data/
-   ├─ shprotify.db         # catalog, artwork and user data
-   ├─ shprotify.db-wal     # SQLite working files
-   ├─ shprotify.db-shm
-   ├─ downloads/
-   │  ├─ objects/          # downloads added to the library
-   │  └─ .staging/         # downloads in progress
-   └─ cache/               # cache for external tools
-```
+* **TOML**. Copy the settings into `shprotify.toml`.
+* **Compose**. Paste the entries under `environment` for the `shprotify` service in `compose.yaml`.
+* **Shell**. Run the commands in the same terminal before starting the server.
 
-Compose maps each path on the host to a path inside the container:
+<!--@include: @/.vitepress/config-examples.md#scan-->
 
-| On the host | In the container | Access |
-| --- | --- | --- |
-| `./data/` | `/data/` | Read and write for UID/GID 1000 |
-| `./music/` | `/music/` | Read-only |
-| `./config/shprotify.toml` | `/config/shprotify/shprotify.toml` | Read-only when using TOML |
+Environment variables override the file. Use `SHPROTIFY_` and separate nested
+names with `__`. Lists replace the entire value. Merge examples under an
+existing TOML header to avoid declaring the same table twice.
 
-> [!TIP]
-> If you mount `/srv/music:/music:ro`, use `/music` in Shprotify's
-> settings. That's where the server sees the files inside the container.
+## Use a file with Compose
 
-The container's working directory is `/data` by default. Relative
-paths in the settings start there. Use absolute paths inside the
-container to make it clear where each setting points.
+To keep your settings in a file, create `config/shprotify.toml` next to
+`compose.yaml`. Copy the **TOML** tab and add the schedule above. This keeps
+the same folder ID as the quick start.
 
-## Change a setting in Compose
+<!--@include: @/.vitepress/config-examples.md#source-->
 
-For example, to make new login sessions last seven days, add this line
-under the existing `environment` block for the `shprotify` service:
-
-```yaml
-SHPROTIFY_AUTH__SESSION_TTL_SECONDS: "604800"
-```
-
-`SHPROTIFY_` is the prefix, and `__` separates the `auth` section
-from the `session_ttl_seconds` setting. Quote values in YAML.
-Pass a list as a single string:
-
-```yaml
-SHPROTIFY_LIBRARY__EXTERNAL__SOURCES: >-
-  [{id="music",directory="/music"},{id="archive",directory="/archive"}]
-```
-
-For each folder, tell Docker where to mount it from.
-See the [example with two folders](./library.md#connect-another-directory).
-
-Save `compose.yaml` and apply the changes:
-
-```sh
-docker compose up -d
-```
-
-You can use the `.env` file next to `compose.yaml` to select an image
-with `SHPROTIFY_IMAGE`. The examples pass app settings to the container
-through `environment`. [How to choose an image tag](./deployment.md)
-
-## Use a TOML file
-
-Create `config/shprotify.toml` in the installation folder. The container
-user (UID 1000) needs read access to this file.
-
-<<< ../public/examples/shprotify.toml{toml}
-
-Replace the contents of `compose.yaml` with the example below.
-Keep your existing `data/` and `music/` folders. The server reads the
-configuration from `/config/shprotify/shprotify.toml` inside the container.
+Mount the file and remove `SHPROTIFY_LIBRARY__EXTERNAL__SOURCES` from
+`compose.yaml`. If you chose **Compose**, keep the quick start setup and
+skip the file mount.
 
 <<< ../public/examples/compose.config.yaml{yaml}
 
-Apply the new `compose.yaml` with `docker compose up -d`. After that,
-if you only change the TOML file, restart the server:
+## Check and apply
 
-```sh
-docker compose restart shprotify
+::: code-group
+```sh [Compose]
+docker compose config -q
+docker compose run --rm shprotify config check
+docker compose up -d --force-recreate shprotify
 ```
 
-## Which value takes effect?
+```sh [Linux]
+shprotify --config /etc/xdg/shprotify/shprotify.toml config check
+shprotify --config /etc/xdg/shprotify/shprotify.toml
+```
+:::
 
-1. The environment variable, if set.
-2. The value in the file passed with `--config`.
-3. The built-in default.
+Restart the running process after editing the file. Recreate containers after
+changing variables or mounts. Check the next run in **Server → Library scans**.
 
-Shprotify reads TOML from the path given with `--config`. If that
-file is missing or unreadable, startup fails with an error.
+## Where the files are {#paths}
 
-> [!NOTE]
-> The image sets environment variables for the server's bind address,
-> database path, downloads folder and log format. To change one,
-> set its value under `environment` in `compose.yaml`.
->
-> - `SHPROTIFY_HTTP__BIND`
-> - `SHPROTIFY_DATABASE__PATH`
-> - `SHPROTIFY_DOWNLOADS__DIRECTORY`
-> - `SHPROTIFY_LOGGING__FORMAT`
+| | Linux | Docker |
+| --- | --- | --- |
+| TOML | `~/.config/shprotify/shprotify.toml` | `/config/shprotify/shprotify.toml` |
+| SQLite | `~/.local/share/shprotify/shprotify.db` | `/data/shprotify.db` |
+| Imports | `music/` beside SQLite | `/data/music/` |
 
-## Built-in Web client
+On Linux, `--config` takes priority over `SHPROTIFY_CONFIG`. Otherwise the
+server takes the first file under `XDG_CONFIG_HOME` and then `XDG_CONFIG_DIRS`
+(usually `~/.config` and `/etc/xdg`). Changing the TOML location leaves the
+database in place.
 
-Set `enabled` under `[web]` or use
-`SHPROTIFY_WEB__ENABLED`. The full Nix package and Docker enable
-Web by default. The API-only package and `cargo run` default to headless.
+For services, `$STATE_DIRECTORY/shprotify.db` takes precedence over
+`$XDG_DATA_HOME/shprotify/shprotify.db`. Set `database.path` explicitly to move
+the database. Relative paths start at the working directory. In Docker always
+use paths **inside** the container. [Back up first](./operations.md).
 
-For a separately built Web bundle, set `directory` in the same section
-or use `SHPROTIFY_WEB__DIRECTORY`. Point it to a directory
-containing a readable `index.html`. Relative paths are resolved from the
-server process's working directory. The full package supplies its own
-bundle path by default.
+## Change the listening port
 
-## Complete reference
+With Compose change the host side of the mapping. For example,
+`127.0.0.1:8080:3000` serves the app at `http://127.0.0.1:8080` on this
+computer. Keep `http.bind` at the Docker default `0.0.0.0:3000` inside the
+container.
 
-The example below lists every setting with comments. Copy the settings
-you want to change into your own file.
+Outside Docker, change the socket directly. Use an IP address with a port. The
+native default is `127.0.0.1:3000`.
 
-<<< ../../examples/shprotify.toml{toml}
+<!--@include: @/.vitepress/config-examples.md#bind-->
+
+For remote access use [HTTPS](./proxy.md). A public sharing URL only changes
+copied links. It does not expose a port or configure TLS.
+
+## What to set next
+
+- [Connect another folder](./library.md) or [allow imports by URL](./downloads.md).
+- [Set up HTTPS](./proxy.md) and [public links](./sharing.md).
+- [Change Web colors](./appearance.md) or [look up a setting](../reference/settings.md).

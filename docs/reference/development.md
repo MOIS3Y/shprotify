@@ -10,6 +10,7 @@ what you expected and what happened.
 | Server behavior | Run the server locally and find the module. [Architecture](./architecture.md) |
 | How data is stored | Review the table relationships and migration workflow. [Database](./database.md) |
 | A guide, example or the API reference | Run the website locally. [Documentation and references](./documentation.md) |
+| Player text or a new language | [Find a message and check your translation](./translations.md). |
 
 ## Start a development environment
 
@@ -99,7 +100,7 @@ cargo run --locked -p shprotify -- --config dev/shprotify.toml
 From another terminal, check the API with
 `curl -fsS http://127.0.0.1:3000/api/v1/health`.
 
-## Make and check the change
+## Make and check the change {#checks}
 
 Keep module tests next to the code they cover. For workflows that cross
 several parts of the server, use the HTTP tests in `crates/server/tests/e2e/`.
@@ -132,6 +133,10 @@ In the pull request, explain the problem, what happens after the change
 and how you checked it. For a bug fix, include a short way to reproduce
 the original behavior when possible.
 
+If AI contributed substantially, describe its role in the PR.
+See [AI-assisted development](./ai.md) for a sample description and
+instructions you can copy into your agent.
+
 ## CI and images for client development
 
 GitHub Actions runs `nix flake check` on pull requests and pushes to
@@ -154,7 +159,8 @@ a month and proposes updates in pull requests.
 
 ## Publishing a release
 
-Set the desired version in `crates/server/Cargo.toml` and update `Cargo.lock` if the
+Set the desired version in `crates/server/Cargo.toml` and update `Cargo.lock`
+if the
 version changed. With git-cliff installed, preview the release notes from
 the repository root using `git cliff --unreleased`.
 
@@ -166,7 +172,8 @@ git tag -a v0.1.0 -m "Shprotify 0.1.0"
 git push origin v0.1.0
 ```
 
-Actions checks the tag against `crates/server/Cargo.toml`, tests the Linux amd64 image,
+Actions checks the tag against `crates/server/Cargo.toml`, tests the Linux
+amd64 image,
 pushes the versioned image to GHCR and creates a GitHub release with notes
 from git-cliff. The highest stable tag also updates the `latest` image.
 

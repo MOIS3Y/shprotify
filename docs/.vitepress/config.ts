@@ -12,69 +12,73 @@ function navigation(ru: boolean) {
     text: ru ? translated : en,
     link: p + path,
   })
-  const install = [
-    item('guide/introduction', 'About Shprotify', 'О Shprotify'),
-    item('guide/quick-start', 'Quick start', 'Быстрый старт'),
-    item('guide/configuration', 'Settings and file locations', 'Настройки и файлы'),
-    item('guide/library', 'Add music', 'Добавление музыки'),
-    item('guide/accounts', 'Users and access', 'Пользователи и доступ'),
-  ]
-  const manage = [
-    item('guide/proxy', 'HTTPS with Traefik', 'HTTPS с Traefik'),
-    item('guide/metadata', 'Tags and covers', 'Теги и обложки'),
-    item('guide/discovery', 'Find music', 'Поиск новой музыки'),
-    item('guide/downloads', 'YouTube downloads', 'Загрузка с YouTube'),
-    item('guide/automation', 'Scheduling', 'Автоматизация'),
-    item('guide/operations', 'Backups and updates', 'Бэкапы и обновления'),
-    item('guide/deployment', 'Image tags and Docker commands', 'Теги и команды Docker'),
-    item('guide/troubleshooting', 'Troubleshooting', 'Решение проблем'),
-  ]
-  const clientDevelopment = [
-    item('clients/overview', 'First API requests', 'Первые запросы'),
-    item('clients/authentication', 'Authentication and errors', 'Авторизация и ошибки'),
-    item('clients/playback', 'Catalog and playback', 'Каталог и плеер'),
-    item('clients/collections', 'Collections and history', 'Коллекции и история'),
-    item('clients/discovery', 'Discovery and downloads', 'Рекомендации и загрузки'),
-    item('reference/api', 'API reference', 'Справочник API'),
-  ]
-  const contribute = [
-    item('reference/development', 'Contributing', 'Участие в проекте'),
-    item('reference/architecture', 'Architecture', 'Архитектура'),
-    item('reference/database', 'Database', 'База данных'),
-    item('reference/documentation', 'Documentation', 'Документация'),
-    item('guide/nix', 'Nix', 'Nix'),
-  ]
-  const section = (text: string, items: DefaultTheme.SidebarItem[]) => ({
-    text, items,
-  })
-  const clients = [
-    section(ru ? 'Клиенты' : 'Clients', [
-      item('clients/apps', 'Client apps', 'Клиентские приложения'),
-    ]),
-    section(ru ? 'Разработка клиента' : 'Building a client', clientDevelopment),
-  ]
-  const sidebar: DefaultTheme.Sidebar = {
-    [p + 'guide/']: [
-      section(ru ? 'Начало работы' : 'Getting started', install),
-      section(ru ? 'Управление сервером' : 'Server management', manage),
-      section(ru ? 'Другие способы установки' : 'Other installation methods', [
-        item('guide/nix', 'Nix', 'Nix'),
-      ]),
-    ],
-    [p + 'clients/']: clients,
-    [p + 'reference/api']: clients,
-    [p + 'reference/']: [section(ru ? 'Для контрибуторов' : 'Contributors', contribute)],
-  }
-  return {
-    nav: [
+  const groups = [
+    { text: ru ? 'Начало работы' : 'Getting started', items: [
+      item('guide/introduction', 'About Shprotify', 'О Shprotify'),
       item('guide/quick-start', 'Quick start', 'Быстрый старт'),
-      item('clients/apps', 'Player', 'Плеер'),
-      item('guide/configuration', 'Server', 'Сервер'),
-      item('clients/overview', 'Developers', 'Разработка'),
-      item('reference/api', 'API', 'API'),
-    ],
-    sidebar,
-  }
+      item('guide/installation', 'Choose an installation', 'Способы установки'),
+      item('guide/deployment', 'Docker', 'Docker'),
+      item('guide/nix', 'Nix', 'Nix'),
+      item('guide/source', 'Build from source', 'Сборка из исходников'),
+    ] },
+    { text: ru ? 'Руководство' : 'User guide', items: [
+      item('clients/apps', 'Start listening', 'Первое знакомство'),
+      item('clients/listening', 'Playback and lyrics', 'Плеер и тексты'),
+      item('clients/organize', 'Collections and sharing', 'Коллекции и ссылки'),
+      item('clients/explore', 'Find new music', 'Поиск новой музыки'),
+      item('clients/stats', 'History and insights', 'История и статистика'),
+      item('clients/profile', 'Account and language', 'Профиль и язык'),
+    ] },
+    { text: ru ? 'Сервер' : 'Server', items: [
+      item('guide/configuration', 'Server settings', 'Настройки сервера'),
+      item('guide/accounts', 'Users and access', 'Пользователи и доступ'),
+      item('guide/proxy', 'HTTPS and CORS', 'HTTPS и CORS'),
+      item('guide/sharing', 'Public links', 'Публичные ссылки'),
+      item('guide/library', 'Library and storage', 'Музыка и хранилище'),
+      item('guide/downloads', 'Import music', 'Импорт музыки'),
+      item('guide/metadata', 'Tags and covers', 'Теги и обложки'),
+      item('guide/analysis', 'Analysis and mood mixes', 'Анализ и миксы'),
+      item('guide/discovery', 'External recommendations', 'Внешние рекомендации'),
+      item('guide/automation', 'Scheduled jobs', 'Автоматизация'),
+      item('guide/appearance', 'Web colors', 'Цвета веб-клиента'),
+      item('guide/operations', 'Backups and updates', 'Копии и обновления'),
+      item('guide/troubleshooting', 'Troubleshooting', 'Решение проблем'),
+    ] },
+    { text: ru ? 'Разработка' : 'Developers', items: [
+      item('clients/overview', 'First API requests', 'Первые запросы'),
+      item('clients/authentication', 'Authentication', 'Авторизация'),
+      item('clients/playback', 'Catalog and playback', 'Каталог и плеер'),
+      item('clients/collections', 'Collections and history', 'Коллекции и история'),
+      item('clients/discovery', 'Discovery and imports', 'Рекомендации и импорт'),
+      item('clients/insights', 'Insights and localization', 'Статистика и перевод'),
+      item('clients/rust', 'Rust SDK and Core', 'Rust SDK и Core'),
+      item('reference/development', 'Contributing', 'Участие в проекте'),
+      item('reference/translations', 'Translating the UI', 'Перевод интерфейса'),
+      item('reference/ai', 'AI-assisted development', 'Разработка с ИИ'),
+      item('reference/architecture', 'Architecture', 'Архитектура'),
+      item('reference/documentation', 'Documentation', 'Документация'),
+    ] },
+    { text: ru ? 'Справочник' : 'Reference', items: [
+      item('reference/api', 'HTTP API', 'HTTP API'),
+      item('reference/errors', 'Errors', 'Ошибки'),
+      item('reference/settings', 'Configuration', 'Конфигурация'),
+      item('reference/cli', 'Commands', 'Команды'),
+      item('reference/formats', 'Audio formats', 'Форматы аудио'),
+      item('reference/database', 'Database', 'База данных'),
+    ] },
+  ]
+  // Keep old article URLs while grouping pages by reader task.
+  const sidebar: DefaultTheme.Sidebar = {}
+  const nav = groups.map(group => {
+    for (const page of group.items) sidebar[page.link] = [group]
+    const links = group.items.map(page => page.link).join('|')
+    return {
+      text: group.text,
+      link: group.items[0].link,
+      activeMatch: `^(${links})(?:\\.|$)`,
+    }
+  })
+  return { nav, sidebar }
 }
 
 export default defineConfig({

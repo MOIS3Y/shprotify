@@ -73,12 +73,12 @@ revoking the original credential invalidates the link too.
 > only in the `Authorization` header.
 
 If the player page uses a different domain, ask the administrator to add
-that address to the server's [CORS settings](../guide/proxy.md#if-a-web-player-uses-another-domain).
+that address to the server's
+[CORS settings](../guide/proxy.md#if-a-web-player-uses-another-domain).
 
 ## Artwork and offline playback
 
-- **Artwork.** Use `GET /api/v1/artwork/{kind}/{id}`. Send a token for a
-  private catalog. Save the `ETag` and send it with `If-None-Match`.
+- **Artwork.** Use `GET /api/v1/artwork/{kind}/{id}`. Send a bearer token. Save the `ETag` and send it with `If-None-Match`.
   A `304` means you can keep your cached image.
 - **Offline files.** Store the original audio and metadata locally. Audio
   streams have no `ETag` or `Last-Modified`. An `If-Range` request
@@ -86,3 +86,11 @@ that address to the server's [CORS settings](../guide/proxy.md#if-a-web-player-u
   it is still the same file.
 
 Once playback works, add a [queue and listening history](./collections.md).
+
+## Guest player
+
+Read the secret from the fragment of `/share#…`. Send it as `{"secret":"…"}` to
+`POST /api/v1/public/shares/open`. Keep the returned `ticket` and
+`ticket_expires_at` separate from account credentials. Use the supplied track
+`position` in `GET /api/v1/public/shares/{ticket}/{position}/stream`. Don't put
+secrets or tickets in logs.

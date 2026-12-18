@@ -1,0 +1,141 @@
+/* Articles share the same reading width and controls in both languages. */
+.vp-doc {
+  --vp-code-block-bg: var(--color-surface);
+  --vp-code-block-divider-color: var(--color-border);
+  --vp-code-tab-bg: var(--color-surface);
+  --vp-code-tab-active-bar-color: var(--color-accent);
+  --vp-code-tab-text-color: var(--color-muted-text);
+}
+
+.vp-doc :is(h1, h2, h3, p, li, td) {
+  overflow-wrap: anywhere;
+}
+
+.vp-doc :not(pre) > code {
+  white-space: normal;
+}
+
+.vp-doc div[class*="language-"],
+.vp-doc .vp-code-group .tabs {
+  border: 1px solid var(--color-border);
+  margin-inline: 0;
+}
+
+.vp-doc .vp-code-group .tabs {
+  border-bottom: 0;
+  padding-inline: 1rem;
+}
+
+.vp-doc .vp-code-group label {
+  font-weight: 600;
+}
+
+.vp-doc .vp-code-group input:focus-visible + label {
+  outline: 2px solid var(--color-link);
+  outline-offset: -2px;
+}
+
+.vp-doc .custom-block {
+  border-radius: .75rem;
+  border-inline-start: .2rem solid var(--color-accent);
+  background: var(--vp-c-brand-soft);
+  color: var(--color-text);
+}
+
+.vp-doc :is(.warning, .danger, .important).custom-block {
+  --notice: var(--vp-c-warning-1);
+  border-inline-start-color: var(--notice);
+  background: color-mix(in srgb, var(--notice) 10%, transparent);
+}
+
+.vp-doc .danger.custom-block { --notice: var(--vp-c-danger-1); }
+.vp-doc .important.custom-block { --notice: var(--vp-c-important-1); }
+
+.vp-doc .custom-block.details {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+
+.vp-doc .custom-block summary {
+  color: var(--color-link);
+  cursor: pointer;
+}
+
+.vp-doc :is(ol, ul) > li::marker {
+  font-weight: 650;
+  color: var(--color-link);
+}
+
+.vp-doc table {
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: .75rem;
+  background: var(--color-surface);
+}
+
+.vp-doc :is(th, td) {
+  border: 0;
+  padding: .65rem .875rem;
+  vertical-align: top;
+  line-height: 1.55;
+  overflow-wrap: normal;
+}
+
+.vp-doc th {
+  color: var(--color-muted-text);
+  background: var(--vp-c-default-soft);
+}
+
+.vp-doc tr,
+.vp-doc tr:nth-child(2n) {
+  background: transparent;
+  border-color: var(--color-border);
+}
+
+.vp-doc thead tr { border-top: 0; }
+
+.vp-doc img[alt]:not([class]) {
+  border: 1px solid var(--color-border);
+  border-radius: .875rem;
+}
+
+/* Markdown links remain usable without hydration. */
+.vp-doc .paths {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: .75rem;
+  margin-block: 1.5rem;
+}
+
+.vp-doc .paths a {
+  display: block;
+  padding: 1rem 1.125rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  border-radius: .875rem;
+  font-size: .925rem;
+  line-height: 1.55;
+  font-weight: 400;
+  color: var(--color-muted-text);
+  text-decoration: none;
+}
+
+.vp-doc .paths a:hover { border-color: var(--color-accent); }
+
+.vp-doc .paths strong {
+  display: block;
+  font-size: 1rem;
+  margin-bottom: .35rem;
+  color: var(--color-link);
+}
+
+.vp-doc .paths strong::after {
+  content: " ↗";
+  float: right;
+}
+
+.vp-doc .paths p {
+  margin: 0;
+  display: grid;
+}

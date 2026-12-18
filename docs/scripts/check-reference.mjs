@@ -11,11 +11,19 @@ const manifest = await readFile(resolve(root, '../crates/server/Cargo.toml'), 'u
 const version = manifest.match(/^version\s*=\s*"([^"]+)"/m)?.[1]
 assert.equal(schema.info.version, version, 'OpenAPI/package version differs')
 
+// Normalize numeric examples and placeholder names to a single route key.
+function routeKey(method, path) {
+  const shape = path.replace(/\/(?:\d+|\{[^}]+\})(?=\/|$)/g, '/:id')
+  return `${method.toUpperCase()} ${shape}`
+}
+
+const routes = new Set()
 const identities = new Set()
 let operations = 0
 for (const [path, methods] of Object.entries(schema.paths)) {
   assert(path.startsWith('/api/v1/'), `Unversioned API path: ${path}`)
-  for (const operation of Object.values(methods)) {
+  for (const [method, operation] of Object.entries(methods)) {
+    routes.add(routeKey(method, path))
     assert(operation.operationId, `Missing operationId: ${path}`)
     assert(!identities.has(operation.operationId), 'Duplicate operationId')
     identities.add(operation.operationId)
@@ -28,6 +36,11 @@ for (const [path, methods] of Object.entries(schema.paths)) {
 const database = Parser.parse(await readFile(resolve(root, 'database.dbml'), 'utf8'), 'dbmlv2')
 assert(database.schemas.some((schema) => schema.tables.length > 0))
 
+// Missing include regions can leave an empty space in a published guide.
+const examples = await readFile(resolve(root, '.vitepress/config-examples.md'), 'utf8')
+const regions = new Set([...examples.matchAll(/^<!-- #region ([\w-]+) -->$/gm)]
+  .map((match) => match[1]))
+
 /** Return article paths, independent of traversal order or locale prefix. */
 async function articles(directory) {
   const paths = []
@@ -35,8 +48,16 @@ async function articles(directory) {
     const path = resolve(directory, entry.name)
     if (entry.isDirectory()) paths.push(...await articles(path))
     else if (entry.name.endsWith('.md')) {
-      assert((await readFile(path, 'utf8')).trim().length > 200,
-        `Empty or placeholder article: ${path}`)
+      const source = await readFile(path, 'utf8')
+      assert(source.trim().length > 200, `Empty or placeholder article: ${path}`)
+      for (const [, id] of source.matchAll(/config-examples\.md#([\w-]+)\s*-->/g)) {
+        assert(regions.has(id), `Unknown settings example in ${path}: ${id}`)
+      }
+      const endpoint = /`(GET|POST|PUT|DELETE|PATCH) (\/api\/v1\/[\w{}/-]+)/g
+      for (const [, method, route] of source.matchAll(endpoint)) {
+        assert(routes.has(routeKey(method, route)),
+          `Unknown operation in ${path}: ${method} ${route}`)
+      }
       paths.push(path)
     }
   }

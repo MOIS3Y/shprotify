@@ -68,3 +68,10 @@ body {
     transition: none !important;
   }
 }
+
+/* Keep the locale menu reachable when the tablet header has five links. */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .VPNavBarSearch .DocSearch-Button .DocSearch-Button-Keys {
+    display: none;
+  }
+}

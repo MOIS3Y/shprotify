@@ -6,7 +6,8 @@ export interface ApiOperation {
   method: string
   path: string
   summary: string
-  permission: 'public' | 'authenticated' | 'admin'
+  permission: 'public' | 'authenticated' | 'admin' | 'share' | 'ticket'
+    | 'session' | 'adminSession'
 }
 export interface ApiGroup {
   name: string
@@ -27,6 +28,24 @@ interface Schema {
 }
 const file = fileURLToPath(new URL('../public/openapi.json', import.meta.url))
 
+/** The OpenAPI bearer scheme covers both sessions and personal keys.
+ * Account maintenance has stricter requirements than ordinary bearer access.
+ */
+function access(
+  path: string, method: string, tag: string, operation: Operation,
+): ApiOperation['permission'] {
+  if (path.startsWith('/api/v1/public/shares/')) return 'share'
+  if (path.startsWith('/api/v1/users') && (method !== 'get' || path.includes('/keys'))) {
+    return 'adminSession'
+  }
+  if (path === '/api/v1/auth/logout' || /^\/api\/v1\/me\/(profile|password|keys)(\/|$)/.test(path)) {
+    return 'session'
+  }
+  if (tag.startsWith('Admin:')) return 'admin'
+  if (operation.security?.some(rule => 'media_ticket' in rule)) return 'ticket'
+  return operation.security?.length ? 'authenticated' : 'public'
+}
+
 export default {
   watch: [file],
   load(): ApiGroup[] {
@@ -41,9 +60,7 @@ export default {
             id: operation.operationId,
             method: method.toUpperCase(), path,
             summary: operation.summary?.replace(/\s+/g, ' ') ?? '',
-            permission: tag.name.startsWith('Admin:') ? 'admin' as const
-              : operation.security?.length ? 'authenticated' as const
-                : 'public' as const,
+            permission: access(path, method, tag.name, operation),
           }))),
     })).filter((group) => group.operations.length > 0)
   },

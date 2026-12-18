@@ -105,3 +105,10 @@ report locally and retry with the same ID and payload.
 The server returns `full` after half the track or four minutes, whichever
 is shorter. If duration is unknown, the threshold is four minutes.
 Shorter listens are `short`. Use `GET /api/v1/me/history` for the history screen.
+
+## Handle missing music
+
+Use the event's title and artist for history. A missing `recording_id` means
+the entry has no current track to open. Keep it visible and disable playback.
+Queue entries expose `has_audio`. Recheck availability if a stream fails while
+an external drive is disconnected.

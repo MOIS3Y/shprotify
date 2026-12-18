@@ -9,13 +9,17 @@ const query = ref('')
 const filtered = computed(() => groups.map((group) => ({
   ...group,
   operations: group.operations.filter((operation) =>
-    `${group.name} ${operation.method} ${operation.path} ${operation.summary}`
+    `${group.name} ${operation.method} ${operation.path} ${operation.id} ${operation.summary}`
       .toLowerCase().includes(query.value.trim().toLowerCase())),
 })).filter((group) => group.operations.length))
 const permission = computed(() => ru.value ? {
-  public: 'Публичный по умолчанию', authenticated: 'Аккаунт', admin: 'Администратор',
+  session: 'Парольная сессия', adminSession: 'Парольная сессия администратора',
+  share: 'Публичная ссылка или билет этой ссылки', ticket: 'Аккаунт или билет на файл',
+  public: 'Без входа', authenticated: 'Аккаунт', admin: 'Администратор',
 } : {
-  public: 'Public by default', authenticated: 'Account', admin: 'Administrator',
+  session: 'Password session', adminSession: 'Administrator password session',
+  share: 'Share link or share ticket', ticket: 'Account or media ticket',
+  public: 'No sign-in', authenticated: 'Account', admin: 'Administrator',
 })
 </script>
 

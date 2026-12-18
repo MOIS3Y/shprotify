@@ -15,7 +15,7 @@ The documentation can then be checked against the same SQL the server uses.
 | Area | What it contains |
 | --- | --- |
 | Catalog | Artists, releases, recordings, audio files, metadata and covers. |
-| Personal data | Accounts, credentials, reactions, playlists, queues and history. |
+| Personal data | Accounts, credentials, reactions, playlists, queues, history, achievements and saved years. |
 | Discovery | Feeds, suggestions, feedback and links to downloads. |
 | Background work | Scans, metadata jobs, downloads and schedules. |
 

@@ -1,47 +1,38 @@
-# Shprotify
+# [![Shprotify](docs/public/home/readme.svg)][docs]
 
-A self-hosted music server for your own collection. Share one library with
-other accounts and listen from a separate player.
+<p align="center">
+  <a href="https://mois3y.github.io/shprotify/guide/installation.html"><strong>Get started</strong></a>
+  · <a href="https://mois3y.github.io/shprotify/">English docs</a>
+  · <a href="https://mois3y.github.io/shprotify/ru/">На русском</a>
+</p>
 
-[![Docs][docs-badge]][docs]
-![Rust][rust-badge]
-[![License][license-badge]](LICENSE)
+Shprotify is an open-source music streaming service you host yourself.
+Connect your music folders, upload new albums and stream the recordings
+you want to keep. Everyone who shares the library gets their own playlists,
+recommendations and listening history.
 
-> [!IMPORTANT]
-> **Work in progress (WIP).** Shprotify is still in development ahead of its first release.
+Pick a mix for the evening or see what you were playing this time last year.
+When you want to hear something new, [explore music beyond your library][explore]
+and save discoveries to your wishlist.
 
-## Features
+[![Listening calendar and personal stats in Shprotify](docs/public/screens/insights-en-dark.webp)][stats]
 
-- **Music library.** Scan local folders and browse or search by artist, album
-  or track.
-- **Playback.** Stream original audio with seeking, or save tracks for
-  offline listening in a compatible player.
-- **Personal collections.** Keep your own favorites, queue and listening
-  history. Create private playlists or share them with other accounts.
-- **Music discovery.** Find new music through recommendations, charts and
-  public playlists. Optionally add selected tracks from YouTube with the
-  experimental downloader.
-- **Library management.** Review metadata from MusicBrainz and artwork from
-  Cover Art Archive. Schedule scans to pick up new music.
-- **Client API.** Build a player for the versioned HTTP API using OpenAPI
-  and the built-in Swagger UI.
+Shprotify includes a web player. You can also run the server on its own
+and [build a client][api] with the same HTTP API the player uses.
 
-## Documentation
+**Before the first release**, [run with Nix][nix], [build from source][source]
+or [build a Docker image locally][image].
 
-The guides cover installation with Docker, server configuration and client
-development.
-
-[English][docs] · [Русский][docs-ru]
-
-## Development
-
-Run `just admin` once to create a local account, then `just dev` to build
-and serve the Web client with the API. For setup with or without Nix and
-live UI updates, see [Contributing](docs/reference/development.md)
-or [Участие в проекте](docs/ru/reference/development.md).
+[About the project][about] · [Contributing][contribute] ·
+[Translations][translations] · [GPL-3.0-only](LICENSE)
 
 [docs]: https://mois3y.github.io/shprotify/
-[docs-ru]: https://mois3y.github.io/shprotify/ru/
-[docs-badge]: https://img.shields.io/badge/docs-latest-89b4fa?style=for-the-badge&labelColor=101418
-[rust-badge]: https://img.shields.io/badge/language-Rust-fab387?style=for-the-badge&labelColor=101418&logo=rust
-[license-badge]: https://img.shields.io/badge/license-GPL--3.0--only-f38ba8?style=for-the-badge&labelColor=101418
+[about]: https://mois3y.github.io/shprotify/guide/introduction.html
+[explore]: https://mois3y.github.io/shprotify/clients/explore.html
+[stats]: https://mois3y.github.io/shprotify/clients/stats.html
+[api]: https://mois3y.github.io/shprotify/clients/overview.html
+[nix]: https://mois3y.github.io/shprotify/guide/nix.html
+[source]: https://mois3y.github.io/shprotify/guide/source.html
+[image]: https://mois3y.github.io/shprotify/guide/nix.html#docker-image
+[contribute]: https://mois3y.github.io/shprotify/reference/development.html
+[translations]: https://mois3y.github.io/shprotify/reference/translations.html

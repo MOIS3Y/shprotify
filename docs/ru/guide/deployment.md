@@ -1,70 +1,54 @@
-# Теги образов и команды Docker
+# Docker без Compose
 
-Имя контейнерного образа: `ghcr.io/mois3y/shprotify`.
+Для установки через Compose есть [быстрый старт](./quick-start.md). Здесь
+запустим сервер с пустой медиатекой и добавим музыку с устройства.
 
-| Тег | Для чего |
-| --- | --- |
-| `latest` | Использовать последний опубликованный релиз |
-| `0.1.0` | Оставаться на выбранной версии до явного обновления |
+## Выбор образа
 
-Берите точный тег со страницы релиза. Скачать образ можно только после
-его публикации. Ответы `manifest unknown` и `denied` относятся
-к доступности образа в registry, а не к настройкам приложения.
-
-Полный образ одновременно отдаёт Web на `/` и API на `/api/v1`.
-С [Traefik](./proxy.md) HTTPS обслуживает прокси, а порт `3000` остаётся
-внутри сети Docker. Для headless добавьте
-`SHPROTIFY_WEB__ENABLED: "false"` в окружение сервиса.
-
-## Закрепите версию в Compose
-
-[Пример установки](./quick-start.md) использует `latest`.
-Для выбора релиза создайте `.env` рядом с `compose.yaml`:
-
-```dotenv
-SHPROTIFY_IMAGE=ghcr.io/mois3y/shprotify:0.1.0
-```
-
-Переменную читает Compose для выбора образа. Это не настройка Shprotify,
-передавать её внутрь контейнера не нужно.
-
-## Запуск без Compose
-
-Создайте `data` и `music` и отдайте `data` пользователю/группе 1000,
-как в руководстве по установке. Из этой директории выполните:
+Тег `ghcr.io/mois3y/shprotify:latest` указывает на последний стабильный выпуск.
+Для контроля обновлений вместо `latest` укажите номер опубликованной версии.
+Для кода до релиза [соберите и загрузите образ локально](./nix.md#docker-image)
+и задайте в `image` тег, который выведет Docker.
 
 ```sh
-docker run -d --name shprotify --restart unless-stopped \
-  --stop-timeout 90 \
-  -p 127.0.0.1:3000:3000 \
-  -v "$PWD/data:/data" \
-  -v "$PWD/music:/music:ro" \
-  -e SHPROTIFY_HTTP__BIND=0.0.0.0:3000 \
-  -e SHPROTIFY_DATABASE__PATH=/data/shprotify.db \
-  -e 'SHPROTIFY_LIBRARY__DIRECTORIES=["/music"]' \
-  -e SHPROTIFY_LIBRARY__PUBLIC_CATALOG=false \
-  -e SHPROTIFY_DOCS__ENABLED=true \
-  ghcr.io/mois3y/shprotify:latest
+image=ghcr.io/mois3y/shprotify:latest
 ```
 
-Команды аккаунтов вызываются через
-`docker exec -it shprotify shprotify user ...`.
-Полные примеры есть в разделе [Пользователи](./accounts.md).
+Если образ уже загружен из локального архива, укажите его тег в переменной
+`image` перед следующими командами.
 
-## Адрес хоста и адрес контейнера
+```sh
+mkdir -p data config/shprotify
+sudo chown 1000:1000 data
+sudo chmod 750 data
+docker run -d --name shprotify --restart unless-stopped \
+  --stop-timeout 90 -p 127.0.0.1:3000:3000 \
+  -v "$PWD/data:/data" -v "$PWD/config:/config:ro" "$image"
+docker logs --tail 50 shprotify
+curl -fsS http://localhost:3000/api/v1/health
+```
 
-`127.0.0.1:3000:3000` публикует порт только на loopback Docker-хоста.
-`0.0.0.0:3000` в `SHPROTIFY_HTTP__BIND` задаёт адрес **внутри**
-контейнера. Это разные настройки.
+При необходимости добавьте [настройки](./configuration.md) в
+`config/shprotify/shprotify.toml` и выполните `docker restart shprotify`.
+Процессу нужно чтение файла настроек и запись в `data/`.
 
-Для доступа из доверенной локальной сети можно указать `3000:3000`.
-Для доступа через интернет настройте [HTTPS](./proxy.md).
+## Первый вход
 
-## Обновления
+```sh
+docker exec shprotify shprotify user create --name alice
+docker exec shprotify shprotify user role --name alice --role admin
+docker exec -it shprotify shprotify user password --name alice
+```
 
-Следуйте разделу [Резервные копии и обновления](./operations.md).
-Скачивание образа не заменяет работающий контейнер до его пересоздания.
-Не включайте автоматические обновления, если хотите сами выбирать момент
-применения миграций базы.
+Никому не передавайте выданный ключ. Войдите по паролю на
+`http://localhost:3000` и выберите **Загрузить файлы**. Для индексации папки
+при создании контейнера подключите её на чтение и укажите
+[источник](./library.md).
 
-Самостоятельная сборка образа описана в [руководстве Nix](./nix.md).
+## Запуск без плеера
+
+Добавьте `-e SHPROTIFY_WEB__ENABLED=false` перед `"$image"`. Проверяйте
+доступность по `health`, даже если корень сайта возвращает 404. В Compose ту же
+переменную можно задать как `"false"` в `environment`, а образ закрепить через
+`SHPROTIFY_IMAGE` в `.env`. Перед заменой контейнера
+[сделайте копию](./operations.md).

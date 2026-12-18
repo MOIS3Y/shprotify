@@ -9,6 +9,9 @@ migrations when their contracts change.
 You'll need Node.js 22 or newer, Python 3 and Graphviz (`dot`).
 The `nix develop` shell includes them.
 
+Run `just docs` from the repository root. This installs dependencies on first
+use. To run the same steps manually use the following commands.
+
 ```sh
 cd docs
 npm ci --ignore-scripts
@@ -27,10 +30,12 @@ the site checks and builds use local files.
 | References and contributing | `reference/` and `ru/reference/` |
 | Navigation and theme | `.vitepress/config.ts` and `.vitepress/theme/` |
 | Compose and TOML examples for Docker | `public/examples/`. The guides include these files. |
+| TOML, Compose and Shell tabs | `.vitepress/config-examples.md` |
+| Screenshots | `public/screens/`. Add `-dark` before `.webp` for dark mode. |
 
 English and Russian articles share the same path under their language
-prefixes. Edit a Compose example in its source file so both guides
-pick up the change.
+prefixes. Both articles include the same example by region name. For public
+links, find `#region sharing` and update all formats in that region.
 
 ## Check the site
 
@@ -80,3 +85,14 @@ The script applies the migrations to a fresh SQLite database and
 updates `docs/database.dbml`. Include the DBML file with the migration.
 The site generates the SVG diagrams at build time.
 [How to read the database schema](./database.md)
+
+## Add a guide
+
+1. Start with a task the reader wants to complete. Give the shortest working path first, explain how to check the result, then cover alternatives.
+2. Keep the same path under `ru/` and add both titles to the corresponding group in `navigation()`. Link the article from a related task.
+3. Put common behavior in the user guide and label client-specific steps. Place the TOML fragment next to the instructions it affects. Use example domains and fictional data.
+
+The setting index and color examples use `examples/shprotify.toml` through
+`.vitepress/settings.data.ts`. Keep the `# Env:` lines and palette headers when
+adding settings. For application translations see
+[the translation guide](./translations.md).

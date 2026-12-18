@@ -12,6 +12,7 @@ controls playback and decides how to present the library.
 | `crates/server` | Axum, API, SQLite, background tasks, and Web hosting |
 | `crates/sdk` | HTTP client and public API types |
 | `crates/core` | Shared client session state on top of the SDK |
+| `crates/i18n` | Shared localization resources for clients |
 | `crates/web` | Dioxus interface and browser integration |
 
 ## Follow a request
@@ -28,7 +29,7 @@ and serves its original bytes, including byte ranges for seeking.
 | Queries, transactions and storage | `db` |
 | File access, tags and catalog rules | `library` and `audio` |
 | Playlists, listening history and recommendations | `playlists`, `audio` and `discovery` |
-| An external service, import or schedule | `providers`, `downloads`, `jobs` and `automation` |
+| An external service, import or schedule | `providers`, `imports`, `jobs` and `automation` |
 
 `main.rs` hands control to the application. HTTP handlers own the
 contract and permission checks. SQL operations stay in `db`. Calls to
@@ -37,8 +38,8 @@ providers and external tools run outside database transactions.
 ## Scans and other background jobs
 
 Scanning, provider lookups and downloads can take time. The server
-accepts the request, saves a job and returns a status URL. A client can
-poll that URL to show the result or error.
+accepts the request, saves a job and reports its ID. A client can
+use that ID to check progress and display the result or error.
 
 A download fetches and validates the audio before importing it into the
 catalog. An upstream error stays with the job. Schedules run the same
@@ -53,8 +54,8 @@ can have multiple audio files. Favorites and history refer to the
 recording, so replacing a file keeps that connection.
 
 Personal state belongs to an account. Publishing a playlist lets other
-users read it while the owner keeps editing it. Playlists, queues, feeds
-and schedules use versions to guard against stale edits. A history event
+users read it while the owner keeps editing it. Playlists, queues, and feeds
+use versions to guard against stale edits. A history event
 ID lets a client retry after a connection failure without making a duplicate.
 
 SQLite stores the catalog, metadata, cover art and personal state.

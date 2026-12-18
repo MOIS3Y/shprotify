@@ -1,116 +1,66 @@
-# Download from YouTube
+# Import music
 
-If a track is missing from your library, Shprotify can search for it
-on YouTube. You choose a video and the server saves its audio to the
-shared library. An administrator enables the feature. Once it's on,
-regular members can use it too.
+Choose **Upload files**, select a small album and wait for the files to be
+processed. Review the titles, artist and album before saving. For a batch,
+select the ready files you want to keep. The saved music is available to other
+accounts.
 
-> [!NOTE]
-> YouTube downloads are experimental. Changes to YouTube search or audio
-> delivery can break downloads. You can still listen to music from your
-> library. [Music and rights](./introduction.md)
+If your music is already organized on disk, [connect the folder](./library.md)
+to avoid storing a second copy.
 
-## Enable downloads
+## Choose sources
 
-Enable downloads and the YouTube source. This example uses
-`/data/downloads` inside the container. In the quick-start setup that
-maps to `./data/downloads/` on the host.
+Device uploads work by default. To accept direct audio URLs, enable links. A
+page with an embedded player usually won't work. Use a public address that
+returns the audio file itself.
 
-::: code-group
-```yaml [Compose]
-# Under environment for the shprotify service
-SHPROTIFY_DOWNLOADS__ENABLED: "true"
-SHPROTIFY_DOWNLOADS__YOUTUBE__ENABLED: "true"
-SHPROTIFY_DOWNLOADS__DIRECTORY: "/data/downloads"
-```
-```toml [TOML]
-[downloads]
-enabled = true
-directory = "/data/downloads"
+<!--@include: @/.vitepress/config-examples.md#links-->
 
-[downloads.youtube]
-enabled = true
-```
+`library.imports.enabled = false` blocks new imports from all sources. To disable only uploads set `library.imports.files.enabled = false`. [Apply settings](./configuration.md) and check the import menu after signing in.
+
+## Plan disk space
+
+The defaults allow four concurrent jobs, 256 MiB per file, tracks up to 30
+minutes and 10 GiB of shared temporary space. Unconfirmed drafts expire after
+24 hours. For a smaller server try this profile.
+
+<!--@include: @/.vitepress/config-examples.md#imports-->
+
+Allow extra space for conversion. The temporary budget does not cap the size of
+the saved collection. Check free disk space, the upload limit on your proxy and
+FFmpeg if a job fails. [Choose a format](../reference/formats.md).
+
+## YouTube
+
+::: warning Experimental feature
+YouTube imports are off by default and can be unreliable. YouTube changes
+its player and access requirements. Even if imports worked yesterday, a
+search can still find a video today while the audio download fails. If you
+already have the file, upload it from your device.
 :::
 
-If these sections or keys already exist, edit them in place. The Docker
-image includes `yt-dlp`, FFmpeg and Deno.
-[How to apply settings](./configuration.md)
+### First run
 
-> [!TIP]
-> Keep downloads separate from folders Shprotify scans. The server adds
-> downloaded tracks to the catalog itself. If the download folder is
-> missing, Shprotify creates it when it can write to the parent folder.
+The server runs `yt-dlp` to search for videos and fetch audio. Docker and
+Nix packages include `yt-dlp` with EJS, Deno to run JavaScript and FFmpeg
+to process audio. For a custom build, install these tools in the service
+environment. Shprotify does not update `yt-dlp` and disables runtime
+downloads of missing components.
 
-## Find and download a track
+<!--@include: @/.vitepress/config-examples.md#youtube-->
 
-If your client supports downloads, start from a track in
-[your recommendations](./discovery.md) or an existing catalog entry.
-You can also search by title and artist.
+1. Make sure `library.imports.enabled` is on.
+   [Apply your settings](./configuration.md) and open **YouTube**.
+2. Start without cookies. Paste an HTTPS link to one short public video
+   whose audio you have permission to save. Watch pages, Shorts and
+   `youtu.be` links work. Live streams and whole playlists are unsupported.
+3. Check the audio and tags before saving. Then try searching by artist and
+   title. This helps distinguish a search problem from a failed download
+   for one particular video.
 
-1. Search YouTube. Compare the video title, channel and duration to find
-   the original, a studio recording or the version you want.
-2. Pick one result and start the download. Shprotify downloads the audio,
-   checks the file and adds it to the library.
-3. When the job finishes, open the track in the regular catalog.
-   It's ready to play without another scan.
+`request_interval_seconds` sets the delay between searches by the same
+user, from 1 to 300 seconds. It does not limit all server requests to YouTube.
 
-Search history and download progress are private to the account that
-started them. The finished track is available to everyone on the server.
-For a recommended album or playlist, pick a track and search for
-its title and artist.
-
-::: details Download a track manually in Swagger
-[Sign in with your account](./quick-start.md#sign-in) and open
-**Downloads**. This example searches by title and artist.
-
-1. Run `POST /api/v1/me/downloads/searches` with the body below.
-   Replace the title and artist with your own.
-
-   ```json
-   {"kind":"query","title":"Track title","artists":["Artist name"]}
-   ```
-
-2. Copy the job `id` from the response and use it with
-   `GET /api/v1/me/downloads/{id}`. When the status is `completed`,
-   request the results with `GET /api/v1/me/downloads/{id}/sources`.
-3. Pick a result and take its `id`. Run `POST /api/v1/me/downloads`,
-   replacing `17` with the ID of the chosen result.
-
-   ```json
-   {"source_id":17}
-   ```
-
-4. Check the new job with `GET /api/v1/me/downloads/{id}`. When it
-   completes, `recording_id` identifies the track in the shared library.
-:::
-
-## Where the files go
-
-Finished files live in `./data/downloads/objects/`. The `.staging/` folder
-under downloads holds temporary job files. Cancel a download from the
-client before it reaches the import stage.
-
-The file format depends on the audio found on YouTube. You might get
-Opus or AAC, for example. Your player needs to support the resulting format.
-
-## If a download fails
-
-| What happened | What to try |
-| --- | --- |
-| Downloads are unavailable in the client | Check that both switches are on and the settings have been applied. Check that the client supports downloads. |
-| Search came back empty or the video is unavailable | Refine the title and artist, start a fresh search and pick another result. |
-| The server won't start another job | Wait for an active download to finish and try again. |
-| A download stopped or the file failed validation | Read the job message. Check free disk space and configured limits. If search and downloads fail for several tracks, check whether there's a newer image. |
-
-By default, up to two search or download jobs run at once across the
-server. Each user can have three queued or active jobs. The default
-limits are 256 MiB per file, 30 minutes of audio and 10 minutes to
-download it. [All download limits](./configuration.md#complete-reference)
-
-To stop accepting downloads, set `downloads.youtube.enabled = false`
-in TOML or `SHPROTIFY_DOWNLOADS__YOUTUBE__ENABLED: "false"` in Compose.
-Keep the download folder configured so previously imported tracks remain playable.
-Disk use depends on the size of the whole collection.
-
-If you're building a client, see [Discovery and downloads](../clients/discovery.md).
+If something goes wrong, start with the
+[troubleshooting guide](./troubleshooting.md#youtube). It covers job
+messages, dependencies, cookies and a temporary `yt-dlp` wrapper.

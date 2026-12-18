@@ -4,6 +4,9 @@ Start Shprotify, create an administrator and add your first tracks
 to the library. You'll need Docker with Compose and a few audio files.
 Run the Docker commands on the computer that will host the server.
 
+> [!NOTE]
+> Before the first stable release, [build and load the image locally](./nix.md#docker-image). In step 3 choose the Local image tab.
+
 ## 1. Prepare the folders
 
 ```sh
@@ -12,7 +15,7 @@ cd shprotify
 ```
 
 Put a few tracks in `music/`. Shprotify uses `data/` for its database
-and files it adds itself, such as YouTube downloads.
+and uploaded files.
 
 On Linux, give the container user write access to `data/`:
 
@@ -34,9 +37,23 @@ Save `compose.yaml` in `shprotify/` alongside `data/` and `music/`:
 
 ## 3. Start the server and check it
 
-```sh
+For a local image save `SHPROTIFY_IMAGE=ghcr.io/mois3y/shprotify:0.1.0` in
+`.env` next to `compose.yaml`. Match the tag printed by `docker load`.
+
+::: code-group
+```sh [Local image]
+docker compose up -d --pull never
+```
+
+```sh [Published image]
 docker compose pull
 docker compose up -d
+```
+:::
+
+Check the server response.
+
+```sh
 curl http://localhost:3000/api/v1/health
 ```
 
@@ -66,7 +83,7 @@ While the tunnel is open, the `localhost:3000` URLs will also work
 on your computer. For permanent access, see [HTTPS with Traefik](./proxy.md).
 :::
 
-## 4. Create an administrator
+## 4. Create an administrator {#admin}
 
 Replace `alice` with your username in all three commands. These create
 the user, grant administrator access and set a password.
@@ -77,7 +94,8 @@ docker compose exec shprotify shprotify user role --name alice --role admin
 docker compose exec shprotify shprotify user password --name alice
 ```
 
-The last command asks you to enter the password twice. The terminal
+Use a password of at least 12 characters. The last command asks you to enter
+the password twice. The terminal
 hides the characters as you type.
 
 > [!NOTE]
@@ -85,10 +103,14 @@ hides the characters as you type.
 > Keep it private like a password. For the next step, sign in
 > with your username and password.
 
-## 5. Add music to the library
+## 5. Add music to the library {#sign-in}
 
 Open the <a href="http://localhost:3000/" target="_blank" rel="noreferrer">web player</a> and sign in with the
 administrator account you just created.
+
+If the folder is empty, choose **Upload files** and
+[confirm the import](./downloads.md). For music in the folder, follow these
+steps.
 
 1. Go to **Server** and open **Library scans**.
 2. Select **Scan library** and wait for the scan to finish.

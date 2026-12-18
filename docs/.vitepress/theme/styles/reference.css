@@ -142,3 +142,47 @@
     flex-basis: 44px;
   }
 }
+
+.api-filter {
+  font: inherit;
+  border-radius: .625rem;
+}
+
+.api-operation summary code {
+  background: transparent;
+  color: var(--color-text);
+  min-width: 0;
+  padding: 0;
+  font-size: .82rem;
+}
+
+.api-operation[open] {
+  background: var(--color-surface);
+  border-radius: .75rem;
+}
+
+.api-operation summary {
+  padding-inline: .5rem;
+}
+
+.api-operation summary:hover { background: var(--vp-c-brand-soft); }
+
+.http-method {
+  flex-basis: 3.75rem;
+  text-align: center;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  padding-block: .15rem;
+  border-radius: .4rem;
+}
+
+.operation-expand { color: var(--color-link); }
+
+.dark .schema-canvas {
+  background: var(--color-surface);
+}
+
+.dark .schema-canvas img {
+  filter: invert(.9) hue-rotate(180deg);
+}
+
+.schema-select button:hover { border-color: var(--color-accent); }

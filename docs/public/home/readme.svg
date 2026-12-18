@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 232"
+     width="1040" height="232" role="img" aria-labelledby="title">
+  <title id="title">Shprotify</title>
+  <!-- Standalone artwork for GitHub, using the default dark Web palette. -->
+  <defs>
+    <radialGradient id="glow" cx="76%" cy="50%" r="52%"
+                    gradientTransform="translate(0 -1.74) scale(1 4.48)">
+      <stop stop-color="#92d5ad" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#151516" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shine" gradientTransform="rotate(32 .5 .5)">
+      <stop stop-color="#92d5ad" stop-opacity="0" offset=".25"/>
+      <stop stop-color="#92d5ad" stop-opacity=".18" offset=".5"/>
+      <stop stop-color="#92d5ad" stop-opacity="0" offset=".75"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="1040" height="232" rx="20"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <rect width="1040" height="232" fill="#151516"/>
+    <rect width="1040" height="232" fill="url(#glow)"/>
+    <!-- Ubuntu Bold outlines, with the docs heading spacing of -0.05em. -->
+    <g fill="#92d5ad" transform="translate(66 146) scale(.096 -.096)">
+      <path transform="translate(0)" d="M269 119Q302 119 323.5 124.5Q345 130 358.0 139.5Q371 149 376.0 162.0Q381 175 381 191Q381 225 349.0 247.5Q317 270 239 296Q205 308 171.0 323.5Q137 339 110.0 362.5Q83 386 66.0 419.5Q49 453 49 501Q49 549 67.0 587.5Q85 626 118.0 653.0Q151 680 198.0 694.5Q245 709 304 709Q374 709 425.0 694.0Q476 679 509 661L464 538Q435 553 399.5 564.5Q364 576 314 576Q258 576 233.5 560.5Q209 545 209 513Q209 494 218.0 481.0Q227 468 243.5 457.5Q260 447 281.5 438.5Q303 430 329 421Q383 401 423.0 381.5Q463 362 489.5 336.0Q516 310 529.0 275.0Q542 240 542 190Q542 93 474.0 39.5Q406 -14 269 -14Q223 -14 186.0 -8.5Q149 -3 120.5 5.0Q92 13 71.5 22.0Q51 31 37 39L81 163Q112 146 157.5 132.5Q203 119 269 119Z"/>
+      <path transform="translate(532)" d="M70 0V752L219 776V524Q234 529 257.5 533.5Q281 538 303 538Q367 538 409.5 520.5Q452 503 477.5 471.0Q503 439 513.5 395.0Q524 351 524 297V0H375V279Q375 351 356.5 381.0Q338 411 288 411Q268 411 250.5 407.5Q233 404 219 400V0Z"/>
+      <path transform="translate(1071)" d="M407 259Q407 328 376.0 369.5Q345 411 284 411Q264 411 247.0 409.5Q230 408 219 406V137Q233 128 255.5 122.0Q278 116 301 116Q407 116 407 259ZM559 263Q559 202 544.0 152.0Q529 102 500.0 66.0Q471 30 428.0 10.0Q385 -10 329 -10Q298 -10 271.0 -4.0Q244 2 219 13V-185H70V508Q90 514 116.0 519.5Q142 525 170.5 529.0Q199 533 228.5 535.5Q258 538 285 538Q350 538 401.0 518.5Q452 499 487.0 463.5Q522 428 540.5 377.0Q559 326 559 263Z"/>
+      <path transform="translate(1625)" d="M387 394Q367 399 340.0 404.5Q313 410 282 410Q268 410 248.5 407.5Q229 405 219 402V0H70V498Q110 512 164.5 524.5Q219 537 286 537Q298 537 315.0 535.5Q332 534 349.0 531.5Q366 529 383.0 525.5Q400 522 412 517Z"/>
+      <path transform="translate(1987)" d="M562 264Q562 202 544.0 150.5Q526 99 492.0 62.5Q458 26 410.5 6.0Q363 -14 304 -14Q246 -14 198.5 6.0Q151 26 117.0 62.5Q83 99 64.0 150.5Q45 202 45 264Q45 326 64.5 377.0Q84 428 118.5 464.0Q153 500 200.5 520.0Q248 540 304 540Q361 540 408.5 520.0Q456 500 490.0 464.0Q524 428 543.0 377.0Q562 326 562 264ZM410 264Q410 333 382.5 372.5Q355 412 304 412Q253 412 225.0 372.5Q197 333 197 264Q197 195 225.0 154.5Q253 114 304 114Q355 114 382.5 154.5Q410 195 410 264Z"/>
+      <path transform="translate(2544)" d="M65 657 214 681V526H393V402H214V217Q214 170 230.5 142.0Q247 114 297 114Q321 114 346.5 118.5Q372 123 393 131L414 15Q387 4 354.0 -4.0Q321 -12 273 -12Q212 -12 172.0 4.5Q132 21 108.0 50.5Q84 80 74.5 122.0Q65 164 65 215Z"/>
+      <path transform="translate(2938)" d="M219 0H70V526H219ZM233 678Q233 637 206.5 613.5Q180 590 144 590Q108 590 81.5 613.5Q55 637 55 678Q55 719 81.5 742.5Q108 766 144 766Q180 766 206.5 742.5Q233 719 233 678Z"/>
+      <path transform="translate(3177)" d="M298 776Q340 776 375.0 767.5Q410 759 429 751L400 632Q380 641 356.5 645.5Q333 650 313 650Q286 650 267.5 642.5Q249 635 238.5 622.0Q228 609 223.5 591.0Q219 573 219 552V526H403V402H219V0H70V554Q70 656 127.5 716.0Q185 776 298 776Z"/>
+      <path transform="translate(3576)" d="M537 526Q492 374 443.0 241.0Q394 108 336 -17Q315 -62 294.0 -93.5Q273 -125 248.0 -145.5Q223 -166 191.5 -175.5Q160 -185 118 -185Q83 -185 53.5 -178.5Q24 -172 5 -164L31 -45Q54 -53 72.0 -56.0Q90 -59 110 -59Q150 -59 171.5 -37.5Q193 -16 208 22Q157 122 106.0 246.5Q55 371 10 526H168Q178 487 191.5 441.5Q205 396 220.0 349.5Q235 303 250.5 259.0Q266 215 280 179Q293 215 307.0 259.0Q321 303 334.5 349.5Q348 396 360.5 441.5Q373 487 383 526Z"/>
+    </g>
+    <g transform="translate(777 116)">
+      <circle r="174" fill="#0c0c0d" stroke="#2a2d2c"/>
+      <g fill="none" stroke="#365044">
+        <circle r="75"/>
+        <circle r="81"/>
+        <circle r="87"/>
+        <circle r="93"/>
+        <circle r="99"/>
+        <circle r="105"/>
+        <circle r="111"/>
+        <circle r="117"/>
+        <circle r="123"/>
+        <circle r="129"/>
+        <circle r="135"/>
+        <circle r="141"/>
+        <circle r="147"/>
+        <circle r="153"/>
+        <circle r="159"/>
+        <circle r="165"/>
+        <circle r="171"/>
+      </g>
+      <circle r="174" fill="url(#shine)"/>
+      <circle r="68" fill="#92d5ad"/>
+      <circle r="63" stroke="#25654f" fill="none"/>
+      <g transform="translate(-40 -40) scale(.83333)" fill="#102019">
+        <path d="M23 27C13 30 5 38 1 48Q8 64 23 69Z"/>
+        <circle cx="15" cy="45" r="3.2" fill="#92d5ad"/>
+        <path d="M32 25V71M44 21V75M56 30V66M68 40V56"
+              stroke="#102019" stroke-width="8" stroke-linecap="round"/>
+        <path d="M77 42Q84 31 95 27L90 48 95 69Q84 65 77 54Z"/>
+      </g>
+    </g>
+    <g fill="#efefef">
+      <circle cx="979" cy="36" r="17"/>
+      <circle cx="979" cy="36" r="12" fill="#0c0c0d"/>
+      <circle cx="979" cy="36" r="7"/>
+      <path d="M979 36L957 110L903 160" fill="none" stroke="#efefef" stroke-width="7"/>
+      <rect x="883" y="151" width="38" height="18" rx="3"
+            transform="rotate(-43 902 160)" fill="#92d5ad"/>
+    </g>
+  </g>
+</svg>

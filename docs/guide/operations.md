@@ -1,8 +1,13 @@
 # Backups and updates
 
 A copy of `data/` preserves your catalog, accounts, playlists, history,
-cover art and downloads managed by Shprotify. Save your setup files and
+cover art and imports managed by Shprotify. Save your setup files and
 original music too so you can restore the whole library.
+
+Include the entire managed folder with its hidden `.shprotify` marker. Outside
+Docker, stop the process and copy
+[the database and folders](./configuration.md#paths) from their actual
+locations as the service user.
 
 ## Make a backup
 
@@ -11,12 +16,12 @@ Run them from the folder containing `compose.yaml`.
 
 | What to save | Why |
 | --- | --- |
-| All of `data/` | It holds the SQLite database, cover art and downloads. The copy also includes any `-wal` and `-shm` files beside the database. |
+| All of `data/` | It holds the SQLite database, cover art and imports. The copy also includes any `-wal` and `-shm` files beside the database. |
 | `compose.yaml`, plus `.env` and `config/` if you use them | These preserve the image choice, folder paths and server settings. |
 | `music/` or the folder containing your original collection | The database holds catalog entries. The audio stays in your folders and can be backed up separately. |
 
-If you changed the database or download paths, make sure the backup
-includes those folders. [Where the files are](./configuration.md#where-the-files-are)
+If you changed the database or managed storage paths, make sure the backup
+includes those folders. [Where the files are](./configuration.md#paths)
 
 Record the running version so you know which image to use when restoring:
 
@@ -98,4 +103,5 @@ Then check that you can sign in and play a track.
 > A new version can change the database schema on startup. If you need to
 > roll back, run the previous image with the data backup from before the update.
 
-If the server doesn't start or respond, see [Troubleshooting](./troubleshooting.md).
+If the server doesn't start or respond, see
+[Troubleshooting](./troubleshooting.md).

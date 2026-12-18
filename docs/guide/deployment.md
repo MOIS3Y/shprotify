@@ -1,68 +1,53 @@
-# Image tags and Docker commands
+# Docker without Compose
 
-The container name is `ghcr.io/mois3y/shprotify`.
+For a first installation with Compose use the [quick start](./quick-start.md).
+Here we'll start with an empty library and upload music from a device.
 
-| Tag | Use |
-| --- | --- |
-| `latest` | Follow the newest published release |
-| `0.1.0` | Stay on a specific release until you change the tag |
+## Select an image
 
-Use the exact tag shown on the release page. Tags only become pullable
-once that release's image has been published. A `manifest unknown` or
-`denied` response is an image/registry problem, not a configuration error.
-
-The full image serves Web at `/` and the API at `/api/v1`.
-With [Traefik](./proxy.md), the proxy handles HTTPS and port `3000` stays
-inside the Docker network. For headless operation, add
-`SHPROTIFY_WEB__ENABLED: "false"` to the service environment.
-
-## Pin a version in Compose
-
-The [installation example](./quick-start.md) defaults to `latest`.
-Create `.env` alongside `compose.yaml` to select a release:
-
-```dotenv
-SHPROTIFY_IMAGE=ghcr.io/mois3y/shprotify:0.1.0
-```
-
-This variable is read by Compose to select the image. It is not an
-application setting and does not need to be passed into the container.
-
-## Run without Compose
-
-Create `data` and `music` and give `data` to UID/GID 1000 as in the
-installation guide. Then, from that directory:
+Use `ghcr.io/mois3y/shprotify:latest` for the latest stable release. Pin a
+published version in place of `latest` to control updates. For unreleased code
+[build and load the image locally](./nix.md#docker-image) and set `image` to
+the tag printed by Docker.
 
 ```sh
-docker run -d --name shprotify --restart unless-stopped \
-  --stop-timeout 90 \
-  -p 127.0.0.1:3000:3000 \
-  -v "$PWD/data:/data" \
-  -v "$PWD/music:/music:ro" \
-  -e SHPROTIFY_HTTP__BIND=0.0.0.0:3000 \
-  -e SHPROTIFY_DATABASE__PATH=/data/shprotify.db \
-  -e 'SHPROTIFY_LIBRARY__DIRECTORIES=["/music"]' \
-  -e SHPROTIFY_LIBRARY__PUBLIC_CATALOG=false \
-  -e SHPROTIFY_DOCS__ENABLED=true \
-  ghcr.io/mois3y/shprotify:latest
+image=ghcr.io/mois3y/shprotify:latest
 ```
 
-Account commands use `docker exec -it shprotify shprotify user ...`.
-See [Accounts](./accounts.md) for complete commands.
+For a local archive, assign the loaded tag to `image` before running the next
+commands.
 
-## Host and container addresses
+```sh
+mkdir -p data config/shprotify
+sudo chown 1000:1000 data
+sudo chmod 750 data
+docker run -d --name shprotify --restart unless-stopped \
+  --stop-timeout 90 -p 127.0.0.1:3000:3000 \
+  -v "$PWD/data:/data" -v "$PWD/config:/config:ro" "$image"
+docker logs --tail 50 shprotify
+curl -fsS http://localhost:3000/api/v1/health
+```
 
-`127.0.0.1:3000:3000` publishes the port only on the Docker host's loopback
-interface. `0.0.0.0:3000` in `SHPROTIFY_HTTP__BIND` is the listener
-**inside** the container. These are different settings.
+Save optional [settings](./configuration.md) in
+`config/shprotify/shprotify.toml` and run `docker restart shprotify`. The
+process needs read access to that file and write access to `data/`.
 
-To allow other machines on a trusted LAN, use `3000:3000` for the port
-mapping. For access over the internet, use [HTTPS](./proxy.md).
+## First sign-in
 
-## Updates
+```sh
+docker exec shprotify shprotify user create --name alice
+docker exec shprotify shprotify user role --name alice --role admin
+docker exec -it shprotify shprotify user password --name alice
+```
 
-Follow [Backups and updates](./operations.md). Pulling an image does not
-replace a running container until you recreate it. Avoid automatic updates
-if you want to choose when database migrations run.
+Keep the printed key private. Sign in at `http://localhost:3000` with the
+password and choose **Upload files**. To index a folder, add both a read-only
+mount and a [source](./library.md) when creating the container.
 
-To build an image yourself, see [Nix](./nix.md).
+## Run without the player
+
+Add `-e SHPROTIFY_WEB__ENABLED=false` before `"$image"`. Check the health
+endpoint even when the root URL returns 404. Compose users can set the same
+variable to `"false"` under `environment` and pin the image via
+`SHPROTIFY_IMAGE` in `.env`. [Back up](./operations.md) before replacing the
+container.

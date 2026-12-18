@@ -4,6 +4,9 @@ If an album title looks wrong or a track is missing its cover, an
 administrator can fix it in the Shprotify catalog. Start with the source
 that suits what you want to change.
 
+Use these editing tools for managed music. For external music update the file
+tags and [rescan](./library.md).
+
 ## Where the data comes from
 
 | Source | What you can get |
@@ -20,38 +23,18 @@ one from a file with online lookup turned off.
 
 ## Genres and release years
 
-A scan fills missing recording genres and edition years from file tags.
-Run a normal library scan after upgrading to pick up these tags from
-existing files. A recording can have multiple genres. Set its first
-release year in **Edit metadata** or select it when confirming a
-MusicBrainz match that supplies it. Edit an edition's year on the
-release page. Later scans preserve manual changes.
+Check genres and the original release year on the recording. Edit the year of a
+particular edition on the release page.
 
 ## Enable MusicBrainz lookup
 
-Replace `you@example.org` with your own contact address. Shprotify sends
-it in the `User-Agent` header so MusicBrainz can reach you if there's a
-problem with your requests. Searching requires no API key.
+Provide an operator contact. The server adds its version to requests. Regular
+scans stay local.
 
-::: code-group
-```yaml [Compose]
-# Under environment for the shprotify service
-SHPROTIFY_METADATA__ENABLED: "true"
-SHPROTIFY_METADATA__USER_AGENT: "shprotify/0.1.0 (mailto:you@example.org)"
-```
-```toml [TOML]
-[metadata]
-enabled = true
-user_agent = "shprotify/0.1.0 (mailto:you@example.org)"
-```
-:::
+<!--@include: @/.vitepress/config-examples.md#metadata-->
 
-If you already have a `[metadata]` section, add the settings there.
-[How to apply settings](./configuration.md)
-
-> [!NOTE]
-> These settings enable metadata and cover art lookup. Set up Last.fm
-> and other recommendation sources separately. [Find music](./discovery.md)
+After [restart](./configuration.md) administrators can search for matches.
+Enable [recommendations](./discovery.md) separately.
 
 ## Find and review a match
 
@@ -60,33 +43,6 @@ the app and start a lookup. Check the title and artist credits. For an
 album, check the edition too. Confirm the match and choose which details
 to copy. You can link an album to MusicBrainz while keeping your own
 title and credits.
-
-::: details Search for an album manually in Swagger
-[Sign in as an administrator](./quick-start.md#sign-in). Under **Releases**,
-find the album with `GET /api/v1/releases` and take its `id`. The lookup
-operations are under **Admin: Enrichment**.
-
-1. Run `POST /api/v1/metadata/{kind}/{id}/jobs` with `kind=release` and the
-   album ID. Use `{"action":"search"}` as the body to find matches for the
-   current title.
-2. Copy the job ID and open `GET /api/v1/metadata/jobs/{id}`. When the job
-   completes, you'll see the suggestions in `candidates`.
-3. Pick the match. Under **Admin: Metadata**, use
-   `GET /api/v1/metadata/release/{id}` to read the album's current `version`.
-   Then run `POST /api/v1/metadata/candidates/{id}` with the candidate ID.
-   Replace `1` below with the version you just read.
-
-   ```json
-   {"version":1,"name":false,"credits":false}
-   ```
-
-This confirms the MBID while keeping your title and artist credits.
-If the album has changed, fetch its new version and review the match
-again before applying it.
-:::
-
-Lookups, including [scheduled ones](./automation.md), produce suggestions.
-The catalog changes once you confirm a match.
 
 ## Add cover art
 
@@ -115,20 +71,7 @@ Enable online lookup as shown above, then configure the AcoustID
 application key and the server administrator's personal key.
 [AcoustID documentation](https://acoustid.org/webservice)
 
-::: code-group
-```yaml [Compose]
-# Under environment for the shprotify service
-SHPROTIFY_METADATA__ACOUSTID__APP_KEY: "YOUR_APPLICATION_KEY"
-SHPROTIFY_METADATA__ACOUSTID__USER_KEY: "YOUR_USER_KEY"
-SHPROTIFY_METADATA__ACOUSTID__FPCALC_PATH: "fpcalc"
-```
-```toml [TOML]
-[metadata.acoustid]
-app_key = "YOUR_APPLICATION_KEY"
-user_key = "YOUR_USER_KEY"
-fpcalc_path = "fpcalc"
-```
-:::
+<!--@include: @/.vitepress/config-examples.md#acoustid-->
 
 For a managed track, open **Edit metadata → MusicBrainz** and select
 **Identify by audio**. Choose a match, select the fields you want to use,

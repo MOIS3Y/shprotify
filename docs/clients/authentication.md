@@ -17,7 +17,7 @@ Authorization: Bearer TOKEN
 | Credential | When it expires | How it is revoked |
 | --- | --- | --- |
 | Password session | At `expires_at`, after 30 days by default. | `POST /api/v1/auth/logout` ends the current session. A password reset ends all the account's password sessions. |
-| Personal API key | When explicitly revoked. | An administrator revokes the account's keys. A password reset leaves them valid. |
+| Personal API key | When explicitly revoked. | The owner or an administrator can revoke a key. A password reset leaves them valid. |
 
 A session token is opaque. Read `expires_at` from the response and
 prompt the user to sign in again when the session expires. Shprotify
@@ -27,31 +27,19 @@ issues a new session on password sign-in.
 > Store the token in the operating system's credential store when available.
 > Keep it out of logs and send it only to the server that issued it.
 
-## What works before sign-in
+## Choose the credential
 
-Anyone can call `GET /api/v1/capabilities`. Use `public_catalog` to
-decide whether to offer browsing before sign-in. Personal actions and
-issuing audio links require a token. Server administration requires the
-`admin` role. Another account's private resource usually returns `404`.
-[Access settings for administrators](../guide/accounts.md)
+Call `GET /api/v1/capabilities` before sign-in. Catalog reads, search, artwork
+and personal collections require a bearer credential. A
+[public link](../guide/sharing.md) has its own guest flow.
 
-## Handle errors
+Use one key per trusted application. A key inherits the account's role. Require
+a password session for `/me/password`, `/me/profile`, `/me/keys`, writes under
+`/users` and all `/users/{id}/keys` operations. An administrator role alone
+cannot replace that session.
 
-For errors from Shprotify, branch on the HTTP status and `error.code`.
-You can show `error.message` to explain what happened. A `HEAD` response
-has no body. A failed connection or proxy response may have no JSON to parse.
+## Recover from failure
 
-| Status | What the client can do |
-| --- | --- |
-| `400`, `413`, `415` | Check the request parameters, body size or content type. |
-| `401` | Prompt for sign-in if the token is no longer valid. |
-| `403` | Explain what permission the action requires. |
-| `404` | Show that the resource is unavailable. |
-| `409` | Reload stale versioned data, or check why a background operation conflicts. |
-| `422` | Show which values need to change. |
-| `429` | Wait before retrying. Use `Retry-After` when present. |
-| `5xx` | Show a server failure and let the listener try again later. |
-
-A successful status request may still report a failed job. Check the job's
-own outcome. If the response to a write was lost, check whether the server
-saved it before retrying.
+On `401` check whether a temporary ticket expired before clearing the user's
+session. On `403` check role and credential type. Treat network failures
+separately from [API errors](../reference/errors.md).

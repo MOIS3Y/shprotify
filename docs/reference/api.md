@@ -1,19 +1,14 @@
-# API reference
+# HTTP API
 
-All application operations live under `/api/v1/`. This index is generated
-from an exported schema of the actual server, preserving Swagger's groups.
-Search by path, method or English operation summary.
+Use [first requests](../clients/overview.md) for a working example. Search this
+index by method, URL, operation ID or English summary. Groups and descriptions
+come from the server.
 
-- [Download OpenAPI JSON](/openapi.json) for request/response schemas,
-  error responses, parameter types and code generation.
-- Enable `docs.enabled` on an instance for interactive Swagger at `/docs`
-  and its live schema at `/openapi.json`. They are absent when disabled.
-- Read the [client guide](../clients/overview.md) for complete workflows.
+[Download OpenAPI JSON](/openapi.json) · [Credentials](../clients/authentication.md) · [Errors](./errors.md)
 
-The static schema represents the default **public catalog** policy.
-An instance with `library.public_catalog = false` requires bearer auth for
-catalog reads; its live schema reflects that setting. "Public by default"
-does not bypass per-resource rules. Personal and administrator operations
-still require the appropriate credentials.
+To enable Swagger UI on your own server, set `docs.enabled = true` in TOML and
+restart. Open `/docs` or fetch `/openapi.json`. Both routes are disabled by
+default. Some query parameter types are missing from the current schema.
+Validate references before generating a client.
 
 <ApiReference />
