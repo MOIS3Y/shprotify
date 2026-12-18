@@ -13,6 +13,7 @@ pub(crate) use shared::{
 };
 pub(crate) use wishlist::WishlistPage;
 
+use crate::i18n::tr;
 use picks::CollectionContents;
 use shared::CountryPicker;
 
@@ -52,10 +53,10 @@ impl ExternalCollection {
     /// Label the source independently of the current selection.
     fn title(self) -> &'static str {
         match self {
-            Self::Personal => "ListenBrainz picks",
-            Self::CountryChart => "Country Charts",
-            Self::GenreMix => "Genre Mixes",
-            Self::Trending => "Trending Playlists",
+            Self::Personal => tr("discovery-listenbrainz-picks"),
+            Self::CountryChart => tr("discovery-country-charts"),
+            Self::GenreMix => tr("discovery-genre-mixes"),
+            Self::Trending => tr("discovery-trending-playlists"),
         }
     }
 
@@ -63,13 +64,15 @@ impl ExternalCollection {
     fn description(self) -> &'static str {
         match self {
             Self::Personal => {
-                "Discover music beyond your library, based on the tracks and genres you enjoy."
+                tr("discovery-discover-music-beyond-your-library-based")
             }
             Self::CountryChart => {
-                "The most-played songs by country on Apple Music."
+                tr("discovery-the-most-played-songs-by-country")
             }
-            Self::GenreMix => "Explore tracks by genre with ListenBrainz.",
-            Self::Trending => "Editorial playlists from Deezer.",
+            Self::GenreMix => {
+                tr("discovery-explore-tracks-by-genre-with-listenbrainz")
+            }
+            Self::Trending => tr("discovery-editorial-playlists-from-deezer"),
         }
     }
 }
@@ -84,11 +87,11 @@ pub(crate) fn BeyondLibrary() -> Element {
         div { class: "external-discovery",
             Card { class: "for-you-wave personal-picks",
                 div { class: "for-you-wave-copy",
-                    h2 { "Personal Picks" }
-                    p { "Find music beyond your library based on what you listen to and like." }
+                    h2 { {tr("discovery-personal-picks")} }
+                    p { {tr("discovery-find-music-beyond-your-library-based")} }
                     {query_view(query, |picks| rsx! {
                         if picks.providers.is_empty() {
-                            p { "Ask your server administrator to enable a recommendation source." }
+                            p { {tr("discovery-ask-your-server-administrator-to-enable")} }
                         } else {
                             div { class: "picks-source-actions",
                                 Link { to: Route::ListenBrainzPicks {}, class: "picks-source-link",
@@ -104,7 +107,7 @@ pub(crate) fn BeyondLibrary() -> Element {
                 }
             }
             section { class: "mix-shelf", aria_labelledby: "beyond-mixes",
-                h2 { id: "beyond-mixes", "Mixes" }
+                h2 { id: "beyond-mixes", {tr("discovery-mixes")} }
                 div { class: "mix-grid",
                     for (collection, route) in [
                         (ExternalCollection::CountryChart, Route::CountryCharts {}),
@@ -119,7 +122,7 @@ pub(crate) fn BeyondLibrary() -> Element {
                                 h3 { {collection.title()} }
                                 p { {collection.description()} }
                                 Link { class: "for-you-link", to: route,
-                                    "View mix"
+                                    {tr("discovery-view-mix")}
                                     ArrowRight { size: "1rem" }
                                 }
                             }
@@ -147,10 +150,10 @@ pub(crate) fn country_charts() -> Element {
 fn CollectionPage(collection: ExternalCollection) -> Element {
     rsx! {
         section { class: "for-you-page tracks-page",
-            nav { aria_label: "External recommendations",
+            nav { aria_label: tr("discovery-external-recommendations"),
                 Link { to: Route::BeyondLibrary {}, class: "for-you-link",
                     ArrowLeft { size: "1rem" }
-                    "Beyond your library"
+                    {tr("library-beyond-your-library")}
                 }
             }
             if collection == ExternalCollection::CountryChart {
@@ -182,8 +185,8 @@ fn provider_label(provider: &str) -> &'static str {
         "apple-music" => "Apple Music",
         "deezer" => "Deezer",
         "musicbrainz" => "MusicBrainz",
-        "manual" => "Open source",
-        _ => "External source",
+        "manual" => tr("discovery-open-source"),
+        _ => tr("discovery-external-source"),
     }
 }
 
@@ -217,13 +220,16 @@ fn use_copy_track(artists: &str, title: &str) -> Callback<()> {
             if let Some(writing) = writing
                 && JsFuture::from(writing).await.is_ok()
             {
-                toast.success("Track copied".into(), ToastOptions::new());
+                toast.success(
+                    tr("discovery-track-copied").into(),
+                    ToastOptions::new(),
+                );
             } else {
                 toast.error(
-                    "Could not copy track".into(),
-                    ToastOptions::new().description(
-                        "Select the artist and title to copy them manually.",
-                    ),
+                    tr("discovery-could-not-copy-track").into(),
+                    ToastOptions::new().description(tr(
+                        "discovery-select-the-artist-and-title-to",
+                    )),
                 );
             }
         });

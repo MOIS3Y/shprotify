@@ -1,5 +1,6 @@
 //! Paged results, candidate actions, previews and radio controls.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     Bookmark, BookmarkCheck, CircleAlert, Compass, Copy, EllipsisVertical,
@@ -79,30 +80,30 @@ pub(super) fn Recommendations(
         .filter(|(start, _)| *start == offset())
         .map(|(_, page)| page);
     rsx! {
-        section { class: "external-results", aria_label: "Recommended music",
+        section { class: "external-results", aria_label: tr("discovery-recommended-music"),
             if let Some(page) = page {
                 if page.items.is_empty() {
                     if collection == ExternalCollection::Personal {
                         EmptyState {
-                            title: "No picks yet",
+                            title: tr("discovery-no-picks-yet"),
                             icon: rsx! { Compass { size: "1.25rem" } },
-                            p { "No recommendations outside your library were found." }
+                            p { {tr("discovery-no-recommendations-outside-your-library-were")} }
                         }
                     } else {
-                        p { class: "muted", "No tracks are available for this selection." }
+                        p { class: "muted", {tr("discovery-no-tracks-are-available-for-this")} }
                     }
                 } else {
                     div { class: "table-frame recommendation-frame", tabindex: "0",
-                        role: "region", aria_label: "Recommendations",
+                        role: "region", aria_label: tr("discovery-recommendations"),
                         table { class: "catalog-table recommendation-table", role: "table",
                             thead { role: "rowgroup", tr { role: "row",
-                                for label in ["Track", "Artist", "Release", "Duration"] {
+                                for label in [tr("library-track"), tr("library-artist"), tr("library-release"), tr("library-duration")] {
                                     th { scope: "col", "{label}" }
                                 }
                                 if collection == ExternalCollection::Personal {
-                                    th { scope: "col", "Why this track" }
+                                    th { scope: "col", {tr("discovery-why-this-track")} }
                                 }
-                                th { scope: "col", "Actions" }
+                                th { scope: "col", {tr("library-actions")} }
                             } }
                             tbody { role: "rowgroup",
                                 for (index, item) in page.items.iter().enumerate() {
@@ -148,10 +149,10 @@ fn row_position(collection: ExternalCollection, index: usize) -> usize {
 fn RecommendationSkeleton() -> Element {
     rsx! {
         div { class: "table-frame recommendation-frame recommendation-skeleton",
-            role: "status", aria_label: "Loading tracks",
+            role: "status", aria_label: tr("discovery-loading-tracks"),
             table { class: "catalog-table recommendation-table", aria_hidden: "true",
                 thead { tr {
-                    for label in ["Track", "Artist", "Release", "Duration", "Actions"] {
+                    for label in [tr("library-track"), tr("library-artist"), tr("library-release"), tr("library-duration"), tr("library-actions")] {
                         th { "{label}" }
                     }
                 } }
@@ -206,9 +207,9 @@ fn CandidateRow(
     let reaction = feedback.reaction;
     let wanted = feedback.wanted;
     let label = if wanted {
-        "Remove from wishlist"
+        tr("library-remove-from-wishlist")
     } else {
-        "Save to wishlist"
+        tr("library-save-to-wishlist")
     };
     let in_library = library_route(&item);
     let candidate = item.candidate;
@@ -253,9 +254,9 @@ fn CandidateRow(
     let action_label = move |action: PickAction| {
         if radio_reactions && action == PickAction::Dislike {
             if reaction == Some(Reaction::Dislike) {
-                "Include in future radio queues"
+                tr("discovery-include-in-future-radio-queues")
             } else {
-                "Skip in future radio queues"
+                tr("discovery-skip-in-future-radio-queues")
             }
         } else {
             action.label()
@@ -296,7 +297,7 @@ fn CandidateRow(
                 }
                 if let Some(route) = in_library {
                     Link { class: "for-you-link external-library-link",
-                        to: route, "In your library"
+                        to: route, {tr("discovery-in-your-library")}
                     }
                 }
                 if let Some(text) = error() {
@@ -323,12 +324,12 @@ fn CandidateRow(
                                     r#as: move |attributes: Vec<Attribute>| rsx! {
                                         a { class: "external-provider-link", href: url.clone(),
                                             target: "_blank", rel: "noopener noreferrer",
-                                            aria_label: "Open on {provider}", ..attributes,
+                                            aria_label: crate::i18n::msg!("discovery-open-provider","provider"=>provider.to_string()), ..attributes,
                                             ExternalLink { size: "1rem" }
                                         }
                                     }
                                 }
-                                TooltipContent { class: "history-tooltip", "Open on {provider}" }
+                                TooltipContent { class: "history-tooltip", {crate::i18n::msg!("discovery-open-provider","provider"=>provider.to_string())} }
                             }
                         }
                         for action in actions.into_iter().flatten() {
@@ -355,7 +356,7 @@ fn CandidateRow(
                         DropdownMenu { class: "track-menu external-row-menu",
                             DropdownMenuTrigger {
                                 class: "icon-button track-menu-trigger",
-                                aria_label: "More track actions",
+                                aria_label: tr("player-more-track-actions"),
                                 EllipsisVertical { size: "1rem" }
                             }
                             DropdownMenuContent { class: "track-menu-popup",
@@ -382,7 +383,7 @@ fn CandidateRow(
                                             }
                                         },
                                         ExternalLink { size: "1rem" }
-                                        "Open on {provider}"
+                                        {crate::i18n::msg!("discovery-open-provider","provider"=>provider.to_string())}
                                     }
                                 }
                             }
@@ -404,7 +405,7 @@ fn RecommendationReason(reason: String) -> Element {
             TooltipTrigger {
                 r#as: move |attributes: Vec<Attribute>| rsx! {
                     button { r#type: "button", class: "recommendation-reason-trigger",
-                        aria_label: "Why this track",
+                        aria_label: tr("discovery-why-this-track"),
                         onclick: move |_| visible.set(Some(true)),
                         ..attributes,
                         CircleAlert { size: ".875rem" }
@@ -430,9 +431,9 @@ impl PickAction {
     /// Give icon-only recommendation actions accessible names.
     fn label(self) -> &'static str {
         match self {
-            Self::Like => "Like recommendation",
-            Self::Dislike => "Dislike recommendation",
-            Self::Copy => "Copy artist and title",
+            Self::Like => tr("discovery-like-recommendation"),
+            Self::Dislike => tr("discovery-dislike-recommendation"),
+            Self::Copy => tr("discovery-copy-artist-and-title"),
         }
     }
 
@@ -474,14 +475,14 @@ pub(crate) fn PickPreview(
     let mut open = use_signal(|| false);
     let toast = use_toast();
     let label = if save {
-        "Save to library"
+        tr("discovery-save-to-library")
     } else {
-        "Preview track"
+        tr("discovery-preview-track")
     };
     let dialog_title = if save {
-        "Save recommendation"
+        tr("discovery-save-recommendation")
     } else {
-        "Preview recommendation"
+        tr("discovery-preview-recommendation")
     };
     rsx! {
         Button {
@@ -504,7 +505,7 @@ pub(crate) fn PickPreview(
                     Ok(job) => job_id.set(Some(job.id)),
                     Err(error) => {
                         open.set(false);
-                        toast.error("Could not prepare preview".into(),
+                        toast.error(tr("discovery-could-not-prepare-preview").into(),
                             ToastOptions::new().description(message(&error)));
                     }
                 }
@@ -514,7 +515,7 @@ pub(crate) fn PickPreview(
         if open() {
             ReviewFlow {
                 title: dialog_title, job_id, preserve_preview: save,
-                pending_label: "Finding audio on YouTube…",
+                pending_label: tr("discovery-finding-audio-on-youtube"),
                 on_changed: move |_| {
                     open.set(false);
                     job_id.set(None);
@@ -565,17 +566,17 @@ fn RadioReaction(
     let pressed = item.feedback.reaction == reaction;
     let reaction_label = if shared && dislike {
         if pressed {
-            "Include in future radio queues"
+            tr("discovery-include-in-future-radio-queues")
         } else {
-            "Skip in future radio queues"
+            tr("discovery-skip-in-future-radio-queues")
         }
     } else {
         action.label()
     };
     let label = if item.feedback.wanted {
-        "Remove from wishlist"
+        tr("library-remove-from-wishlist")
     } else {
-        "Add to wishlist"
+        tr("discovery-add-to-wishlist")
     };
     rsx! {
         button { class: "icon-button", aria_label: reaction_label, title: reaction_label,

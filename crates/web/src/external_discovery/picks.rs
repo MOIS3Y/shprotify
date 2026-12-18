@@ -1,5 +1,6 @@
 //! Personal ListenBrainz feed, eligibility notices and refresh jobs.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{CircleAlert, Compass, Pause, Play, RefreshCw};
 use dioxus_primitives::tooltip::{Tooltip, TooltipContent, TooltipTrigger};
@@ -43,13 +44,16 @@ pub(super) fn CollectionContents() -> Element {
                 .await?;
             let notice = if !picks.provider_enabled {
                 Some(
-                    "Ask your server administrator to enable ListenBrainz."
+                    tr("discovery-ask-your-server-administrator-to-enable-alt")
                         .into(),
                 )
             } else if !picks.has_taste {
-                Some("Add tracks with genres or linked artists to your library to get your first picks.".into())
+                Some(tr("discovery-add-tracks-with-genres-or-linked").into())
             } else if picks.needs_artist_link {
-                Some("Personal Picks needs track genres or a MusicBrainz link for an artist.".into())
+                Some(
+                    tr("discovery-personal-picks-needs-track-genres-or")
+                        .into(),
+                )
             } else {
                 None
             };
@@ -97,7 +101,7 @@ pub(super) fn CollectionContents() -> Element {
         } else if let Some(status) = status {
             if let Some(notice) = status.notice.as_deref() {
                 EmptyState {
-                    title: "No picks yet",
+                    title: tr("discovery-no-picks-yet"),
                     icon: rsx! { Compass { size: "1.25rem" } },
                     p { "{notice}" }
                 }
@@ -139,13 +143,13 @@ fn CollectionHeading(
     let enabled = notice.is_none();
     let title = ExternalCollection::Personal.title();
     let button_label = if generated {
-        "Refresh picks"
+        tr("discovery-refresh-picks")
     } else {
-        "Load picks"
+        tr("discovery-load-picks")
     };
     let refresh_status = rsx! {
         if let Some(job) = running.as_ref() {
-            RefreshStatus { key: "{job.id}", id: job.id, initial: job.progress, fallback: "Finding new picks…",
+            RefreshStatus { key: "{job.id}", id: job.id, initial: job.progress, fallback: tr("discovery-finding-new-picks"),
                 panel: true,
                 on_finish: move |_| {
                     pending.set(None);
@@ -153,7 +157,7 @@ fn CollectionHeading(
                 }
             }
         } else if submitting() {
-            PicksProgressPanel { label: "Starting refresh…" }
+            PicksProgressPanel { label: tr("discovery-starting-refresh") }
         }
     };
     let start = use_callback(move |()| {
@@ -180,7 +184,10 @@ fn CollectionHeading(
                 }
                 Ok(_) => on_finish.call(()),
                 Err(err) if err.is_conflict() => {
-                    error.set(Some("A refresh is running or recently finished. Try again shortly.".into()));
+                    error.set(Some(
+                        tr("discovery-a-refresh-is-running-or-recently")
+                            .into(),
+                    ));
                 }
                 Err(err) => error.set(Some(message(&err))),
             }
@@ -201,7 +208,7 @@ fn CollectionHeading(
             && let Some(job) = &failed
         {
             p { role: "status", class: "error",
-                {job.message.as_deref().unwrap_or("The previous refresh did not finish.")}
+                {job.message.as_deref().unwrap_or(tr("discovery-the-previous-refresh-did-not-finish"))}
             }
         }
     };
@@ -213,7 +220,7 @@ fn CollectionHeading(
                     if generated && let Some(notice) = notice {
                         p { "{notice}" }
                     } else {
-                        p { "Discover music beyond your library, based on the tracks and genres you enjoy." }
+                        p { {tr("discovery-discover-music-beyond-your-library-based")} }
                     }
                     div { class: "picks-refresh-actions",
                         if audio_enabled {
@@ -221,15 +228,15 @@ fn CollectionHeading(
                                 onclick: move |_| {
                                     if let Some(feed) = feed_id { player.play_picks(app, feed); }
                                 },
-                                if playing { Pause { size: "1rem" } "Pause picks" }
-                                else { Play { size: "1rem" } "Play picks" }
+                                if playing { Pause { size: "1rem" } {tr("discovery-pause-picks")} }
+                                else { Play { size: "1rem" } {tr("discovery-play-picks")} }
                             }
                         }
                         {refresh}
                         if !warnings.is_empty() {
                             Tooltip {
                                 TooltipTrigger { class: "picks-warning-icon",
-                                    aria_label: "Last refresh warning",
+                                    aria_label: tr("discovery-last-refresh-warning"),
                                     CircleAlert { size: "1.1rem" }
                                 }
                                 TooltipContent { class: "picks-warning-tooltip",
@@ -255,14 +262,14 @@ fn CollectionHeading(
 fn PicksProgressPanel(
     label: String,
     #[props(default)] counts: Option<(usize, usize)>,
-    #[props(default = "ListenBrainz sources checked")]
+    #[props(default = tr("discovery-listenbrainz-sources-checked"))]
     progress_label: &'static str,
 ) -> Element {
     rsx! {
         div { class: "scan-live picks-progress-panel",
             div { class: "scan-live-heading",
-                strong { "Refreshing picks" }
-                span { class: "scan-state", "data-status": "running", "Running" }
+                strong { {tr("discovery-refreshing-picks")} }
+                span { class: "scan-state", "data-status": "running", {tr("discovery-running")} }
             }
             PicksSpinner { label }
             if let Some((checked, total)) = counts {
@@ -318,10 +325,11 @@ fn RefreshStatus(
     let phase = progress();
     let label = match phase {
         Some(DiscoveryProgress::Profile) => {
-            "Getting to know your music taste…".into()
+            tr("discovery-getting-to-know-your-music-taste").into()
         }
         Some(DiscoveryProgress::Sources { checked, total }) => format!(
-            "Looking for tracks on ListenBrainz · {checked} of {total} sources checked"
+            "{} · {checked} / {total}",
+            tr("discovery-listenbrainz-sources-checked")
         ),
         Some(DiscoveryProgress::Metadata {
             checked,
@@ -329,32 +337,32 @@ fn RefreshStatus(
             retrying,
         }) if total > 0 => {
             let action = if retrying {
-                "Retrying missing track details"
+                tr("discovery-retrying-missing-track-details")
             } else {
-                "Getting the track details"
+                tr("discovery-getting-the-track-details")
             };
-            format!("{action} · {checked} of {total} recordings checked")
+            format!("{action} · {checked} / {total}")
         }
         Some(DiscoveryProgress::Metadata { .. }) => {
-            "Getting the track details…".into()
+            tr("discovery-getting-the-track-details-alt").into()
         }
         Some(DiscoveryProgress::Ranking) => {
-            "Putting your picks together…".into()
+            tr("discovery-putting-your-picks-together").into()
         }
         None => fallback.into(),
     };
     let progress_label =
         if matches!(phase, Some(DiscoveryProgress::Metadata { .. })) {
-            "Recording details checked"
+            tr("discovery-recording-details-checked")
         } else {
-            "ListenBrainz sources checked"
+            tr("discovery-listenbrainz-sources-checked")
         };
     rsx! {
         if let Some(text) = error() {
             p { role: "alert", class: "error", "{text}" }
             Button { variant: ButtonVariant::Outline,
                 onclick: move |_| { error.set(None); poll.restart(); },
-                "Check refresh status"
+                {tr("discovery-check-refresh-status")}
             }
         } else {
             if panel {

@@ -1,5 +1,6 @@
 //! Live catalog genre shelves and their paginated recordings.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{ArrowRight, Music2};
 use shprotify_core::GenreCollection;
@@ -27,11 +28,11 @@ pub(super) fn GenreShelf() -> Element {
         }
         rsx! {
             section { class: "mix-shelf", aria_labelledby: "genre-shelf",
-                h2 { id: "genre-shelf", "Genres" }
+                h2 { id: "genre-shelf", {tr("discovery-genres")} }
                 GenreCards { items: page.items.clone() }
                 if page.has_more {
                     Link { class: "for-you-link", to: Route::GenreCollections {},
-                        "View all genres"
+                        {tr("discovery-view-all-genres")}
                         ArrowRight { size: "1rem" }
                     }
                 }
@@ -51,10 +52,10 @@ pub(crate) fn GenreIndex() -> Element {
     rsx! {
         section { class: "for-you-page",
             super::BackToForYou {}
-            h1 { "Genres" }
+            h1 { {tr("discovery-genres")} }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
-                    p { class: "muted", "No tracks with genres on this page." }
+                    p { class: "muted", {tr("discovery-no-tracks-with-genres-on-this")} }
                 } else {
                     GenreCards { items: page.items.clone() }
                 }
@@ -76,10 +77,10 @@ fn GenreCards(items: Vec<GenreCollection>) -> Element {
                     }
                     div { class: "mix-preview-copy",
                         h3 { "{genre.name}" }
-                        p { "{genre.recording_count} tracks" }
+                        p { {crate::i18n::msg!("library-track-count","count"=>genre.recording_count)} }
                         Link { class: "for-you-link",
                             to: Route::GenreDetail { id: genre.id },
-                            "View mix"
+                            {tr("discovery-view-mix")}
                             ArrowRight { size: "1rem" }
                         }
                     }
@@ -114,7 +115,7 @@ pub(crate) fn GenrePage(id: i64) -> Element {
     rsx! {
         section { class: "for-you-page",
             DetailNavigation { layout: Some(LayoutSection::Mixes),
-                Link { to: Route::GenreCollections {}, "Back to genres" }
+                Link { to: Route::GenreCollections {}, {tr("discovery-back-to-genres")} }
             }
             {query_view(query, |page| {
                 let name = &page.genre.name;
@@ -124,13 +125,13 @@ pub(crate) fn GenrePage(id: i64) -> Element {
                     Card { class: "for-you-wave mix-hero",
                         div { class: "for-you-wave-copy",
                             h1 { "{name}" }
-                            p { "{count} tracks in your library" }
+                            p { {tr("discovery-in-your-library")} " · " {crate::i18n::msg!("library-track-count","count"=>count)} }
                             PlayCollection { group: CatalogGroup::Genre(id), available: count > 0 }
                         }
                         div { class: "for-you-wave-art", aria_hidden: "true", Music2 { size: "3.25rem" } }
                     }
                     if items.is_empty() {
-                        p { class: "muted", "No tracks in this genre on this page." }
+                        p { class: "muted", {tr("discovery-no-tracks-in-this-genre-on")} }
                     } else if grid {
                         {recording_grid(items, false)}
                     } else {

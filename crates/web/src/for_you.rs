@@ -2,6 +2,7 @@
 
 pub(crate) mod genres;
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, ArrowRight, CalendarDays, Car, CircleQuestionMark, CloudMoon,
@@ -31,24 +32,28 @@ impl Mix {
     /// Use a consistent heading for the mix and its entry card.
     fn title(self) -> &'static str {
         match self {
-            Self::Rediscover => "Rediscover",
-            Self::Unheard => "Unheard",
-            Self::Daily => "Daily Mix",
-            Self::Personal(PersonalMix::MostPlayed) => "Most Played",
-            Self::Personal(PersonalMix::OnRepeat) => "On Repeat",
-            Self::Personal(PersonalMix::FavoriteArtists) => "Favorite Artists",
-            Self::Mood(Mood::Calm) => "Calm",
-            Self::Mood(Mood::Energetic) => "Energetic",
-            Self::Mood(Mood::Melancholic) => "Melancholic",
-            Self::Mood(Mood::Cheerful) => "Good Mood",
-            Self::Mood(Mood::OnTheRoad) => "On the Road",
-            Self::Mood(Mood::Focus) => "Focus",
-            Self::Mood(Mood::NightMix) => "Night Mix",
-            Self::Mood(Mood::Workout) => "Workout",
-            Self::Mood(Mood::Dark) => "Dark",
-            Self::Mood(Mood::Party) => "Party",
-            Self::Mood(Mood::Cinematic) => "Cinematic",
-            Self::Mood(Mood::Romantic) => "Romantic",
+            Self::Rediscover => tr("discovery-rediscover"),
+            Self::Unheard => tr("discovery-unheard"),
+            Self::Daily => tr("discovery-daily-mix"),
+            Self::Personal(PersonalMix::MostPlayed) => {
+                tr("discovery-most-played")
+            }
+            Self::Personal(PersonalMix::OnRepeat) => tr("discovery-on-repeat"),
+            Self::Personal(PersonalMix::FavoriteArtists) => {
+                tr("discovery-favorite-artists")
+            }
+            Self::Mood(Mood::Calm) => tr("discovery-calm"),
+            Self::Mood(Mood::Energetic) => tr("discovery-energetic"),
+            Self::Mood(Mood::Melancholic) => tr("discovery-melancholic"),
+            Self::Mood(Mood::Cheerful) => tr("discovery-good-mood"),
+            Self::Mood(Mood::OnTheRoad) => tr("discovery-on-the-road"),
+            Self::Mood(Mood::Focus) => tr("discovery-focus"),
+            Self::Mood(Mood::NightMix) => tr("discovery-night-mix"),
+            Self::Mood(Mood::Workout) => tr("discovery-workout"),
+            Self::Mood(Mood::Dark) => tr("nav-dark"),
+            Self::Mood(Mood::Party) => tr("discovery-party"),
+            Self::Mood(Mood::Cinematic) => tr("discovery-cinematic"),
+            Self::Mood(Mood::Romantic) => tr("discovery-romantic"),
         }
     }
 
@@ -56,35 +61,55 @@ impl Mix {
     fn description(self) -> &'static str {
         match self {
             Self::Rediscover => {
-                "Favorites without a counted play in the last 30 days."
+                tr("discovery-favorites-without-a-counted-play-in")
             }
             Self::Unheard => {
-                "Library tracks without a counted play in your history."
+                tr("discovery-library-tracks-without-a-counted-play")
             }
-            Self::Daily => "A fresh selection from your library each day.",
+            Self::Daily => tr("discovery-a-fresh-selection-from-your-library"),
             Self::Personal(PersonalMix::MostPlayed) => {
-                "Your most-played tracks in the last 90 days."
+                tr("discovery-your-most-played-tracks-in-the")
             }
             Self::Personal(PersonalMix::OnRepeat) => {
-                "Tracks you came back to on different days in the last two weeks."
+                tr("discovery-tracks-you-came-back-to-on")
             }
             Self::Personal(PersonalMix::FavoriteArtists) => {
-                "Music to explore from artists you like."
+                tr("discovery-music-to-explore-from-artists-you")
             }
-            Self::Mood(Mood::Calm) => "Easygoing tracks from your library.",
+            Self::Mood(Mood::Calm) => {
+                tr("discovery-easygoing-tracks-from-your-library")
+            }
             Self::Mood(Mood::Energetic) => {
-                "High-energy tracks from your library."
+                tr("discovery-high-energy-tracks-from-your-library")
             }
-            Self::Mood(Mood::Melancholic) => "Music for a reflective mood.",
-            Self::Mood(Mood::Cheerful) => "Bright, uplifting tracks.",
-            Self::Mood(Mood::OnTheRoad) => "Music to take on a journey.",
-            Self::Mood(Mood::Focus) => "A backdrop for focused work.",
-            Self::Mood(Mood::NightMix) => "Relaxed tracks for late hours.",
-            Self::Mood(Mood::Workout) => "Music to keep moving.",
-            Self::Mood(Mood::Dark) => "Brooding, atmospheric sounds.",
-            Self::Mood(Mood::Party) => "Tracks for a lively room.",
-            Self::Mood(Mood::Cinematic) => "Music with a soundtrack feel.",
-            Self::Mood(Mood::Romantic) => "Warm tracks for a romantic mood.",
+            Self::Mood(Mood::Melancholic) => {
+                tr("discovery-music-for-a-reflective-mood")
+            }
+            Self::Mood(Mood::Cheerful) => {
+                tr("discovery-bright-uplifting-tracks")
+            }
+            Self::Mood(Mood::OnTheRoad) => {
+                tr("discovery-music-to-take-on-a-journey")
+            }
+            Self::Mood(Mood::Focus) => {
+                tr("discovery-a-backdrop-for-focused-work")
+            }
+            Self::Mood(Mood::NightMix) => {
+                tr("discovery-relaxed-tracks-for-late-hours")
+            }
+            Self::Mood(Mood::Workout) => tr("discovery-music-to-keep-moving"),
+            Self::Mood(Mood::Dark) => {
+                tr("discovery-brooding-atmospheric-sounds")
+            }
+            Self::Mood(Mood::Party) => {
+                tr("discovery-tracks-for-a-lively-room")
+            }
+            Self::Mood(Mood::Cinematic) => {
+                tr("discovery-music-with-a-soundtrack-feel")
+            }
+            Self::Mood(Mood::Romantic) => {
+                tr("discovery-warm-tracks-for-a-romantic-mood")
+            }
         }
     }
 
@@ -135,14 +160,14 @@ impl Mix {
 pub(crate) fn ForYouPage(#[props(default)] beyond: bool) -> Element {
     rsx! {
         section { class: "for-you-page",
-            h1 { "For You" }
+            h1 { {tr("nav-for-you")} }
             Tabs { default_value: if beyond { "beyond" } else { "library" },
-                TabList { class: "for-you-tabs", aria_label: "Recommendations",
+                TabList { class: "for-you-tabs", aria_label: tr("discovery-recommendations"),
                     TabTrigger { value: "library", index: 0usize, id: "for-you-library-tab",
-                        "From your library"
+                        {tr("library-from-your-library")}
                     }
                     TabTrigger { value: "beyond", index: 1usize, id: "for-you-beyond-tab",
-                        "Beyond your library"
+                        {tr("library-beyond-your-library")}
                     }
                 }
                 TabContent { value: "beyond", index: 1usize, class: "for-you-panel", aria_labelledby: "for-you-beyond-tab",
@@ -151,7 +176,7 @@ pub(crate) fn ForYouPage(#[props(default)] beyond: bool) -> Element {
                 TabContent { value: "library", index: 0usize, class: "for-you-panel", aria_labelledby: "for-you-library-tab",
                     WaveCard {}
                     section { class: "mix-shelf",
-                        h2 { "Mixes" }
+                        h2 { {tr("discovery-mixes")} }
                         div { class: "mix-grid library-mix-grid",
                             MixPreview { mix: Mix::Rediscover }
                             MixPreview { mix: Mix::Unheard }
@@ -179,18 +204,18 @@ fn WaveCard() -> Element {
     rsx! {
         Card { class: "for-you-wave",
             div { class: "for-you-wave-copy",
-                h2 { "My Wave" }
-                p { "A continuous mix from your library that adapts to what you listen to and like." }
+                h2 { {tr("discovery-my-wave")} }
+                p { {tr("discovery-a-continuous-mix-from-your-library")} }
                 Button {
                     variant: if active { ButtonVariant::Outline } else { ButtonVariant::Primary },
                     disabled: player.busy(),
                     onclick: move |_| async move { player.toggle_wave(app).await },
                     if active {
                         Square { size: "1rem" }
-                        "Stop wave"
+                        {tr("discovery-stop-wave")}
                     } else {
                         Play { size: "1rem" }
-                        "Start wave"
+                        {tr("discovery-start-wave")}
                     }
                 }
             }
@@ -215,22 +240,30 @@ struct MixContent {
 /// Explain what can populate this mix when no tracks are available.
 fn mix_message(mix: Mix, status: Option<MoodStatus>) -> &'static str {
     match status {
-        Some(MoodStatus::Hidden) => "This mix is disabled on this server.",
-        Some(MoodStatus::Disabled) => "Mood analysis is disabled.",
-        Some(MoodStatus::Analyzing) => "Analyzing the library…",
-        Some(MoodStatus::Unanalyzed) => "Waiting for audio analysis.",
-        Some(MoodStatus::Ready) => "No tracks match this mood yet.",
+        Some(MoodStatus::Hidden) => {
+            tr("discovery-this-mix-is-disabled-on-this")
+        }
+        Some(MoodStatus::Disabled) => {
+            tr("discovery-mood-analysis-is-disabled")
+        }
+        Some(MoodStatus::Analyzing) => tr("discovery-analyzing-the-library"),
+        Some(MoodStatus::Unanalyzed) => {
+            tr("discovery-waiting-for-audio-analysis")
+        }
+        Some(MoodStatus::Ready) => {
+            tr("discovery-no-tracks-match-this-mood-yet")
+        }
         None => match mix {
             Mix::Personal(PersonalMix::MostPlayed) => {
-                "Play tracks to fill this mix."
+                tr("discovery-play-tracks-to-fill-this-mix")
             }
             Mix::Personal(PersonalMix::OnRepeat) => {
-                "Play a track on different days to see it here."
+                tr("discovery-play-a-track-on-different-days")
             }
             Mix::Personal(PersonalMix::FavoriteArtists) => {
-                "No playable tracks from liked artists yet."
+                tr("discovery-no-playable-tracks-from-liked-artists")
             }
-            _ => "No tracks in this mix yet.",
+            _ => tr("discovery-no-tracks-in-this-mix-yet"),
         },
     }
 }
@@ -317,17 +350,17 @@ fn MoodShelf() -> Element {
         }
         let statuses = mixes.iter().map(|entry| entry.mix.status);
         let message = if statuses.clone().any(|s| s == MoodStatus::Analyzing) {
-            Some("Analyzing the library…")
+            Some(tr("discovery-analyzing-the-library"))
         } else if statuses.clone().all(|s| s == MoodStatus::Disabled) {
-            Some("Mood analysis is disabled on this server.")
+            Some(tr("discovery-mood-analysis-is-disabled-on-this"))
         } else if statuses.clone().all(|s| s == MoodStatus::Unanalyzed) {
-            Some("Mood mixes will appear after audio analysis.")
+            Some(tr("discovery-mood-mixes-will-appear-after-audio"))
         } else {
             None
         };
         rsx! {
             section { class: "mix-shelf",
-                h2 { "Mood Mixes" }
+                h2 { {tr("discovery-mood-mixes")} }
                 if let Some(message) = message {
                     MixStatus { message }
                 }
@@ -398,7 +431,7 @@ fn mix_card(
                 p { "{description}" }
                 if !items.is_empty() {
                     Link { class: "for-you-link", to: mix.route(),
-                        "View mix"
+                        {tr("discovery-view-mix")}
                         ArrowRight { size: "1rem" }
                     }
                 } else if !disabled {
@@ -426,7 +459,7 @@ fn BackToForYou() -> Element {
     rsx! {
         Link { to: Route::ForYou {}, class: "for-you-link",
             ArrowLeft { size: "1rem" }
-            "For You"
+            {tr("nav-for-you")}
         }
     }
 }
@@ -503,11 +536,11 @@ fn PlayMixButton(
         return rsx! {};
     }
     let label = if playing {
-        "Pause mix"
+        tr("discovery-pause-mix")
     } else if active {
-        "Resume mix"
+        tr("discovery-resume-mix")
     } else {
-        "Play mix"
+        tr("discovery-play-mix")
     };
     rsx! {
         Button {

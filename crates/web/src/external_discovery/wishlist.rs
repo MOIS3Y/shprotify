@@ -1,5 +1,6 @@
 //! Private wishlist, manual entries and audio acquisition actions.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     Bookmark, BookmarkCheck, ClipboardCheck, CloudUpload, Compass, Copy,
@@ -48,7 +49,7 @@ use super::{
 pub(crate) fn WishlistPage() -> Element {
     rsx! {
         section { class: "for-you-page tracks-page",
-            h1 { "Wishlist" }
+            h1 { {tr("nav-wishlist")} }
             WishlistItems {}
         }
     }
@@ -63,12 +64,12 @@ fn WishlistSummary(
     rsx! {
         Card { class: "for-you-wave wishlist-summary",
             div { class: "for-you-wave-copy",
-                h2 { "Saved for later" }
-                p { "Keep the music you want to explore and see what’s already in your library." }
+                h2 { {tr("discovery-saved-for-later")} }
+                p { {tr("discovery-keep-the-music-you-want-to")} }
                 if let Some((in_library, total)) = progress {
                     div { class: "wishlist-progress",
                         strong { "{in_library} / {total}" }
-                        span { "in your library" }
+                        span { {tr("discovery-in-your-library")} }
                     }
                 }
                 if let Some(on_add) = on_add {
@@ -77,7 +78,7 @@ fn WishlistSummary(
                             variant: ButtonVariant::Primary,
                             onclick: move |_| on_add.call(()),
                             Plus { size: "1rem" }
-                            "Add to wishlist"
+                            {tr("discovery-add-to-wishlist")}
                         }
                     }
                 }
@@ -115,10 +116,10 @@ fn ManualWishDialog(
             },
             DialogContent { class: "metadata-dialog", tabindex: "-1",
                 header {
-                    DialogTitle { "Add to wishlist" }
+                    DialogTitle { {tr("discovery-add-to-wishlist")} }
                     Button {
                         r#type: "button", variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        aria_label: "Close wishlist form", disabled: busy(),
+                        aria_label: tr("discovery-close-wishlist-form"), disabled: busy(),
                         onclick: move |_| on_close.call(()),
                         X { size: "1rem" }
                     }
@@ -142,13 +143,13 @@ fn ManualWishDialog(
                         match result {
                             Ok(saved) if saved.already_saved => existing.set(Some(saved)),
                             Ok(saved) => {
-                                toast.success("Added to wishlist".into(), ToastOptions::new());
+                                toast.success(tr("discovery-added-to-wishlist").into(), ToastOptions::new());
                                 on_saved.call(saved);
                             }
                             Err(failure) => error.set(Some(message(&failure))),
                         }
                     },
-                    label { r#for: "wishlist-track-title", "Track title" }
+                    label { r#for: "wishlist-track-title", {tr("discovery-track-title")} }
                     Input { id: "wishlist-track-title", value: title(), required: true,
                         disabled: busy(), maxlength: "255",
                         oninput: move |event: FormEvent| {
@@ -156,7 +157,7 @@ fn ManualWishDialog(
                             existing.set(None);
                         },
                     }
-                    label { r#for: "wishlist-track-artist", "Artist" }
+                    label { r#for: "wishlist-track-artist", {tr("library-artist")} }
                     Input { id: "wishlist-track-artist", value: artist(), required: true,
                         disabled: busy(), maxlength: "255",
                         oninput: move |event: FormEvent| {
@@ -164,12 +165,12 @@ fn ManualWishDialog(
                             existing.set(None);
                         },
                     }
-                    label { r#for: "wishlist-track-album", "Album (optional)" }
+                    label { r#for: "wishlist-track-album", {tr("discovery-album-optional")} }
                     Input { id: "wishlist-track-album", value: album(),
                         disabled: busy(), maxlength: "255",
                         oninput: move |event: FormEvent| album.set(event.value()),
                     }
-                    label { r#for: "wishlist-source-url", "Source link (optional)" }
+                    label { r#for: "wishlist-source-url", {tr("discovery-source-link-optional")} }
                     Input { id: "wishlist-source-url", r#type: "url", value: url(),
                         disabled: busy(), maxlength: "4096", placeholder: "https://",
                         oninput: move |event: FormEvent| url.set(event.value()),
@@ -178,18 +179,18 @@ fn ManualWishDialog(
                         p { class: "error", role: "alert", "{error}" }
                     }
                     if duplicate.is_some() {
-                        p { class: "muted", role: "status", "This track is already in your wishlist." }
+                        p { class: "muted", role: "status", {tr("discovery-this-track-is-already-in-your")} }
                     }
                     div { class: "metadata-footer",
                         if let Some(saved) = duplicate {
                             Button { r#type: "button", variant: ButtonVariant::Primary,
                                 onclick: move |_| on_saved.call(saved),
-                                "Show saved track"
+                                {tr("discovery-show-saved-track")}
                             }
                         } else {
                             Button { r#type: "submit", variant: ButtonVariant::Primary,
                                 disabled: busy() || title.read().trim().is_empty() || artist.read().trim().is_empty(),
-                                "Add track"
+                                {tr("discovery-add-track")}
                             }
                         }
                     }
@@ -231,30 +232,30 @@ fn WishlistItems() -> Element {
                 },
             }
         }
-        section { class: "external-results", aria_label: "Saved music",
+        section { class: "external-results", aria_label: tr("discovery-saved-music"),
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
                     EmptyState {
-                        title: if offset() == 0 { "Your wishlist is empty" } else { "No entries on this page" },
+                        title: if offset() == 0 { {tr("discovery-your-wishlist-is-empty")} } else { {tr("discovery-no-entries-on-this-page")} },
                         icon: rsx! { Compass { size: "1.25rem" } },
                         if offset() == 0 {
-                            p { "Save music you discover to find it again later." }
+                            p { {tr("discovery-save-music-you-discover-to-find")} }
                             Link { to: Route::BeyondLibrary {}, class: "for-you-link",
-                                "Explore Beyond your library"
+                                {tr("library-explore-beyond-your-library")}
                             }
                         }
                     }
                 } else {
                     div { class: "table-frame wishlist-frame",
-                        table { class: "catalog-table wishlist-table", aria_label: "Wishlist tracks",
+                        table { class: "catalog-table wishlist-table", aria_label: tr("discovery-wishlist-tracks"),
                             thead {
                                 tr {
-                                    th { scope: "col", "Track" }
-                                    th { scope: "col", "Artist" }
-                                    th { scope: "col", "Album" }
-                                    th { scope: "col", class: "table-number", "Duration" }
-                                    th { scope: "col", "Source" }
-                                    th { scope: "col", class: "wishlist-actions-cell", "Actions" }
+                                    th { scope: "col", {tr("library-track")} }
+                                    th { scope: "col", {tr("library-artist")} }
+                                    th { scope: "col", {tr("library-album")} }
+                                    th { scope: "col", class: "table-number", {tr("library-duration")} }
+                                    th { scope: "col", {tr("discovery-source")} }
+                                    th { scope: "col", class: "wishlist-actions-cell", {tr("library-actions")} }
                                 }
                             }
                             tbody {
@@ -314,8 +315,8 @@ fn WishlistRow(
                 strong {
                     if let Some(route) = in_library {
                         Link { class: "wishlist-track-link", to: route,
-                            aria_label: "{candidate.title} · In your library",
-                            title: "In your library",
+                            aria_label: format!("{} · {}",candidate.title,tr("discovery-in-your-library")),
+                            title: tr("discovery-in-your-library"),
                             span { "{candidate.title}" }
                             Library { size: ".9rem" }
                         }
@@ -386,10 +387,10 @@ impl WishAction {
     /// Name row actions consistently in the toolbar and compact menu.
     fn label(self) -> &'static str {
         match self {
-            Self::Import => "Import",
-            Self::Review(_) => "Continue review",
-            Self::Copy => "Copy artist and title",
-            Self::Remove => "Remove from wishlist",
+            Self::Import => tr("nav-import"),
+            Self::Review(_) => tr("discovery-continue-review"),
+            Self::Copy => tr("discovery-copy-artist-and-title"),
+            Self::Remove => tr("library-remove-from-wishlist"),
         }
     }
 
@@ -477,10 +478,11 @@ fn WishlistActions(
                     ImportStatus::Failed | ImportStatus::Interrupted
                 ) {
                     toast.error(
-                        "Could not import audio".into(),
+                        tr("discovery-could-not-import-audio").into(),
                         ToastOptions::new().description(
                             job.message.clone().unwrap_or_else(|| {
-                                "Try importing the track again.".into()
+                                tr("discovery-try-importing-the-track-again")
+                                    .into()
                             }),
                         ),
                     );
@@ -542,7 +544,7 @@ fn WishlistActions(
         div { class: "wishlist-row-actions",
             if active {
                 span { class: "wishlist-import-spinner picks-spinner", role: "status",
-                    aria_label: "Import in progress", title: "Import in progress",
+                    aria_label: tr("discovery-import-in-progress"), title: tr("discovery-import-in-progress"),
                     LoaderCircle { size: "1rem" }
                 }
             }
@@ -560,7 +562,7 @@ fn WishlistActions(
             DropdownMenu { class: "track-menu wishlist-menu",
                 DropdownMenuTrigger {
                     class: "icon-button track-menu-trigger",
-                    aria_label: "More wishlist actions",
+                    aria_label: tr("discovery-more-wishlist-actions"),
                     EllipsisVertical { size: "1rem" }
                 }
                 DropdownMenuContent { class: "track-menu-popup",
@@ -619,8 +621,8 @@ impl ImportMethod {
     /// Describe the source to use for this wishlist import.
     fn label(self) -> &'static str {
         match self {
-            Self::File(_) => "Upload file",
-            Self::Link => "Direct link",
+            Self::File(_) => tr("discovery-upload-file"),
+            Self::Link => tr("nav-direct-link"),
             Self::Youtube => "YouTube",
         }
     }
@@ -675,7 +677,7 @@ fn WishlistImportDialog(
                         Button {
                             variant: ButtonVariant::Ghost,
                             disabled: busy(), onclick: move |_| retry.call(id),
-                            RotateCw { size: "1rem" } "Retry last download"
+                            RotateCw { size: "1rem" } {tr("discovery-retry-last-download")}
                         }
                     }
                 },
@@ -690,10 +692,10 @@ fn WishlistImportDialog(
             },
             DialogContent { class: "metadata-dialog wishlist-upload-dialog", tabindex: "-1",
                 header {
-                    DialogTitle { "Import audio" }
+                    DialogTitle { {tr("discovery-import-audio")} }
                     Button {
                         variant: ButtonVariant::Ghost, "data-size": "icon-sm",
-                        aria_label: "Close import", disabled: busy(),
+                        aria_label: tr("discovery-close-import"), disabled: busy(),
                         onclick: move |_| on_close.call(()),
                         X { size: "1rem" }
                     }
@@ -709,7 +711,7 @@ fn WishlistImportDialog(
                         {form(first)}
                     } else {
                         Tabs { class: "download-tabs", default_value: first.value(), disabled: busy,
-                            TabList { class: "download-tab-list", aria_label: "Import source",
+                            TabList { class: "download-tab-list", aria_label: tr("discovery-import-source"),
                                 for (index, method) in methods.iter().copied().enumerate() {
                                     TabTrigger { value: method.value(), index, {method.label()} }
                                 }

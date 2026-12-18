@@ -1,5 +1,6 @@
 //! Server-wide charts, genre mixes and editorial playlist snapshots.
 
+use crate::i18n::tr;
 use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ArrowLeft, ArrowRight, Check, ChevronDown, CircleQuestionMark,
@@ -39,12 +40,12 @@ fn GenreShelf() -> Element {
         section { class: "for-you-page tracks-page",
             Link { to: Route::BeyondLibrary {}, class: "for-you-link",
                 ArrowLeft { size: "1rem" }
-                "Beyond your library"
+                {tr("library-beyond-your-library")}
             }
             PublicMixHero { collection: ExternalCollection::GenreMix }
             {query_view(query, |genres| rsx! {
                 if genres.is_empty() {
-                    p { class: "muted", "Genre mixes are unavailable on this server." }
+                    p { class: "muted", {tr("discovery-genre-mixes-are-unavailable-on-this")} }
                 } else {
                     div { class: "mix-grid library-mix-grid",
                         for genre in genres {
@@ -56,7 +57,7 @@ fn GenreShelf() -> Element {
                                     h3 { "{genre.name}" }
                                     Link { class: "for-you-link",
                                         to: Route::GenreMixDetail { id: genre.id.clone() },
-                                        "View mix"
+                                        {tr("discovery-view-mix")}
                                         ArrowRight { size: "1rem" }
                                     }
                                 }
@@ -79,7 +80,7 @@ pub(crate) fn GenreMixView(id: String) -> Element {
         section { class: "for-you-page tracks-page",
             Link { to: Route::GenreMixes {}, class: "for-you-link",
                 ArrowLeft { size: "1rem" }
-                "Genre Mixes"
+                {tr("discovery-genre-mixes")}
             }
             {query_view(query, |genres| rsx! {
                 if let Some(genre) = genres.iter().find(|genre| genre.id == id) {
@@ -88,7 +89,7 @@ pub(crate) fn GenreMixView(id: String) -> Element {
                         collection: ExternalCollection::GenreMix,
                     }
                 } else {
-                    p { class: "muted", "This genre mix is unavailable on this server." }
+                    p { class: "muted", {tr("discovery-this-genre-mix-is-unavailable-on")} }
                 }
             })}
         }
@@ -135,7 +136,7 @@ pub(crate) fn TrendingShelfView() -> Element {
         section { class: "for-you-page tracks-page",
             Link { to: Route::BeyondLibrary {}, class: "for-you-link",
                 ArrowLeft { size: "1rem" }
-                "Beyond your library"
+                {tr("library-beyond-your-library")}
             }
             PublicMixHero { collection: ExternalCollection::Trending,
                 div { class: "picks-refresh-actions external-mix-actions",
@@ -153,14 +154,14 @@ pub(crate) fn TrendingShelfView() -> Element {
                                 query.restart();
                             },
                             RefreshCw { size: "1rem" }
-                            "Refresh playlists"
+                            {tr("discovery-refresh-playlists")}
                         }
                     }
                     if let Some(timestamp) = status.and_then(|status| status.updated_at) {
                         SharedUpdated { timestamp, compact: admin }
                     }
                     if loading {
-                        PicksSpinner { label: "Loading playlists…" }
+                        PicksSpinner { label: tr("discovery-loading-playlists") }
                     }
                 }
                 if let Some(failure) = error().or_else(|| status.and_then(|status| status.error_message.clone())) {
@@ -169,7 +170,7 @@ pub(crate) fn TrendingShelfView() -> Element {
             }
             if let Some(shelf) = shelf {
                 if !shelf.enabled {
-                    p { class: "muted", "Trending playlists are unavailable on this server." }
+                    p { class: "muted", {tr("discovery-trending-playlists-are-unavailable-on-this")} }
                 } else if !shelf.playlists.is_empty() {
                     div { class: "mix-grid library-mix-grid",
                         for playlist in &shelf.playlists {
@@ -184,11 +185,11 @@ pub(crate) fn TrendingShelfView() -> Element {
                                 div { class: "mix-preview-copy",
                                     h3 { "{playlist.title}" }
                                     if let Some(count) = playlist.track_count {
-                                        p { "{count} tracks" }
+                                        p { {crate::i18n::msg!("library-track-count","count"=>count)} }
                                     }
                                     Link { class: "for-you-link",
                                         to: Route::TrendingPlaylist { id: playlist.id.clone() },
-                                        "View playlist"
+                                        {tr("discovery-view-playlist")}
                                         ArrowRight { size: "1rem" }
                                     }
                                 }
@@ -198,7 +199,7 @@ pub(crate) fn TrendingShelfView() -> Element {
                 } else if loading {
                     TrendingShelfSkeleton {}
                 } else if status.is_some_and(|status| status.version > 0) {
-                    p { class: "muted", "No trending playlists are available." }
+                    p { class: "muted", {tr("discovery-no-trending-playlists-are-available")} }
                 }
             } else if loading {
                 TrendingShelfSkeleton {}
@@ -214,7 +215,7 @@ pub(crate) fn TrendingShelfView() -> Element {
 fn TrendingShelfSkeleton() -> Element {
     rsx! {
         div { class: "mix-grid library-mix-grid", role: "status",
-            aria_label: "Loading playlists",
+            aria_label: tr("discovery-loading-playlists-alt"),
             for index in 0..6 {
                 Card { key: "{index}", class: "mix-preview", aria_hidden: "true",
                     Skeleton { class: "mix-preview-art trending-skeleton-art" }
@@ -242,7 +243,7 @@ pub(crate) fn TrendingPlaylistView(id: String) -> Element {
         section { class: "for-you-page tracks-page",
             Link { to: Route::TrendingPlaylists {}, class: "for-you-link",
                 ArrowLeft { size: "1rem" }
-                "Trending Playlists"
+                {tr("discovery-trending-playlists")}
             }
             if let Some(shelf) = shelf {
                 if let Some(playlist) = shelf.playlists.iter().find(|playlist| playlist.id == id) {
@@ -254,7 +255,7 @@ pub(crate) fn TrendingPlaylistView(id: String) -> Element {
                 } else if shelf.status.as_ref().is_some_and(|status| status.refresh_started_at.is_some()) {
                     CatalogLoading {}
                 } else {
-                    p { class: "muted", "This playlist is unavailable." }
+                    p { class: "muted", {tr("discovery-this-playlist-is-unavailable")} }
                 }
             } else {
                 {query_view(query, |_| rsx! {})}
@@ -316,7 +317,7 @@ pub(super) fn CountryPicker() -> Element {
             let current = options.iter().find(|country| country.id == selection);
             let picker = rsx! {
                 if options.is_empty() {
-                    p { "This discovery source is unavailable." }
+                    p { {tr("discovery-this-discovery-source-is-unavailable")} }
                 } else {
                     div { class: "external-mix-select",
                         Select::<String> {
@@ -332,13 +333,13 @@ pub(super) fn CountryPicker() -> Element {
                             },
                             SelectTrigger {
                                 class: "{SelectStyles::dx_select_trigger} external-mix-trigger",
-                                aria_label: "Country",
-                                {current.map_or("Choose…", |country| country.name.as_str())}
+                                aria_label: tr("discovery-country"),
+                                {current.map_or(tr("discovery-choose"), |country| country.name.as_str())}
                                 span { aria_hidden: "true", ChevronDown { size: "1rem" } }
                             }
                             SelectList {
                                 class: "{SelectStyles::dx_select_list} external-mix-options",
-                                aria_label: "Country",
+                                aria_label: tr("discovery-country"),
                                 for (index, country) in options.iter().enumerate() {
                                     SelectOption::<String> {
                                         key: "{country.id}", class: SelectStyles::dx_select_option,
@@ -438,13 +439,21 @@ fn SharedMix(
     let play_id = id.clone();
     let refresh_id = id.clone();
     let (play_label, refresh_label, loading_label) = match collection {
-        ExternalCollection::CountryChart => {
-            ("Play chart", "Refresh chart", "Loading chart…")
-        }
-        ExternalCollection::Trending => {
-            ("Play playlist", "Refresh playlist", "Loading playlist…")
-        }
-        _ => ("Play mix", "Refresh mix", "Loading mix…"),
+        ExternalCollection::CountryChart => (
+            tr("discovery-play-chart"),
+            tr("discovery-refresh-chart"),
+            tr("discovery-loading-chart"),
+        ),
+        ExternalCollection::Trending => (
+            tr("player-play-playlist"),
+            tr("discovery-refresh-playlist"),
+            tr("discovery-loading-playlist"),
+        ),
+        _ => (
+            tr("discovery-play-mix"),
+            tr("discovery-refresh-mix"),
+            tr("discovery-loading-mix"),
+        ),
     };
     rsx! {
         PublicMixHero { collection, title, picker,
@@ -452,7 +461,7 @@ fn SharedMix(
                 if audio_enabled && status.is_some_and(|status| status.version > 0) {
                     Button { disabled: player.busy(),
                         onclick: move |_| player.play_shared(app, play_id.clone()),
-                        if playing { Pause { size: "1rem" } "Pause" }
+                        if playing { Pause { size: "1rem" } {tr("player-pause")} }
                         else { Play { size: "1rem" } "{play_label}" }
                     }
                 }
@@ -485,7 +494,7 @@ fn SharedMix(
                 if let Some(url) = source_url {
                     a { href: "{url}", class: "for-you-link", target: "_blank",
                         rel: "noopener noreferrer",
-                        "Open on Deezer"
+                        {tr("discovery-open-on-deezer")}
                         ExternalLink { size: "1rem" }
                     }
                 }
@@ -515,17 +524,17 @@ fn SharedUpdated(timestamp: i64, compact: bool) -> Element {
         if compact {
             Tooltip {
                 TooltipTrigger {
-                    class: "icon-button", aria_label: "Last updated {date}",
+                    class: "icon-button", aria_label: format!("{} · {date}", tr("discovery-last-updated")),
                     CircleQuestionMark { size: "1rem" }
                 }
                 TooltipContent { class: "picks-warning-tooltip",
-                    "Last updated "
+                    {tr("discovery-last-updated")} " "
                     time { datetime, "{date}" }
                 }
             }
         } else {
             span { class: "muted shared-updated",
-                "Updated "
+                {tr("discovery-updated")} " "
                 time { datetime, "{date}" }
             }
         }
