@@ -57,6 +57,7 @@ function navigation(ru: boolean) {
       item('reference/ai', 'AI-assisted development', 'Разработка с ИИ'),
       item('reference/architecture', 'Architecture', 'Архитектура'),
       item('reference/documentation', 'Documentation', 'Документация'),
+      item('reference/releases', 'Versioning & releases', 'Версионирование и релизы'),
     ] },
     { text: ru ? 'Справочник' : 'Reference', items: [
       item('reference/api', 'HTTP API', 'HTTP API'),

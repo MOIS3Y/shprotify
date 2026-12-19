@@ -20,7 +20,7 @@ cd shprotify
 ```
 
 With Nix, run `nix develop` in each terminal. The shell includes the
-server, Web and documentation build tools. [Nix guide](../guide/nix.md)
+server, Web and documentation build tools. [Nix guide](../guide/nix.md#docker-image)
 
 Without Nix, install Git, a C/C++ toolchain, Rust 1.99 or newer with Cargo,
 and FFmpeg. The project commands use a POSIX shell and `just`.
@@ -229,70 +229,9 @@ Only releases publish images to GHCR.
 For reproducible client tests, set `SHPROTIFY_IMAGE` to an exact release
 such as `ghcr.io/mois3y/shprotify:0.1.0`. Use `latest` to check the newest
 stable release. For unreleased changes, run `just server` or
-[build the image locally](../guide/nix.md).
-
-Dependabot checks Nix flake inputs and GitHub Actions versions once
-a month and proposes updates in pull requests.
+[build the image locally](../guide/nix.md#docker-image).
 
 ## Versioning {#versioning}
 
-Set the Shprotify version once in `[workspace.package]` in the root
-`Cargo.toml`. The server, Web, SDK, Core and i18n inherit it with
-`version.workspace = true`. Internal dependencies use paths declared in
-`[workspace.dependencies]`. Nix packages, including both site builds,
-and the Docker image tag use the same release number.
-
-Use `X.Y.Z` to plan a release. During `0.x` development, use a patch release
-(`0.1.1`) for compatible fixes and a minor release (`0.2.0`) for new features.
-Include any steps administrators need to take in the release notes.
-After `1.0.0`, breaking changes to the public contract require a major
-version bump.
-
-### Server and HTTP API versions
-
-Upgrading from `0.1.0` to `0.2.0` changes the server version and OpenAPI
-`info.version`. Compatible routes stay under `/api/v1`. Clients check
-`api_version` and the features they need in the
-[capabilities response](../clients/overview.md). Keep the client usable
-when an older server doesn't advertise a new feature.
-
-### Future clients
-
-Standalone applications can ship on independent schedules. Set the client's
-own `package.version` and continue inheriting shared metadata and dependencies.
-Reserve tags such as `desktop-v0.1.0`, `tui-v0.1.0` or `android-v0.1.0`
-for their releases. The current publishing workflow handles only the main
-product's `vX.Y.Z` tags. Each client will need its own release process.
-
-## Publishing a release
-
-1. Change `workspace.package.version` in the root `Cargo.toml`.
-2. Run `cargo update --workspace` and review the changes in `Cargo.lock`.
-3. [Refresh the OpenAPI snapshot](./documentation.md#openapi) even if the
-   routes stayed the same. Review the diff and run
-   `nix flake check --no-update-lock-file`.
-4. Commit the verified changes. With git-cliff installed, run
-   `git cliff --unreleased` at the repository root to preview the release notes.
-
-Tag the checked commit with the matching `vX.Y.Z` and push the tag.
-For example, for version `0.1.0` use these commands.
-
-```sh
-git tag -a v0.1.0 -m "Shprotify 0.1.0"
-git push origin v0.1.0
-```
-
-Actions checks the tag against `Cargo.toml`, tests the Linux
-amd64 image,
-pushes the versioned image to GHCR and creates a GitHub release with notes
-from git-cliff. The highest stable tag also updates the `latest` image.
-
-### First-time GitHub setup
-
-- In **Settings → Pages**, select **GitHub Actions** as the source.
-- After the first successful image push, open **Packages → shprotify →
-  Package settings** and set the package visibility to **Public** so
-  clients can pull it anonymously. The workflow uses the built-in
-  `GITHUB_TOKEN`. If the package already exists and the push is denied,
-  grant the repository write access under **Manage Actions access**.
-  [GitHub Container registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+See [Versioning & releases](./releases.md) for guidance on choosing a
+version, updating dependencies and publishing an image to GHCR.
