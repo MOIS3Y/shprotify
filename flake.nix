@@ -245,6 +245,7 @@
           packages =
             (with pkgs; [
               just
+              git-cliff
               # Deno also ships a dx command. Prefer the Dioxus CLI.
               dioxus-cli
               wasm-bindgen-cli

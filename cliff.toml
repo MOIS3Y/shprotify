@@ -1,18 +1,80 @@
 [changelog]
 header = "# Changelog\n\n"
-body = """
-{% if version -%}
-## {{ version }}
-{% else -%}
+# GitHub supplies the title. The first release introduces the project
+# instead of listing the full development history.
+body = '''
+{%- set repo = "https://github.com/MOIS3Y/shprotify" -%}
+{% if not version -%}
 ## Unreleased
-{% endif %}
-{% for entry in commits | commit_groups(groups=commit_parsers_groups) %}
-### {{ entry.group }}
+
+{% endif -%}
+{% if message and message != version -%}
+{{ message | trim }}
+
+{% elif not previous.version -%}
+Shprotify is an open-source music streaming service you can host yourself.
+Connect your music folders or upload tracks, then start listening in your
+browser.
+
+Everyone on the server gets their own playlists, favorites and listening
+history. Personalized mixes bring familiar tracks back into rotation and
+recommendations help you discover music beyond your collection.
+
+You can also build your own player with the HTTP API and Rust SDK.
+
+{% endif -%}
+{% if previous.version -%}
+{% for entry in commits | commit_groups(groups=commit_parsers_groups) -%}
+{% if entry.group == "Maintenance" -%}
+<details>
+<summary>Maintenance</summary>
+
+{% else -%}
+## {{ entry.group }}
+
+{% endif -%}
 {% for commit in entry.commits -%}
-- {% if commit.breaking %}**Breaking change** {% endif %}{% if commit.scope %}**{{ commit.scope }}** {% endif %}{{ commit.message | upper_first }}
+{%- set summary = commit.message | split(pat="\n") | first -%}
+{%- if commit.remote.pr_number -%}
+{%- set suffix = " (#" ~ commit.remote.pr_number ~ ")" -%}
+{%- set summary = summary | trim_end_matches(pat=suffix) -%}
+{%- endif -%}
+- {% if commit.scope %}**{{ commit.scope }}** {% endif %}{{ summary | upper_first }}
+  {%- if commit.remote.username %} by @{{ commit.remote.username }}
+  {%- elif commit.author.name %} by {{ commit.author.name }}{% endif %}
+  {%- if commit.remote.pr_number %} in [#{{ commit.remote.pr_number }}]({{ repo }}/pull/{{ commit.remote.pr_number }})
+  {%- else %} ([`{{ commit.id | truncate(length=7, end="") }}`]({{ repo }}/commit/{{ commit.id }})){% endif %}
+  {%- if commit.breaking_description and commit.breaking_description != commit.message %}
+  {{ commit.breaking_description | indent(prefix="  ", first=true) }}{% endif %}
 {% endfor %}
+{% if entry.group == "Maintenance" -%}
+</details>
+
+{% endif -%}
+{% endfor -%}
+{% set newcomers = github.contributors | filter(attribute="is_first_time", value=true) | filter(attribute="username") -%}
+{% if newcomers -%}
+## New Contributors
+
+{% for contributor in newcomers -%}
+- @{{ contributor.username }} made their first contribution
+  {%- if contributor.pr_number %} in [#{{ contributor.pr_number }}]({{ repo }}/pull/{{ contributor.pr_number }}){% endif %}
 {% endfor %}
-"""
+{% endif -%}
+{% endif -%}
+{% if version -%}
+## Installation
+
+```sh
+docker pull ghcr.io/mois3y/shprotify:{{ version | trim_start_matches(pat="v") }}
+```
+
+[Installation](https://mois3y.github.io/shprotify/guide/installation.html) · [Updates](https://mois3y.github.io/shprotify/guide/operations.html#update-shprotify) · [Documentation](https://mois3y.github.io/shprotify/)
+{% if previous.version %}
+[Full changelog]({{ repo }}/compare/{{ previous.version }}...{{ version }})
+{% endif -%}
+{% endif -%}
+'''
 trim = true
 
 [git]
@@ -21,12 +83,12 @@ filter_unconventional = false
 protect_breaking_commits = true
 tag_pattern = '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 commit_parsers = [
+  { field = "breaking", pattern = "true", group = "Breaking Changes" },
   { message = "^feat[(:!]", group = "Features" },
   { message = "^(fix|revert)[(:!]", group = "Fixes" },
   { message = "^perf[(:!]", group = "Performance" },
   { message = "^docs[(:!]", group = "Documentation" },
-  { message = "^(build|ci)[(:!]", group = "Build and CI" },
-  { message = "^(chore|refactor|style|test)[(:!]", group = "Maintenance" },
+  { message = "^(build|ci|chore|refactor|style|test)[(:!]", group = "Maintenance" },
   { message = "^Merge ", skip = true },
   { message = ".*", group = "Other changes" },
 ]

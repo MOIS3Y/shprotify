@@ -82,7 +82,6 @@ jobs:
       group: ghcr-release
       queue: max
     outputs:
-      version: ${{ steps.version.outputs.value }}
       latest: ${{ steps.publish.outputs.latest }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -179,8 +178,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      pull-requests: read
     env:
-      VERSION: ${{ needs.publish.outputs.version }}
       LATEST: ${{ needs.publish.outputs.latest || 'false' }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -191,7 +190,10 @@ jobs:
       - name: Generate release notes
         uses: orhun/git-cliff-action@v4.9.1
         with:
-          args: --current --use-branch-tags --no-exec --strip header --output release-notes.md
+          args: >-
+            --current --use-branch-tags --no-exec --strip header
+            --github-repo ${{ github.repository }}
+            --output "${{ runner.temp }}/release-notes.md"
 
       - name: Publish the GitHub release
         env:
@@ -200,11 +202,6 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             exit 0
           fi
-          {
-            printf '## Container image\n\n'
-            printf '    docker pull %s:%s\n\n' "$IMAGE" "$VERSION"
-            cat release-notes.md
-          } > "$RUNNER_TEMP/release-notes.md"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --title "$GITHUB_REF_NAME" --latest="$LATEST" \
             --notes-file "$RUNNER_TEMP/release-notes.md"

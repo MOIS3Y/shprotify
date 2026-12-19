@@ -54,29 +54,58 @@ When connecting, clients check `api_version` and the features advertised
 in the [capabilities response](../clients/overview.md). If the server
 doesn't advertise an optional feature, keep the rest of the client usable.
 
+## Release notes
+
+Release notes use [commit messages](./development.md#git) in the
+Conventional Commits format. **Squash and merge** turns the entire PR
+into one commit. Before merging, check that its subject describes the
+overall change. For breaking changes, include migration instructions
+in the `BREAKING CHANGE:` footer.
+
+To add an introduction, write the tag annotation in English. Briefly
+explain why the update matters and what users should do before installing it.
+
 ## Publishing a release
 
-The root `Cargo.toml` defines the release version. Packages that ship
-together inherit it through `version.workspace = true`.
+For local previews, install `git-cliff` or enter `nix develop`.
 
 1. Change `workspace.package.version` in the root `Cargo.toml`.
 2. Run `cargo update --workspace` and review the changes in `Cargo.lock`.
 3. [Refresh the OpenAPI snapshot](./documentation.md#openapi) even if the
    routes stayed the same. Review the diff and run
    `nix flake check --no-update-lock-file`.
-4. Commit the verified changes. With git-cliff installed, run
-   `git cliff --unreleased` at the repository root to preview the release notes.
+4. Commit the verified changes. Set `tag` to the manifest version in
+   `vX.Y.Z` format and preview the notes before creating the tag.
 
-Tag the verified commit with `vX.Y.Z` and push the tag. GitHub Actions
-checks the tag against the version in `Cargo.toml`, tests and publishes
-the image to GHCR, and creates a GitHub release with notes from git-cliff.
+```sh
+tag="v$(nix eval --raw .#server.version --no-update-lock-file)"
+git cliff --unreleased --tag "$tag" --use-branch-tags --offline --strip header
+```
+
+The preview leaves Git tags untouched. Offline mode uses Git author names
+and commit links in place of GitHub metadata. To preview your own
+introduction, append `--with-tag-message "$(cat notes.md)"`.
+
+To release without a custom introduction, create a signed tag on the
+verified commit using the tag name as its annotation.
+
+```sh
+git tag -s "$tag" -m "$tag"
+```
+
+If you wrote an introduction in `notes.md`, use
+`git tag -s "$tag" --cleanup=whitespace -F notes.md` instead. This preserves
+Markdown headings that start with `#`. Keep the file out of the commit.
+
+Push the tag with `git push origin "$tag"`. GitHub Actions checks it
+against the manifest version, tests and publishes the image to GHCR,
+and creates a GitHub release.
 
 ### First-time GitHub setup
 
 - In **Settings → Pages**, select **GitHub Actions** as the source.
 - After the first successful image push, open **Packages → shprotify →
   Package settings** and set the package visibility to **Public** so
-  clients can pull it anonymously. The workflow uses the built-in
-  `GITHUB_TOKEN`. If the package already exists and the push is denied,
-  grant the repository write access under **Manage Actions access**.
+  clients can pull it anonymously. If GitHub denies a push to an existing
+  package, grant the repository write access under **Manage Actions access**.
   [GitHub Container registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
