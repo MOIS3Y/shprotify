@@ -193,7 +193,7 @@ async fn run_server(
     imports.start_draft_cleanup().await;
     let discovery = discovery.with_preview_imports(imports.clone());
     let audio_analysis = crate::jobs::audio_analysis::AnalysisService::new(
-        database.clone(),
+        scans.database(),
         config.library.audio_analysis.clone(),
         media_roots,
     )

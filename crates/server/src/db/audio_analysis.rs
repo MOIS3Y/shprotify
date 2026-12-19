@@ -463,7 +463,7 @@ mod tests {
         let expected = [2, 5, 7, 8, 9, 11, 12, 13];
         for limit in [1, 5, 12, 50] {
             let service = AnalysisService::new(
-                pool.clone(),
+                crate::jobs::JobDatabase::new(pool.clone()),
                 AudioAnalysisConfig {
                     enabled: true,
                     similar_tracks_limit: limit,

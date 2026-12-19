@@ -10,9 +10,9 @@ use std::{
 };
 
 use anyhow::Result;
-use sqlx::SqlitePool;
 use tokio::runtime::Handle;
 
+use super::JobDatabase;
 use crate::{
     db::{
         self,
@@ -62,19 +62,20 @@ impl Covers {
 /// Scan each root independently on a blocking worker. Matches stay local to
 /// the configured source.
 pub(super) fn run(
-    pool: &SqlitePool,
+    database: &JobDatabase,
     roots: &[PathBuf],
     scan: i64,
     force: bool,
     activity: &scan::Activity,
 ) -> Result<scan::Summary> {
+    let pool = &database.pool;
     let runtime = Handle::current();
     let known = runtime.block_on(db::scans::known_paths(pool))?;
     let mut total = scan::Summary::default();
     for root in roots {
         let source = runtime.block_on(Source::load(pool, root))?;
         let counts =
-            scan_source(pool, &source, scan, force, activity, &known)?;
+            scan_source(database, &source, scan, force, activity, &known)?;
         total.skipped += counts.skipped;
         total.unchanged += counts.unchanged;
         total.audio_files += counts.audio_files;
@@ -95,19 +96,20 @@ fn mount(root: &Path) -> Result<(u64, u64)> {
 }
 
 fn scan_source(
-    pool: &SqlitePool,
+    database: &JobDatabase,
     source: &Source,
     id: i64,
     force: bool,
     activity: &scan::Activity,
     known: &HashSet<PathBuf>,
 ) -> Result<scan::Summary> {
+    let pool = &database.pool;
     let runtime = Handle::current();
     let root = source.root.to_string_lossy();
     let mounted = match mount(&source.root) {
         Ok(value) => value,
         Err(error) => {
-            runtime.block_on(db::scans::record_error(
+            database.blocking_write(db::scans::record_error(
                 pool,
                 id,
                 &root,
@@ -127,7 +129,7 @@ fn scan_source(
         roots,
         known,
         activity,
-        |path| Ok(!force && super::unchanged(pool, path, &runtime, id)?),
+        |path| Ok(!force && super::unchanged(database, path, &runtime, id)?),
         |path| {
             if force {
                 return Ok(false);
@@ -137,7 +139,7 @@ fn scan_source(
             else {
                 return Ok(false);
             };
-            Ok(runtime.block_on(db::scans::cached_copy(
+            Ok(database.blocking_write(db::scans::cached_copy(
                 pool,
                 id,
                 source.id,
@@ -152,7 +154,7 @@ fn scan_source(
                     files.push(*file);
                 }
                 scan::Event::Error { path, message } => {
-                    runtime.block_on(db::scans::record_error(
+                    database.blocking_write(db::scans::record_error(
                         pool, id, &path, &message,
                     ))?;
                 }
@@ -169,7 +171,7 @@ fn scan_source(
         if mount(&source.root).ok() == Some(mounted) {
             return Ok(true);
         }
-        runtime.block_on(db::scans::record_error(
+        database.blocking_write(db::scans::record_error(
             pool,
             id,
             &root,
@@ -180,11 +182,11 @@ fn scan_source(
     if !unchanged_mount()? {
         return Ok(summary);
     }
-    commit_source(pool, source, id, activity, files, covers)?;
+    commit_source(database, source, id, activity, files, covers)?;
     for directory in directories {
         activity.touch();
         super::index_directory_artwork(
-            pool, source, &directory, id, &runtime,
+            database, source, &directory, id, &runtime,
         )?;
     }
     unchanged_mount()?;
@@ -193,13 +195,14 @@ fn scan_source(
 
 /// Only the worker handling this source can change its file identities.
 fn commit_source(
-    pool: &SqlitePool,
+    database: &JobDatabase,
     source: &Source,
     id: i64,
     activity: &scan::Activity,
     files: Vec<ScannedFile>,
     mut covers: Covers,
 ) -> Result<()> {
+    let pool = &database.pool;
     let runtime = Handle::current();
     // A long scan may outlive an early observation. Reject stale files
     // before matching so they cannot take another track's identity.
@@ -211,7 +214,7 @@ fn commit_source(
         {
             ready.push(file);
         } else {
-            runtime.block_on(db::scans::record_error(
+            database.blocking_write(db::scans::record_error(
                 pool,
                 id,
                 &file.path,
@@ -227,12 +230,12 @@ fn commit_source(
     let matches = reconcile::identify(&previous, &files);
     let moves =
         reconcile::album_moves(&source.root, &previous, &files, &matches);
-    runtime.block_on(source.relocate(pool, moves))?;
+    database.blocking_write(source.relocate(pool, moves))?;
     for (mut file, identity) in files.into_iter().zip(matches) {
         activity.touch();
         covers.load(&mut file)?;
         let path = file.path.clone();
-        match runtime.block_on(db::indexing::apply(
+        match database.blocking_write(db::indexing::apply(
             pool,
             id,
             file,
@@ -241,7 +244,7 @@ fn commit_source(
         )) {
             Ok(()) => {}
             Err(IndexError::Invalid(message)) => {
-                runtime.block_on(db::scans::record_error(
+                database.blocking_write(db::scans::record_error(
                     pool, id, &path, message,
                 ))?;
             }

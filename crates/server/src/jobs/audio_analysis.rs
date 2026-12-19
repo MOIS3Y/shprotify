@@ -11,10 +11,10 @@ use std::{
 
 use anyhow::Result;
 use serde::Serialize;
-use sqlx::SqlitePool;
 use tokio::{sync::Mutex, task::JoinHandle};
 use utoipa::ToSchema;
 
+use super::JobDatabase;
 use crate::{
     config::{AudioAnalysisConfig, recommendations::MoodMixesConfig},
     db,
@@ -143,7 +143,7 @@ pub(crate) enum StartError {
 /// Shared executor with a single active worker and a graceful stop flag.
 #[derive(Clone)]
 pub(crate) struct AnalysisService {
-    pool: SqlitePool,
+    database: JobDatabase,
     config: AudioAnalysisConfig,
     moods: MoodMixesConfig,
     roots: Arc<Vec<PathBuf>>,
@@ -155,12 +155,12 @@ pub(crate) struct AnalysisService {
 impl AnalysisService {
     /// Construct an idle worker over validated external and managed roots.
     pub(crate) fn new(
-        pool: SqlitePool,
+        database: JobDatabase,
         config: AudioAnalysisConfig,
         roots: Vec<PathBuf>,
     ) -> Self {
         Self {
-            pool,
+            database,
             config,
             moods: MoodMixesConfig::default(),
             roots: Arc::new(roots),
@@ -239,13 +239,14 @@ impl AnalysisService {
         else {
             return Ok(None);
         };
-        let running = db::audio_analysis::latest(&self.pool)
+        let running = db::audio_analysis::latest(&self.database.pool)
             .await?
             .is_some_and(|job| job.status == ScanStatus::Running);
         let has_scores =
-            db::audio_analysis::has_mood_scores(&self.pool, models).await?;
+            db::audio_analysis::has_mood_scores(&self.database.pool, models)
+                .await?;
         let now = sqlx::query_scalar("SELECT unixepoch()")
-            .fetch_one(&self.pool)
+            .fetch_one(&self.database.pool)
             .await?;
         Ok(Some(MoodContext {
             now,
@@ -275,7 +276,7 @@ impl AnalysisService {
         };
         let items = if context.has_scores {
             db::mood_mixes::tracks(
-                &self.pool,
+                &self.database.pool,
                 models,
                 mood,
                 policy,
@@ -298,9 +299,9 @@ impl AnalysisService {
 
     /// Construct a default disabled service for unrelated router tests.
     #[cfg(test)]
-    pub(crate) fn disabled(pool: &SqlitePool) -> Self {
+    pub(crate) fn disabled(pool: &sqlx::SqlitePool) -> Self {
         Self::new(
-            pool.clone(),
+            JobDatabase::new(pool.clone()),
             AudioAnalysisConfig {
                 enabled: false,
                 ..Default::default()
@@ -323,7 +324,7 @@ impl AnalysisService {
             mood_enabled: self
                 .models()
                 .is_some_and(|keys| keys.mood.is_some()),
-            latest: db::audio_analysis::latest(&self.pool).await?,
+            latest: db::audio_analysis::latest(&self.database.pool).await?,
         })
     }
 
@@ -363,9 +364,12 @@ impl AnalysisService {
         }
         let limit = self.config.max_audio_seconds;
         let mut sources = BTreeMap::<_, Vec<_>>::new();
-        for source in
-            db::audio_analysis::pending(&self.pool, limit, self.models())
-                .await?
+        for source in db::audio_analysis::pending(
+            &self.database.pool,
+            limit,
+            self.models(),
+        )
+        .await?
         {
             sources
                 .entry(source.sha256.clone())
@@ -375,12 +379,15 @@ impl AnalysisService {
         if skip_empty && sources.is_empty() {
             return Ok(None);
         }
-        let report = db::audio_analysis::create(
-            &self.pool,
-            limit,
-            sources.len() as i64,
-        )
-        .await
+        let report = {
+            let _turn = self.database.writer.lock().await;
+            db::audio_analysis::create(
+                &self.database.pool,
+                limit,
+                sources.len() as i64,
+            )
+            .await
+        }
         .map_err(|error| {
             if error
                 .as_database_error()
@@ -401,8 +408,10 @@ impl AnalysisService {
                     ScanStatus::Failed
                 }
             };
+            let _turn = service.database.writer.lock().await;
             if let Err(error) =
-                db::audio_analysis::finish(&service.pool, id, status).await
+                db::audio_analysis::finish(&service.database.pool, id, status)
+                    .await
             {
                 tracing::error!(job_id = id, %error, "Cannot close audio analysis job");
             }
@@ -440,8 +449,9 @@ impl AnalysisService {
                 }
             }
             if let Some(outcome) = &outcome {
+                let _turn = self.database.writer.lock().await;
                 db::audio_analysis::record(
-                    &self.pool,
+                    &self.database.pool,
                     id,
                     limit,
                     &sha256,
@@ -512,7 +522,7 @@ impl AnalysisService {
             });
         }
         let vectors = db::audio_analysis::vectors(
-            &self.pool,
+            &self.database.pool,
             self.config.max_audio_seconds,
         )
         .await?;
@@ -578,7 +588,11 @@ impl AnalysisService {
         .await?;
         Ok(SimilarTracks {
             status: SimilarStatus::Ready,
-            items: db::audio_analysis::recordings(&self.pool, &ranked).await?,
+            items: db::audio_analysis::recordings(
+                &self.database.pool,
+                &ranked,
+            )
+            .await?,
         })
     }
 }

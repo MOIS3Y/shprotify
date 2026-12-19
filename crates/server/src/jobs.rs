@@ -148,11 +148,35 @@ pub(crate) enum StartError {
     Storage(#[from] sqlx::Error),
 }
 
+/// Scans and analysis share one FIFO queue for short SQLite writes.
+/// Otherwise a busy scanner can repeatedly reacquire the database lock
+/// until a waiting analysis result hits SQLite's busy timeout.
+#[derive(Clone)]
+pub(crate) struct JobDatabase {
+    pool: SqlitePool,
+    writer: Arc<Mutex<()>>,
+}
+
+impl JobDatabase {
+    /// Create one queue per server, shared by both workers.
+    pub(crate) fn new(pool: SqlitePool) -> Self {
+        Self {
+            pool,
+            writer: Arc::default(),
+        }
+    }
+
+    /// Called only on the blocking scan worker, after filesystem work.
+    fn blocking_write<F: Future>(&self, operation: F) -> F::Output {
+        let _turn = self.writer.blocking_lock();
+        tokio::runtime::Handle::current().block_on(operation)
+    }
+}
+
 /// Shared scan executor; cloning it preserves admission and shutdown state.
 #[derive(Clone)]
 pub(crate) struct ScanService {
-    /// Pool kept open until all accepted jobs finish.
-    pool: SqlitePool,
+    database: JobDatabase,
     /// Validated roots shared by the HTTP router and worker tasks.
     roots: Arc<Vec<PathBuf>>,
     /// Serializes admission with shutdown and owns every worker supervisor.
@@ -173,6 +197,11 @@ struct Workers {
 }
 
 impl ScanService {
+    /// Share the scan writer queue with the audio analysis worker.
+    pub(crate) fn database(&self) -> JobDatabase {
+        self.database.clone()
+    }
+
     /// Share canonical collection roots with read-only media access.
     pub(crate) fn roots(&self) -> Arc<Vec<PathBuf>> {
         Arc::clone(&self.roots)
@@ -181,7 +210,7 @@ impl ScanService {
     /// Build an idle service from roots already checked during startup.
     pub(crate) fn new(pool: SqlitePool, roots: Vec<PathBuf>) -> Self {
         Self {
-            pool,
+            database: JobDatabase::new(pool),
             roots: Arc::new(roots),
             state: Arc::new(Mutex::new(Workers::default())),
             priority: Arc::new(ManualPriority::default()),
@@ -221,15 +250,22 @@ impl ScanService {
                 tracing::error!(%error, "Scan supervisor failed");
             }
         }
-        let mut job =
-            db::scans::create(&self.pool, &self.roots, force).await?;
-        let pool = self.pool.clone();
+        let mut job = {
+            let _turn = self.database.writer.lock().await;
+            db::scans::create(&self.database.pool, &self.roots, force).await?
+        };
         let roots = self.roots.clone();
         let id = job.id;
         let activity = scan::Activity::new();
         state.activity = Some((id, activity.clone()));
         job.idle_seconds = Some(0);
-        state.tasks.spawn(execute(pool, roots, id, force, activity));
+        state.tasks.spawn(execute(
+            self.database(),
+            roots,
+            id,
+            force,
+            activity,
+        ));
         Ok(job)
     }
 
@@ -257,14 +293,14 @@ impl ScanService {
 
 /// Supervise one blocking traversal and always attempt terminal persistence.
 async fn execute(
-    pool: SqlitePool,
+    database: JobDatabase,
     roots: Arc<Vec<PathBuf>>,
     id: i64,
     force: bool,
     activity: scan::Activity,
 ) {
     tracing::info!(scan_id = id, "Library indexing started");
-    let worker_pool = pool.clone();
+    let worker_pool = database.clone();
     let result = tokio::task::spawn_blocking(move || {
         indexing::run(&worker_pool, &roots, id, force, &activity)
     })
@@ -287,13 +323,15 @@ async fn execute(
             )
         }
     };
+    let _turn = database.writer.lock().await;
+    let pool = &database.pool;
     if let Err(error) =
-        db::scans::finish(&pool, id, status, skipped, unchanged, message).await
+        db::scans::finish(pool, id, status, skipped, unchanged, message).await
     {
         tracing::error!(scan_id = id, %error, "Failed to finish scan job");
         // Reconciliation was rolled back. Release the admission slot for a retry.
         if let Err(error) = db::scans::finish(
-            &pool,
+            pool,
             id,
             "failed",
             skipped,
@@ -311,13 +349,14 @@ async fn execute(
 
 /// Refresh folder images even when all audio probes hit the scan cache.
 fn index_directory_artwork(
-    pool: &SqlitePool,
+    database: &JobDatabase,
     source: &db::indexing::Source,
     directory: &Path,
     scan: i64,
     runtime: &tokio::runtime::Handle,
 ) -> anyhow::Result<()> {
     use crate::library::artwork;
+    let pool = &database.pool;
 
     let roots = std::slice::from_ref(&source.root);
     let Some(directory_str) = directory
@@ -336,18 +375,17 @@ fn index_directory_artwork(
         |folder: &Path, stem: &str, kind: &str, id| match artwork::sidecar(
             roots, folder, stem,
         ) {
-            Ok(image) => runtime.block_on(db::indexing::update_sidecar(
-                pool,
-                kind,
-                id,
-                image.as_ref(),
-            )),
-            Err((path, error)) => runtime.block_on(db::scans::record_error(
-                pool,
-                scan,
-                &path.to_string_lossy(),
-                &format!("Cannot read folder artwork: {error:#}"),
-            )),
+            Ok(image) => database.blocking_write(
+                db::indexing::update_sidecar(pool, kind, id, image.as_ref()),
+            ),
+            Err((path, error)) => {
+                database.blocking_write(db::scans::record_error(
+                    pool,
+                    scan,
+                    &path.to_string_lossy(),
+                    &format!("Cannot read folder artwork: {error:#}"),
+                ))
+            }
         };
     if let Some(release) = release {
         refresh(directory, "cover", "release", release)?;
@@ -373,7 +411,7 @@ fn index_directory_artwork(
 /// Filesystem/encoding failures fall through to probing and its per-entry
 /// report. Database failures stop traversal rather than masquerading as hits.
 fn unchanged(
-    pool: &SqlitePool,
+    database: &JobDatabase,
     path: &Path,
     runtime: &tokio::runtime::Handle,
     scan_id: i64,
@@ -384,12 +422,15 @@ fn unchanged(
     let Some(name) = path.to_str() else {
         return Ok(false);
     };
+    let pool = &database.pool;
     let cached =
         runtime.block_on(db::indexing::unchanged(pool, name, &state))?;
     let unchanged =
         cached && FileState::read(path).is_ok_and(|current| current == state);
     if unchanged {
-        runtime.block_on(db::scans::observe_unchanged(pool, name, scan_id))?;
+        database.blocking_write(db::scans::observe_unchanged(
+            pool, name, scan_id,
+        ))?;
     }
     Ok(unchanged)
 }
@@ -409,6 +450,49 @@ mod tests {
         let job = service.start(force).await.unwrap();
         service.close().await;
         db::scans::find(pool, job.id).await.unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn scan_write_defers_analysis_without_blocking_status() {
+        use std::time::Duration;
+        use tokio::{sync::oneshot, time::timeout};
+
+        let dir = tempfile::tempdir().unwrap();
+        let pool = db::connect(&dir.path().join("catalog.db")).await.unwrap();
+        let scans = ScanService::new(pool, vec![]);
+        let analysis = audio_analysis::AnalysisService::new(
+            scans.database(),
+            crate::config::AudioAnalysisConfig {
+                enabled: true,
+                ..Default::default()
+            },
+            vec![],
+        );
+        // Hold one scan turn without taking a SQLite lock. Only the
+        // shared queue can prevent the analysis job from being inserted.
+        let (entered, ready) = oneshot::channel();
+        let (release, resume) = oneshot::channel();
+        let scan = tokio::task::spawn_blocking(move || {
+            scans.database.blocking_write(async {
+                entered.send(()).unwrap();
+                resume.await.unwrap();
+            });
+        });
+        ready.await.unwrap();
+        let mut start = std::pin::pin!(analysis.start());
+        assert!(
+            timeout(Duration::from_millis(100), &mut start)
+                .await
+                .is_err()
+        );
+        assert!(analysis.status().await.unwrap().latest.is_none());
+        release.send(()).unwrap();
+        scan.await.unwrap();
+        let job = start.await.unwrap();
+        analysis.close().await;
+        let latest = analysis.status().await.unwrap().latest.unwrap();
+        assert_eq!(latest.id, job.id);
+        assert_eq!(latest.status, ScanStatus::Completed);
     }
 
     #[tokio::test]
@@ -886,7 +970,7 @@ mod tests {
         let path = album.clone();
         tokio::task::spawn_blocking(move || {
             index_directory_artwork(
-                &worker_pool,
+                &JobDatabase::new(worker_pool),
                 &source,
                 &path,
                 job.id,

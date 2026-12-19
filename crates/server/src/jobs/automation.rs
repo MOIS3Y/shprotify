@@ -301,7 +301,7 @@ mod tests {
         let mut service =
             service(&pool, config.clone(), vec![external.clone()]);
         service.audio_analysis = AnalysisService::new(
-            pool.clone(),
+            service.scans.database(),
             crate::config::AudioAnalysisConfig {
                 enabled: true,
                 ..Default::default()
