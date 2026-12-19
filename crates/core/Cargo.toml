@@ -12,3 +12,6 @@ publish.workspace = true
 
 [dependencies]
 shprotify-sdk.workspace = true
+
+[lints]
+workspace = true

@@ -21,3 +21,14 @@ publish = false
 shprotify-core = { path = "crates/core" }
 shprotify-i18n = { path = "crates/i18n" }
 shprotify-sdk = { path = "crates/sdk" }
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+expect_used = "warn"
+panic = "warn"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "warn"
+
+[workspace.lints.rust]
+unsafe_code = "deny"

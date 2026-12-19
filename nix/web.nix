@@ -21,6 +21,7 @@ let
         path: type:
         craneLib.filterCargoSources path type
         || lib.hasSuffix ".ftl" path
+        || path == toString ../clippy.toml
         || path == toString ../crates/web/Dioxus.toml
         || path == toString ../crates/web/index.html
         || path == toString ../crates/web/src/controls/LICENSE-MIT
@@ -32,11 +33,20 @@ let
     CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_LINKER = "${pkgs.lld}/bin/wasm-ld";
     cargoExtraArgs = "--locked -p shprotify-web";
   };
+  # Share the WASM target, source files and dependency cache with Clippy.
+  webArgs = args // {
+    cargoArtifacts = craneLib.buildDepsOnly args;
+  };
 in
 craneLib.mkCargoDerivation (
-  args
+  webArgs
   // {
-    cargoArtifacts = craneLib.buildDepsOnly args;
+    passthru.clippy = craneLib.cargoClippy (
+      webArgs
+      // {
+        cargoClippyExtraArgs = "-- -D warnings";
+      }
+    );
     doInstallCargoArtifacts = false;
     allowedReferences = [ ];
     nativeBuildInputs = [

@@ -52,3 +52,6 @@ features = [
   "Url",
   "Window",
 ]
+
+[lints]
+workspace = true

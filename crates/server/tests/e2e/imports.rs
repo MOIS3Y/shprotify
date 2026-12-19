@@ -76,7 +76,7 @@ async fn failed_acquisition_is_isolated_and_retry_publishes_shared_audio()
             StatusCode::OK,
         )
         .await?;
-    assert_eq!(original_audio.bytes().await?.as_ref(), wave());
+    assert_eq!(original_audio.bytes().await?.as_ref(), wave()?);
     assert_eq!(server.get("/api/v1/recordings", &bob).await?["total"], 1);
     server
         .json(Method::GET, &job_path, &bob, None, StatusCode::NOT_FOUND)
@@ -112,7 +112,7 @@ async fn failed_acquisition_is_isolated_and_retry_publishes_shared_audio()
     let audio = server
         .response(server.request(Method::GET, stream, &bob), StatusCode::OK)
         .await?;
-    assert_eq!(audio.bytes().await?.as_ref(), acquired_wave());
+    assert_eq!(audio.bytes().await?.as_ref(), acquired_wave()?);
     assert_eq!(server.get("/api/v1/recordings", &bob).await?["total"], 2);
     server.stop().await?;
     ensure!(
@@ -127,8 +127,8 @@ async fn failed_acquisition_is_isolated_and_retry_publishes_shared_audio()
     let audio = server
         .response(server.request(Method::GET, stream, &bob), StatusCode::OK)
         .await?;
-    assert_eq!(audio.bytes().await?.as_ref(), acquired_wave());
-    assert_eq!(fs::read(server.path("music/song.wav"))?, wave());
+    assert_eq!(audio.bytes().await?.as_ref(), acquired_wave()?);
+    assert_eq!(fs::read(server.path("music/song.wav"))?, wave()?);
     server.stop().await?;
 
     // A disconnected mount must not block startup or break external audio.
@@ -152,13 +152,13 @@ async fn failed_acquisition_is_isolated_and_retry_publishes_shared_audio()
             StatusCode::OK,
         )
         .await?;
-    assert_eq!(audio.bytes().await?.as_ref(), wave());
+    assert_eq!(audio.bytes().await?.as_ref(), wave()?);
     server.stop().await?;
     fs::rename(&detached, &root)?;
     server.start().await?;
     let audio = server
         .response(server.request(Method::GET, stream, &bob), StatusCode::OK)
         .await?;
-    assert_eq!(audio.bytes().await?.as_ref(), acquired_wave());
+    assert_eq!(audio.bytes().await?.as_ref(), acquired_wave()?);
     server.stop().await
 }

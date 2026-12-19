@@ -41,7 +41,7 @@ impl Fixture {
         let directory = tempfile::tempdir()?;
         let root = directory.path();
         fs::create_dir(root.join("music"))?;
-        fs::write(root.join("music/song.wav"), wave())?;
+        fs::write(root.join("music/song.wav"), wave()?)?;
         let provider = media::provider(root)?;
         let config = format!(
             r#"[http]
@@ -194,7 +194,9 @@ deno_path = {provider}
                 ensure!(response.status() == StatusCode::OK);
                 return Ok(());
             }
-            if let Some(status) = self.child.as_mut().unwrap().try_wait()? {
+            let child =
+                self.child.as_mut().context("Missing server process")?;
+            if let Some(status) = child.try_wait()? {
                 bail!("Server exited during startup ({status}): {log}");
             }
             ensure!(Instant::now() < deadline, "Server startup timed out");

@@ -45,6 +45,8 @@
               && (
                 craneLib.filterCargoSources path type
                 || pkgs.lib.hasSuffix ".ftl" path
+                || path == toString ./clippy.toml
+                || path == toString ./rustfmt.toml
                 || path == toString ./LICENSE
                 || path == toString ./examples/shprotify.toml
                 || pkgs.lib.hasPrefix "${toString ./crates/server/tests/support}/" path
@@ -141,15 +143,11 @@
           clippy = craneLib.cargoClippy (
             packageArgs
             // {
-              cargoClippyExtraArgs = pkgs.lib.concatStringsSep " " [
-                "--all-targets"
-                "--all-features"
-                "--"
-                "--deny"
-                "warnings"
-              ];
+              cargoExtraArgs = "--locked --workspace";
+              cargoClippyExtraArgs = "--all-targets --all-features -- -D warnings";
             }
           );
+          clippy-web = web.clippy;
 
           rustfmt = craneLib.cargoFmt { inherit (commonArgs) src pname version; };
           # buildPackage already runs every server test before installation.
@@ -187,6 +185,18 @@
               '';
 
           tombi =
+            let
+              # Tombi's bundled Cargo schema references two external schemas.
+              rev = "900a72c47bc8fe9ffc26a086242e1400cb0d8e08";
+              lintSchema =
+                name: hash:
+                pkgs.fetchurl {
+                  url = "https://raw.githubusercontent.com/SchemaStore/schemastore/${rev}/src/schemas/json/cargo-lints-${name}.json";
+                  inherit hash;
+                };
+              clippy = lintSchema "clippy" "sha256-BKvj1SrKs5cpPrcx7Y9+pLZrAJzNe9BDgjWQUlRjQhs=";
+              rust = lintSchema "rust" "sha256-BLlyUrWK2edDJ528V/utRkIz3wTOdKCn7gtc+kxEUOQ=";
+            in
             pkgs.runCommand "shprotify-tombi"
               {
                 nativeBuildInputs = [ pkgs.tombi ];
@@ -194,7 +204,10 @@
               }
               ''
                 export XDG_CACHE_HOME="$TMPDIR/cache"
-                mkdir -p "$XDG_CACHE_HOME"
+                schemas="$XDG_CACHE_HOME/tombi/https/www.schemastore.org"
+                mkdir -p "$schemas"
+                cp ${clippy} "$schemas/cargo-lints-clippy.json"
+                cp ${rust} "$schemas/cargo-lints-rust.json"
                 cd "$src"
                 tombi lint --offline --error-on-warnings
                 tombi format --offline --check

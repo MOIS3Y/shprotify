@@ -127,6 +127,24 @@ Keep contracts and important constraints next to the Rust code in
 the matching pages in both languages. For an API or migration change,
 check whether you need to [regenerate a reference](./documentation.md).
 
+### Rust formatting and lints
+
+The project uses Rust 2024 formatting, LF line endings and a target width
+of 79 characters. The settings in `rustfmt.toml` shorten `User { name: name }`
+to `User { name }`. Check long comments for line breaks yourself.
+
+When adding a crate, put `workspace = true` under `[lints]` in its
+`Cargo.toml`. The root `[workspace.lints]` rules deny unsafe code,
+`dbg!`, `todo!` and `unimplemented!`. Clippy warns about `unwrap()`,
+`expect()` and `panic!`. Project checks treat warnings as errors.
+
+The settings in `clippy.toml` allow those last three in tests. Clippy can
+treat integration test helpers as regular code. Return `Result` and use
+`?` to propagate failures when preparing fixtures or starting processes.
+
+In CI, `nix flake check` runs Clippy across the native workspace and checks
+the web client separately for `wasm32-unknown-unknown`.
+
 ## Working with Git {#git}
 
 Start from the latest `main` and create a branch for one task. For example,

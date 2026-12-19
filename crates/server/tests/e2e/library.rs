@@ -122,13 +122,13 @@ async fn collection_scan_browsing_artwork_and_streaming() -> Result<()> {
         .await?;
     assert_eq!(
         head.headers()[header::CONTENT_LENGTH],
-        wave().len().to_string()
+        wave()?.len().to_string()
     );
     ensure!(head.bytes().await?.is_empty());
     let audio = server
         .response(server.request(Method::GET, stream, &member), StatusCode::OK)
         .await?;
-    assert_eq!(audio.bytes().await?.as_ref(), wave());
+    assert_eq!(audio.bytes().await?.as_ref(), wave()?);
     let range = server
         .response(
             server
@@ -139,7 +139,7 @@ async fn collection_scan_browsing_artwork_and_streaming() -> Result<()> {
         .await?;
     assert_eq!(
         range.headers()[header::CONTENT_RANGE],
-        format!("bytes 0-3/{}", wave().len())
+        format!("bytes 0-3/{}", wave()?.len())
     );
     assert_eq!(range.bytes().await?.as_ref(), b"RIFF");
     let history = server
@@ -156,7 +156,7 @@ async fn collection_scan_browsing_artwork_and_streaming() -> Result<()> {
     let scan = server.scan().await?;
     assert_eq!(scan["imported"], 0);
     assert_eq!(scan["unchanged"], 1);
-    assert_eq!(std::fs::read(server.path("music/song.wav"))?, wave());
+    assert_eq!(std::fs::read(server.path("music/song.wav"))?, wave()?);
     let path = server.path("music/song.wav");
     std::fs::remove_file(&path)?;
     server.scan().await?;
@@ -180,7 +180,7 @@ async fn collection_scan_browsing_artwork_and_streaming() -> Result<()> {
         let visible = server.get(list, &member).await?;
         assert_eq!(visible["items"], json!([]));
     }
-    std::fs::write(path, wave())?;
+    std::fs::write(path, wave()?)?;
     server.scan().await?;
     let restored = server.get(&detail_path, &member).await?;
     assert_eq!(restored["id"], recording_id);
