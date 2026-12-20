@@ -40,7 +40,7 @@ pub(crate) struct Config {
     pub(crate) profile: ProfileConfig,
     /// Opt-in recurring work and interval policy.
     pub(crate) automation: AutomationConfig,
-    /// Shared operator contact for external requests.
+    /// Project or operator contact for external requests.
     pub(crate) providers: ProvidersConfig,
     /// Recommendation adapters, response caching and refresh admission.
     pub(crate) discovery: DiscoveryConfig,
@@ -280,15 +280,15 @@ pub(crate) struct ProvidersConfig {
 }
 
 impl ProvidersConfig {
-    /// Require a contact only when the enabled providers need one.
-    fn user_agent(&self, required: bool) -> Result<String> {
+    /// An empty override restores the project contact, including in the
+    /// configuration snapshot. All adapters use the same application ID.
+    fn user_agent(&mut self) -> Result<String> {
+        if self.contact.is_empty() {
+            self.contact = env!("CARGO_PKG_REPOSITORY").into();
+        }
         let contact = &self.contact;
         let agent =
-            format!("shprotify/{} ({contact})", env!("CARGO_PKG_VERSION"));
-        ensure!(
-            !required || !contact.is_empty(),
-            "providers.contact is required for metadata or discovery providers"
-        );
+            format!("Shprotify/{} ({contact})", env!("CARGO_PKG_VERSION"));
         ensure!(
             agent.len() <= 255
                 && contact
@@ -304,16 +304,18 @@ impl ProvidersConfig {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DiscoveryConfig {
+    /// Allow external recommendations. Local mixes are independent.
+    pub(crate) enabled: bool,
     /// Derived during validation.
     #[serde(skip)]
     pub(crate) user_agent: String,
-    /// ListenBrainz artist radio and public playlists.
+    /// ListenBrainz radio, artist matching and public playlists.
     pub(crate) listenbrainz: DiscoveryProviderConfig,
     /// Public Apple Music storefront charts.
     pub(crate) apple_music: AppleMusicDiscoveryConfig,
     /// Public Deezer editorial playlists.
     pub(crate) deezer: DiscoveryProviderConfig,
-    /// Recent releases for exact MusicBrainz artist IDs.
+    /// Recent releases and artist identification for Personal Picks.
     pub(crate) musicbrainz: DiscoveryProviderConfig,
     /// Normalized public response lifetime, 60–86400 seconds.
     pub(crate) cache_ttl_seconds: u32,
@@ -322,19 +324,42 @@ pub(crate) struct DiscoveryConfig {
 }
 
 impl DiscoveryConfig {
-    /// Whether to initialize the external discovery transport.
-    pub(crate) fn enabled(&self) -> bool {
-        self.apple_music.enabled
-            || self.deezer.enabled
-            || self.listenbrainz.enabled
-            || self.musicbrainz.enabled
+    /// Keep offline fixtures independent of the production defaults.
+    #[cfg(test)]
+    pub(crate) fn offline() -> Self {
+        Self {
+            enabled: false,
+            ..Self::default()
+        }
+    }
+
+    /// Whether any source needs an HTTP client after applying the main switch.
+    pub(crate) fn has_active_providers(&self) -> bool {
+        self.enabled
+            && (self.apple_music.enabled
+                || self.deezer.enabled
+                || self.listenbrainz.enabled
+                || self.musicbrainz.enabled)
+    }
+
+    /// Apply the master switch once to the adapter's copy. The configuration
+    /// page retains the operator's individual choices and their sources.
+    pub(crate) fn effective(mut self) -> Self {
+        if !self.enabled {
+            self.apple_music.enabled = false;
+            self.deezer.enabled = false;
+            self.listenbrainz.enabled = false;
+            self.musicbrainz.enabled = false;
+        }
+        self
     }
 }
 
 impl Default for DiscoveryConfig {
-    /// Local-only discovery; no network requests occur automatically.
+    /// Enable all sources. Building the adapters makes no requests.
     fn default() -> Self {
         Self {
+            enabled: true,
             user_agent: String::new(),
             listenbrainz: DiscoveryProviderConfig::default(),
             apple_music: AppleMusicDiscoveryConfig::default(),
@@ -346,16 +371,22 @@ impl Default for DiscoveryConfig {
     }
 }
 
-/// Opt-in discovery provider with no application credentials.
-#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+/// Per-source override within external discovery.
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DiscoveryProviderConfig {
     /// Allow requests when external discovery is enabled.
     pub(crate) enabled: bool,
 }
 
+impl Default for DiscoveryProviderConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
 /// Public Apple Music charts and their selectable storefronts.
-#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AppleMusicDiscoveryConfig {
     /// Allow chart requests when external discovery is enabled.
@@ -363,6 +394,15 @@ pub(crate) struct AppleMusicDiscoveryConfig {
     /// Optional storefront labels. A configured map replaces the defaults.
     #[serde(skip_serializing_if = "Option::is_none")]
     countries: Option<BTreeMap<String, String>>,
+}
+
+impl Default for AppleMusicDiscoveryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            countries: None,
+        }
+    }
 }
 
 impl AppleMusicDiscoveryConfig {
@@ -399,7 +439,7 @@ impl AppleMusicDiscoveryConfig {
     }
 }
 
-/// Opt-in external lookups; no network requests occur during normal scans.
+/// External metadata jobs run on request, never during a library scan.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct MetadataConfig {
@@ -443,6 +483,15 @@ impl std::fmt::Debug for AcoustIdConfig {
 }
 
 impl MetadataConfig {
+    /// Keep offline fixtures independent of the production defaults.
+    #[cfg(test)]
+    pub(crate) fn offline() -> Self {
+        Self {
+            enabled: false,
+            ..Self::default()
+        }
+    }
+
     /// Whether acoustic identification is configured.
     pub(crate) fn acoustid_enabled(&self) -> bool {
         self.enabled
@@ -453,10 +502,10 @@ impl MetadataConfig {
 }
 
 impl Default for MetadataConfig {
-    /// Keep external calls and executable invocation disabled by default.
+    /// Allow explicit metadata jobs. Fingerprinting still requires keys.
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             user_agent: String::new(),
             acoustid: AcoustIdConfig::default(),
         }
@@ -756,9 +805,7 @@ impl Config {
                 || neural.embedding_model_path.is_some(),
             "library.audio_analysis.neural.mood_model_path requires embedding_model_path"
         );
-        let agent = config.providers.user_agent(
-            config.metadata.enabled || config.discovery.enabled(),
-        )?;
+        let agent = config.providers.user_agent()?;
         config.metadata.user_agent.clone_from(&agent);
         config.discovery.user_agent = agent;
         let acoustid = &config.metadata.acoustid;
@@ -1097,10 +1144,18 @@ mod tests {
         assert!(matches!(config.logging.format, LogFormat::Pretty));
         assert!(!config.docs.enabled);
         assert!(config.library.external.paths().is_empty());
-        assert!(!config.discovery.enabled());
+        assert!(config.discovery.has_active_providers());
         assert_eq!(config.discovery.cache_ttl_seconds, 3600);
         assert_eq!(config.discovery.refresh_interval_seconds, 60);
-        assert!(!config.metadata.enabled);
+        assert!(config.metadata.enabled);
+        assert_eq!(config.providers.contact, env!("CARGO_PKG_REPOSITORY"));
+        assert_eq!(config.discovery.user_agent, config.metadata.user_agent);
+        assert!(
+            config
+                .discovery
+                .user_agent
+                .contains(&config.providers.contact)
+        );
         assert!(!config.metadata.acoustid_enabled());
     }
 
@@ -1127,12 +1182,10 @@ mod tests {
     #[test]
     fn rejects_invalid_values_and_unknown_fields() {
         for contents in [
-            "[discovery]\nenabled = true",
             "[discovery]\ncache_ttl_seconds = 0",
             "[discovery]\ncache_ttl_seconds = 86401",
             "[discovery]\nrefresh_interval_seconds = 0",
             "[discovery]\nunknown = true",
-            "[metadata]\nenabled = true",
             "[metadata]\nenabled = true\nuser_agent = 'bad'",
             "[metadata]\nunknown = true",
             "[auth]\nsession_ttl_seconds = 0",
@@ -1229,7 +1282,7 @@ mod tests {
     #[test]
     fn provider_contact_is_shared_and_acoustid_needs_both_keys() {
         let source = "[providers]\ncontact='mailto:test@example.org'\n\
-            [metadata]\nenabled=true\n[discovery.deezer]\nenabled=true";
+            [metadata]\nenabled=true\n[discovery]\nenabled=true";
         let config = from_toml(source).unwrap();
         assert_eq!(config.discovery.user_agent, config.metadata.user_agent);
         assert!(
@@ -1245,7 +1298,7 @@ mod tests {
         assert!(config.metadata.acoustid_enabled());
         assert_eq!(config.metadata.acoustid.fpcalc_path, "fpcalc");
         for input in [
-            "[discovery.deezer]\nenabled=true",
+            "providers.contact='bad contact'",
             "[discovery]\nuser_agent='old'",
             "[metadata]\nuser_agent='old'",
             "[metadata.acoustid]\nfpcalc_path=' '",
@@ -1382,7 +1435,7 @@ mod tests {
             );
             assert!(config.metadata.acoustid.app_key.is_empty());
             assert!(config.metadata.acoustid.user_key.is_empty());
-            assert!(config.providers.contact.is_empty());
+            assert_eq!(config.providers.contact, env!("CARGO_PKG_REPOSITORY"));
             assert!(matches!(
                 config.library.imports.format,
                 crate::imports::ImportFormat::Original
@@ -1478,7 +1531,9 @@ mod tests {
             assert!(config.docs.enabled);
             assert_eq!(config.auth.session_ttl_seconds, 3600);
             assert!(!config.web.enabled);
-            assert!(config.discovery.listenbrainz.enabled);
+            assert!(config.discovery.enabled);
+            assert_eq!(setting("discovery.enabled")["source"], "environment");
+            assert!(!config.discovery.listenbrainz.enabled);
             assert!(config.discovery.musicbrainz.enabled);
             assert_eq!(
                 config.web.directory.as_deref(),
@@ -1506,8 +1561,8 @@ mod tests {
             .env("SHPROTIFY_BUNDLED_WEB_DIRECTORY", "/bundled")
             .env("SHPROTIFY_WEB__ENABLED", "false")
             .env("SHPROTIFY_PROVIDERS__CONTACT","test@example.org")
-            .env("SHPROTIFY_DISCOVERY__LISTENBRAINZ__ENABLED", "true")
-            .env("SHPROTIFY_DISCOVERY__MUSICBRAINZ__ENABLED", "true")
+            .env("SHPROTIFY_DISCOVERY__ENABLED", "true")
+            .env("SHPROTIFY_DISCOVERY__LISTENBRAINZ__ENABLED", "false")
             .env("SHPROTIFY_DATABASE__PATH", "music files/test.db")
             .env("SHPROTIFY_LOGGING__LEVEL", "debug")
             .env("SHPROTIFY_LOGGING__FORMAT", "json")
@@ -1526,7 +1581,7 @@ mod tests {
     #[test]
     fn apple_music_countries_replace_defaults() {
         let default =
-            from_toml("[providers]\ncontact='test@example.org'\n[discovery.apple_music]\nenabled = true").unwrap();
+            from_toml("[providers]\ncontact='test@example.org'\n[discovery]\nenabled = true").unwrap();
         assert_eq!(
             default
                 .discovery
@@ -1566,11 +1621,27 @@ countries = { de = "Германия", us = "США" }"#,
 
     #[test]
     fn loads_discovery_provider_settings() {
-        let config =
-            from_toml("[providers]\ncontact='test@example.org'\n[discovery.musicbrainz]\nenabled = true").unwrap();
-        assert!(config.discovery.enabled());
-        assert!(!config.discovery.listenbrainz.enabled);
-        assert!(config.discovery.musicbrainz.enabled);
+        let config = from_toml(
+            "discovery.enabled=false\ndiscovery.musicbrainz.enabled=true",
+        )
+        .unwrap();
+        assert!(!config.discovery.has_active_providers());
+        assert!(!config.discovery.effective().musicbrainz.enabled);
+
+        let config = from_toml(
+            "[providers]\ncontact='test@example.org'\n[discovery]\nenabled=true",
+        ).unwrap();
+        let active = config.discovery.effective();
+        assert!(active.apple_music.enabled);
+        assert!(active.deezer.enabled);
+        assert!(active.listenbrainz.enabled);
+        assert!(active.musicbrainz.enabled);
+
+        let config = from_toml(
+            "[discovery]\nenabled=true\napple_music.enabled=false\n\
+             deezer.enabled=false\nlistenbrainz.enabled=false\nmusicbrainz.enabled=false",
+        ).unwrap();
+        assert!(!config.discovery.has_active_providers());
     }
 
     /// TOML can enable a separately built browser client.

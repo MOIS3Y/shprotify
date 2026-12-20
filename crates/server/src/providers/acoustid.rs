@@ -132,7 +132,7 @@ async fn lookup(
     config: &crate::config::AcoustIdConfig,
     fingerprint: Fingerprint,
 ) -> Result<Vec<(String, f64)>> {
-    http.pace().await;
+    http.pace(super::Provider::AcoustId).await?;
     let mut app_key = reqwest::header::HeaderValue::from_str(&config.app_key)?;
     app_key.set_sensitive(true);
     let mut user_key =

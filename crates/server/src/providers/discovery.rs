@@ -2,8 +2,9 @@
 //! cache.
 
 mod deezer;
+mod lookup;
 
-use super::Transport;
+use super::{Pause, Provider, Transport};
 use crate::{
     config::DiscoveryConfig,
     db,
@@ -19,7 +20,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use std::{sync::Arc, time::Duration};
-use tokio::{sync::Mutex, time::Instant};
 
 /// Metadata sections requested for each radio recording and used in its
 /// cache key so changes to the requested sections invalidate old entries.
@@ -124,7 +124,7 @@ pub(crate) struct DiscoveryProviders {
     /// Public ListenBrainz API base.
     listenbrainz: String,
     /// Shared by refreshes and checked only when the response is uncached.
-    listenbrainz_pause: Arc<Mutex<Option<(Instant, ListenBrainzPause)>>>,
+    listenbrainz_pause: Arc<Pause<ListenBrainzPause>>,
     /// MusicBrainz metadata search base.
     musicbrainz: String,
 }
@@ -135,7 +135,8 @@ impl DiscoveryProviders {
         pool: SqlitePool,
         config: DiscoveryConfig,
     ) -> Result<Self> {
-        let http = if config.enabled() {
+        let config = config.effective();
+        let http = if config.has_active_providers() {
             Some(Transport::new(&config.user_agent)?)
         } else {
             None
@@ -145,7 +146,7 @@ impl DiscoveryProviders {
             config,
             http,
             listenbrainz: "https://api.listenbrainz.org/1".into(),
-            listenbrainz_pause: Arc::new(Mutex::new(None)),
+            listenbrainz_pause: Arc::default(),
             musicbrainz: "https://musicbrainz.org/ws/2".into(),
         })
     }
@@ -153,6 +154,15 @@ impl DiscoveryProviders {
     #[cfg(test)]
     pub(crate) fn set_test_listenbrainz_base(&mut self, base: String) {
         self.listenbrainz = base;
+        // A local mock has its own budget, independent of parallel tests.
+        if let Some(http) = &mut self.http {
+            http.limits = Arc::default();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_musicbrainz_base(&mut self, base: String) {
+        self.musicbrainz = base;
     }
 
     /// Apple charts use the public Discovery transport.
@@ -170,6 +180,43 @@ impl DiscoveryProviders {
     /// Public ListenBrainz endpoints are available without an account.
     pub(crate) fn listenbrainz_enabled(&self) -> bool {
         self.config.listenbrainz.enabled
+    }
+
+    /// MusicBrainz fallback requires both sources, regardless of metadata jobs.
+    pub(crate) fn artist_lookup_enabled(&self) -> bool {
+        self.config.musicbrainz.enabled && self.listenbrainz_enabled()
+    }
+
+    /// Cache an inferred artist ID or a clean miss, never a transport error.
+    /// The catalog's confirmed links remain independent of this cache.
+    pub(crate) async fn lookup_pick_artist(
+        &self,
+        artist: &str,
+        title: &str,
+    ) -> Result<Option<String>> {
+        ensure!(self.artist_lookup_enabled(), "Artist lookup disabled");
+        let title = radio_title(title);
+        let key =
+            crate::discovery::digest(&json!([artist, title]).to_string());
+        let ttl = self.config.cache_ttl_seconds;
+        const CACHE: &str = "picks-artist-v1";
+        if let Some(value) =
+            db::discovery::cached(&self.pool, CACHE, &key, ttl).await?
+        {
+            return Ok(serde_json::from_value(value)?);
+        }
+        let matches = super::musicbrainz::search_at(
+            self.http.as_ref().context("Discovery disabled")?,
+            &self.musicbrainz,
+            crate::library::enrichment::EntityKind::Recording,
+            title,
+            Some(artist),
+            None,
+        )
+        .await?;
+        let id = matching_artist(artist, title, &matches);
+        db::discovery::cache(&self.pool, CACHE, &key, &json!(id), ttl).await?;
+        Ok(id)
     }
 
     /// Return recording identities from artist or tag radio, cached per seed.
@@ -209,6 +256,7 @@ impl DiscoveryProviders {
         let radio = if artist {
             let id = mbid(seed).map_err(anyhow::Error::msg)?;
             self.get_json(
+                Provider::ListenBrainz,
                 &format!("{}/lb-radio/artist/{id}", self.listenbrainz),
                 &[
                     ("mode", "easy"),
@@ -222,6 +270,7 @@ impl DiscoveryProviders {
             .await?
         } else {
             self.get_json(
+                Provider::ListenBrainz,
                 &format!("{}/lb-radio/tags", self.listenbrainz),
                 &[
                     ("tag", seed),
@@ -311,6 +360,7 @@ impl DiscoveryProviders {
         }
         let value = self
             .get_json(
+                Provider::ListenBrainz,
                 &format!("{}/metadata/recording/", self.listenbrainz),
                 &[
                     ("recording_mbids", &ids.join(",")),
@@ -409,7 +459,12 @@ impl DiscoveryProviders {
         let base = "https://rss.marketingtools.apple.com/api/v2";
         let path = format!("{country}/music/most-played/50/songs.json");
         let value = self
-            .get_json(&format!("{base}/{path}"), &[], None)
+            .get_json(
+                Provider::AppleMusic,
+                &format!("{base}/{path}"),
+                &[],
+                None,
+            )
             .await
             .map_err(|error| {
                 if error
@@ -512,6 +567,7 @@ impl DiscoveryProviders {
                     .context("No playlist ID")?;
                 let value = self
                     .get_json(
+                        Provider::ListenBrainz,
                         &format!("{}/playlist/{id}", self.listenbrainz),
                         &[],
                         None,
@@ -525,6 +581,7 @@ impl DiscoveryProviders {
                 let count = params["count"].as_str().unwrap_or("50");
                 let value = self
                     .get_json(
+                        Provider::ListenBrainz,
                         &format!("{}/playlist/search", self.listenbrainz),
                         &[("query", query), ("count", count)],
                         Some(Duration::from_secs(60)),
@@ -572,6 +629,7 @@ impl DiscoveryProviders {
                     params["query"].as_str().context("No release query")?;
                 let value = self
                     .get_json(
+                        Provider::MusicBrainz,
                         &format!("{}/release", self.musicbrainz),
                         &[("query", query), ("fmt", "json"), ("limit", "50")],
                         None,
@@ -642,21 +700,13 @@ impl DiscoveryProviders {
     /// Fetch a bounded public response from a fixed adapter endpoint.
     async fn get_json(
         &self,
+        provider: Provider,
         url: &str,
         query: &[(&str, &str)],
         timeout: Option<Duration>,
     ) -> Result<Value> {
         let http = self.http.as_ref().context("Discovery disabled")?;
-        let listenbrainz = url
-            .strip_prefix(&self.listenbrainz)
-            .is_some_and(|path| path.starts_with('/'));
-        if listenbrainz {
-            self.check_listenbrainz_pause().await?;
-        }
-        http.pace().await;
-        if listenbrainz {
-            self.check_listenbrainz_pause().await?;
-        }
+        let listenbrainz = provider == Provider::ListenBrainz;
         let mut request = http
             .client
             .get(url)
@@ -665,12 +715,21 @@ impl DiscoveryProviders {
         if let Some(timeout) = timeout {
             request = request.timeout(timeout);
         }
-        let response =
-            request.send().await.map_err(reqwest::Error::without_url)?;
+        let response = if provider == Provider::MusicBrainz {
+            http.send_musicbrainz(request).await?
+        } else {
+            if listenbrainz {
+                self.check_listenbrainz_pause().await?;
+            }
+            http.pace(provider).await?;
+            if listenbrainz {
+                self.check_listenbrainz_pause().await?;
+            }
+            request.send().await.map_err(reqwest::Error::without_url)?
+        };
         let status = response.status();
         if status == StatusCode::TOO_MANY_REQUESTS
-            && (url.starts_with("https://rss.marketingtools.apple.com/")
-                || url.starts_with("https://api.deezer.com/"))
+            && matches!(provider, Provider::AppleMusic | Provider::Deezer)
         {
             let delay = numeric_header(response.headers(), "retry-after")
                 .unwrap_or(60)
@@ -692,7 +751,8 @@ impl DiscoveryProviders {
             {
                 let retry_after = numeric_header(headers, "retry-after");
                 let seconds = reset_in.max(retry_after).unwrap_or(30).max(1);
-                self.pause_listenbrainz(seconds, ListenBrainzPause::RateLimit)
+                self.listenbrainz_pause
+                    .extend(seconds, ListenBrainzPause::RateLimit)
                     .await;
                 tracing::debug!(
                     status = status.as_u16(),
@@ -738,11 +798,9 @@ impl DiscoveryProviders {
                     .to_ascii_lowercase()
                     .contains("verifying your browser")
             {
-                self.pause_listenbrainz(
-                    15,
-                    ListenBrainzPause::BrowserVerification,
-                )
-                .await;
+                self.listenbrainz_pause
+                    .extend(15, ListenBrainzPause::BrowserVerification)
+                    .await;
                 return Err(DiscoveryResponseError::BrowserVerification(
                     Some(status),
                 )
@@ -755,10 +813,7 @@ impl DiscoveryProviders {
 
     /// Fail fast with the original reason while a shared pause is active.
     async fn check_listenbrainz_pause(&self) -> Result<()> {
-        let pause = *self.listenbrainz_pause.lock().await;
-        if let Some((until, reason)) = pause
-            && until > Instant::now()
-        {
+        if let Some(reason) = self.listenbrainz_pause.active().await {
             return Err(match reason {
                 ListenBrainzPause::RateLimit => {
                     DiscoveryResponseError::RateLimited(None)
@@ -770,22 +825,6 @@ impl DiscoveryProviders {
             .into());
         }
         Ok(())
-    }
-
-    /// Extend the shared pause without shortening a longer existing one.
-    async fn pause_listenbrainz(
-        &self,
-        seconds: u64,
-        reason: ListenBrainzPause,
-    ) {
-        let now = Instant::now();
-        let until = now
-            .checked_add(Duration::from_secs(seconds))
-            .unwrap_or_else(|| now + Duration::from_secs(86_400));
-        let mut pause = self.listenbrainz_pause.lock().await;
-        if pause.is_none_or(|(current, _)| until > current) {
-            *pause = Some((until, reason));
-        }
     }
 }
 
@@ -977,11 +1016,95 @@ fn generated(collection: Collection, reason: &str) -> GeneratedFeed {
     }
 }
 
+/// Only artist radio can ignore these version labels. Keep names like
+/// "Live Forever" and unrelated qualifiers intact, including remix credits.
+fn radio_title(title: &str) -> &str {
+    let title = title.trim();
+    let suffix = title
+        .strip_suffix(')')
+        .and_then(|s| s.rsplit_once(" ("))
+        .or_else(|| title.strip_suffix(']').and_then(|s| s.rsplit_once(" [")))
+        .or_else(|| title.rsplit_once(" - "));
+    let Some((base, label)) = suffix else {
+        return title;
+    };
+    let label = label.trim().to_ascii_lowercase();
+    if !base.trim().is_empty()
+        && matches!(label.as_str(), "live" | "remastered" | "radio edit")
+    {
+        base.trim()
+    } else {
+        title
+    }
+}
+
+/// Multiple editions can agree on an artist. Reject namesakes and fuzzy hits.
+fn matching_artist(
+    artist: &str,
+    title: &str,
+    matches: &[crate::library::enrichment::Proposal],
+) -> Option<String> {
+    let artist = artist.to_lowercase();
+    let title = title.to_lowercase();
+    let mut ids = matches
+        .iter()
+        .filter(|item| {
+            item.name
+                .as_ref()
+                .is_some_and(|s| radio_title(s).to_lowercase() == title)
+        })
+        .flat_map(|item| &item.artists)
+        .filter(|credit| credit.name.to_lowercase() == artist)
+        .map(|credit| &credit.mbid);
+    let first = ids.next()?;
+    ids.all(|id| id == first).then(|| first.clone())
+}
+
 #[cfg(test)]
 mod tests {
     //! Local HTTP fixtures cover API envelopes, cache reuse and public JSPF.
     use super::*;
     use axum::{Json, Router, extract::OriginalUri, routing::get};
+
+    /// No source may bypass the master switch or another source's opt-out.
+    #[tokio::test]
+    async fn discovery_switch_controls_all_provider_combinations() {
+        let (_dir, pool) = db::discovery::tests::setup().await;
+        for mask in 0..32 {
+            let on = |bit: i32| mask & bit != 0;
+            let mut config = DiscoveryConfig {
+                enabled: on(1),
+                user_agent: "Shprotify tests (test@example.org)".into(),
+                ..Default::default()
+            };
+            config.apple_music.enabled = on(2);
+            config.deezer.enabled = on(4);
+            config.listenbrainz.enabled = on(8);
+            config.musicbrainz.enabled = on(16);
+            let providers =
+                DiscoveryProviders::new(pool.clone(), config).unwrap();
+            assert_eq!(providers.http.is_some(), on(1) && on(30));
+            assert_eq!(providers.charts_enabled(), on(1) && on(2));
+            assert_eq!(providers.deezer_enabled(), on(1) && on(4));
+            assert_eq!(providers.listenbrainz_enabled(), on(1) && on(8));
+            assert_eq!(
+                providers.artist_lookup_enabled(),
+                on(1) && on(8) && on(16)
+            );
+            assert_eq!(
+                providers.supports(&FeedRequest::NewReleases {}).is_ok(),
+                on(1) && on(16)
+            );
+            assert_eq!(
+                providers
+                    .supports(&FeedRequest::PersonalPicks { provider: None })
+                    .is_ok(),
+                on(1) && on(8)
+            );
+            assert!(providers.supports(&FeedRequest::Rediscover {}).is_ok());
+        }
+    }
+
     /// Complete provider fixture, independent of real operator credentials.
     struct Fixture {
         /// Keep the file-backed database alive.
@@ -1031,6 +1154,19 @@ mod tests {
                     "title":title,"identifier":format!(
                         "https://listenbrainz.org/playlist/{}",
                         db::discovery::tests::MBID)}}]})).into_response()
+            })).route("/mb/recording",get(|uri: OriginalUri|async move {
+                let query = uri.0.query().unwrap();
+                assert!(query.contains("artistname%3A%22Artist%22"));
+                let id = db::discovery::tests::MBID;
+                let other = "12345678-1234-1234-1234-123456789aff";
+                let song = |artist| json!({"title":"Song","id":id,
+                    "artist-credit":[{"artist":{"name":"ARTIST","id":artist}}]});
+                let second = if query.contains("ambiguous") { other } else { id };
+                let mut hits = vec![song(id),song(second)];
+                if query.contains("ambiguous") {
+                    for hit in &mut hits { hit["title"]=json!("ambiguous"); }
+                }
+                Json(json!({"recordings":hits}))
             })).route("/lb/lb-radio/artist/{id}",get(|uri: OriginalUri|async move {
                 let query = uri.0.query().unwrap();
                 assert!(query.contains("mode=easy"));
@@ -1074,13 +1210,12 @@ mod tests {
             let task = tokio::spawn(async move {
                 axum::serve(listener, app).await.unwrap();
             });
-            let mut config = DiscoveryConfig {
+            let config = DiscoveryConfig {
+                enabled: true,
                 user_agent: "shprotify/test (test@example.org)".into(),
                 ..DiscoveryConfig::default()
             };
 
-            config.listenbrainz.enabled = true;
-            config.musicbrainz.enabled = true;
             let mut client =
                 DiscoveryProviders::new(pool.clone(), config).unwrap();
 
@@ -1094,6 +1229,54 @@ mod tests {
                 task,
             }
         }
+    }
+
+    #[test]
+    fn only_removes_known_trailing_radio_labels() {
+        for title in ["Song (Live)", "Song [REMASTERED]", "Song - Radio Edit"]
+        {
+            assert_eq!(radio_title(title), "Song");
+        }
+        for title in [
+            "Live Forever",
+            "Song (Remix)",
+            "Song - Live at Wembley",
+            "Live",
+        ] {
+            assert_eq!(radio_title(title), title);
+        }
+    }
+
+    /// Repeated editions agree, conflicting IDs and fuzzy titles are misses.
+    #[tokio::test]
+    async fn caches_both_exact_matches_and_artist_lookup_misses() {
+        let mut f = Fixture::new().await;
+        let http = f.client.http.as_mut().unwrap();
+        http.limits = Arc::default();
+        let limits = http.limits.clone();
+        for pass in 0..2 {
+            if pass == 1 {
+                f.task.abort();
+                limits
+                    .musicbrainz_pause
+                    .extend(60, StatusCode::TOO_MANY_REQUESTS)
+                    .await;
+            }
+            for (title, expected) in [
+                ("song (Live)", Some(db::discovery::tests::MBID)),
+                ("ambiguous", None),
+                ("other", None),
+            ] {
+                let found = f
+                    .client
+                    .lookup_pick_artist("Artist", title)
+                    .await
+                    .unwrap();
+                assert_eq!(found.as_deref(), expected);
+            }
+        }
+        f.client.config.musicbrainz.enabled = false;
+        assert!(f.client.lookup_pick_artist("Artist", "song").await.is_err());
     }
 
     /// Public playlist search leads to an importable stable collection UUID.
@@ -1212,7 +1395,12 @@ mod tests {
         let endpoint = format!("{}/playlist/search", f.client.listenbrainz);
         let err = f
             .client
-            .get_json(&endpoint, &[("query", "browser-check")], None)
+            .get_json(
+                Provider::ListenBrainz,
+                &endpoint,
+                &[("query", "browser-check")],
+                None,
+            )
             .await
             .unwrap_err();
         assert!(matches!(
@@ -1222,7 +1410,11 @@ mod tests {
             )))
         ));
         f.task.abort();
-        let err = f.client.get_json(&endpoint, &[], None).await.unwrap_err();
+        let err = f
+            .client
+            .get_json(Provider::ListenBrainz, &endpoint, &[], None)
+            .await
+            .unwrap_err();
         assert!(matches!(
             err.downcast_ref::<DiscoveryResponseError>(),
             Some(DiscoveryResponseError::BrowserVerification(None))
@@ -1237,7 +1429,12 @@ mod tests {
                 format!("{}/playlist/search", f.client.listenbrainz);
             let result = f
                 .client
-                .get_json(&endpoint, &[("query", query)], None)
+                .get_json(
+                    Provider::ListenBrainz,
+                    &endpoint,
+                    &[("query", query)],
+                    None,
+                )
                 .await;
             if query == "quota-empty" {
                 assert!(result.is_ok());
@@ -1252,8 +1449,11 @@ mod tests {
                 ));
             }
             f.task.abort();
-            let err =
-                f.client.get_json(&endpoint, &[], None).await.unwrap_err();
+            let err = f
+                .client
+                .get_json(Provider::ListenBrainz, &endpoint, &[], None)
+                .await
+                .unwrap_err();
             assert!(matches!(
                 err.downcast_ref::<DiscoveryResponseError>(),
                 Some(DiscoveryResponseError::RateLimited(None))

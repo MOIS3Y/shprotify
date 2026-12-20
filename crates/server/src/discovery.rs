@@ -153,7 +153,7 @@ pub(crate) fn digest(value: &str) -> String {
 )]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum PicksProvider {
-    /// ListenBrainz artist radio.
+    /// ListenBrainz artist and genre radio.
     ListenBrainz,
 }
 

@@ -905,12 +905,12 @@ mod tests {
         let metadata = crate::jobs::metadata::MetadataService::new(
             f.pool.clone(),
             scans.roots(),
-            crate::config::MetadataConfig::default(),
+            crate::config::MetadataConfig::offline(),
         )
         .unwrap();
         let discovery = crate::jobs::discovery::DiscoveryService::new(
             f.pool.clone(),
-            crate::config::DiscoveryConfig::default(),
+            crate::config::DiscoveryConfig::offline(),
         )
         .unwrap()
         .with_preview_imports(f.service.clone());

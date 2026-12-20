@@ -57,3 +57,17 @@ account-key-trust = Only share this key with trusted apps. It grants access unti
 account-revoke-one = Apps using “{ $name }” (#{ $id }) will lose access immediately.
 account-revoke-all = All apps using API keys for { $name } will lose access. Password sessions stay active.
 account-logout-failed = Could not sign out.
+
+account-integrations = Integrations
+account-lb-disabled = Disabled by the server administrator.
+account-lb-connected = Connected for Personal Picks
+account-lb-intro = Help Personal Picks recognize artists by matching track titles and artist names on ListenBrainz.
+account-lb-connect = Connect
+account-lb-replace = Replace token
+account-lb-disconnect = Disconnect
+account-lb-remove-title = Disconnect ListenBrainz?
+account-lb-remove-info = This removes the token from Shprotify. It will still work on ListenBrainz.
+account-lb-settings = Get your token in ListenBrainz settings
+account-lb-token = Personal token
+account-lb-storage = Only connect to a server you trust. The token is stored unencrypted in its database and may be readable in backups.
+account-lb-save = Verify and save

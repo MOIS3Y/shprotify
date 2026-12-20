@@ -367,12 +367,19 @@
 .picks-refresh-actions {
   position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: .45rem;
 }
 
-.external-mix-actions {
-  flex-wrap: wrap;
+@media (max-width: 515px) {
+  .picks-hero .picks-refresh-actions > button[data-size] {
+    flex-grow: 1;
+    max-inline-size: 100%;
+    height: auto;
+    min-height: 2.25rem;
+    white-space: normal;
+  }
 }
 
 .shared-updated { font-size: .8125rem; }

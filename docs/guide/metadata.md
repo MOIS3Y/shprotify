@@ -26,15 +26,19 @@ one from a file with online lookup turned off.
 Check genres and the original release year on the recording. Edit the year of a
 particular edition on the release page.
 
-## Enable MusicBrainz lookup
+## MusicBrainz lookup
 
-Provide an operator contact. The server adds its version to requests. Regular
-scans stay local.
+Administrators can search for metadata and artwork online by default.
+Regular scans read local tags without contacting MusicBrainz or applying
+online suggestions.
+
+To turn off external metadata lookup, use the setting below and
+[apply the changes](./configuration.md).
 
 <!--@include: @/.vitepress/config-examples.md#metadata-->
 
-After [restart](./configuration.md) administrators can search for matches.
-Enable [recommendations](./discovery.md) separately.
+[External recommendations](./discovery.md) can still use MusicBrainz.
+Set `discovery.musicbrainz.enabled = false` to disable those requests too.
 
 ## Find and review a match
 
@@ -67,7 +71,7 @@ image includes `fpcalc`, which computes the fingerprint on your server.
 Shprotify sends the fingerprint and track duration to AcoustID. The
 audio file stays on your server. Shprotify looks up the matches in MusicBrainz.
 
-Enable online lookup as shown above, then configure the AcoustID
+Check that `metadata.enabled = true`, then configure the AcoustID
 application key and the server administrator's personal key.
 [AcoustID documentation](https://acoustid.org/webservice)
 

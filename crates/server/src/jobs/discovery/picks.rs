@@ -31,6 +31,20 @@ struct Seed {
     explore: bool,
 }
 
+impl Seed {
+    /// Confirmed and inferred IDs share radio caching and rotation.
+    fn artist(id: String, name: &str, weight: f64) -> Self {
+        Self {
+            key: format!("artist:{id}"),
+            value: id,
+            reason: format!("Radio based on {name}"),
+            artist: true,
+            weight,
+            explore: false,
+        }
+    }
+}
+
 /// Local sources are usable even when the account has never played a track.
 async fn available(
     pool: &SqlitePool,
@@ -57,14 +71,7 @@ async fn available(
     let mut seeds: Vec<_> = scores
         .into_iter()
         .filter(|(_, (_, score))| *score >= 0.0)
-        .map(|(id, (name, weight))| Seed {
-            key: format!("artist:{id}"),
-            value: id,
-            reason: format!("Radio based on {name}"),
-            artist: true,
-            weight,
-            explore: false,
-        })
+        .map(|(id, (name, weight))| Seed::artist(id, &name, weight))
         .collect();
 
     let mut genres = db::taste::picks_genres(pool, user).await?;
@@ -242,7 +249,79 @@ fn rank_candidate(
 }
 
 impl DiscoveryService {
-    /// Build a new feed without replacing the saved one on a provider failure.
+    /// Add up to three distinct artists from ten candidate tracks.
+    ///
+    /// Give the optional ListenBrainz batch half the lookup budget, then
+    /// ask MusicBrainz about unmatched tracks if enabled. Append matches
+    /// as they arrive so a later failure preserves usable radio sources.
+    async fn add_lookup_seeds(
+        &self,
+        user: i64,
+        profile: &Profile,
+        seeds: &mut Vec<Seed>,
+    ) -> Result<()> {
+        let token = db::integrations::token(&self.pool, user).await?;
+        let fallback = self.providers.artist_lookup_enabled();
+        if token.is_none() && !fallback {
+            return Ok(());
+        }
+        let deadline =
+            tokio::time::Instant::now() + std::time::Duration::from_secs(6);
+        let initial = seeds.len();
+        let tracks =
+            db::taste::lookup_tracks(&self.pool, user, profile).await?;
+        let mut ids = vec![None; tracks.len()];
+        if let Some(token) = token {
+            // Reserve time for MusicBrainz. Never log the request or token.
+            let batch = self.providers.lookup_batch(&tracks, &token, &mut ids);
+            let result =
+                tokio::time::timeout(std::time::Duration::from_secs(3), batch)
+                    .await;
+            if !matches!(result, Ok(Ok(()))) {
+                tracing::warn!("ListenBrainz artist lookup unavailable");
+            }
+        }
+        // Keep all usable batch matches even when the fallback fails.
+        for (track, id) in tracks.iter().zip(&ids) {
+            if let Some(id) = id
+                && !seeds.iter().any(|seed| seed.artist && seed.value == *id)
+            {
+                seeds.push(Seed::artist(
+                    id.clone(),
+                    &track.artist,
+                    track.weight,
+                ));
+                if seeds.len() - initial == 3 {
+                    return Ok(());
+                }
+            }
+        }
+        if !fallback {
+            return Ok(());
+        }
+        for (track, id) in tracks.iter().zip(ids) {
+            if id.is_some() {
+                continue;
+            }
+            let lookup = self
+                .providers
+                .lookup_pick_artist(&track.artist, &track.title);
+            let Some(id) = tokio::time::timeout_at(deadline, lookup).await??
+            else {
+                continue;
+            };
+            if seeds.iter().any(|seed| seed.artist && seed.value == id) {
+                continue;
+            }
+            seeds.push(Seed::artist(id, &track.artist, track.weight));
+            if seeds.len() - initial == 3 {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Build from surviving sources. Only a nonempty result replaces the feed.
     pub(super) async fn generate_picks(
         &self,
         user: i64,
@@ -259,10 +338,16 @@ impl DiscoveryService {
             }
             seen.extend(recordings.0);
         }
-        let seeds = select_seeds(
-            available(&self.pool, user, &profile).await?,
-            &sources,
-        );
+        let mut candidates = available(&self.pool, user, &profile).await?;
+        let mut failure = None;
+        if self.providers.listenbrainz_enabled()
+            && let Err(error) =
+                self.add_lookup_seeds(user, &profile, &mut candidates).await
+        {
+            log_picks_failure(job.id, "artist lookup", &error);
+            failure = Some(("Artist lookup", error));
+        }
+        let seeds = select_seeds(candidates, &sources);
         let mut generated = GeneratedFeed {
             title: "Personal Picks".into(),
             source_url: None,
@@ -270,13 +355,15 @@ impl DiscoveryService {
             warnings: vec![],
         };
         if seeds.is_empty() {
+            if let Some((_, error)) = failure {
+                return Err(error);
+            }
             return Ok((generated, vec![]));
         }
 
         let mut origins: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
         let mut radio = Vec::new();
         let mut used = Vec::new();
-        let mut failure = None;
         let total = seeds.len();
         self.picks_progress(
             job.id,
@@ -414,10 +501,11 @@ impl DiscoveryService {
             elapsed_ms = metadata_started.elapsed().as_millis() as u64,
             "ListenBrainz metadata phase finished"
         );
-        if ranked.is_empty()
-            && let Some((_, error)) = failure
-        {
-            return Err(error);
+        if ranked.is_empty() {
+            if let Some((_, error)) = failure {
+                return Err(error);
+            }
+            return Ok((generated, vec![]));
         }
         self.picks_progress(job.id, DiscoveryProgress::Ranking)
             .await;
@@ -815,7 +903,7 @@ fn log_picks_failure(job_id: i64, phase: &'static str, error: &anyhow::Error) {
         phase,
         status,
         reason = super::refresh_error(error),
-        "ListenBrainz request failed during Personal Picks"
+        "Provider request failed during Personal Picks"
     );
 }
 
@@ -832,6 +920,208 @@ mod tests {
             weight,
             explore: false,
         }
+    }
+
+    /// A failed private request cannot leak the token to the public
+    /// fallback, and another account cannot use the saved credential.
+    #[tokio::test]
+    async fn private_lookup_falls_back_without_forwarding_credentials() {
+        use axum::{
+            Json, Router,
+            http::{HeaderMap, StatusCode},
+            routing::{get, post},
+        };
+        use serde_json::json;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let private = move |headers: HeaderMap| async move {
+            assert_eq!(headers["authorization"], "Token test-only");
+            seen.fetch_add(1, Ordering::SeqCst);
+            StatusCode::UNAUTHORIZED
+        };
+        let public = |headers: HeaderMap| async move {
+            assert!(!headers.contains_key("authorization"));
+            let id = db::discovery::tests::MBID;
+            Json(json!({"recordings":[{
+                "title":"Группа крови", "id":id,
+                "artist-credit":[{"artist":{"name":"Кино","id":id}}]
+            }]}))
+        };
+        let mock = Router::new()
+            .route("/metadata/lookup/", post(private))
+            .route("/recording", get(public));
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let task =
+            tokio::spawn(
+                async move { axum::serve(listener, mock).await.unwrap() },
+            );
+
+        let (_dir, pool) = db::discovery::tests::setup().await;
+        sqlx::raw_sql(
+            "INSERT INTO audio_files(recording_id,path,format)
+             VALUES (2,'/music/kino.flac','flac');
+             INSERT INTO user_integrations(user_id,provider,token)
+             VALUES (1,'listenbrainz','test-only');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut service =
+            DiscoveryService::new(pool.clone(), Default::default()).unwrap();
+        service.set_test_listenbrainz_base(base.clone());
+        service.providers.set_test_musicbrainz_base(base);
+        for user in [1, 2] {
+            let profile = db::taste::profile(&pool, user).await.unwrap();
+            let mut seeds = Vec::new();
+            service
+                .add_lookup_seeds(user, &profile, &mut seeds)
+                .await
+                .unwrap();
+            assert_eq!(seeds[0].value, db::discovery::tests::MBID);
+            sqlx::query("DELETE FROM discovery_provider_cache")
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        task.abort();
+    }
+
+    /// The first three misses must not block later hits. Fixed affinity
+    /// weights make the order independent of the cold-start tiebreaker.
+    #[tokio::test]
+    async fn lookup_skips_cached_misses_and_stops_at_three_unique_artists() {
+        use crate::discovery::{ArtistAffinity, digest};
+        use serde_json::json;
+
+        let (_dir, pool) = db::discovery::tests::setup().await;
+        let mut profile = db::taste::profile(&pool, 1).await.unwrap();
+        for n in 1..=12 {
+            let artist = format!("Artist {n}");
+            sqlx::query("INSERT INTO artists (id,name) VALUES (?,?)")
+                .bind(n + 10)
+                .bind(&artist)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO recording_artists VALUES (2,?,?)")
+                .bind(n + 10)
+                .bind(n)
+                .execute(&pool)
+                .await
+                .unwrap();
+            profile.artists.push(ArtistAffinity {
+                name: artist.clone(),
+                mbid: None,
+                weight: f64::from(20 - n),
+            });
+            let id =
+                (n > 3).then(|| format!("12345678-1234-1234-1234-{n:012}"));
+            let key = digest(&json!([artist, "Группа крови"]).to_string());
+            db::discovery::cache(
+                &pool,
+                "picks-artist-v1",
+                &key,
+                &json!(id),
+                60,
+            )
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO audio_files(recording_id,path,format)
+                     VALUES (2,'/music/kino.flac','flac')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let tracks =
+            db::taste::lookup_tracks(&pool, 1, &profile).await.unwrap();
+        assert_eq!(tracks.len(), 10);
+        let config = crate::config::DiscoveryConfig {
+            enabled: true,
+            user_agent: "Shprotify tests (test@example.org)".into(),
+            ..Default::default()
+        };
+        let mut service = DiscoveryService::new(pool.clone(), config).unwrap();
+        service
+            .providers
+            .set_test_musicbrainz_base("http://127.0.0.1:0".into());
+        let mut seeds = Vec::new();
+        service
+            .add_lookup_seeds(1, &profile, &mut seeds)
+            .await
+            .unwrap();
+        assert_eq!(seeds.len(), 3);
+        assert!(seeds[0].value.ends_with("004"));
+        assert!(seeds[2].value.ends_with("006"));
+    }
+
+    /// A failed MusicBrainz search must leave tag radio usable.
+    #[tokio::test]
+    async fn lookup_failure_still_publishes_genre_picks() {
+        use crate::db::discovery::tests::{setup, suggestion};
+        use crate::discovery::FeedRequest;
+        use serde_json::json;
+
+        let (_dir, pool) = setup().await;
+        sqlx::raw_sql(
+            "INSERT INTO audio_files(recording_id,path,format)
+             VALUES (2,'/music/kino.flac','flac');
+             INSERT INTO genres(id,name,name_key) VALUES (19,'Rock','rock');
+             UPDATE recordings SET genres_manual=1 WHERE id=2;
+             INSERT INTO recording_genres VALUES (2,19);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let recording = "12345678-1234-1234-1234-123456789acf";
+        let item =
+            suggestion("listenbrainz", recording, "New song", Some(recording));
+        for (cache, key, value) in [
+            ("picks-radio-v1", "tag:rock", json!([recording])),
+            ("picks-metadata-v1", recording, json!([item.candidate])),
+        ] {
+            db::discovery::cache(
+                &pool,
+                cache,
+                &crate::discovery::digest(key),
+                &value,
+                60,
+            )
+            .await
+            .unwrap();
+        }
+        let config = crate::config::DiscoveryConfig {
+            enabled: true,
+            user_agent: "Shprotify tests (test@example.org)".into(),
+            ..Default::default()
+        };
+        let mut service = DiscoveryService::new(pool.clone(), config).unwrap();
+        service
+            .providers
+            .set_test_musicbrainz_base("http://127.0.0.1:0".into());
+        let job = service
+            .start(
+                1,
+                FeedRequest::PersonalPicks { provider: None },
+                crate::auth::Role::Member,
+            )
+            .await
+            .unwrap();
+        service.close().await;
+        let recent = db::discovery::picks_recent(&pool, job.feed_id)
+            .await
+            .unwrap();
+        assert_eq!(recent[0].0.0, ["tag:rock"]);
+        assert_eq!(recent[0].1.0, [format!("recording:{recording}")]);
     }
 
     #[tokio::test]

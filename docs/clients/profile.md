@@ -16,6 +16,27 @@ Change your password under **Security** and sign in again. If you forgot it,
 ask the [administrator](../guide/accounts.md) for a reset. Existing API keys
 remain valid.
 
+## Connect ListenBrainz {#listenbrainz}
+
+If tracks lack MusicBrainz IDs, [Personal Picks](../guide/discovery.md)
+can identify several artists in one ListenBrainz request. Connecting is
+optional. Shprotify does not submit listens to your ListenBrainz profile.
+
+::: warning Only connect to a server you trust
+Shprotify stores your token unencrypted. Anyone who can read the database
+or a backup can use the token on your behalf.
+:::
+
+1. Sign in to Shprotify with your password. Use HTTPS over the network.
+2. Copy your User Token from [ListenBrainz settings](https://listenbrainz.org/settings/).
+3. Under **Account → Integrations**, select **Connect** next to ListenBrainz.
+   Paste the token and select **Verify and save**.
+4. Refresh Personal Picks to use the connection.
+
+**Replace token** keeps the old token until the new one passes validation.
+**Disconnect** removes it from Shprotify even if an administrator has disabled
+the integration. To invalidate copies in old backups, reset your token at ListenBrainz.
+
 ## Connect a trusted app
 
 1. Open **API keys → Create key**. Give each app a recognizable name.

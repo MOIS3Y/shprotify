@@ -136,6 +136,9 @@
 
           # The checked-in schema must match the installed server, offline.
           openapi = pkgs.runCommand "shprotify-openapi" { } ''
+            # Use the package's CA bundle for provider startup instead of
+            # forwarding the sandbox's nonexistent certificate file.
+            unset SSL_CERT_FILE
             ${pkgs.nodejs_24}/bin/node ${./docs/scripts/export-openapi.mjs} \
               --binary ${server}/bin/shprotify \
               --output ${./docs/public/openapi.json} --check

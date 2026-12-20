@@ -6,6 +6,17 @@ use serde_json::{Value, json};
 
 use crate::{Account, Client, Credential, Error, Response};
 
+/// Personal ListenBrainz settings, without the stored secret.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub struct ListenBrainzStatus {
+    /// The server permits ListenBrainz requests.
+    pub enabled: bool,
+    /// A token is saved. Its validity is checked only when connecting.
+    pub connected: bool,
+}
+
+const LISTENBRAINZ: &str = "me/integrations/listenbrainz";
+
 /// Permission levels accepted when creating or updating accounts.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -88,6 +99,54 @@ pub struct CreatedKey {
 }
 
 impl Client {
+    /// Read the current user's integration without contacting ListenBrainz.
+    ///
+    /// # Errors
+    ///
+    /// Requires a password session. Returns request or decoding errors.
+    pub async fn listenbrainz_status(
+        &self,
+        session: &Credential,
+    ) -> Result<ListenBrainzStatus, Error> {
+        self.get(LISTENBRAINZ, Some(session)).await?.json()
+    }
+
+    /// Validate and store a personal token in the server's SQLite database.
+    /// Only send this secret to a trusted server.
+    ///
+    /// # Errors
+    ///
+    /// Requires a password session and an enabled, reachable provider.
+    /// An invalid token leaves the existing integration unchanged.
+    pub async fn connect_listenbrainz(
+        &self,
+        session: &Credential,
+        token: &str,
+    ) -> Result<(), Error> {
+        self.account_request(
+            Method::PUT,
+            LISTENBRAINZ,
+            session,
+            Some(json!({"token":token})),
+        )
+        .await?
+        .no_content()
+    }
+
+    /// Forget the stored token without revoking it at ListenBrainz.
+    ///
+    /// # Errors
+    ///
+    /// Requires a password session. Returns request errors.
+    pub async fn disconnect_listenbrainz(
+        &self,
+        session: &Credential,
+    ) -> Result<(), Error> {
+        self.account_request(Method::DELETE, LISTENBRAINZ, session, None)
+            .await?
+            .no_content()
+    }
+
     /// Replace the caller's contact fields. Pass `None` to clear a field.
     ///
     /// Changing the email address resets Gravatar consent. Fetch

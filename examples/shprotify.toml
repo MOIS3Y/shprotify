@@ -266,17 +266,18 @@
 # --- External metadata and recommendations ---
 
 [providers]
-# Required for metadata or external discovery. Version is added automatically.
+# Optional contact for metadata and discovery requests. Omit it or use an
+# empty value to send the project URL. The version is added automatically.
 # Example: contact = "mailto:operator@example.org"
 # Env: SHPROTIFY_PROVIDERS__CONTACT=mailto:operator@example.org
-# contact = ""
+# contact = "https://github.com/MOIS3Y/shprotify"
 
 [metadata]
 # Explicit admin jobs only; normal scans never contact external services.
 # Changes require a restart. Embedded art and manual edits work when disabled.
 # Example: enabled = false
 # Env: SHPROTIFY_METADATA__ENABLED=false
-# enabled = false
+# enabled = true
 
 [metadata.acoustid]
 # Set both keys for audio identification. Requires metadata.enabled.
@@ -294,7 +295,11 @@
 
 [discovery]
 # Local recommendations, profiles and feedback work without external services.
-# Enable each external provider separately for explicit refreshes.
+# All four external sources are available by default.
+# Disable individual sources below. They stay inactive while discovery is off.
+# Example: enabled = false
+# Env: SHPROTIFY_DISCOVERY__ENABLED=false
+# enabled = true
 # Public normalized response cache: 60..86400 seconds. Keys are never cached.
 # Example: cache_ttl_seconds = 3600
 # Env: SHPROTIFY_DISCOVERY__CACHE_TTL_SECONDS=3600
@@ -309,7 +314,7 @@
 # Enable country charts from Apple Music.
 # Example: enabled = false
 # Env: SHPROTIFY_DISCOVERY__APPLE_MUSIC__ENABLED=false
-# enabled = false
+# enabled = true
 # Replace the default chart countries (Japan, Russia, USA).
 # Use two lowercase letters per country. The environment replaces the full map.
 # Example: countries = { us = "USA", de = "Germany" }
@@ -320,20 +325,21 @@
 # Enable editorial playlists from Deezer.
 # Example: enabled = false
 # Env: SHPROTIFY_DISCOVERY__DEEZER__ENABLED=false
-# enabled = false
+# enabled = true
 
 [discovery.listenbrainz]
 # Personal picks and public playlist search/import. No user token is required.
 # Example: enabled = false
 # Env: SHPROTIFY_DISCOVERY__LISTENBRAINZ__ENABLED=false
-# enabled = false
+# enabled = true
 
 [discovery.musicbrainz]
-# Recent-release metadata for exact artist MBIDs.
+# Find recent releases by artist MBID. With ListenBrainz enabled, also
+# match unlinked artists by name and track title for Personal Picks.
 # Metadata jobs have their own settings under [metadata].
 # Example: enabled = false
 # Env: SHPROTIFY_DISCOVERY__MUSICBRAINZ__ENABLED=false
-# enabled = false
+# enabled = true
 
 # --- Scheduled jobs ---
 

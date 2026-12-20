@@ -139,6 +139,27 @@ pub(crate) async fn complete_with_sources(
             .bind(job.feed_id)
             .fetch_one(&mut *tx)
             .await?;
+    sqlx::query(
+        "UPDATE discovery_jobs SET status='completed',progress=NULL, \
+        finished_at=unixepoch() WHERE id=?",
+    )
+    .bind(job.id)
+    .execute(&mut *tx)
+    .await?;
+    // A clean miss completes the refresh but must not replace a saved mix
+    // or advance its rotation. A first empty result still initializes a feed.
+    if matches!(request, FeedRequest::PersonalPicks { .. })
+        && generated.items.is_empty()
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM discovery_feed_items WHERE feed_id=?)",
+        )
+        .bind(job.feed_id)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        tx.commit().await?;
+        return Ok(());
+    }
     let country_chart = matches!(request, FeedRequest::CountryChart { .. });
     let scoped = country_chart
         || matches!(request, FeedRequest::GenreMix { .. })
@@ -199,13 +220,6 @@ pub(crate) async fn complete_with_sources(
         .execute(&mut *tx)
         .await?;
     }
-    sqlx::query(
-        "UPDATE discovery_jobs SET status='completed',progress=NULL, \
-        finished_at=unixepoch() WHERE id=?",
-    )
-    .bind(job.id)
-    .execute(&mut *tx)
-    .await?;
     tx.commit().await?;
     Ok(())
 }

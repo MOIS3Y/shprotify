@@ -2081,6 +2081,7 @@
               "not_found",
               "method_not_allowed",
               "conflict",
+              "service_unavailable",
               "internal_error"
             ],
             "type": "string"
@@ -3827,6 +3828,41 @@
         ],
         "type": "object"
       },
+      "ListenBrainzStatus": {
+        "properties": {
+          "connected": {
+            "description": "A token is stored. Status reads never contact ListenBrainz.",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "Whether this server allows ListenBrainz requests.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "connected"
+        ],
+        "type": "object"
+      },
+      "ListenBrainzToken": {
+        "additionalProperties": false,
+        "description": "Write-only secret. Never derive Debug or serialize this request.",
+        "properties": {
+          "token": {
+            "description": "Personal user token. Stored in plaintext in the server database.",
+            "format": "password",
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "type": "object"
+      },
       "ListeningDay": {
         "description": "A local calendar date, including days with short plays only.",
         "properties": {
@@ -4540,7 +4576,7 @@
             ]
           },
           "needs_artist_link": {
-            "description": "Personal signals exist but neither artist nor genre radio can use them.",
+            "description": "The provider is enabled but no genre, artist ID or eligible track\nfor artist lookup is available.",
             "type": "boolean"
           },
           "provider_enabled": {
@@ -14096,6 +14132,122 @@
         "summary": "Open or freeze a personal edition. From December 15 the current year is\npreview-only. An empty card list means insufficient listening history.",
         "tags": [
           "History"
+        ]
+      }
+    },
+    "/api/v1/me/integrations/listenbrainz": {
+      "delete": {
+        "description": "Requires a password session. The token stays valid at ListenBrainz.",
+        "operationId": "disconnect_listenbrainz",
+        "responses": {
+          "204": {
+            "description": "Token removed"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Remove the stored token without contacting ListenBrainz.",
+        "tags": [
+          "Account"
+        ]
+      },
+      "get": {
+        "operationId": "listenbrainz_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListenBrainzStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Read your integration status using a password session.",
+        "tags": [
+          "Account"
+        ]
+      },
+      "put": {
+        "description": "Requires a password session. Failed validation keeps the previous token.",
+        "operationId": "connect_listenbrainz",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListenBrainzToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Token verified and saved"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "503": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Verify and replace your token for Personal Picks.",
+        "tags": [
+          "Account"
         ]
       }
     },

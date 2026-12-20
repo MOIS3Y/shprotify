@@ -24,6 +24,17 @@ CREATE TABLE user_passwords (
     hash TEXT NOT NULL
 ) STRICT;
 
+-- Upstream credentials must be readable for outbound requests. Protect
+-- the database and backups. Never include these values in account views.
+CREATE TABLE user_integrations (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL CHECK (provider IN ('listenbrainz')),
+    token TEXT NOT NULL CHECK (length(token) BETWEEN 1 AND 256),
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    PRIMARY KEY (user_id, provider)
+) STRICT;
+
 CREATE TABLE user_keys (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

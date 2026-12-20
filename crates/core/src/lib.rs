@@ -101,7 +101,8 @@ pub use shprotify_sdk::{
     SharedMedia, SharedMusic, SharedTrack, SharingConfig,
 };
 pub use shprotify_sdk::{
-    Configuration, CreatedKey, PersonalKey, Setting, SettingSource,
+    Configuration, CreatedKey, ListenBrainzStatus, PersonalKey, Setting,
+    SettingSource,
 };
 pub use shprotify_sdk::{
     GenreCollection, GenreCollectionsPage, GenreRecordingsPage,

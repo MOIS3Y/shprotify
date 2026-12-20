@@ -13,6 +13,19 @@ import SettingsIndex from '../../.vitepress/theme/SettingsIndex.vue'
 
 <SettingsIndex />
 
+## Контакт для внешних сервисов {#contact}
+
+В заголовке `User-Agent` для метаданных и рекомендаций по умолчанию
+указан адрес [репозитория Shprotify](https://github.com/MOIS3Y/shprotify).
+Если хотите, чтобы по вопросам работы вашего сервера могли связаться с вами,
+укажите страницу для связи или адрес почты. Используйте символы ASCII
+без пробелов и круглых скобок.
+
+<!--@include: @/.vitepress/config-examples.md#contact-->
+
+Пустое значение возвращает адрес проекта. Смена контакта не гарантирует
+отдельную [квоту MusicBrainz](../guide/troubleshooting.md#musicbrainz).
+
 ## Диагностика
 
 Значения `logging.level` включают `trace`, `debug`, `info` (по умолчанию),

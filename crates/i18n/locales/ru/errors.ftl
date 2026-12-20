@@ -43,3 +43,6 @@ error-range-not-satisfiable = Запрошенный диапазон недос
 error-timeout = Сервер не ответил вовремя.
 error-transport = Не удалось подключиться к серверу.
 error-request = Не удалось выполнить запрос.
+error-account-invalid-listenbrainz-token = Проверьте токен в настройках ListenBrainz и попробуйте ещё раз.
+error-account-listenbrainz-disabled = Администратор отключил ListenBrainz.
+error-account-listenbrainz-unavailable = Не удалось проверить токен в ListenBrainz. Попробуйте позже.

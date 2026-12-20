@@ -17,6 +17,7 @@ use crate::{
 };
 
 mod avatar;
+mod integrations;
 mod profile;
 mod security;
 use avatar::AvatarPreference;
@@ -304,6 +305,7 @@ pub(crate) fn AccountPage() -> Element {
                             }
                         }
                     }
+                    integrations::Integrations {}
                     KeyManager {}
                 }
                 if editing() {

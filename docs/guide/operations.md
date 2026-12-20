@@ -50,7 +50,8 @@ tar -tzf "$backup"
 ```
 
 Store the archive somewhere private. It contains personal data and may
-contain keys for external services.
+contain keys for external services. Database backups include any saved
+[ListenBrainz tokens](../clients/profile.md#listenbrainz) in plaintext.
 
 > [!NOTE]
 > Stop the server before making a `tar` backup and include all of `data/`.

@@ -184,24 +184,36 @@ export SHPROTIFY_HTTP__CORS_ORIGINS='["https://player.example.org"]'
 :::
 <!-- #endregion cors -->
 
-<!-- #region metadata -->
+<!-- #region contact -->
 ::: code-group
 ```toml [TOML]
 [providers]
-contact = "mailto:you@example.org"
-
-[metadata]
-enabled = true
+contact = "mailto:operator@example.org"
 ```
 
 ```yaml [Compose]
-SHPROTIFY_PROVIDERS__CONTACT: 'mailto:you@example.org'
-SHPROTIFY_METADATA__ENABLED: 'true'
+SHPROTIFY_PROVIDERS__CONTACT: 'mailto:operator@example.org'
 ```
 
 ```sh [Shell]
-export SHPROTIFY_PROVIDERS__CONTACT=mailto:you@example.org
-export SHPROTIFY_METADATA__ENABLED=true
+export SHPROTIFY_PROVIDERS__CONTACT=mailto:operator@example.org
+```
+:::
+<!-- #endregion contact -->
+
+<!-- #region metadata -->
+::: code-group
+```toml [TOML]
+[metadata]
+enabled = false
+```
+
+```yaml [Compose]
+SHPROTIFY_METADATA__ENABLED: 'false'
+```
+
+```sh [Shell]
+export SHPROTIFY_METADATA__ENABLED=false
 ```
 :::
 <!-- #endregion metadata -->
@@ -434,26 +446,35 @@ export SHPROTIFY_LYRICS__PROVIDERS='["lrclib"]'
 :::
 <!-- #endregion lyrics -->
 
+<!-- #region discovery -->
+::: code-group
+```toml [TOML]
+[discovery]
+enabled = false
+```
+
+```yaml [Compose]
+SHPROTIFY_DISCOVERY__ENABLED: 'false'
+```
+
+```sh [Shell]
+export SHPROTIFY_DISCOVERY__ENABLED=false
+```
+:::
+<!-- #endregion discovery -->
+
 <!-- #region charts -->
 ::: code-group
 ```toml [TOML]
-[providers]
-contact = "mailto:operator@example.org"
-
 [discovery.apple_music]
-enabled = true
 countries = { jp = "Japan", de = "Germany" }
 ```
 
 ```yaml [Compose]
-SHPROTIFY_PROVIDERS__CONTACT: 'mailto:operator@example.org'
-SHPROTIFY_DISCOVERY__APPLE_MUSIC__ENABLED: 'true'
 SHPROTIFY_DISCOVERY__APPLE_MUSIC__COUNTRIES: '{jp="Japan",de="Germany"}'
 ```
 
 ```sh [Shell]
-export SHPROTIFY_PROVIDERS__CONTACT=mailto:operator@example.org
-export SHPROTIFY_DISCOVERY__APPLE_MUSIC__ENABLED=true
 export SHPROTIFY_DISCOVERY__APPLE_MUSIC__COUNTRIES='{jp="Japan",de="Germany"}'
 ```
 :::
@@ -463,25 +484,15 @@ export SHPROTIFY_DISCOVERY__APPLE_MUSIC__COUNTRIES='{jp="Japan",de="Germany"}'
 ::: code-group
 ```toml [TOML]
 [discovery.deezer]
-enabled = true
-
-[discovery.listenbrainz]
-enabled = true
-
-[discovery.musicbrainz]
-enabled = true
+enabled = false
 ```
 
 ```yaml [Compose]
-SHPROTIFY_DISCOVERY__DEEZER__ENABLED: 'true'
-SHPROTIFY_DISCOVERY__LISTENBRAINZ__ENABLED: 'true'
-SHPROTIFY_DISCOVERY__MUSICBRAINZ__ENABLED: 'true'
+SHPROTIFY_DISCOVERY__DEEZER__ENABLED: 'false'
 ```
 
 ```sh [Shell]
-export SHPROTIFY_DISCOVERY__DEEZER__ENABLED=true
-export SHPROTIFY_DISCOVERY__LISTENBRAINZ__ENABLED=true
-export SHPROTIFY_DISCOVERY__MUSICBRAINZ__ENABLED=true
+export SHPROTIFY_DISCOVERY__DEEZER__ENABLED=false
 ```
 :::
 <!-- #endregion providers -->

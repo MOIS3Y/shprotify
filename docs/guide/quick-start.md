@@ -6,6 +6,10 @@ Run the Docker commands on the computer that will host the server.
 
 Before installing, check [server architecture and disk space](./requirements.md).
 
+[External recommendations](./discovery.md) and [metadata lookup](./metadata.md)
+are available right away. You can disable both to listen to your collection
+without these requests. [What the services receive](./privacy.md#external)
+
 ## 1. Prepare the folders
 
 ```sh

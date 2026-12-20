@@ -30,12 +30,12 @@ pub(crate) fn router(
     let metadata = crate::jobs::metadata::MetadataService::new(
         pool.clone(),
         scans.roots(),
-        crate::config::MetadataConfig::default(),
+        crate::config::MetadataConfig::offline(),
     )
     .expect("Disabled metadata adapters require no configuration");
     let discovery = crate::jobs::discovery::DiscoveryService::new(
         pool.clone(),
-        crate::config::DiscoveryConfig::default(),
+        crate::config::DiscoveryConfig::offline(),
     )
     .expect("Disabled discovery adapters need no configuration");
     let imports = crate::jobs::imports::ImportService::new(

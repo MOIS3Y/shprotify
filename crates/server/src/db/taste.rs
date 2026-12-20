@@ -534,6 +534,81 @@ pub(crate) async fn picks_genres(
     .bind(user).fetch_all(pool).await
 }
 
+/// A playable track can identify an unlinked artist for radio. Skip dislikes
+/// and unavailable files even when they still contribute to listening history.
+macro_rules! unlinked_tracks {
+    () => { "
+    SELECT a.id, a.name, r.title, av.reaction AS reaction
+    FROM artists a
+    LEFT JOIN catalog_metadata m ON m.entity_type='artist' AND m.entity_id=a.id
+    LEFT JOIN artist_reactions av ON av.artist_id=a.id AND av.user_id=?1
+    JOIN recording_artists ra ON ra.artist_id=a.id
+    JOIN recordings r ON r.id=ra.recording_id
+    LEFT JOIN recording_reactions rv ON rv.recording_id=r.id AND rv.user_id=?1
+    WHERE m.mbid IS NULL AND av.reaction IS NOT 'dislike'
+      AND rv.reaction IS NOT 'dislike'
+      AND EXISTS (SELECT 1 FROM playable_audio_files f WHERE f.recording_id=r.id)" };
+}
+
+/// Status checks need only the first eligible credit, without ranking or HTTP.
+pub(crate) async fn has_lookup_track(
+    pool: &SqlitePool,
+    user: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(concat!("SELECT EXISTS(", unlinked_tracks!(), ")"))
+        .bind(user)
+        .fetch_one(pool)
+        .await
+}
+
+/// Prefer familiar artists and their highest-ranked tracks. Sample ties so
+/// a cold library isn't permanently stuck on the first unrecognized names.
+pub(crate) async fn lookup_tracks(
+    pool: &SqlitePool,
+    user: i64,
+    profile: &Profile,
+) -> Result<Vec<TrackSeed>, sqlx::Error> {
+    let artists: Vec<_> = profile
+        .artists
+        .iter()
+        .filter(|a| a.mbid.is_none())
+        .collect();
+    // SQLite takes the title from the row with the single max() per artist.
+    let rows: Vec<(String, String, f64)> = sqlx::query_as(concat!(
+        "WITH candidates AS (",
+        unlinked_tracks!(),
+        "),
+         affinities AS MATERIALIZED (
+           SELECT value->>'name' AS name, value->>'weight' AS weight
+           FROM json_each(?2)
+         ), tracks AS MATERIALIZED (
+           SELECT value->>'artist' AS artist, value->>'title' AS title,
+                  value->>'weight' AS weight FROM json_each(?3)
+         )
+         SELECT c.name, c.title,
+                coalesce(a.weight,0.0) +
+                CASE WHEN c.reaction='like' THEN 14.0 ELSE 0.0 END AS score
+         FROM candidates c
+         LEFT JOIN affinities a ON a.name=c.name
+         LEFT JOIN tracks t ON t.artist=c.name AND t.title=c.title
+         GROUP BY c.id
+         ORDER BY score DESC, max(coalesce(t.weight,0.0)) DESC, random() LIMIT 10"
+    ))
+    .bind(user)
+    .bind(Json(artists))
+    .bind(Json(&profile.tracks))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(artist, title, weight)| TrackSeed {
+            artist,
+            title,
+            weight,
+        })
+        .collect())
+}
+
 /// Linked library artists and the account's explicit artist/release signals.
 pub(crate) async fn picks_artists(
     pool: &SqlitePool,
@@ -576,6 +651,34 @@ mod tests {
     //! Personal signals, onboarding, bounded repeats and offline generation.
     use super::*;
     use crate::db::discovery::tests::{generated, setup, suggestion};
+
+    #[tokio::test]
+    async fn lookup_prefers_favorite_tracks_and_skips_unusable_credits() {
+        let (_dir, pool) = setup().await;
+        assert!(!has_lookup_track(&pool, 1).await.unwrap());
+        sqlx::raw_sql(
+            "INSERT INTO audio_files(recording_id,path,format)
+             VALUES (1,'/a','flac'),(2,'/b','flac'),(3,'/c','flac');
+             INSERT INTO recording_reactions(user_id,recording_id,reaction)
+             VALUES (1,2,'like');
+             INSERT INTO artist_reactions(user_id,artist_id,reaction)
+             VALUES (1,2,'dislike');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(has_lookup_track(&pool, 1).await.unwrap());
+        let profile = profile(&pool, 1).await.unwrap();
+        let tracks = lookup_tracks(&pool, 1, &profile).await.unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "Группа крови");
+        assert!(tracks[0].weight > 0.0);
+        sqlx::query("UPDATE catalog_metadata SET mbid=? WHERE entity_type='artist' AND entity_id=1")
+            .bind(crate::db::discovery::tests::MBID)
+            .execute(&pool).await.unwrap();
+        assert!(!has_lookup_track(&pool, 1).await.unwrap());
+        assert!(lookup_tracks(&pool, 1, &profile).await.unwrap().is_empty());
+    }
 
     #[tokio::test]
     async fn preference_order_survives_artist_deletion_and_stale_edits() {

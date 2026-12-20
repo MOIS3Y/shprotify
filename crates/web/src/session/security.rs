@@ -131,7 +131,7 @@ fn PasswordInput(
 
 /// Keep dialog actions disabled during submission.
 #[component]
-fn FormActions(
+pub(super) fn FormActions(
     action: &'static str,
     busy: Signal<bool>,
     error: Signal<String>,

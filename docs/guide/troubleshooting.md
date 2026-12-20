@@ -32,6 +32,19 @@ persists, find the matching symptom below.
 | The browser reports a CORS error | Use the exact address of the player page in the [CORS settings](./proxy.md#if-a-web-player-uses-another-domain). |
 | Metadata lookup, recommendations or downloads fail | Check the source settings and the job message. Music already in your library remains available while an external service is down. [Metadata](./metadata.md) · [Recommendations](./discovery.md) · [Downloads](./downloads.md) |
 
+## MusicBrainz returns 429 or 503 {#musicbrainz}
+
+MusicBrainz can [limit requests](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting)
+by IP address or across an entire application. A busy service can also
+return `503`. If errors persist, check which other applications use
+MusicBrainz from the same IP address.
+
+Each Shprotify process spaces MusicBrainz requests at least one second
+apart across all users. After either error it follows `Retry-After`.
+Without that header it pauses for 60 seconds after `429` or 30 seconds
+after `503`. Wait and try again. Cached results and other recommendation
+sources remain available during the pause.
+
 ## YouTube imports fail {#youtube}
 
 Try [importing by URL](./downloads.md#youtube) with two different short

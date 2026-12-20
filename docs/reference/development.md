@@ -142,10 +142,31 @@ just test
 For Web changes, also run `just check-web` to lint the WebAssembly target.
 Use `just fmt` to format Rust code.
 
-Keep contracts and important constraints next to the Rust code in
-`///` and `//!` comments. When user-visible behavior changes, update
-the matching pages in both languages. For an API or migration change,
-check whether you need to [regenerate a reference](./documentation.md).
+### Code documentation {#rustdoc}
+
+Write Rust comments in English and update them alongside the code.
+Check the descriptions in callers and the SDK as well.
+
+- Start a module with `//!` to explain its purpose and responsibilities.
+- Use `///` for public APIs and important internal functions. Start with
+  what callers can expect. Include constraints, side effects and failure
+  behavior that affect how callers use the result.
+- For public functions returning `Result`, describe when errors occur in
+  `# Errors`. If a function can panic, explain when in `# Panics`. Include
+  an example when the order of calls matters.
+- Use `//` inside a function to explain a decision, such as why the session
+  needs another check after an external service responds.
+
+Run this from the repository root to check rustdoc links and markup,
+including private items.
+
+```sh
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --document-private-items
+```
+
+When user-visible behavior changes, update the matching pages in both
+languages. For an API or migration change, check whether you need to
+[regenerate a reference](./documentation.md).
 
 ### Rust formatting and lints
 

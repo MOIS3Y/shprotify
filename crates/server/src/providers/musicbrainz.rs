@@ -1,6 +1,6 @@
 //! MusicBrainz search/lookup normalization and Cover Art Archive transport.
 
-use super::Transport;
+use super::{Provider, Transport};
 use crate::library::{
     artwork::{self, Artwork},
     enrichment::{
@@ -9,7 +9,62 @@ use crate::library::{
     },
 };
 use anyhow::{Context, Result, ensure};
+use reqwest::{StatusCode, header};
 use serde_json::Value;
+
+/// An earlier request has already received a throttling response.
+#[derive(Debug, thiserror::Error)]
+#[error("MusicBrainz requests paused after HTTP {0}")]
+pub(crate) struct Paused(pub(crate) StatusCode);
+
+impl Transport {
+    /// Fail locally with the upstream status during a shared cooldown.
+    pub(super) async fn check_musicbrainz(&self) -> Result<()> {
+        if let Some(status) = self.limits.musicbrainz_pause.active().await {
+            return Err(Paused(status).into());
+        }
+        Ok(())
+    }
+
+    /// Search, lookup and recent releases share one budget and cooldown.
+    /// Leave response handling to the caller, without retrying the request.
+    pub(super) async fn send_musicbrainz(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response> {
+        self.pace(Provider::MusicBrainz).await?;
+        let response =
+            request.send().await.map_err(reqwest::Error::without_url)?;
+        let status = response.status();
+        let retry = response
+            .headers()
+            .get(header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok());
+        if let Some(seconds) = pause_seconds(status, retry) {
+            self.limits.musicbrainz_pause.extend(seconds, status).await;
+        }
+        Ok(response)
+    }
+}
+
+/// Accept delay seconds or an HTTP date. Bound unreasonable upstream values.
+fn pause_seconds(status: StatusCode, retry: Option<&str>) -> Option<u64> {
+    let fallback = match status {
+        StatusCode::TOO_MANY_REQUESTS => 60,
+        StatusCode::SERVICE_UNAVAILABLE => 30,
+        _ => return None,
+    };
+    let seconds = retry.and_then(|value| {
+        value.parse::<u64>().ok().or_else(|| {
+            let at = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?;
+            Some((at.timestamp() - now.as_secs() as i64).max(0) as u64)
+        })
+    });
+    Some(seconds.unwrap_or(fallback).clamp(1, 86_400))
+}
 
 /// Normalize one bounded upstream entity; malformed provider data fails
 /// closed.
@@ -177,8 +232,8 @@ pub(crate) async fn search(
     .await
 }
 
-/// Endpoint-parameterized adapter core permits isolated local contract tests.
-async fn search_at(
+/// Use the same search contract for metadata jobs and artist matching.
+pub(super) async fn search_at(
     http: &Transport,
     base: &str,
     kind: EntityKind,
@@ -186,7 +241,6 @@ async fn search_at(
     artist: Option<&str>,
     exact: Option<&str>,
 ) -> Result<Vec<Proposal>> {
-    http.pace().await;
     let url = format!(
         "{base}/{}{}",
         kind.as_str(),
@@ -213,10 +267,10 @@ async fn search_at(
         };
         request = request.query(&[("query", query), ("limit", "10".into())]);
     }
-    let response = request
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
+    let response = http
+        .send_musicbrainz(request)
+        .await?
+        .error_for_status()
         .map_err(reqwest::Error::without_url)?;
     let bytes =
         Transport::bytes(response, 1024 * 1024)
@@ -246,7 +300,7 @@ async fn search_at(
 /// Download a front-cover thumbnail only through the documented CAA endpoint.
 pub(crate) async fn cover(http: &Transport, id: &str) -> Result<Artwork> {
     let id = mbid(id).map_err(anyhow::Error::msg)?;
-    http.pace().await;
+    http.pace(Provider::CoverArt).await?;
     let response = http
         .client
         .get(format!(
@@ -265,6 +319,18 @@ mod tests {
     use super::*;
     use axum::{Json, Router, extract::OriginalUri, routing::get};
     use serde_json::json;
+
+    #[test]
+    fn musicbrainz_backoff_respects_retry_after() {
+        let busy = StatusCode::SERVICE_UNAVAILABLE;
+        let limited = StatusCode::TOO_MANY_REQUESTS;
+        assert_eq!(pause_seconds(busy, None), Some(30));
+        assert_eq!(pause_seconds(limited, Some("bad")), Some(60));
+        assert_eq!(pause_seconds(limited, Some("9")), Some(9));
+        assert_eq!(pause_seconds(StatusCode::NOT_FOUND, None), None);
+        let date = "Fri, 01 Jan 2100 00:00:00 GMT";
+        assert_eq!(pause_seconds(busy, Some(date)), Some(86_400));
+    }
 
     /// Credits preserve IDs/order and provider scores are not auto-acceptance.
     #[test]
@@ -358,8 +424,10 @@ mod tests {
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
-        let http =
+        let mut http =
             Transport::new("shprotify/test (test@example.org)").unwrap();
+        // This fixture returns 503. Isolate it from other test servers.
+        http.limits = Default::default();
         let base = format!("http://{address}");
         let found = search_at(
             &http,
@@ -398,6 +466,13 @@ mod tests {
             Some(reqwest::StatusCode::SERVICE_UNAVAILABLE)
         );
         assert!(error.url().is_none());
+        let paused =
+            http.clone().pace(Provider::MusicBrainz).await.unwrap_err();
+        assert_eq!(
+            paused.downcast_ref::<Paused>().unwrap().0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        http.pace(Provider::CoverArt).await.unwrap();
         server.abort();
     }
 }

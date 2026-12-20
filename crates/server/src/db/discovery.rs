@@ -1329,6 +1329,49 @@ pub(crate) mod tests {
         }
     }
 
+    /// Empty refreshes must not clear a prior list or rotate its sources.
+    #[tokio::test]
+    async fn empty_picks_keep_the_previous_order_and_version() {
+        let (_dir, pool) = setup().await;
+        let request = FeedRequest::PersonalPicks { provider: None };
+        let first = admit(&pool, 1, &request, 0).await.unwrap().job;
+        let items = vec![
+            suggestion("listenbrainz", "a", "First", None),
+            suggestion("listenbrainz", "b", "Second", None),
+        ];
+        complete_with_sources(
+            &pool,
+            &first,
+            generated(items),
+            Some(vec!["tag:rock".into()]),
+        )
+        .await
+        .unwrap();
+        let refresh = admit(&pool, 1, &request, 0).await.unwrap().job;
+        complete_with_sources(
+            &pool,
+            &refresh,
+            generated(vec![]),
+            Some(vec![]),
+        )
+        .await
+        .unwrap();
+        let (feed, items) = contents(&pool, 1, first.feed_id).await.unwrap();
+        assert_eq!(feed.version, 1);
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.candidate.title.as_str())
+                .collect::<Vec<_>>(),
+            ["First", "Second"]
+        );
+        assert_eq!(picks_recent(&pool, first.feed_id).await.unwrap().len(), 1);
+        assert_eq!(
+            job(&pool, 1, refresh.id).await.unwrap().status,
+            "completed"
+        );
+    }
+
     #[tokio::test]
     async fn jobs_must_belong_to_the_feed_owner() {
         let (_dir, pool) = setup().await;

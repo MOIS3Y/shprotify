@@ -43,8 +43,9 @@ use that ID to check progress and display the result or error.
 
 A download fetches and validates the audio before importing it into the
 catalog. An upstream error stays with the job. Schedules run the same
-operations through an interval dispatcher. Administrators enable the
-integrations they need. Catalog and playback tests use local data.
+operations through an interval dispatcher. Metadata lookup and external
+recommendations are enabled by default. Administrators can disable them
+independently. Catalog and playback tests use local data.
 
 ## What lives in SQLite and on disk
 

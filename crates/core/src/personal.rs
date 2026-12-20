@@ -9,6 +9,44 @@ use crate::{
 };
 
 impl Connection {
+    /// Read the account's ListenBrainz connection status.
+    ///
+    /// # Errors
+    ///
+    /// Requires a password session and a reachable server.
+    pub async fn listenbrainz_status(
+        &self,
+    ) -> Result<crate::ListenBrainzStatus, Error> {
+        self.client
+            .listenbrainz_status(self.require_credential()?)
+            .await
+    }
+
+    /// Verify and store a user token on a trusted Shprotify server.
+    ///
+    /// # Errors
+    ///
+    /// Requires a password session. Validation failures retain the old token.
+    pub async fn connect_listenbrainz(
+        &self,
+        token: &str,
+    ) -> Result<(), Error> {
+        self.client
+            .connect_listenbrainz(self.require_credential()?, token)
+            .await
+    }
+
+    /// Remove the stored token without contacting ListenBrainz.
+    ///
+    /// # Errors
+    ///
+    /// Requires a password session and a reachable server.
+    pub async fn disconnect_listenbrainz(&self) -> Result<(), Error> {
+        self.client
+            .disconnect_listenbrainz(self.require_credential()?)
+            .await
+    }
+
     /// Read milestone progress for the current account.
     ///
     /// # Errors

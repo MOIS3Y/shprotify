@@ -153,7 +153,7 @@ pub use storage::{MissingObject, MissingPage, StorageCheck, StorageStatus};
 pub use transport::AudioDownload;
 pub use users::{
     AccountPage, AccountProfile, AccountRole, AvatarSettings, CreatedKey,
-    PersonalKey,
+    ListenBrainzStatus, PersonalKey,
 };
 pub use wave::{WaveRequest, WaveTrack};
 

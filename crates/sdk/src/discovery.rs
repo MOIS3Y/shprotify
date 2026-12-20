@@ -9,7 +9,7 @@ use crate::{Client, Credential, Error};
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PicksProvider {
-    /// Recommendations built by `ListenBrainz` artist radio.
+    /// Recommendations from `ListenBrainz` artist and genre radio.
     ListenBrainz,
 }
 
@@ -32,7 +32,8 @@ pub struct PersonalPicks {
     pub providers: Vec<PicksProvider>,
     /// Whether the library or personal profile has input for recommendations.
     pub has_taste: bool,
-    /// Neither a linked artist nor a genre is available to seed this source.
+    /// The provider is enabled but no genre, artist ID or eligible track
+    /// for artist lookup is available.
     #[serde(default)]
     pub needs_artist_link: bool,
     /// Previously requested feed, including unsuccessful first generations.

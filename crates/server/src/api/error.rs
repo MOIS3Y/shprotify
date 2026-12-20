@@ -95,6 +95,12 @@ pub(crate) enum ApiError {
     InvalidProfileName,
     #[error("Enter a key name of 1–64 characters without control characters")]
     InvalidKeyName,
+    #[error("Check your ListenBrainz token")]
+    InvalidListenBrainzToken,
+    #[error("ListenBrainz is disabled on this server")]
+    ListenBrainzDisabled,
+    #[error("Cannot verify the ListenBrainz token right now")]
+    ListenBrainzUnavailable,
     #[error("One or more recordings do not exist")]
     MissingRecordings,
     /// The requested state conflicts with an existing catalog resource.
@@ -167,6 +173,7 @@ struct ErrorBody {
         "not_found",
         "method_not_allowed",
         "conflict",
+        "service_unavailable",
         "internal_error"
     ))]
     code: &'static str,
@@ -257,6 +264,17 @@ impl ApiError {
                 validation("account.invalid_profile_name")
             }
             Self::InvalidKeyName => validation("account.invalid_key_name"),
+            Self::InvalidListenBrainzToken => {
+                validation("account.invalid_listenbrainz_token")
+            }
+            Self::ListenBrainzDisabled => {
+                conflict("account.listenbrainz_disabled")
+            }
+            Self::ListenBrainzUnavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "service_unavailable",
+                Some("account.listenbrainz_unavailable"),
+            ),
             Self::MissingRecordings => {
                 validation("library.missing_recordings")
             }

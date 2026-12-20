@@ -34,6 +34,7 @@ to the category. Leave room for unknown codes. The English message may change.
 | 422 | `validation_error` | Correct the input. |
 | 429 | `too_many_requests` | Respect `Retry-After`. |
 | 500 | `internal_error` | Check server logs. |
+| 503 | `service_unavailable` | Retry later. |
 
 If a write times out, check what the server saved before retrying. An accepted
 background job can still fail. Read its final status separately.
@@ -68,6 +69,9 @@ is `null` or unknown.
 | 422 | `account.invalid_email` | Ask the user to check the email address. |
 | 422 | `account.invalid_profile_name` | Limit first and last names to 100 characters each. Remove control characters. |
 | 422 | `account.invalid_key_name` | Use a key name of 1 to 64 characters without control characters. |
+| 422 | `account.invalid_listenbrainz_token` | Check the token at ListenBrainz. |
+| 409 | `account.listenbrainz_disabled` | The administrator disabled ListenBrainz. |
+| 503 | `account.listenbrainz_unavailable` | Token validation is temporarily unavailable. |
 | 422 | `account.incorrect_password` | Ask the user to re-enter the current password. |
 | 422 | `account.password_too_short` | Use at least 12 characters for the new password. |
 | 422 | `account.password_too_long` | The password exceeds 1024 bytes in UTF-8. Ask for a shorter password. |

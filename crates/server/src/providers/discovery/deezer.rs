@@ -65,6 +65,7 @@ impl DiscoveryProviders {
     ) -> Result<Vec<TrendingPlaylist>> {
         let value = self
             .get_json(
+                super::Provider::Deezer,
                 &format!("{BASE}/editorial/0/charts"),
                 &[("limit", "18")],
                 None,
@@ -117,6 +118,7 @@ impl DiscoveryProviders {
             let index = items.len().to_string();
             let value = self
                 .get_json(
+                    super::Provider::Deezer,
                     &path,
                     &[("index", &index), ("limit", "500")],
                     Some(Duration::from_secs(20)),
@@ -211,11 +213,11 @@ mod tests {
     #[tokio::test]
     async fn loads_all_playlist_pages_in_provider_order() {
         let (_dir, pool) = crate::db::discovery::tests::setup().await;
-        let mut config = crate::config::DiscoveryConfig {
+        let config = crate::config::DiscoveryConfig {
+            enabled: true,
             user_agent: "Shprotify tests (test@example.org)".into(),
             ..Default::default()
         };
-        config.deezer.enabled = true;
         let provider = DiscoveryProviders::new(pool.clone(), config).unwrap();
         let app = Router::new().route("/playlist/42/tracks", get(
             |Query(query): Query<HashMap<String, String>>| async move {

@@ -1,6 +1,7 @@
 //! Private discovery profiles, persisted suggestions and acquisition intent.
 
 mod collections;
+mod integrations;
 
 use super::{
     error::{ApiError, ErrorResponse},
@@ -55,6 +56,7 @@ pub(super) fn router(
     service: DiscoveryService,
 ) -> OpenApiRouter {
     OpenApiRouter::new()
+        .merge(integrations::router())
         .routes(routes!(get_profile))
         .routes(routes!(get_rediscover))
         .routes(routes!(get_unheard))
@@ -182,7 +184,8 @@ struct PersonalPicks {
     providers: Vec<PicksProvider>,
     /// Local library or personal signals can seed the first picks.
     has_taste: bool,
-    /// Personal signals exist but neither artist nor genre radio can use them.
+    /// The provider is enabled but no genre, artist ID or eligible track
+    /// for artist lookup is available.
     needs_artist_link: bool,
     /// Saved personal feed, if previously requested.
     feed: Option<Feed>,
@@ -1065,12 +1068,19 @@ mod tests {
     impl Fixture {
         /// Seed recordings and issue real keys; no authentication bypass.
         async fn new() -> Self {
-            Self::with_discovery(crate::config::DiscoveryConfig::default())
+            Self::with_discovery(crate::config::DiscoveryConfig::offline())
                 .await
         }
 
         async fn with_discovery(
             config: crate::config::DiscoveryConfig,
+        ) -> Self {
+            Self::with_endpoint(config, None).await
+        }
+
+        async fn with_endpoint(
+            config: crate::config::DiscoveryConfig,
+            endpoint: Option<String>,
         ) -> Self {
             let (dir, pool) = db::discovery::tests::setup().await;
             let alice = crate::auth::token().unwrap();
@@ -1088,12 +1098,16 @@ mod tests {
             db::users::set_role(&pool, "bob", crate::auth::Role::Admin)
                 .await
                 .unwrap();
-            let service = DiscoveryService::new(pool.clone(), config).unwrap();
+            let mut service =
+                DiscoveryService::new(pool.clone(), config).unwrap();
+            if let Some(endpoint) = endpoint {
+                service.set_test_listenbrainz_base(endpoint);
+            }
             let scans = crate::jobs::ScanService::new(pool.clone(), vec![]);
             let metadata = crate::jobs::metadata::MetadataService::new(
                 pool.clone(),
                 scans.roots(),
-                crate::config::MetadataConfig::default(),
+                crate::config::MetadataConfig::offline(),
             )
             .unwrap();
             let app = crate::api::router_with_services(
@@ -1134,6 +1148,146 @@ mod tests {
                 bob,
             }
         }
+    }
+
+    async fn password_session(pool: &SqlitePool, user: i64) -> String {
+        let session = crate::auth::session_token().unwrap();
+        sqlx::query("INSERT INTO user_sessions VALUES(?,?,unixepoch()+600)")
+            .bind(crate::auth::digest(&session))
+            .bind(user)
+            .execute(pool)
+            .await
+            .unwrap();
+        session
+    }
+
+    /// The account owns its secret. Even an admin's API key cannot read
+    /// status or replace a token. Failures must leave the previous link intact.
+    #[tokio::test]
+    async fn listenbrainz_link_is_private_and_verified_before_replacement() {
+        use axum::{response::IntoResponse, routing::get};
+        let mock = Router::new()
+            .route(
+                "/validate-token",
+                get(|headers: HeaderMap| async move {
+                    match headers["authorization"].to_str().unwrap() {
+                        "Token first" | "Token second" => {
+                            Json(json!({"valid":true})).into_response()
+                        }
+                        "Token invalid" => {
+                            Json(json!({"valid":false})).into_response()
+                        }
+                        _ => axum::response::Redirect::temporary("/elsewhere")
+                            .into_response(),
+                    }
+                }),
+            )
+            .route(
+                "/elsewhere",
+                get(|| async { Json(json!({"valid":true})) }),
+            );
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let task =
+            tokio::spawn(
+                async move { axum::serve(listener, mock).await.unwrap() },
+            );
+        let f = Fixture::with_endpoint(
+            crate::config::DiscoveryConfig::default(),
+            Some(base),
+        )
+        .await;
+        let path = "/api/v1/me/integrations/listenbrainz";
+        for method in ["GET", "PUT", "DELETE"] {
+            assert_eq!(request(&f.app, method, path, None, None).await.0, 401);
+            assert_eq!(
+                request(&f.app, method, path, Some(&f.bob), None).await.0,
+                403
+            );
+        }
+        let alice = password_session(&f.pool, 1).await;
+        let bob = password_session(&f.pool, 2).await;
+        for (token, status, expected) in [
+            ("first", 204, "first"),
+            ("invalid", 422, "first"),
+            ("redirect", 503, "first"),
+            ("second", 204, "second"),
+        ] {
+            let (code, _, body) = request(
+                &f.app,
+                "PUT",
+                path,
+                Some(&alice),
+                Some(json!({"token":token})),
+            )
+            .await;
+            assert_eq!(code, status, "{body}");
+            assert!(body.get("token").is_none());
+            let saved =
+                db::integrations::token(&f.pool, 1).await.unwrap().unwrap();
+            assert_eq!(saved.as_str(), expected);
+        }
+        task.abort();
+        for (user, connected) in [(&alice, true), (&bob, false)] {
+            let (code, headers, body) =
+                request(&f.app, "GET", path, Some(user), None).await;
+            assert_eq!(code, 200);
+            assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+            assert_eq!(body, json!({"enabled":true,"connected":connected}));
+        }
+        for session in [&bob, &alice] {
+            assert!(db::integrations::connected(&f.pool, 1).await.unwrap());
+            assert_eq!(
+                request(&f.app, "DELETE", path, Some(session), None).await.0,
+                204
+            );
+        }
+        assert!(!db::integrations::connected(&f.pool, 1).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn disabled_provider_allows_removal_but_not_connection() {
+        let f = Fixture::new().await;
+        let session = password_session(&f.pool, 1).await;
+        let digest = crate::auth::digest(&session);
+        assert!(
+            db::integrations::save(&f.pool, &digest, "test")
+                .await
+                .unwrap()
+        );
+        let path = "/api/v1/me/integrations/listenbrainz";
+        assert_eq!(
+            request(&f.app, "GET", path, Some(&session), None).await.2,
+            json!({"enabled":false,"connected":true})
+        );
+        assert_eq!(
+            request(
+                &f.app,
+                "PUT",
+                path,
+                Some(&session),
+                Some(json!({"token":"new"}))
+            )
+            .await
+            .0,
+            409
+        );
+        assert_eq!(
+            request(&f.app, "DELETE", path, Some(&session), None)
+                .await
+                .0,
+            204
+        );
+        sqlx::query("DELETE FROM user_sessions")
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        assert!(
+            !db::integrations::save(&f.pool, &digest, "test")
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]
@@ -1255,31 +1409,17 @@ mod tests {
         f.service.close().await;
     }
 
-    /// A tagged library starts Personal Picks without history or artist IDs.
-    #[tokio::test]
-    async fn personal_picks_can_start_cold_with_only_genres() {
-        let mut config = crate::config::DiscoveryConfig {
-            user_agent: "Shprotify tests (test@example.org)".into(),
-            ..Default::default()
-        };
-        config.listenbrainz.enabled = true;
-        let f = Fixture::with_discovery(config).await;
-        sqlx::raw_sql(
-            "INSERT INTO genres(id,name,name_key) VALUES (19,'Dream Pop','dream pop');
-             UPDATE recordings SET genres_manual=1 WHERE id=2;
-             INSERT INTO recording_genres VALUES (2,19);
-             INSERT INTO audio_files (recording_id,path,format)
-                VALUES (2,'/music/fixture.flac','flac');"
-        ).execute(&f.pool).await.unwrap();
+    /// Verify eligibility and publication with only the expected radio cached.
+    async fn first_picks(f: &Fixture, radio: &str) -> i64 {
         let recording = "12345678-1234-1234-1234-123456789acf";
         let item = db::discovery::tests::suggestion(
             "listenbrainz",
             recording,
-            "Discovery by tag",
+            "Discovery",
             Some(recording),
         );
         for (cache, key, value) in [
-            ("picks-radio-v1", "tag:dream pop", json!([recording])),
+            ("picks-radio-v1", radio, json!([recording])),
             ("picks-metadata-v1", recording, json!([item.candidate])),
         ] {
             db::discovery::cache(
@@ -1315,6 +1455,31 @@ mod tests {
         assert_eq!(code, 202);
         f.service.close().await;
         let id = job["feed_id"].as_i64().unwrap();
+        let recent = db::discovery::picks_recent(&f.pool, id).await.unwrap();
+        assert_eq!(recent[0].0.0, [radio]);
+        assert_eq!(recent[0].1.0, [format!("recording:{recording}")]);
+        id
+    }
+
+    /// A tagged library starts Personal Picks without history or artist IDs.
+    #[tokio::test]
+    async fn personal_picks_can_start_cold_with_only_genres() {
+        let mut config = crate::config::DiscoveryConfig {
+            enabled: true,
+            user_agent: "Shprotify tests (test@example.org)".into(),
+            ..Default::default()
+        };
+        config.musicbrainz.enabled = false;
+        let f = Fixture::with_discovery(config).await;
+        sqlx::raw_sql(
+            "INSERT INTO genres(id,name,name_key) VALUES (19,'Dream Pop','dream pop');
+             UPDATE recordings SET genres_manual=1 WHERE id=2;
+             INSERT INTO recording_genres VALUES (2,19);
+             INSERT INTO audio_files (recording_id,path,format)
+                VALUES (2,'/music/fixture.flac','flac');"
+        ).execute(&f.pool).await.unwrap();
+        let id = first_picks(&f, "tag:dream pop").await;
+        let root = "/api/v1/me/discovery";
         let page = request(
             &f.app,
             "GET",
@@ -1324,24 +1489,60 @@ mod tests {
         )
         .await
         .2;
-        assert_eq!(page["items"][0]["candidate"]["title"], "Discovery by tag");
+        assert_eq!(page["items"][0]["candidate"]["title"], "Discovery");
         assert_eq!(
             page["items"][0]["reasons"][0],
             "From your library genres: dream pop"
         );
-        let recent = db::discovery::picks_recent(&f.pool, id).await.unwrap();
-        assert_eq!(recent[0].0.0, ["tag:dream pop"]);
-        assert_eq!(recent[0].1.0, [format!("recording:{recording}")]);
+    }
+
+    /// A cold library can use a cached match without editing catalog metadata.
+    #[tokio::test]
+    async fn picks_use_artist_and_title_without_genres_or_confirmed_ids() {
+        let config = crate::config::DiscoveryConfig {
+            enabled: true,
+            user_agent: "Shprotify tests (test@example.org)".into(),
+            ..Default::default()
+        };
+        let f = Fixture::with_discovery(config).await;
+        sqlx::query(
+            "INSERT INTO audio_files(recording_id,path,format)
+                     VALUES (2,'/music/kino.flac','flac')",
+        )
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let artist = "12345678-1234-1234-1234-123456789ac0";
+        let lookup = json!(["Кино", "Группа крови"]).to_string();
+        db::discovery::cache(
+            &f.pool,
+            "picks-artist-v1",
+            &crate::discovery::digest(&lookup),
+            &json!(artist),
+            60,
+        )
+        .await
+        .unwrap();
+        first_picks(&f, &format!("artist:{artist}")).await;
+        let linked: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM catalog_metadata
+             WHERE entity_type='artist' AND mbid IS NOT NULL)",
+        )
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        assert!(!linked);
     }
 
     /// External picks use a dedicated feed and exclude playable local matches.
     #[tokio::test]
     async fn generates_track_picks_and_retains_a_saved_candidate() {
         let mut config = crate::config::DiscoveryConfig {
+            enabled: true,
             user_agent: "Shprotify tests (test@example.org)".into(),
             ..Default::default()
         };
-        config.listenbrainz.enabled = true;
+        config.musicbrainz.enabled = false;
         let f = Fixture::with_discovery(config).await;
         let root = "/api/v1/me/discovery";
         let overview = format!("{root}/personal-picks?provider=listenbrainz");
@@ -1818,6 +2019,7 @@ mod tests {
     #[tokio::test]
     async fn public_mixes_use_shared_metadata_and_private_feeds() {
         let mut config = crate::config::DiscoveryConfig {
+            enabled: true,
             user_agent: "Shprotify tests (test@example.org)".into(),
             ..Default::default()
         };
@@ -1826,7 +2028,6 @@ mod tests {
             "countries": {"us": "США"},
         }))
         .unwrap();
-        config.listenbrainz.enabled = true;
         let f = Fixture::with_discovery(config).await;
         let root = "/api/v1/me/discovery";
         let track = db::discovery::tests::suggestion(

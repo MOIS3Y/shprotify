@@ -1,9 +1,19 @@
 # Find new music
 
-Open **For You**. Try **Unheard** for a track already on the server that you
-haven't played, or **Rediscover** to return to old favorites. The more you
-listen and react to songs, the more your own choices shape personal
-recommendations.
+Open **For You** to rediscover your collection and find music beyond it.
+
+## How tracks make it into your mixes
+
+The server builds these mixes from your library using your account's listening
+history and likes. They work without external services or models.
+
+| Mix | How tracks are selected |
+| --- | --- |
+| Unheard | Tracks without a counted play. The server gives different artists a turn before repeating one. |
+| Rediscover | Favorites without a counted play in the last 30 days. |
+| Most Played | Tracks with the most plays over the last 90 days. |
+| On Repeat | Tracks you played on at least two different days in the last two weeks. |
+| Favorite Artists | Tracks by artists you liked, starting with songs you haven't played yet. |
 
 ## My Wave
 
@@ -32,7 +42,7 @@ the mix stays empty. An administrator can
 **Personal Picks** helps you discover music outside your collection.
 Shprotify asks ListenBrainz for suggestions based on artists and genres in
 the library. That gives it a starting point even before your first play.
-As you listen and rate tracks, your choices help shape the selection.
+Learn [how Personal Picks works](../guide/discovery.md#personal-picks).
 
 Depending on the [sources](../guide/discovery.md), you can also browse
 country charts and editorial playlists. A play button starts available

@@ -112,12 +112,12 @@ async fn fixture(sharing: bool) -> Fixture {
     let metadata = crate::jobs::metadata::MetadataService::new(
         pool.clone(),
         scans.roots(),
-        crate::config::MetadataConfig::default(),
+        crate::config::MetadataConfig::offline(),
     )
     .unwrap();
     let discovery = crate::jobs::discovery::DiscoveryService::new(
         pool.clone(),
-        crate::config::DiscoveryConfig::default(),
+        crate::config::DiscoveryConfig::offline(),
     )
     .unwrap();
     let imports = crate::jobs::imports::ImportService::new(

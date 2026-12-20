@@ -1,4 +1,5 @@
-//! Read-only external metadata adapters; no automatic catalog writes.
+//! External service adapters and shared HTTP request limits.
+//! Jobs decide which results to publish or apply to the catalog.
 
 pub(crate) mod acoustid;
 pub(crate) mod artwork_url;
@@ -16,13 +17,13 @@ use std::{
 };
 use tokio::{sync::Mutex, time::Instant};
 
-/// Shared HTTP transport with bounded bodies, deadlines and global pacing.
+/// Shared HTTP transport with bounded bodies, deadlines and per-service pacing.
 #[derive(Clone)]
 pub(crate) struct Transport {
     /// Reused connection pool; redirects are confined to known HTTPS hosts.
     pub(crate) client: Client,
-    /// Earliest next external call across every metadata adapter.
-    next: Arc<Mutex<Instant>>,
+    /// Shared across metadata and discovery, including concurrent jobs.
+    limits: Arc<Limits>,
 }
 
 impl Transport {
@@ -49,17 +50,36 @@ impl Transport {
                 }
             }))
             .build()?;
+        static LIMITS: OnceLock<Arc<Limits>> = OnceLock::new();
         Ok(Self {
             client,
-            next: provider_clock(),
+            limits: LIMITS.get_or_init(Arc::default).clone(),
         })
     }
 
-    /// Space request starts at least one second apart, including failures.
-    pub(crate) async fn pace(&self) {
-        let mut next = self.next.lock().await;
-        tokio::time::sleep_until(*next).await;
-        *next = Instant::now() + Duration::from_secs(1);
+    /// Space request starts one second apart per service, even on failure.
+    /// MusicBrainz can enter a cooldown while a request waits its turn.
+    async fn pace(&self, provider: Provider) -> Result<()> {
+        let clock = match provider {
+            Provider::MusicBrainz => &self.limits.musicbrainz,
+            Provider::ListenBrainz => &self.limits.listenbrainz,
+            Provider::AcoustId => &self.limits.acoustid,
+            Provider::CoverArt => &self.limits.cover_art,
+            Provider::AppleMusic => &self.limits.apple_music,
+            Provider::Deezer => &self.limits.deezer,
+        };
+        let mut next = clock.lock().await;
+        if provider == Provider::MusicBrainz {
+            self.check_musicbrainz().await?;
+        }
+        if let Some(deadline) = *next {
+            tokio::time::sleep_until(deadline).await;
+        }
+        if provider == Provider::MusicBrainz {
+            self.check_musicbrainz().await?;
+        }
+        *next = Some(Instant::now() + Duration::from_secs(1));
+        Ok(())
     }
 
     /// Reject oversized bodies even when content length is absent or false.
@@ -84,12 +104,59 @@ impl Transport {
     }
 }
 
-/// All production clients share pacing, including metadata and discovery.
-fn provider_clock() -> Arc<Mutex<Instant>> {
-    static CLOCK: OnceLock<Arc<Mutex<Instant>>> = OnceLock::new();
-    CLOCK
-        .get_or_init(|| Arc::new(Mutex::new(Instant::now())))
-        .clone()
+/// Independent budgets for each upstream, regardless of API endpoint.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Provider {
+    MusicBrainz,
+    ListenBrainz,
+    AcoustId,
+    CoverArt,
+    AppleMusic,
+    Deezer,
+}
+
+/// Process-wide clocks shared by metadata and discovery clients.
+#[derive(Default)]
+struct Limits {
+    musicbrainz: Mutex<Option<Instant>>,
+    listenbrainz: Mutex<Option<Instant>>,
+    acoustid: Mutex<Option<Instant>>,
+    cover_art: Mutex<Option<Instant>>,
+    apple_music: Mutex<Option<Instant>>,
+    deezer: Mutex<Option<Instant>>,
+    musicbrainz_pause: Pause<reqwest::StatusCode>,
+}
+
+/// Remember the reason until the longest outstanding pause expires.
+struct Pause<T>(Mutex<Option<(Instant, T)>>);
+
+impl<T> Default for Pause<T> {
+    fn default() -> Self {
+        Self(Mutex::new(None))
+    }
+}
+
+impl<T: Copy> Pause<T> {
+    /// Return the original failure only while the pause still applies.
+    async fn active(&self) -> Option<T> {
+        self.0
+            .lock()
+            .await
+            .filter(|(until, _)| *until > Instant::now())
+            .map(|(_, reason)| reason)
+    }
+
+    /// A late response with a shorter delay must not lift a longer pause.
+    async fn extend(&self, seconds: u64, reason: T) {
+        let now = Instant::now();
+        let until = now
+            .checked_add(Duration::from_secs(seconds))
+            .unwrap_or_else(|| now + Duration::from_secs(86_400));
+        let mut pause = self.0.lock().await;
+        if pause.is_none_or(|(current, _)| until > current) {
+            *pause = Some((until, reason));
+        }
+    }
 }
 
 /// Redirects cannot reach arbitrary hosts, local addresses or plaintext URLs.
@@ -117,6 +184,33 @@ fn allowed(url: &Url) -> bool {
 mod tests {
     //! Redirect boundaries and pacing remain shared across adapter clones.
     use super::*;
+
+    #[tokio::test]
+    async fn transports_share_limits_but_providers_do_not_block_each_other() {
+        let mut a = Transport::new("test").unwrap();
+        let mut b = Transport::new("test").unwrap();
+        assert!(Arc::ptr_eq(&a.limits, &b.limits));
+        a.limits = Arc::default();
+        b.limits = a.limits.clone();
+        let blocked = a.limits.musicbrainz.lock().await;
+        for provider in [
+            Provider::ListenBrainz,
+            Provider::AppleMusic,
+            Provider::Deezer,
+            Provider::CoverArt,
+            Provider::AcoustId,
+        ] {
+            tokio::time::timeout(Duration::from_millis(100), b.pace(provider))
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        drop(blocked);
+        a.pace(Provider::MusicBrainz).await.unwrap();
+        let start = Instant::now();
+        b.pace(Provider::MusicBrainz).await.unwrap();
+        assert!(start.elapsed() >= Duration::from_millis(950));
+    }
 
     /// Known HTTPS archive redirects work; arbitrary URLs cannot be followed.
     #[test]

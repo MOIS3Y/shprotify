@@ -57,3 +57,17 @@ account-key-trust = Передавайте ключ только доверен�
 account-revoke-one = Приложения с ключом «{ $name }» (№{ $id }) сразу потеряют доступ.
 account-revoke-all = Все приложения с ключами API пользователя { $name } потеряют доступ. Сеансы с паролем останутся активными.
 account-logout-failed = Не удалось выйти.
+
+account-integrations = Интеграции
+account-lb-disabled = Администратор отключил ListenBrainz.
+account-lb-connected = Подключено для персональной подборки
+account-lb-intro = ListenBrainz поможет найти исполнителей для персональной подборки по их именам и названиям треков.
+account-lb-connect = Подключить
+account-lb-replace = Заменить токен
+account-lb-disconnect = Отключить
+account-lb-remove-title = Отключить ListenBrainz?
+account-lb-remove-info = Shprotify удалит сохранённый токен. В ListenBrainz он останется действительным.
+account-lb-settings = Получить токен в настройках ListenBrainz
+account-lb-token = Персональный токен
+account-lb-storage = Подключайте аккаунт только на доверенном сервере. Токен хранится в базе без шифрования и может попасть в резервные копии.
+account-lb-save = Проверить и сохранить

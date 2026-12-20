@@ -266,6 +266,14 @@ impl DiscoveryService {
         self.providers.listenbrainz_enabled()
     }
 
+    /// Verify a personal token without persisting it or logging it.
+    pub(crate) async fn validate_listenbrainz(
+        &self,
+        token: &str,
+    ) -> Result<bool> {
+        self.providers.validate_listenbrainz(token).await
+    }
+
     /// Whether artist or tag radio can generate an initial feed.
     pub(crate) async fn picks_have_sources(
         &self,
@@ -275,7 +283,12 @@ impl DiscoveryService {
         if !self.providers.listenbrainz_enabled() {
             return Ok(false);
         }
-        picks::has_sources(&self.pool, user, profile).await
+        if picks::has_sources(&self.pool, user, profile).await? {
+            return Ok(true);
+        }
+        Ok((self.providers.artist_lookup_enabled()
+            || db::integrations::connected(&self.pool, user).await?)
+            && db::taste::has_lookup_track(&self.pool, user).await?)
     }
 
     /// Initialize idle adapters; no network activity or periodic tasks start.
@@ -293,6 +306,11 @@ impl DiscoveryService {
             workers: Arc::new(Mutex::new(Workers::default())),
             cooldown,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_listenbrainz_base(&mut self, base: String) {
+        self.providers.set_test_listenbrainz_base(base);
     }
 
     /// Reuse the server's acquisition lifecycle for Personal Picks warm starts.
@@ -574,7 +592,7 @@ mod tests {
 
         let (_dir, pool) = db::discovery::tests::setup().await;
         let service =
-            DiscoveryService::new(pool.clone(), DiscoveryConfig::default())
+            DiscoveryService::new(pool.clone(), DiscoveryConfig::offline())
                 .unwrap();
         let request = FeedRequest::Personal {};
         let running = db::discovery::admit(&pool, 1, &request, 0)
@@ -707,10 +725,11 @@ mod tests {
         });
 
         let mut config = DiscoveryConfig {
+            enabled: true,
             user_agent: "Shprotify tests (test@example.org)".into(),
             ..DiscoveryConfig::default()
         };
-        config.listenbrainz.enabled = true;
+        config.musicbrainz.enabled = false;
         let mut service = DiscoveryService::new(pool.clone(), config).unwrap();
         service.providers.set_test_listenbrainz_base(base);
 
@@ -760,7 +779,7 @@ mod tests {
     async fn completes_offline_refresh_and_rejects_work_after_shutdown() {
         let (dir, pool) = db::discovery::tests::setup().await;
         let service =
-            DiscoveryService::new(pool.clone(), DiscoveryConfig::default())
+            DiscoveryService::new(pool.clone(), DiscoveryConfig::offline())
                 .unwrap();
         let job = service
             .start(1, FeedRequest::Personal {}, crate::auth::Role::Member)

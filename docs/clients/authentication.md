@@ -34,9 +34,18 @@ and personal collections require a bearer credential. A
 [public link](../guide/sharing.md) has its own guest flow.
 
 Use one key per trusted application. A key inherits the account's role. Require
-a password session for `/me/password`, `/me/profile`, `/me/keys`, writes under
+a password session for `/me/password`, `/me/profile`, `/me/keys`,
+`/me/integrations/listenbrainz`, writes under
 `/users` and all `/users/{id}/keys` operations. An administrator role alone
 cannot replace that session.
+
+## Personal ListenBrainz token
+
+At `/api/v1/me/integrations/listenbrainz`, `GET` returns `enabled` (allowed
+by the server) and `connected` (token stored). `PUT` accepts a JSON object
+with a `token` field. `DELETE` removes the local connection. Both writes
+return `204` on success. Never send the token in a URL or log the request
+body. [Token storage](./profile.md#listenbrainz)
 
 ## Recover from failure
 

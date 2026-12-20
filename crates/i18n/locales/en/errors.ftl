@@ -43,3 +43,6 @@ error-range-not-satisfiable = The requested range is unavailable.
 error-timeout = The server did not respond in time.
 error-transport = Could not connect to the server.
 error-request = The request failed.
+error-account-invalid-listenbrainz-token = Check the token in your ListenBrainz settings and try again.
+error-account-listenbrainz-disabled = The server administrator disabled ListenBrainz.
+error-account-listenbrainz-unavailable = Could not verify your token with ListenBrainz. Try again later.

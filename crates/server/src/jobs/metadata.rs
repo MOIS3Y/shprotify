@@ -463,22 +463,16 @@ fn failure_message(action: Action, error: &anyhow::Error) -> &'static str {
     {
         return error.message();
     }
+    if let Some(paused) = error.downcast_ref::<musicbrainz::Paused>() {
+        return musicbrainz_status(paused.0);
+    }
     if matches!(
         action,
         Action::Search | Action::Lookup | Action::Fingerprint
     ) && let Some(error) = error.downcast_ref::<reqwest::Error>()
     {
         return match error.status() {
-            Some(reqwest::StatusCode::TOO_MANY_REQUESTS) => {
-                "MusicBrainz rate limit reached. Try again shortly."
-            }
-            Some(reqwest::StatusCode::SERVICE_UNAVAILABLE) => {
-                "MusicBrainz is temporarily unavailable."
-            }
-            Some(reqwest::StatusCode::NOT_FOUND) => {
-                "MusicBrainz could not find this entry."
-            }
-            Some(_) => "MusicBrainz returned an HTTP error.",
+            Some(status) => musicbrainz_status(status),
             None if error.is_timeout() => "MusicBrainz request timed out.",
             None if error.is_connect() => "Could not connect to MusicBrainz.",
             None => "The MusicBrainz connection was interrupted.",
@@ -488,6 +482,22 @@ fn failure_message(action: Action, error: &anyhow::Error) -> &'static str {
         return "Could not identify this audio. Check the file and server logs.";
     }
     "Metadata operation failed; see server logs"
+}
+
+/// Keep the same explanation while a previous response blocks requests.
+fn musicbrainz_status(status: reqwest::StatusCode) -> &'static str {
+    match status {
+        reqwest::StatusCode::TOO_MANY_REQUESTS => {
+            "MusicBrainz rate limit reached. Try again shortly."
+        }
+        reqwest::StatusCode::SERVICE_UNAVAILABLE => {
+            "MusicBrainz is temporarily unavailable."
+        }
+        reqwest::StatusCode::NOT_FOUND => {
+            "MusicBrainz could not find this entry."
+        }
+        _ => "MusicBrainz returned an HTTP error.",
+    }
 }
 
 #[cfg(test)]
@@ -579,7 +589,7 @@ mod tests {
         let service = MetadataService::new(
             pool.clone(),
             Arc::new(vec![dir.path().to_path_buf()]),
-            MetadataConfig::default(),
+            MetadataConfig::offline(),
         )
         .unwrap();
         let input = || JobRequest {
@@ -637,7 +647,7 @@ mod tests {
         let service = MetadataService::new(
             pool.clone(),
             Arc::new(vec![]),
-            MetadataConfig::default(),
+            MetadataConfig::offline(),
         )
         .unwrap();
         let job = service

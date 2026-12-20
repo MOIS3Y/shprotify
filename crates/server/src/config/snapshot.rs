@@ -38,12 +38,25 @@ enum SettingSource {
     Derived,
 }
 
-fn inactive_reason(config: &Config, key: &str) -> Option<&'static str> {
+/// Explain which parent setting prevents a configured value taking effect.
+fn inactive_reason(
+    config: &Config,
+    key: &str,
+    value: &Value,
+) -> Option<&'static str> {
     let imports = &config.library.imports;
     let analysis = &config.library.audio_analysis;
     let timers = &config.automation;
     let neural = &analysis.neural;
     match key {
+        "discovery.apple_music.enabled"
+        | "discovery.deezer.enabled"
+        | "discovery.listenbrainz.enabled"
+        | "discovery.musicbrainz.enabled"
+            if !config.discovery.enabled && value == true =>
+        {
+            Some("discovery.enabled = false")
+        }
         "library.imports.files.enabled"
             if !imports.enabled && imports.files.enabled =>
         {
@@ -98,6 +111,11 @@ impl Configuration {
     ) -> impl Iterator<Item = (&str, &str)> {
         self.settings
             .iter()
+            // Default-on sources under a disabled group are not user mistakes.
+            .filter(|s| {
+                !(s.key.starts_with("discovery.")
+                    && matches!(s.source, SettingSource::Default))
+            })
             .filter_map(|s| Some((s.key.as_str(), s.inactive_reason?)))
     }
 
@@ -133,9 +151,9 @@ impl Configuration {
                 key: key.to_owned(),
                 environment: format!("SHPROTIFY_{name}"),
                 source,
+                inactive_reason: inactive_reason(config, key, &value),
                 value,
                 redacted,
-                inactive_reason: inactive_reason(config, key),
             });
         };
 
@@ -191,6 +209,7 @@ impl Configuration {
             metadata.enabled,
             providers.contact,
             metadata.acoustid.fpcalc_path,
+            discovery.enabled,
             discovery.cache_ttl_seconds,
             discovery.refresh_interval_seconds,
             discovery.apple_music.enabled,
@@ -289,6 +308,44 @@ impl Configuration {
 mod tests {
     use super::*;
     use figment::providers::{Format, Toml};
+
+    #[test]
+    fn disabled_discovery_explains_dormant_sources_without_default_warnings() {
+        let file = Figment::from(Toml::string(
+            "discovery.enabled = false\ndiscovery.deezer.enabled = true\n\
+             discovery.musicbrainz.enabled = false",
+        ));
+        let config =
+            Config::extract(Config::sources(None).unwrap().merge(&file))
+                .unwrap();
+        let data =
+            Configuration::capture(&config, &file, &Figment::new(), false);
+        let get = |key| data.settings.iter().find(|r| r.key == key).unwrap();
+        assert_eq!(
+            get("providers.contact").value,
+            env!("CARGO_PKG_REPOSITORY")
+        );
+        assert!(matches!(
+            get("providers.contact").source,
+            SettingSource::Default
+        ));
+        assert_eq!(get("discovery.enabled").value, false);
+        assert_eq!(
+            get("discovery.listenbrainz.enabled").inactive_reason,
+            Some("discovery.enabled = false")
+        );
+        assert!(
+            get("discovery.musicbrainz.enabled")
+                .inactive_reason
+                .is_none()
+        );
+        assert_eq!(
+            data.inactive_settings()
+                .filter(|(k, _)| k.starts_with("discovery."))
+                .collect::<Vec<_>>(),
+            [("discovery.deezer.enabled", "discovery.enabled = false")]
+        );
+    }
 
     #[test]
     fn credentials_are_presence_flags_and_nested_keys_keep_their_source() {

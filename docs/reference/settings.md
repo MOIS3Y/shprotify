@@ -12,6 +12,18 @@ For active values and their sources see **Server → Configuration**.
 
 <SettingsIndex />
 
+## Contact for external services {#contact}
+
+By default, the `User-Agent` for metadata and recommendation requests
+includes the [Shprotify repository URL](https://github.com/MOIS3Y/shprotify).
+To receive questions about your server directly, enter a contact page URL
+or email address. Use ASCII characters without spaces or parentheses.
+
+<!--@include: @/.vitepress/config-examples.md#contact-->
+
+An empty value restores the project URL. Changing the contact does not
+guarantee a separate [MusicBrainz quota](../guide/troubleshooting.md#musicbrainz).
+
 ## Diagnostics
 
 `logging.level` accepts `trace`, `debug`, `info` (default), `warn` and `error`. Logs go to stderr. Linux defaults to `pretty`, Docker to `json`. Use `SHPROTIFY_LOGGING__LEVEL` to troubleshoot startup. Remove verbose logging after the test.
