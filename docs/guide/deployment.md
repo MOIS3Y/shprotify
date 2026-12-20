@@ -6,15 +6,13 @@ Here we'll start with an empty library and upload music from a device.
 ## Select an image
 
 Use `ghcr.io/mois3y/shprotify:latest` for the latest stable release. Pin a
-published version in place of `latest` to control updates. For unreleased code
-[build and load the image locally](./nix.md#docker-image) and set `image` to
-the tag printed by Docker.
+published version in place of `latest` to control updates.
 
 ```sh
 image=ghcr.io/mois3y/shprotify:latest
 ```
 
-For a local archive, assign the loaded tag to `image` before running the next
+For a [local build](./nix.md#docker-image), assign the loaded tag to `image` before running the next
 commands.
 
 ```sh

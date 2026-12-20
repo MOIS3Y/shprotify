@@ -50,9 +50,22 @@ Let Shprotify create this folder or supply an empty one owned by the service
 user with mode `0700`. Keep the database outside it. Use **Server → Storage**
 to check availability.
 
+### What the `.shprotify` file does {#storage-marker}
+
+When Shprotify first sets up managed storage, it creates a hidden
+`.shprotify` file at the root of that folder. The file contains a unique
+storage ID that the server checks against its database. External folders
+that Shprotify only scans do not need this marker.
+
+If a drive disconnects, the same path may lead to an empty folder or
+a different drive. If the marker is missing or the ID doesn't match,
+Shprotify pauses imports to avoid writing music to the wrong location.
+
 ::: warning Missing storage
-Check the path, mount and hidden `.shprotify` marker before initializing a
-replacement. Restore the original folder including the marker from
-[backup](./operations.md). Initializing an empty directory cannot recover lost
-audio.
+Check the path and drive mount. If you restore from a
+[backup](./operations.md), restore the entire folder including the marker.
+Then open **Server → Storage** and select **Check storage**.
+
+Do not create the marker by hand. Only initialize new storage if you want
+to start with an empty folder. This will not recover your audio files.
 :::

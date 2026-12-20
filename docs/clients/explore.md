@@ -5,17 +5,37 @@ haven't played, or **Rediscover** to return to old favorites. The more you
 listen and react to songs, the more your own choices shape personal
 recommendations.
 
+## My Wave
+
+**My Wave** mixes familiar songs with tracks you haven't played yet.
+Every track comes from the server's library. Your ratings and listening
+history shape the selection, with more weight on recent plays. Tracks
+you've disliked stay out of the mix.
+
+My Wave works without external services or models. With
+[neural analysis](../guide/analysis.md), it can also find tracks that
+sound like your favorites or the previous song.
+
 ## Pick a mix
 
-Start with a genre you like. If you have a goal in mind, such as a quiet
-evening or a workout, look for a mood mix. These depend on
-[audio analysis](../guide/analysis.md). A new server may need time to process
-the collection.
+Start with a favorite genre or pick a mood. Mood mixes are shared across
+listeners. The server analyzes audio excerpts locally and scores each track
+for several qualities. **Calm** uses a single score, while **On the Road**
+combines several, including how upbeat and adventurous the music sounds.
+
+A track can qualify for several mixes. If no track meets the threshold,
+the mix stays empty. An administrator can
+[set up analysis and adjust thresholds](../guide/analysis.md).
 
 ## Beyond the library
 
-Depending on the [sources](../guide/discovery.md), you can browse country
-charts, editorial playlists and personal picks. A play button starts available
+**Personal Picks** helps you discover music outside your collection.
+Shprotify asks ListenBrainz for suggestions based on artists and genres in
+the library. That gives it a starting point even before your first play.
+As you listen and rate tracks, your choices help shape the selection.
+
+Depending on the [sources](../guide/discovery.md), you can also browse
+country charts and editorial playlists. A play button starts available
 music. A source link opens the original service.
 
 Save a suggestion to **Wishlist**. You'll find it there even before the audio

@@ -3,6 +3,9 @@
 If you already use Nix, you can run Shprotify directly from GitHub or
 build it from a checkout. You can also build a Docker image from either source.
 
+The examples use the tag `v0.1.0`. Choose a [release](https://github.com/MOIS3Y/shprotify/releases)
+and use its tag throughout. Omit the leading `v` in Docker image tags.
+
 | What you want | Where to start |
 | --- | --- |
 | Run the server without cloning | [Run the app from GitHub](#from-github) |
@@ -58,12 +61,11 @@ the server in. The next commands use `shprotify-server/`.
 Run this command from the server folder:
 
 ```sh
-nix run 'github:MOIS3Y/shprotify/main#shprotify' -- --config shprotify.toml
+nix run 'github:MOIS3Y/shprotify/v0.1.0#shprotify' -- --config shprotify.toml
 ```
 
 Nix fetches the flake, prepares the package and runs the `shprotify` app.
-Everything after `--` is passed to the server. Replace `main` with a tag
-or commit hash to keep using the same source revision.
+Everything after `--` is passed to the server.
 [Flake references](https://nix.dev/manual/nix/latest/command-ref/new-cli/nix3-flake.html)
 
 ## Run from a checkout {#from-a-checkout}
@@ -72,7 +74,7 @@ From the server folder, clone the repository into a sibling folder.
 Run the same app from your local source:
 
 ```sh
-git clone https://github.com/MOIS3Y/shprotify.git ../shprotify-src
+git clone -b v0.1.0 https://github.com/MOIS3Y/shprotify.git ../shprotify-src
 nix run ../shprotify-src#shprotify -- --config shprotify.toml
 ```
 
@@ -100,7 +102,7 @@ Use the same source and version as your running server.
 
 ::: code-group
 ```sh [From GitHub]
-nix shell 'github:MOIS3Y/shprotify/main#shprotify'
+nix shell 'github:MOIS3Y/shprotify/v0.1.0#shprotify'
 ```
 ```sh [From a checkout]
 nix shell ../shprotify-src#shprotify
@@ -127,7 +129,7 @@ folder containing `flake.nix`.
 
 ::: code-group
 ```sh [From GitHub]
-nix build 'github:MOIS3Y/shprotify/main#dockerImage' -o result-image
+nix build 'github:MOIS3Y/shprotify/v0.1.0#dockerImage' -o result-image
 ```
 ```sh [From a checkout]
 nix build .#dockerImage -o result-image

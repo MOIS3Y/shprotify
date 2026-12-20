@@ -4,6 +4,8 @@ Already have a server address and an account?
 [Start listening](../clients/apps.md). You only install Shprotify once for
 everyone who shares the library.
 
+Check the [system requirements](./requirements.md) before installing.
+
 <div class="paths">
 
 [**Docker Compose** Start the server and player together. Keep the database and music on the host.](./quick-start.md)

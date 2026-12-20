@@ -48,21 +48,33 @@ environment. Shprotify reports a short explanation and discards the raw
 | Cannot start `yt-dlp`, or FFmpeg or ffprobe is missing | [Check the tools](#youtube-tools) as the service user. |
 | YouTube requests sign-in or rejects cookies | Check whether the video is available without signing in. If you configured cookies, [check the file](#youtube-cookies). |
 | YouTube returns `403` | The source refused access to the audio. Check video restrictions and try another recording. If all videos fail, check the `yt-dlp` version and the server's network. |
-| YouTube returns `429` | Pause retries and wait. Increase the search interval if users often search in quick succession. |
+| YouTube returns `429` | Pause retries and wait. For frequent searches, increase `request_interval_seconds`. This interval applies per user and does not limit imports by URL. |
 | Provider operation timed out | Check DNS and outbound HTTPS on the server. Your browser may use a proxy unavailable to `yt-dlp`. |
 
 ### Check the tools {#youtube-tools}
 
-Enable YouTube imports before running this check. On Linux, use the same
-configuration file and account as the running server.
+Enable YouTube imports and run the check with the same account and
+configuration file as the server.
+
+For [Nix](./nix.md), open `nix shell` in the directory containing
+`shprotify.toml`. Omit `--config shprotify.toml` if you configure the
+server entirely through environment variables.
 
 ::: code-group
 ```sh [Compose]
 docker compose run --rm shprotify config check
 ```
 
-```sh [Linux]
-shprotify config check
+```sh [Docker]
+docker exec shprotify shprotify config check
+```
+
+```sh [Nix]
+shprotify --config shprotify.toml config check
+```
+
+```sh [From source]
+./target/release/shprotify config check
 yt-dlp --version
 deno --version
 ffmpeg -version
@@ -70,10 +82,16 @@ ffprobe -version
 ```
 :::
 
-`config check` checks the paths to `yt-dlp`, Deno and FFmpeg and whether the
-configured cookie file is readable. Check YouTube connectivity, EJS and
-`ffprobe` separately. If you set [custom paths](../reference/settings.md),
-use those paths in the commands too.
+The Docker image and Nix package include all four tools. Shprotify adds
+them to its own `PATH` at startup. The commands may be unavailable in the
+container shell or your terminal. If you built the server from source and
+set [custom paths](../reference/settings.md), use them in the version
+commands.
+
+`config check` checks the paths to `yt-dlp`, Deno and FFmpeg and whether
+the configured cookie file is readable. It does not run the tools or check
+`ffprobe`, EJS or YouTube connectivity. After the check, try
+[importing by URL](./downloads.md#youtube).
 
 If all links stopped working after a YouTube change, look for a
 [new image](./operations.md#update-shprotify) or Nix package with a newer
@@ -166,7 +184,35 @@ before removing data.
 
 ## A disk went offline
 
-**External folder.** Check the mount from inside the container. A scan that stops reporting progress may be waiting for the filesystem. Restore access before retrying. If necessary restart the service after the disk responds. Look at [the next scan report](./library.md#import-a-folder) before changing any source IDs.
+**External folder.** First check that the disk is mounted and you can
+access the files on the host. If the filesystem stops responding, both
+scans and diagnostic commands may hang until the disk responds again.
+
+The Docker image includes an empty `/music` directory. Check that the
+running container can open a known track. Replace `/music/Track 01.flac`
+with the file path inside the container.
+
+::: code-group
+```sh [Compose]
+docker compose exec -T shprotify ls -la /music
+docker compose exec -T shprotify head -c 1 '/music/Track 01.flac' >/dev/null && echo OK
+```
+
+```sh [Docker]
+docker exec shprotify ls -la /music
+docker exec shprotify head -c 1 '/music/Track 01.flac' >/dev/null && echo OK
+```
+:::
+
+The first command lists the directory contents and permissions. The second
+tries to read the first byte of the track and prints `OK` on success.
+If the directory is empty or you see `No such file or directory`, check
+the file path and the Docker mount. For `Permission denied`, check the
+container user's permissions on the file and its parent directories.
+
+Once access is restored, restart the service if necessary and check
+[the next scan report](./library.md#import-a-folder). Keep the original
+source IDs.
 
 **Managed storage.** If imports are paused, check the volume, permissions and `.shprotify` marker. Restore the original files and run **Server → Storage → Check storage**. For a single missing track you can replace its audio. Initialize replacement storage only if you intend to use a new empty directory.
 
@@ -176,3 +222,9 @@ If `/api/v1/health` responds, check which [package](./installation.md) is
 running and `web.enabled`. In a separate Web build verify `web.directory`
 contains `index.html`. A missing `/docs` route is expected with `docs.enabled`
 off.
+
+## Still stuck?
+
+[Report a bug](https://github.com/MOIS3Y/shprotify/issues/new/choose).
+Include the version, installation method and steps to reproduce the issue.
+[Remove private information](./privacy.md#reports) before posting.

@@ -17,9 +17,12 @@ function navigation(ru: boolean) {
       item('guide/introduction', 'About Shprotify', 'О Shprotify'),
       item('guide/quick-start', 'Quick start', 'Быстрый старт'),
       item('guide/installation', 'Choose an installation', 'Способы установки'),
+      item('guide/requirements', 'System requirements', 'Системные требования'),
       item('guide/deployment', 'Docker', 'Docker'),
       item('guide/nix', 'Nix', 'Nix'),
       item('guide/source', 'Build from source', 'Сборка из исходников'),
+      item('guide/faq', 'FAQ', 'Частые вопросы'),
+      item('guide/roadmap', 'Roadmap', 'Планы развития'),
     ] },
     { text: ru ? 'Руководство' : 'User guide', items: [
       item('clients/apps', 'Start listening', 'Первое знакомство'),
@@ -32,6 +35,7 @@ function navigation(ru: boolean) {
     { text: ru ? 'Сервер' : 'Server', items: [
       item('guide/configuration', 'Server settings', 'Настройки сервера'),
       item('guide/accounts', 'Users and access', 'Пользователи и доступ'),
+      item('guide/privacy', 'Privacy and external services', 'Данные и внешние сервисы'),
       item('guide/proxy', 'HTTPS and CORS', 'HTTPS и CORS'),
       item('guide/sharing', 'Public links', 'Публичные ссылки'),
       item('guide/library', 'Library and storage', 'Музыка и хранилище'),

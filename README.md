@@ -20,8 +20,10 @@ and save discoveries to your wishlist.
 Shprotify includes a web player. You can also run the server on its own
 and [build a client][api] with the same HTTP API the player uses.
 
-**Before the first release**, [run with Nix][nix], [build from source][source]
-or [build a Docker image locally][image].
+[Start with Docker Compose][quick] · [Run with Nix][nix] · [Build from source][source]
+
+[Release notes](https://github.com/MOIS3Y/shprotify/releases) ·
+[Roadmap][roadmap] · [Security](SECURITY.md) · [FAQ][faq]
 
 [About the project][about] · [Contributing][contribute] ·
 [Translations][translations] · [GPL-3.0-only](LICENSE)
@@ -33,6 +35,8 @@ or [build a Docker image locally][image].
 [api]: https://mois3y.github.io/shprotify/clients/overview.html
 [nix]: https://mois3y.github.io/shprotify/guide/nix.html
 [source]: https://mois3y.github.io/shprotify/guide/source.html
-[image]: https://mois3y.github.io/shprotify/guide/nix.html#docker-image
+[quick]: https://mois3y.github.io/shprotify/guide/quick-start.html
+[faq]: https://mois3y.github.io/shprotify/guide/faq.html
+[roadmap]: https://mois3y.github.io/shprotify/guide/roadmap.html
 [contribute]: https://mois3y.github.io/shprotify/reference/development.html
 [translations]: https://mois3y.github.io/shprotify/reference/translations.html

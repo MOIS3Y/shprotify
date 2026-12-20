@@ -4,6 +4,9 @@
 собрать его из клона. Из любого источника можно также собрать Docker-образ
 локально.
 
+В примерах используется тег `v0.1.0`. Выберите [нужную версию](https://github.com/MOIS3Y/shprotify/releases)
+и подставьте её тег во все команды. В теге Docker букву `v` опустите.
+
 | Что нужно | Как сделать |
 | --- | --- |
 | Запустить сервер без клона | [Запустить приложение с GitHub](#с-github) |
@@ -59,12 +62,11 @@ cd shprotify-server
 Выполните в папке сервера:
 
 ```sh
-nix run 'github:MOIS3Y/shprotify/main#shprotify' -- --config shprotify.toml
+nix run 'github:MOIS3Y/shprotify/v0.1.0#shprotify' -- --config shprotify.toml
 ```
 
 Nix загрузит flake, подготовит пакет и запустит приложение `shprotify`.
-Аргументы после `--` получает сам сервер. Для воспроизводимого запуска
-замените `main` на нужный тег или хеш коммита.
+Аргументы после `--` получает сам сервер.
 [Как устроены ссылки на flakes](https://nix.dev/manual/nix/latest/command-ref/new-cli/nix3-flake.html)
 
 ## Запустите из клона {#из-клона}
@@ -73,7 +75,7 @@ Nix загрузит flake, подготовит пакет и запустит 
 же приложение из локальных исходников:
 
 ```sh
-git clone https://github.com/MOIS3Y/shprotify.git ../shprotify-src
+git clone -b v0.1.0 https://github.com/MOIS3Y/shprotify.git ../shprotify-src
 nix run ../shprotify-src#shprotify -- --config shprotify.toml
 ```
 
@@ -101,7 +103,7 @@ curl -fsS http://localhost:3000/api/v1/health
 
 ::: code-group
 ```sh [С GitHub]
-nix shell 'github:MOIS3Y/shprotify/main#shprotify'
+nix shell 'github:MOIS3Y/shprotify/v0.1.0#shprotify'
 ```
 ```sh [Из клона]
 nix shell ../shprotify-src#shprotify
@@ -127,7 +129,7 @@ shprotify --config shprotify.toml user password --name alice
 
 ::: code-group
 ```sh [С GitHub]
-nix build 'github:MOIS3Y/shprotify/main#dockerImage' -o result-image
+nix build 'github:MOIS3Y/shprotify/v0.1.0#dockerImage' -o result-image
 ```
 ```sh [Из клона]
 nix build .#dockerImage -o result-image

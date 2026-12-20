@@ -18,7 +18,7 @@ For active values and their sources see **Server → Configuration**.
 
 ## Mix names
 
-For `recommendations.moods.mixes.<name>` use `calm`, `energetic`, `melancholic`, `good_mood`, `on_the_road`, `focus`, `night_mix`, `workout`, `dark`, `party`, `cinematic` or `romantic`. Size and artist limits range from 1 to 100. Thresholds range from 0 to 1.
+See the [mix table](../guide/analysis.md#mixes) for `recommendations.moods.mixes.<name>` keys and default thresholds.
 
 ## Working limits
 

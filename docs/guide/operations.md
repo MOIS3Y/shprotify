@@ -81,7 +81,14 @@ new tracks again. Playlists, accounts and history come from the database copy.
 
 ## Update Shprotify
 
-1. Read the release notes and make a backup.
+Patch releases preserve backward compatibility. Minor releases also aim
+to preserve it, but compatibility is not guaranteed
+[before version `1.0.0`](../reference/releases.md). For example, you may
+need to change your server settings or update your client.
+
+1. Before updating, read the
+   [release notes](https://github.com/MOIS3Y/shprotify/releases)
+   and make a backup.
 2. If you use a fixed tag, change it in `.env` to the new release tag.
    If you follow `latest`, keep it.
 3. Pull the image and start the container with it.

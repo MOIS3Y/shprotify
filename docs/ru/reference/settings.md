@@ -22,7 +22,7 @@ Docker `json`. Для диагностики запуска задайте `SHPR
 
 ## Названия миксов
 
-Для `recommendations.moods.mixes.<name>` доступны `calm`, `energetic`, `melancholic`, `good_mood`, `on_the_road`, `focus`, `night_mix`, `workout`, `dark`, `party`, `cinematic` и `romantic`. Размер и лимит на исполнителя задаются от 1 до 100, порог от 0 до 1.
+Ключи для `recommendations.moods.mixes.<name>` и пороги по умолчанию приведены в [таблице миксов](../guide/analysis.md#mixes).
 
 ## Ограничения
 

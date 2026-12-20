@@ -4,8 +4,7 @@ Start Shprotify, create an administrator and add your first tracks
 to the library. You'll need Docker with Compose and a few audio files.
 Run the Docker commands on the computer that will host the server.
 
-> [!NOTE]
-> Before the first stable release, [build and load the image locally](./nix.md#docker-image). In step 3 choose the Local image tab.
+Before installing, check [server architecture and disk space](./requirements.md).
 
 ## 1. Prepare the folders
 
@@ -37,19 +36,18 @@ Save `compose.yaml` in `shprotify/` alongside `data/` and `music/`:
 
 ## 3. Start the server and check it
 
-For a local image save `SHPROTIFY_IMAGE=ghcr.io/mois3y/shprotify:0.1.0` in
-`.env` next to `compose.yaml`. Match the tag printed by `docker load`.
+Compose pulls the `latest` image by default. To pin a
+[specific release](https://github.com/MOIS3Y/shprotify/releases),
+create `.env` next to `compose.yaml`. For example, for tag `v0.1.0` use
+`SHPROTIFY_IMAGE=ghcr.io/mois3y/shprotify:0.1.0`.
 
-::: code-group
-```sh [Local image]
-docker compose up -d --pull never
-```
-
-```sh [Published image]
+```sh
 docker compose pull
 docker compose up -d
 ```
-:::
+
+If you [built the image locally](./nix.md#docker-image), set its tag in
+`.env` and run `docker compose up -d --pull never` instead of the two commands above.
 
 Check the server response.
 

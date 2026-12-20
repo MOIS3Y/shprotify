@@ -12,6 +12,26 @@ what you expected and what happened.
 | A guide, example or the API reference | Run the website locally. [Documentation and references](./documentation.md) |
 | Player text or a new language | [Find a message and check your translation](./translations.md). |
 
+## Before you start
+
+For small fixes, feel free to open a pull request directly. If you have a
+new feature, API change or major refactor in mind, discuss it in a GitHub
+issue first. Describe who would benefit, when they'd use it and how you
+propose to solve the problem. Wait for feedback before investing time in
+a large change.
+
+Two principles guide design decisions and code review.
+
+- **KISS (Keep It Simple)**. When several solutions meet the requirements,
+  choose the one that's easiest to understand, test and maintain.
+- **YAGNI (You Aren’t Gonna Need It)**. Build only what the current task
+  needs. For example, adding a recommendation source doesn't require
+  building a plugin system for sources you might support later.
+
+If a feature would be difficult to maintain, we may suggest a simpler
+approach or decline the proposal. It's worth agreeing early on what belongs
+in the first pull request and how to verify it.
+
 ## Start a development environment
 
 ```sh
@@ -228,7 +248,7 @@ Only releases publish images to GHCR.
 
 For reproducible client tests, set `SHPROTIFY_IMAGE` to an exact release
 such as `ghcr.io/mois3y/shprotify:0.1.0`. Use `latest` to check the newest
-stable release. For unreleased changes, run `just server` or
+stable release. For local changes, run `just server` or
 [build the image locally](../guide/nix.md#docker-image).
 
 ## Versioning {#versioning}
