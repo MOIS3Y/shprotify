@@ -3,13 +3,12 @@
   pkgs,
   shprotify,
   cargoPackage,
+  revision,
 }:
 pkgs.dockerTools.buildLayeredImage {
   name = "ghcr.io/mois3y/shprotify";
   tag = cargoPackage.version;
 
-  # Keep timestamps fixed so identical inputs produce identical images.
-  created = "1970-01-01T00:00:01Z";
   contents = [
     shprotify
     pkgs.dockerTools.binSh
@@ -41,7 +40,7 @@ pkgs.dockerTools.buildLayeredImage {
     ExposedPorts."3000/tcp" = { };
     Volumes."/data" = { };
     Env = [
-      "PATH=${shprotify}/bin:/bin"
+      "PATH=${shprotify}/bin:/bin:${pkgs.coreutils}/bin"
       "HOME=/data"
       "XDG_CACHE_HOME=/data/cache"
       "XDG_CONFIG_HOME=/config"
@@ -53,8 +52,13 @@ pkgs.dockerTools.buildLayeredImage {
       "org.opencontainers.image.title" = cargoPackage.name;
       "org.opencontainers.image.description" = cargoPackage.description;
       "org.opencontainers.image.version" = cargoPackage.version;
-      "org.opencontainers.image.source" = "https://github.com/MOIS3Y/shprotify";
+      "org.opencontainers.image.source" = cargoPackage.repository;
+      "org.opencontainers.image.url" = cargoPackage.repository;
+      "org.opencontainers.image.documentation" = "https://mois3y.github.io/shprotify/";
       "org.opencontainers.image.licenses" = cargoPackage.license;
+    }
+    // pkgs.lib.optionalAttrs (revision != null) {
+      "org.opencontainers.image.revision" = revision;
     };
   };
 }

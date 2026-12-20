@@ -77,6 +77,30 @@ check_route() {
 }
 
 #######################################
+# Check project links and the Git revision of images built in CI.
+# Globals:
+#   DOCKER_BIN
+#   GITHUB_SHA (optional, set by GitHub Actions)
+# Arguments:
+#   Local image reference.
+# Returns:
+#   0 for valid image metadata, nonzero otherwise.
+#######################################
+check_metadata() {
+  local image="$1"
+
+  "${DOCKER_BIN}" image inspect --format '{{json .Config.Labels}}' "${image}" |
+    jq -e --arg revision "${GITHUB_SHA:-}" '
+      (."org.opencontainers.image.url" | startswith("https://")) and
+      (."org.opencontainers.image.documentation" | startswith("https://")) and
+      ($revision == "" or ."org.opencontainers.image.revision" == $revision)
+    ' >/dev/null || {
+      echo "Invalid project links or revision for ${image}" >&2
+      return 1
+    }
+}
+
+#######################################
 # Run one isolated container and verify its API, Web routes and shutdown.
 # Globals:
 #   DOCKER_BIN
@@ -109,6 +133,9 @@ check_mode() (
   url="http://${address}"
   wait_for_server "${url}"
   "${DOCKER_BIN}" exec "${container}" shprotify --version
+  "${DOCKER_BIN}" exec "${container}" id
+  "${DOCKER_BIN}" exec "${container}" ls -ld /music /data
+  "${DOCKER_BIN}" exec "${container}" head -c 1 /etc/passwd >/dev/null
   check_route "${url}/" "${page_status}"
   check_route "${url}/releases" "${page_status}"
   check_route "${url}/api/v1/missing" 404
@@ -139,6 +166,7 @@ main() {
   }
   readonly DOCKER_BIN
 
+  check_metadata "$1"
   check_mode "$1" web
   check_mode "$1" headless
 }

@@ -9,6 +9,7 @@
 
   outputs =
     {
+      self,
       nixpkgs,
       flake-utils,
       crane,
@@ -21,7 +22,7 @@
         craneLib = crane.mkLib pkgs;
         workspace = (pkgs.lib.importTOML ./Cargo.toml).workspace.package;
         cargoPackage = (pkgs.lib.importTOML ./crates/server/Cargo.toml).package // {
-          inherit (workspace) version license;
+          inherit (workspace) version license repository;
         };
         runtimeTools = with pkgs; [
           yt-dlp
@@ -110,6 +111,7 @@
         # Linux images reuse the wrapped package and its runtime closure.
         dockerImage = import ./nix/docker.nix {
           inherit pkgs shprotify cargoPackage;
+          revision = self.rev or self.dirtyRev or null;
         };
 
         documentation = pkgs.callPackage ./nix/docs.nix {
