@@ -62,6 +62,8 @@ craneLib.mkCargoDerivation (
     '';
     installPhaseCommand = ''
       test -s "$TMPDIR/web/public/index.html"
+      test -s "$TMPDIR/web/public/assets/logo.svg"
+      test -s "$TMPDIR/web/public/assets/apple-touch-icon.png"
       mkdir -p "$out"
       cp -r "$TMPDIR/web/public/." "$out/"
       install -m644 crates/web/src/controls/LICENSE-MIT "$out/LICENSE-MIT"

@@ -7,6 +7,13 @@ use std::rc::Rc;
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{CssStyleDeclaration, Element as HtmlElement, Storage, Window};
 
+// The static index references both files before the WASM client starts.
+#[used]
+static TOUCH_ICON: Asset = asset!(
+    "/assets/apple-touch-icon.png",
+    AssetOptions::builder().with_hash_suffix(false)
+);
+
 const STORAGE_KEY: &str = "shprotify.theme";
 
 /// Browser preference. System follows device changes through the palette.
@@ -204,7 +211,7 @@ fn favicon_url(style: CssStyleDeclaration) -> Option<String> {
     let fill = style.get_property_value("fill").ok()?;
     let svg = include_str!("../assets/logo.svg").replacen(
         "<svg ",
-        &format!(r#"<svg color="{color}" fill="{fill}" "#),
+        &format!(r#"<svg style="color:{color};fill:{fill}" "#),
         1,
     );
     let encoded = js_sys::encode_uri_component(&svg);
@@ -214,7 +221,10 @@ fn favicon_url(style: CssStyleDeclaration) -> Option<String> {
 /// Reuse the favicon's silhouette with the active Web palette.
 #[component]
 pub(crate) fn Logo(size: u16, #[props(default)] labelled: bool) -> Element {
-    let source = asset!("/assets/logo.svg");
+    let source = asset!(
+        "/assets/logo.svg",
+        AssetOptions::builder().with_hash_suffix(false)
+    );
     rsx! {
         svg {
             class: "app-logo", view_box: "0 0 96 96",
