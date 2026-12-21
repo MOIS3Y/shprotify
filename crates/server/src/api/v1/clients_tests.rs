@@ -517,6 +517,69 @@ async fn cors_allows_explicit_origins_without_cookie_credentials() {
     f.pool.close().await;
 }
 
+/// Only authorized, available originals can validate a cached copy.
+#[tokio::test]
+async fn indexed_stream_revalidates_and_resumes_only_matching_bytes() {
+    let f = fixture(true).await;
+    let path = "/api/v1/recordings/1/files/1";
+    let tag = format!(r#""sha256-{}""#, f.hash);
+    let auth = Some(f.member.as_str());
+    let (_, _, file) = request(&f, "GET", path, auth, None).await;
+    assert_eq!(file["sha256"], f.hash);
+    assert!(file.get("path").is_none());
+    let (status, headers, _) =
+        request(&f, "GET", &format!("{path}/download"), auth, None).await;
+    assert_eq!(status, 200);
+    assert!(!headers.contains_key(header::ETAG));
+    let stream = async |method: &str, condition, value: &str, member: bool| {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(format!("{path}/stream"))
+            .header(header::RANGE, "bytes=1-3")
+            .header(condition, value);
+        if member {
+            req = req
+                .header(header::AUTHORIZATION, format!("Bearer {}", f.member));
+        }
+        f.app
+            .clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    };
+    for method in ["GET", "HEAD"] {
+        let list = format!(r#""another", W/{tag}"#);
+        let hit = stream(method, header::IF_NONE_MATCH, &list, true).await;
+        assert_eq!(hit.status(), 304);
+        assert_eq!(hit.headers()[header::ETAG], tag);
+        assert_eq!(hit.headers()[header::CONTENT_LENGTH], "5");
+        assert_eq!(hit.headers()[header::CACHE_CONTROL], "private, no-cache");
+        assert!(to_bytes(hit.into_body(), 0).await.unwrap().is_empty());
+    }
+    let opaque = r#""unknown,*,opaque""#;
+    let miss = stream("GET", header::IF_NONE_MATCH, opaque, true).await;
+    assert_eq!(miss.status(), 206);
+    let any = stream("GET", header::IF_NONE_MATCH, "*", true).await;
+    assert_eq!(any.status(), 304);
+    let partial = stream("GET", header::IF_RANGE, &tag, true).await;
+    assert_eq!(partial.status(), 206);
+    assert_eq!(partial.headers()[header::ETAG], tag);
+    assert_eq!(partial.headers()[header::CONTENT_RANGE], "bytes 1-3/5");
+    assert_eq!(to_bytes(partial.into_body(), 3).await.unwrap(), "usi");
+    for stale in [r#""old""#, &format!("W/{tag}")] {
+        let full = stream("GET", header::IF_RANGE, stale, true).await;
+        assert_eq!(full.status(), 200);
+        assert_eq!(full.headers()[header::ETAG], tag);
+        assert_eq!(to_bytes(full.into_body(), 5).await.unwrap(), "music");
+    }
+    let denied = stream("GET", header::IF_NONE_MATCH, &tag, false).await;
+    assert_eq!(denied.status(), 401);
+    std::fs::write(f.storage.object(&f.hash, "wav"), b"other").unwrap();
+    let changed = stream("GET", header::IF_NONE_MATCH, &tag, true).await;
+    assert_eq!(changed.status(), 404);
+    f.pool.close().await;
+}
+
 /// Links support range/HEAD but never authorize catalog or other files.
 #[tokio::test]
 async fn media_ticket_is_scoped_reusable_and_revoked_with_parent() {
@@ -921,6 +984,7 @@ async fn recording_batch_reports_missing_and_rejects_ambiguous_input() {
         json!({"id": 1, "title": "Album"})
     );
     assert_eq!(batch["items"][1]["files"][0]["id"], 1);
+    assert_eq!(batch["items"][1]["files"][0]["sha256"], f.hash);
     assert_eq!(batch["missing_ids"], json!([999]));
     for query in ["ids=1,1", "ids=0", "ids=1,no", "ids=1&user_id=2"] {
         assert_eq!(
@@ -1041,7 +1105,11 @@ async fn shares_pin_occurrences_and_recheck_authority_on_every_request() {
             .await
             .0
     };
-    assert_eq!(guest("1/stream").await, 200);
+    let (status, headers, _) =
+        request(&f, "GET", &format!("{base}/1/stream"), None, None).await;
+    assert_eq!(status, 200);
+    assert_eq!(headers[header::CACHE_CONTROL], "private, no-store");
+    assert!(!headers.contains_key(header::ETAG));
     assert_eq!(guest("2/stream").await, 200);
     assert_eq!(guest("3/stream").await, 404);
     assert_eq!(guest("1/download").await, 404);

@@ -556,7 +556,7 @@
         "type": "string"
       },
       "AudioFile": {
-        "description": "One registered physical file; several files may reference one recording.",
+        "description": "The original file registered for a recording, if one is attached.\nA file ID identifies a catalog entry. Its bytes may change on rescan.",
         "properties": {
           "format": {
             "description": "Stored lowercase format label, declared or detected by the scanner.",
@@ -581,6 +581,13 @@
             "format": "int64",
             "minimum": 1,
             "type": "integer"
+          },
+          "sha256": {
+            "description": "Lowercase SHA-256 of the entire original file, including tags,\nwhen indexed.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2705,6 +2712,13 @@
                 "description": "Stable physical-file catalog ID.",
                 "format": "int64",
                 "type": "integer"
+              },
+              "sha256": {
+                "description": "Lowercase SHA-256 of the entire original file, including tags,\nwhen indexed.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "stream_url": {
                 "description": "Relative Bearer-authenticated media URL, without a credential in it.",
@@ -5595,7 +5609,7 @@
         "type": "object"
       },
       "RecordingSummary": {
-        "description": "Recording identity with ordered display credits and all available formats.",
+        "description": "Recording identity, ordered display credits and playable audio.",
         "properties": {
           "artist_ids": {
             "description": "Existing ordered artist-ID contract.",
@@ -5620,12 +5634,12 @@
             ]
           },
           "audio_file_count": {
-            "description": "Count of registered, non-removing files; not a physical disk probe.",
+            "description": "Playable file count from the catalog, without probing the disk.",
             "format": "int64",
             "type": "integer"
           },
           "duration_ms": {
-            "description": "Duration of the earliest registered file with a known duration.",
+            "description": "Duration of the playable file, if known.",
             "format": "int64",
             "type": [
               "integer",
@@ -5633,7 +5647,7 @@
             ]
           },
           "files": {
-            "description": "Path-free file summaries; deleting files are excluded.",
+            "description": "Path-free list, empty when the recording has no playable file.",
             "items": {
               "$ref": "#/components/schemas/FileSummary"
             },
@@ -17352,6 +17366,7 @@
     },
     "/api/v1/recordings/{id}/files/{file_id}/download": {
       "get": {
+        "description": "Defaults to the original bytes. Transcoding or writing catalog tags\nchanges the representation, so downloads omit the playback validator.",
         "operationId": "download_audio_file",
         "parameters": [
           {
@@ -17499,7 +17514,7 @@
             "media_ticket": []
           }
         ],
-        "summary": "Deliver the same original audio as an attachment with a catalog filename.",
+        "summary": "Download an attachment with a catalog filename.",
         "tags": [
           "Downloads"
         ]
@@ -17687,7 +17702,19 @@
             }
           },
           {
-            "description": "Causes a full response; no validators are issued",
+            "description": "Return 304 if the cached ETag still matches",
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Send the full file unless the strong ETag matches",
             "in": "header",
             "name": "If-Range",
             "required": false,
@@ -17728,6 +17755,12 @@
                   "minimum": 0,
                   "type": "integer"
                 }
+              },
+              "ETag": {
+                "description": "Strong tag when indexed",
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -17762,6 +17795,23 @@
               },
               "Content-Range": {
                 "description": "bytes first-last/size",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "Strong tag when indexed",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Cached original is still current",
+            "headers": {
+              "ETag": {
+                "description": "Current strong tag",
                 "schema": {
                   "type": "string"
                 }
@@ -17807,7 +17857,7 @@
             "media_ticket": []
           }
         ],
-        "summary": "Stream the original bytes; requires any active key or password session.\nSupports one byte range. Unsupported units/multiple ranges are ignored.\nHEAD returns full-file headers without reading the body and ignores Range.\nIf-Range falls back to the full response; validators are not issued yet.",
+        "summary": "Stream the original bytes; requires any active key or password session.\nSupports one byte range. Unsupported units/multiple ranges are ignored.\nHEAD returns full-file headers without reading the body and ignores Range.\nIndexed files carry a strong ETag derived from the full-file SHA-256.\nRevalidate cached bytes before reuse. Only an exact, strong If-Range\nmatch allows resuming a partial file.",
         "tags": [
           "Playback"
         ]

@@ -57,7 +57,8 @@ impl AudioProperties {
     }
 }
 
-/// One registered physical file; several files may reference one recording.
+/// The original file registered for a recording, if one is attached.
+/// A file ID identifies a catalog entry. Its bytes may change on rescan.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct AudioFile {
     /// Stable positive identifier of this catalog file.
@@ -72,6 +73,9 @@ pub(crate) struct AudioFile {
     pub(crate) path: String,
     /// Stored lowercase format label, declared or detected by the scanner.
     pub(crate) format: String,
+    /// Lowercase SHA-256 of the entire original file, including tags,
+    /// when indexed.
+    pub(crate) sha256: Option<String>,
     /// Declared properties, replaced with measurements by background indexing.
     #[sqlx(flatten)]
     pub(crate) properties: AudioProperties,

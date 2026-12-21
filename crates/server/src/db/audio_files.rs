@@ -38,7 +38,8 @@ pub(crate) async fn create(
          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS \
          (SELECT 1 FROM recordings WHERE id = ?) \
          RETURNING id, recording_id, path, format, size_bytes, duration_ms, \
-                   sample_rate_hz, channels, bit_depth, bitrate_bps",
+                   sample_rate_hz, channels, bit_depth, bitrate_bps,
+                   NULL AS sha256",
     )
     .bind(recording_id)
     .bind(&input.path)
@@ -127,7 +128,10 @@ pub(crate) async fn find(
     file_id: i64,
 ) -> Result<Option<AudioFile>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, recording_id, (SELECT path FROM resolved_audio_paths WHERE id=files.id) path, format, size_bytes, duration_ms, \
+        "SELECT id, recording_id, format, size_bytes, duration_ms,
+                (SELECT path FROM resolved_audio_paths WHERE id=files.id) path,
+                (SELECT sha256 FROM audio_file_hashes WHERE file_id=files.id)
+                    AS sha256,
                 sample_rate_hz, channels, bit_depth, bitrate_bps \
          FROM playable_audio_files files WHERE recording_id = ? AND id = ?",
     )
@@ -158,7 +162,10 @@ pub(crate) async fn list(
         return Err(FileError::MissingRecording);
     }
     let files = sqlx::query_as(
-        "SELECT id, recording_id, (SELECT path FROM resolved_audio_paths WHERE id=files.id) path, format, size_bytes, duration_ms, \
+        "SELECT id, recording_id, format, size_bytes, duration_ms,
+                (SELECT path FROM resolved_audio_paths WHERE id=files.id) path,
+                (SELECT sha256 FROM audio_file_hashes WHERE file_id=files.id)
+                    AS sha256,
                 sample_rate_hz, channels, bit_depth, bitrate_bps \
          FROM playable_audio_files files WHERE recording_id = ? \
          ORDER BY id LIMIT ? OFFSET ?",

@@ -1385,6 +1385,7 @@ WITH data AS (
             'duration_ms',f.duration_ms,'sample_rate_hz',f.sample_rate_hz,
             'channels',f.channels,'bit_depth',f.bit_depth,
             'bitrate_bps',f.bitrate_bps,
+            'sha256',(SELECT sha256 FROM audio_file_hashes WHERE file_id=f.id),
             'stream_url','/api/v1/recordings/'||r.id||'/files/'
                 ||f.id||'/stream'
         )) FROM (

@@ -297,6 +297,9 @@ pub(crate) struct FileSummary {
     pub(crate) id: i64,
     /// Detected or registered container/codec label.
     pub(crate) format: String,
+    /// Lowercase SHA-256 of the entire original file, including tags,
+    /// when indexed.
+    pub(crate) sha256: Option<String>,
     /// Current registered properties; unknown fields remain null.
     #[serde(flatten)]
     pub(crate) properties: AudioProperties,
@@ -304,7 +307,7 @@ pub(crate) struct FileSummary {
     pub(crate) stream_url: String,
 }
 
-/// Recording identity with ordered display credits and all available formats.
+/// Recording identity, ordered display credits and playable audio.
 #[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct RecordingSummary {
     /// Stable recording ID, independent of its physical files.
@@ -317,12 +320,12 @@ pub(crate) struct RecordingSummary {
     /// Ordered display credits, avoiding a lookup per artist.
     #[sqlx(json)]
     pub(crate) artists: Vec<Artist>,
-    /// Path-free file summaries; deleting files are excluded.
+    /// Path-free list, empty when the recording has no playable file.
     #[sqlx(json)]
     pub(crate) files: Vec<FileSummary>,
-    /// Count of registered, non-removing files; not a physical disk probe.
+    /// Playable file count from the catalog, without probing the disk.
     pub(crate) audio_file_count: i64,
-    /// Duration of the earliest registered file with a known duration.
+    /// Duration of the playable file, if known.
     pub(crate) duration_ms: Option<i64>,
     /// Recording cover, otherwise the first associated release cover by ID.
     pub(crate) artwork_url: Option<String>,

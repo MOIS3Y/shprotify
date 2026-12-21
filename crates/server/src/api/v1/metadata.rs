@@ -165,12 +165,7 @@ pub(super) fn image(
     cache: &'static str,
 ) -> Response {
     let tag = format!("\"{}\"", art.digest);
-    let unchanged = headers
-        .get_all(header::IF_NONE_MATCH)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .any(|v| v.trim() == "*" || v.trim().trim_start_matches("W/") == tag);
+    let unchanged = super::matches_if_none_match(headers, &tag);
     let mut response = if unchanged {
         StatusCode::NOT_MODIFIED.into_response()
     } else {

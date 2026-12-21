@@ -108,7 +108,9 @@ impl utoipa::ToSchema for AudioBytes {}
 /// Stream the original bytes; requires any active key or password session.
 /// Supports one byte range. Unsupported units/multiple ranges are ignored.
 /// HEAD returns full-file headers without reading the body and ignores Range.
-/// If-Range falls back to the full response; validators are not issued yet.
+/// Indexed files carry a strong ETag derived from the full-file SHA-256.
+/// Revalidate cached bytes before reuse. Only an exact, strong If-Range
+/// match allows resuming a partial file.
 #[utoipa::path(get,
     path = "/recordings/{id}/files/{file_id}/stream", tag = "Playback",
     operation_id = "stream_audio_file",
@@ -120,23 +122,29 @@ impl utoipa::ToSchema for AudioBytes {}
             description = "Scoped short-lived media credential"),
         ("Range" = Option<String>, Header,
             description = "Single byte range: bytes=0-1023 or bytes=-512"),
+        ("If-None-Match" = Option<String>, Header,
+            description = "Return 304 if the cached ETag still matches"),
         ("If-Range" = Option<String>, Header,
-            description = "Causes a full response; no validators are issued")
+            description = "Send the full file unless the strong ETag matches")
     ), responses(
         (status = 200, description = "Original file; HEAD has no body",
             content((AudioBytes = "audio/*"),
                 (AudioBytes = "application/octet-stream")),
             headers(
                 ("Accept-Ranges" = String, description = "bytes"),
+                ("ETag" = String, description = "Strong tag when indexed"),
                 ("Content-Length" = u64, description = "Current file size"))),
         (status = 206, description = "Selected original bytes",
             content((AudioBytes = "audio/*"),
                 (AudioBytes = "application/octet-stream")),
             headers(
                 ("Accept-Ranges" = String, description = "bytes"),
+                ("ETag" = String, description = "Strong tag when indexed"),
                 ("Content-Length" = u64, description = "Selected byte count"),
                 ("Content-Range" = String,
                     description = "bytes first-last/size"))),
+        (status = 304, description = "Cached original is still current",
+            headers(("ETag" = String, description = "Current strong tag"))),
         (status = 400, response = ErrorResponse),
         (status = 401, response = ErrorResponse),
         (status = 404, response = ErrorResponse),
@@ -156,7 +164,10 @@ async fn stream_audio(
         .await
 }
 
-/// Deliver the same original audio as an attachment with a catalog filename.
+/// Download an attachment with a catalog filename.
+///
+/// Defaults to the original bytes. Transcoding or writing catalog tags
+/// changes the representation, so downloads omit the playback validator.
 #[utoipa::path(get,
     path = "/recordings/{id}/files/{file_id}/download", tag = "Downloads",
     operation_id = "download_audio_file",
@@ -268,6 +279,7 @@ fn download_options(
     ))
 }
 
+/// Select the representation before deciding whether a validator applies.
 enum Delivery {
     Playback,
     Original,
@@ -275,6 +287,7 @@ enum Delivery {
     Catalog(Option<EncodedOutput>),
 }
 
+/// Check the requested IDs against the media ticket before opening audio.
 async fn deliver_audio(
     access: MediaAccess,
     state: StreamState,
@@ -372,6 +385,13 @@ async fn serve_file(
     {
         return Err(ApiError::NotFound);
     }
+    // Use the same digest as open_indexed, never a guest's pinned grant.
+    let etag = match (&delivery, pinned, &identity) {
+        (Delivery::Playback, None, Some(indexed)) => {
+            Some(format!(r#""sha256-{}""#, indexed.sha256))
+        }
+        _ => None,
+    };
     let managed = identity
         .as_ref()
         .filter(|i| i.managed)
@@ -457,9 +477,18 @@ async fn serve_file(
             })
             .await
             .map_err(anyhow::Error::from)??;
-            serve_opened(prepared, &format, method, headers).await?
+            serve_opened(prepared, &format, method, headers, None).await?
         }
-        _ => serve_opened(opened, &metadata.format, method, headers).await?,
+        _ => {
+            serve_opened(
+                opened,
+                &metadata.format,
+                method,
+                headers,
+                etag.as_deref(),
+            )
+            .await?
+        }
     };
     if response.status().is_success()
         && let Some(filename) = filename
@@ -649,23 +678,44 @@ fn reserved_filename(value: &str) -> bool {
             && upper.as_bytes()[3].is_ascii_digit())
 }
 
-/// Respond to a head request or stream the requested byte range.
+/// Serve an already authorized, opened file without buffering its contents.
+///
+/// Pass a strong quoted ETag only for a verified private playback stream.
+/// Evaluate cache preconditions before ranges, including on HEAD. Without
+/// a tag, disable storage and send the full file on conditional resumes.
 pub(super) async fn serve_opened(
     opened: audio::OpenedAudio,
     format: &str,
     method: Method,
     headers: HeaderMap,
+    etag: Option<&str>,
 ) -> Result<Response, ApiError> {
+    let mut response = Response::builder();
+    if let Some(tag) = etag {
+        response = response
+            .header(header::ETAG, tag)
+            .header(header::CACHE_CONTROL, "private, no-cache");
+        if super::matches_if_none_match(&headers, tag) {
+            return response
+                .status(StatusCode::NOT_MODIFIED)
+                // A 304 length describes the full representation, even on HEAD.
+                .header(header::CONTENT_LENGTH, opened.size)
+                .body(Body::empty())
+                .map_err(|error| ApiError::Internal(error.into()));
+        }
+    } else {
+        response = response.header(header::CACHE_CONTROL, "private, no-store");
+    }
     let range = if method == Method::HEAD {
         Ok(None)
     } else {
-        requested_range(&headers, opened.size)
+        requested_range(&headers, opened.size, etag)
     };
     let range = match range {
         Ok(range) => range,
         Err(()) => return range_error(opened.size),
     };
-    let mut response = Response::builder()
+    response = response
         .status(if range.is_some() {
             StatusCode::PARTIAL_CONTENT
         } else {
@@ -673,7 +723,6 @@ pub(super) async fn serve_opened(
         })
         .header(header::CONTENT_TYPE, audio::content_type(format))
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CACHE_CONTROL, "private, no-store")
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     let (start, length) = match range {
         Some(range) => {
@@ -719,12 +768,20 @@ struct ByteRange {
     length: u64,
 }
 
-/// Ignore unsupported range forms and conditional ranges without a validator.
+/// Honor a single byte range unless If-Range requires a full response.
+///
+/// Only an exact strong tag can authorize appending to a partial copy.
+/// Weak tags, dates and repeated conditions fall back to the full file.
 fn requested_range(
     headers: &HeaderMap,
     size: u64,
+    etag: Option<&str>,
 ) -> Result<Option<ByteRange>, ()> {
-    if headers.contains_key(header::IF_RANGE) {
+    let mut conditions = headers.get_all(header::IF_RANGE).iter();
+    if let Some(value) = conditions.next()
+        && (conditions.next().is_some()
+            || !etag.is_some_and(|tag| value.as_bytes() == tag.as_bytes()))
+    {
         return Ok(None);
     }
     let mut values = headers.get_all(header::RANGE).iter();
@@ -982,16 +1039,16 @@ mod tests {
         for value in ["items=0-1", "bytes=0-1,4-5"] {
             let mut headers = HeaderMap::new();
             headers.insert(header::RANGE, value.parse().unwrap());
-            assert_eq!(requested_range(&headers, 10), Ok(None));
+            assert_eq!(requested_range(&headers, 10, None), Ok(None));
         }
         let mut headers = HeaderMap::new();
         headers.insert(header::RANGE, "bytes=0-1".parse().unwrap());
         headers.append(header::RANGE, "bytes=2-3".parse().unwrap());
-        assert_eq!(requested_range(&headers, 10), Ok(None));
+        assert_eq!(requested_range(&headers, 10, None), Ok(None));
         headers.remove(header::RANGE);
         headers.insert(header::RANGE, "bytes=99-".parse().unwrap());
         headers.insert(header::IF_RANGE, "\"unverified\"".parse().unwrap());
-        assert_eq!(requested_range(&headers, 10), Ok(None));
+        assert_eq!(requested_range(&headers, 10, None), Ok(None));
     }
 
     /// One migrated catalog, an ordinary user and physical source data.

@@ -36,7 +36,10 @@ mod streaming;
 mod users;
 mod wave;
 
-use axum::Json;
+use axum::{
+    Json,
+    http::{HeaderMap, header},
+};
 use serde::Serialize;
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -52,6 +55,31 @@ pub(super) const PREFIX: &str = "/api/v1";
 /// Build an origin-relative URL from a path starting with a slash.
 fn path(suffix: std::fmt::Arguments<'_>) -> String {
     format!("{PREFIX}{suffix}")
+}
+
+/// Check a strong server tag against all If-None-Match fields.
+///
+/// Weak tags also match for GET and HEAD. Commas inside quoted opaque
+/// tags are data, and only a standalone asterisk matches every version.
+fn matches_if_none_match(headers: &HeaderMap, tag: &str) -> bool {
+    headers.get_all(header::IF_NONE_MATCH).iter().any(|field| {
+        let bytes = field.as_bytes().trim_ascii();
+        if bytes == b"*" {
+            return true;
+        }
+        let mut quoted = false;
+        bytes
+            .split(|&byte| {
+                if byte == b'"' {
+                    quoted = !quoted;
+                }
+                byte == b',' && !quoted
+            })
+            .any(|entry| {
+                let entry = entry.trim_ascii();
+                entry.strip_prefix(b"W/").unwrap_or(entry) == tag.as_bytes()
+            })
+    })
 }
 
 /// Assemble v1 operations using the existing application services.

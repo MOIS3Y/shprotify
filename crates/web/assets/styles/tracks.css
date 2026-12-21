@@ -706,6 +706,7 @@
 .audio-properties,
 .audio-properties-empty,
 .audio-file-location,
+.audio-file-hash,
 .source-tags { padding-inline: clamp(.85rem, 3vw, 1.5rem); }
 .audio-properties, .source-tag-values {
   display: grid;
@@ -743,8 +744,8 @@
   min-width: 0;
   margin: 0;
 }
-.audio-file-path code { font-size: .8125rem; }
-.audio-file-path dd + dt { margin-block-start: .55rem; }
+.audio-file-hash { margin: 0; }
+.audio-file-hash code, .audio-file-path code { font-size: .8125rem; }
 .source-tags {
   border-block-start: 1px solid var(--color-border);
   padding-block-start: .65rem;

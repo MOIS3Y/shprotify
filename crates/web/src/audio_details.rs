@@ -57,7 +57,8 @@ pub(crate) fn audio_quality_badge(
     }
 }
 
-/// Show the audio file's properties and last known source location.
+/// Show the indexed digest independently of the admin-only source path.
+/// A missing external file may still have a last known digest.
 pub(crate) fn audio_details(
     recording: &Recording,
     editable: bool,
@@ -69,7 +70,9 @@ pub(crate) fn audio_details(
         let root = source.library.as_deref()?.trim_end_matches('/');
         Some(format!("{root}/{}", source.path.as_deref()?))
     });
-    let sha256 = source.and_then(|source| source.sha256.as_deref());
+    let sha256 = file
+        .and_then(|file| file.sha256.as_deref())
+        .or_else(|| source.and_then(|source| source.sha256.as_deref()));
 
     rsx! {
         section { class: "audio-details", aria_labelledby: "audio-details",
@@ -96,11 +99,17 @@ pub(crate) fn audio_details(
                     }
                     if let Some(path) = path {
                         FileLocation {
-                            path, sha256: sha256.map(str::to_owned),
+                            path,
                             missing: file.is_none(),
                         }
                     } else if editable && let Some(file) = file {
                         FilePath { recording_id: recording.id, file_id: file.id }
+                    }
+                    if let Some(hash) = sha256 {
+                        dl { class: "audio-file-hash",
+                            dt { "SHA-256" }
+                            dd { code { "{hash}" } }
+                        }
                     }
                     if let Some(file) = file {
                         SourceTags { recording_id: recording.id, file_id: file.id }
@@ -269,21 +278,13 @@ fn FilePath(recording_id: i64, file_id: i64) -> Element {
 
 /// Keep the path selectable if the clipboard API is unavailable.
 #[component]
-fn FileLocation(
-    path: String,
-    #[props(default)] sha256: Option<String>,
-    #[props(default)] missing: bool,
-) -> Element {
+fn FileLocation(path: String, #[props(default)] missing: bool) -> Element {
     let toast = use_toast();
     rsx! {
         div { class: "audio-file-location",
             dl { class: "audio-file-path",
                 dt { if missing { {tr("audio-last-known-file-path")} } else { {tr("audio-file-path")} } }
                 dd { code { "{path}" } }
-                if let Some(hash) = sha256 {
-                    dt { "SHA-256" }
-                    dd { code { "{hash}" } }
-                }
             }
             Button {
                 variant: ButtonVariant::Ghost, "data-size": "icon-sm",

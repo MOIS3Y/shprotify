@@ -802,7 +802,8 @@ async fn preview(
     let id = identifier(path)?;
     let format = authorize_preview(&state, id, query, request).await?;
     let opened = state.service.preview(id).await?;
-    super::streaming::serve_opened(opened, &format, method, headers).await
+    super::streaming::serve_opened(opened, &format, method, headers, None)
+        .await
 }
 
 /// Return artwork from a ready draft through the same grant as its audio.

@@ -10,6 +10,11 @@
 //! byte ranges. Obtain a fresh ticket after expiry, preserving the media
 //! position when replacing the source.
 //!
+//! Compare [`AudioFile::sha256`] with the digest of a complete cached
+//! original when syncing the catalog. For partial downloads, save the
+//! stream's quoted `ETag` and send it in `If-Range`. Append only after a
+//! `206` response whose `Content-Range` starts at the requested offset.
+//!
 //! Report listening time separately from playback position. Send the same
 //! [`PlaybackReport`] body and event ID when retrying an uncertain write.
 
@@ -25,6 +30,10 @@ pub struct AudioFile {
     pub id: i64,
     /// Server container/codec label.
     pub format: String,
+    /// Lowercase SHA-256 of the entire original file, including tags,
+    /// when indexed. A missing digest leaves cache freshness unknown.
+    /// The file ID can stay the same when the original bytes change.
+    pub sha256: Option<String>,
     /// File size in bytes, when known.
     pub size_bytes: Option<i64>,
     /// Audio duration in milliseconds, when known.

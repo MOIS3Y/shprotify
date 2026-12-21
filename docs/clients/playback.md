@@ -31,9 +31,9 @@ See the [API reference](../reference/api.md) for each response shape.
 | Album position | An occurrence of a recording at a particular disc and track position. |
 | Audio file (`file_id`) | One copy of the recording in a particular format. Streams use both IDs. |
 
-A recording can have several files or none yet. Show when there is no
-audio to play and choose a file in a format your decoder supports.
-The server streams audio in its original format.
+If the file list is empty, show that audio is unavailable. The server
+streams the original file. Check that your decoder supports its format
+before starting playback.
 
 Use batch requests to load the visible rows. For recordings, use
 `GET /api/v1/recordings/batch?ids=12,34,56`. For reactions, use
@@ -78,12 +78,29 @@ that address to the server's
 
 ## Artwork and offline playback
 
-- **Artwork.** Use `GET /api/v1/artwork/{kind}/{id}`. Send a bearer token. Save the `ETag` and send it with `If-None-Match`.
-  A `304` means you can keep your cached image.
-- **Offline files.** Store the original audio and metadata locally. Audio
-  streams have no `ETag` or `Last-Modified`. An `If-Range` request
-  returns the full file. Restart a partial download if you can't verify
-  it is still the same file.
+Save the `ETag` from `GET /api/v1/artwork/{kind}/{id}` and send it in
+`If-None-Match` on your next request. A `304` means you can keep the image.
+
+### Check saved music
+
+Keep a separate cache for each server and account. When syncing, fetch
+recordings through `/recordings/batch` and compare `files[].sha256` with
+the SHA-256 of your local copies. The digest covers the entire original,
+including embedded tags. If it matches, only refresh the catalog metadata.
+If the digest is unknown (`null`), the file ID alone cannot confirm a match.
+
+For a single track, save the `ETag` from the `/stream` response alongside
+the audio. Send the exact value, including quotes, and authenticate every
+request.
+
+| Task | What to do |
+| --- | --- |
+| Check a complete copy | Send `GET` or `HEAD` with `If-None-Match`. A `304` confirms your copy is current. A `200` response to `GET` contains the whole file. |
+| Resume a download | If you saved the first 1,024 bytes, send `Range: bytes=1024-` and the previous `ETag` in `If-Range`. Append only on `206` with the expected start in `Content-Range`. On `200`, replace the entire copy. |
+
+Without an `ETag`, restart interrupted downloads from the beginning.
+On `404`, refresh the recording's file list. Replacing audio can change
+the file ID.
 
 Once playback works, add a [queue and listening history](./collections.md).
 
