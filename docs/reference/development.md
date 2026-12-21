@@ -12,6 +12,18 @@ what you expected and what happened.
 | A guide, example or the API reference | Run the website locally. [Documentation and references](./documentation.md) |
 | Player text or a new language | [Find a message and check your translation](./translations.md). |
 
+## Project language {#language}
+
+Please use English for issues, pull request titles and descriptions,
+code reviews and public discussions. Even if you and the person replying
+share another language, someone else may be searching for the same
+solution later. Simple English is fine. Feel free to use translation tools.
+
+Use English for identifiers, code comments, technical documentation in
+the source tree and commit messages. Write translations and localized
+guides in their target language. When reporting a translation issue,
+quote the original text so others can find it.
+
 ## Before you start
 
 For small fixes, feel free to open a pull request directly. If you have a

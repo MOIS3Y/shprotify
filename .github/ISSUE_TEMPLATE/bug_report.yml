@@ -4,6 +4,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        Please write your report in English. Translation tools are welcome.
+
         For security issues, follow the [private reporting instructions](https://github.com/MOIS3Y/shprotify/security/policy).
         Remove secrets and personal information from all fields and attachments.
   - type: input

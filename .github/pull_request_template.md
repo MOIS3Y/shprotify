@@ -1,3 +1,5 @@
+<!-- Please write the title and description in English. Translation tools are welcome. -->
+
 ## What changed and why
 
 <!-- Link the issue if there is one. Explain the effect on users. -->

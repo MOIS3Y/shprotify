@@ -1,6 +1,9 @@
 name: Feature request
 description: Suggest an improvement to Shprotify.
 body:
+  - type: markdown
+    attributes:
+      value: Please write your suggestion in English. Translation tools are welcome.
   - type: textarea
     id: problem
     attributes:
