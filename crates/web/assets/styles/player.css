@@ -378,17 +378,15 @@
   width: auto;
 }
 
-/* Keep reflections fixed while the grooves and label spin together. */
+/* Keep the shadow fixed while the record and its reflections rotate. */
 .expanded-artwork .turntable::before {
   content: "";
   position: absolute;
   border-radius: 50%;
-  background: var(--reflections);
   box-shadow: var(--record-shadow);
 }
 .expanded-artwork .turntable-record {
   grid-template: 100% / 100%;
-  background: var(--grooves);
   box-shadow: none;
 }
 .expanded-artwork .turntable-record > .cover {
