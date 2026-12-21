@@ -34,7 +34,7 @@ use lowercase two-letter country codes and display names for the player.
 <!--@include: @/.vitepress/config-examples.md#charts-->
 
 Select a country and refresh its chart. If a track is missing from your
-library, save it to your wishlist or [import](./downloads.md) a copy
+library, save it to your wishlist or [import](./imports.md) a copy
 you have permission to use.
 
 ## How Personal Picks works {#personal-picks}

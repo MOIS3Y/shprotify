@@ -14,7 +14,7 @@ you as you browse. Open the queue to see what's next.
 Looking for an album from your music folder? Open
 **Releases → External Library**. If it is empty, ask the administrator to
 [run a scan](../guide/library.md#import-a-folder). To add a file from your
-device, choose [Upload files](../guide/downloads.md).
+device, choose [Upload files](../guide/imports.md).
 
 <div class="paths">
 

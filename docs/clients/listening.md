@@ -4,6 +4,8 @@ To hear a song later without interrupting the current one, choose
 **Add to queue**. Open the queue to jump to a track. A playlist is a better
 home for an order you want to keep after starting another album.
 
+Going offline? [Download music to your device](./downloads.md) before you leave.
+
 ## In the browser
 
 - Expand the bottom player to see the record. Move the pointer over it or tap it to reveal controls.

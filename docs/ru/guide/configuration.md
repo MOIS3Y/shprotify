@@ -91,6 +91,6 @@ shprotify --config /etc/xdg/shprotify/shprotify.toml
 
 ## Что настроить дальше
 
-- [Подключить ещё одну папку](./library.md) или [разрешить импорт по ссылке](./downloads.md).
+- [Подключить ещё одну папку](./library.md) или [разрешить импорт по ссылке](./imports.md).
 - [Настроить HTTPS](./proxy.md) и [публичные ссылки](./sharing.md).
 - [Изменить палитру](./appearance.md) или [найти параметр в справочнике](../reference/settings.md).

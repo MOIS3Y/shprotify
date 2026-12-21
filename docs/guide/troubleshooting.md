@@ -30,7 +30,7 @@ persists, find the matching symptom below.
 | A track is listed but won't play | Check that the file is still at its original path and that the player supports its format. [Add music](./library.md) |
 | The client gets `401 Unauthorized` | Check the client's server address and sign in again. For manual requests, check the `Authorization` header. [Users and access](./accounts.md) |
 | The browser reports a CORS error | Use the exact address of the player page in the [CORS settings](./proxy.md#if-a-web-player-uses-another-domain). |
-| Metadata lookup, recommendations or downloads fail | Check the source settings and the job message. Music already in your library remains available while an external service is down. [Metadata](./metadata.md) · [Recommendations](./discovery.md) · [Downloads](./downloads.md) |
+| Metadata lookup, recommendations or downloads fail | Check the source settings and the job message. Music already in your library remains available while an external service is down. [Metadata](./metadata.md) · [Recommendations](./discovery.md) · [Downloads](./imports.md) |
 
 ## MusicBrainz returns 429 or 503 {#musicbrainz}
 
@@ -47,7 +47,7 @@ sources remain available during the pause.
 
 ## YouTube imports fail {#youtube}
 
-Try [importing by URL](./downloads.md#youtube) with two different short
+Try [importing by URL](./imports.md#youtube) with two different short
 public videos. If only one fails, check its availability, duration and
 format. If all links fail, read the job message and check the server
 environment. Shprotify reports a short explanation and discards the raw
@@ -104,7 +104,7 @@ commands.
 `config check` checks the paths to `yt-dlp`, Deno and FFmpeg and whether
 the configured cookie file is readable. It does not run the tools or check
 `ffprobe`, EJS or YouTube connectivity. After the check, try
-[importing by URL](./downloads.md#youtube).
+[importing by URL](./imports.md#youtube).
 
 If all links stopped working after a YouTube change, look for a
 [new image](./operations.md#update-shprotify) or Nix package with a newer
@@ -131,7 +131,7 @@ and be readable by the container user (UID 1000).
 - ./secrets/youtube.cookies:/run/secrets/shprotify/youtube.cookies:ro
 ```
 
-Add the path to your existing [YouTube settings](./downloads.md#youtube).
+Add the path to your existing [YouTube settings](./imports.md#youtube).
 In TOML, reuse the existing section header. Outside Docker, use the path
 on the server.
 

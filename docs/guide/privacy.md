@@ -32,7 +32,7 @@ Each service sees the network address the request comes from.
 | AcoustID identification | Duration and an audio fingerprint calculated on the server. Requests include the AcoustID application and user keys. |
 | [Lyrics](../clients/listening.md) | LRCLIB receives the track title and artist, plus album and duration when available. |
 | [Recommendations](./discovery.md) | Apple Music receives a country code. Deezer receives requests for lists and playlists. ListenBrainz receives tags, search terms and IDs. If you [connect your account](../clients/profile.md#listenbrainz), lookups also send your token, artist names and track titles. MusicBrainz receives an artist ID or an artist name and track title. |
-| [Link imports](./downloads.md) | The server requests the file from the specified source. For YouTube, yt-dlp makes requests using any cookies you configured for it. |
+| [Link imports](./imports.md) | The server requests the file from the specified source. For YouTube, yt-dlp makes requests using any cookies you configured for it. |
 | [Avatar](../clients/profile.md) | When the administrator allows Gravatar and a listener opts in, the server sends Gravatar a SHA-256 hash of the trimmed, lowercase email address. |
 
 For metadata and recommendation requests, Shprotify sends its version

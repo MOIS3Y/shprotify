@@ -18,6 +18,6 @@ own codec requirements.
 - `mp3` is useful for device compatibility. Re-encoding lossy audio can reduce quality.
 - `flac` uses lossless compression. Converting MP3 to FLAC cannot restore discarded detail.
 
-Set `library.imports.format` for [new imports](../guide/downloads.md). This
+Set `library.imports.format` for [new imports](../guide/imports.md). This
 leaves existing files unchanged. [Cover images](../guide/metadata.md) can be
 JPEG or PNG up to 5 MiB and 4096 pixels per side.

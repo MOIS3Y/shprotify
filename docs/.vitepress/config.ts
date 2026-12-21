@@ -27,6 +27,7 @@ function navigation(ru: boolean) {
     { text: ru ? 'Руководство' : 'User guide', items: [
       item('clients/apps', 'Start listening', 'Первое знакомство'),
       item('clients/listening', 'Playback and lyrics', 'Плеер и тексты'),
+      item('clients/downloads', 'Download music', 'Скачивание музыки'),
       item('clients/organize', 'Collections and sharing', 'Коллекции и ссылки'),
       item('clients/explore', 'Find new music', 'Поиск новой музыки'),
       item('clients/stats', 'History and insights', 'История и статистика'),
@@ -39,7 +40,7 @@ function navigation(ru: boolean) {
       item('guide/proxy', 'HTTPS and CORS', 'HTTPS и CORS'),
       item('guide/sharing', 'Public links', 'Публичные ссылки'),
       item('guide/library', 'Library and storage', 'Музыка и хранилище'),
-      item('guide/downloads', 'Import music', 'Импорт музыки'),
+      item('guide/imports', 'Import music', 'Импорт музыки'),
       item('guide/metadata', 'Tags and covers', 'Теги и обложки'),
       item('guide/analysis', 'Analysis and mood mixes', 'Анализ и миксы'),
       item('guide/discovery', 'External recommendations', 'Внешние рекомендации'),

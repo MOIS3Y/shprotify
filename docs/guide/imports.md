@@ -3,7 +3,8 @@
 Choose **Upload files**, select a small album and wait for the files to be
 processed. Review the titles, artist and album before saving. For a batch,
 select the ready files you want to keep. The saved music is available to other
-accounts.
+accounts. An administrator can later [replace the audio and mark the track
+as confirmed](./library.md#review-imports).
 
 If your music is already organized on disk, [connect the folder](./library.md)
 to avoid storing a second copy.

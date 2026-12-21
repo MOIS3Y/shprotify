@@ -2,7 +2,7 @@
 
 ## Can I start without a music collection?
 
-One album is enough to get started. [Upload files](./downloads.md) from
+One album is enough to get started. [Upload files](./imports.md) from
 your device or [connect a folder](./library.md). Shprotify plays your own
 music. If a recommendation catches your ear, save it to your
 [wishlist](../clients/explore.md) and add your copy later.

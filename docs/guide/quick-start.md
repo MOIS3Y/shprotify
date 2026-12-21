@@ -17,8 +17,9 @@ mkdir -p shprotify/data shprotify/music
 cd shprotify
 ```
 
-Put a few tracks in `music/`. Shprotify uses `data/` for its database
-and uploaded files.
+Put a few tracks in `music/`. If you're starting a collection, try this
+[folder layout](./library.md#folder-layout). Shprotify uses `data/` for
+its database and [imported music](./library.md#storage-layout).
 
 On Linux, give the container user write access to `data/`:
 
@@ -111,7 +112,7 @@ Open the <a href="http://localhost:3000/" target="_blank" rel="noreferrer">web p
 administrator account you just created.
 
 If the folder is empty, choose **Upload files** and
-[confirm the import](./downloads.md). For music in the folder, follow these
+[confirm the import](./imports.md). For music in the folder, follow these
 steps.
 
 1. Go to **Server** and open **Library scans**.

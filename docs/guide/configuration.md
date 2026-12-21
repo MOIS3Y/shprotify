@@ -86,6 +86,6 @@ copied links. It does not expose a port or configure TLS.
 
 ## What to set next
 
-- [Connect another folder](./library.md) or [allow imports by URL](./downloads.md).
+- [Connect another folder](./library.md) or [allow imports by URL](./imports.md).
 - [Set up HTTPS](./proxy.md) and [public links](./sharing.md).
 - [Change Web colors](./appearance.md) or [look up a setting](../reference/settings.md).
