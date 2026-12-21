@@ -14,7 +14,7 @@ body {
 }
 
 /* Leave room for search and language controls on small screens. */
-@media (min-width: 768px) and (max-width: 1151px) {
+@media (min-width: 768px) and (max-width: 1359px) {
   .VPNavBarMenu .VPNavBarMenuLink {
     padding-inline: .4rem;
   }
@@ -69,9 +69,16 @@ body {
   }
 }
 
-/* Keep the locale menu reachable when the tablet header has five links. */
-@media (min-width: 768px) and (max-width: 1023px) {
+/* Reserve space for the AI menu and the longer Russian navigation labels. */
+@media (min-width: 768px) and (max-width: 1359px) {
   .VPNavBarSearch .DocSearch-Button .DocSearch-Button-Keys {
     display: none;
   }
+}
+
+@media (min-width: 768px) and (max-width: 847px),
+       (min-width: 960px) and (max-width: 1023px) {
+  .VPNavBar .VPNavBarSearch { padding-left: 12px; }
+  .VPNavBarSearch .DocSearch-Button .DocSearch-Button-Placeholder { display: none; }
+  .VPNavBarSearch .DocSearch-Button .DocSearch-Search-Icon { margin: 0; }
 }

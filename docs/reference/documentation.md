@@ -4,6 +4,21 @@ The site is built from Markdown with VitePress. Run a local preview
 for prose changes. Regenerate OpenAPI and DBML from the server and
 migrations when their contracts change.
 
+## Share the docs with an AI assistant
+
+Select the robot icon next to search, then **Copy link for AI** to copy
+the link to the [documentation index](/llms.txt).
+Send it with your question, Shprotify version, installation method and
+preferred language. Leave out passwords, API keys and cookies.
+
+If your assistant can't open links, select **Copy page** on an article
+and paste the text into the chat. You can also download
+[all articles in one file](/llms-full.txt) for offline use.
+
+Both languages use the same English export. At build time, VitePress
+follows the sidebar, expands examples and writes the articles to
+`markdown/`. There's no separate set of articles to maintain.
+
 ## Open the site locally
 
 You'll need Node.js 22 or newer, Python 3 and Graphviz (`dot`).
@@ -89,7 +104,7 @@ The site generates the SVG diagrams at build time.
 ## Add a guide
 
 1. Start with a task the reader wants to complete. Give the shortest working path first, explain how to check the result, then cover alternatives.
-2. Keep the same path under `ru/` and add both titles to the corresponding group in `navigation()`. Link the article from a related task.
+2. Keep the same path under `ru/` and add both titles to the corresponding group in `sections()`. Link the article from a related task.
 3. Put common behavior in the user guide and label client-specific steps. Place the TOML fragment next to the instructions it affects. Use example domains and fictional data.
 
 The setting index and color examples use `examples/shprotify.toml` through

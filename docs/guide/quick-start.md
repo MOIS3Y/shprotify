@@ -4,6 +4,13 @@ Start Shprotify, create an administrator and add your first tracks
 to the library. You'll need Docker with Compose and a few audio files.
 Run the Docker commands on the computer that will host the server.
 
+> [!TIP]
+> An AI assistant can adapt these steps to your server. Select the robot
+> icon next to search, then **Copy link for AI**. Paste the link into
+> your chat and add a request like “Help me run Shprotify with Docker
+> Compose. My music is already in `/mnt/music`. Show me how to mount
+> that folder read-only.”
+
 Before installing, check [server architecture and disk space](./requirements.md).
 
 [External recommendations](./discovery.md) and [metadata lookup](./metadata.md)

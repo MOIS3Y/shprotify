@@ -1,3 +1,4 @@
+import { agentFiles, writeAgentFiles } from './agents'
 import { defineConfig, type DefaultTheme } from 'vitepress'
 
 const base = process.env.DOCS_BASE ?? '/'
@@ -6,13 +7,13 @@ if (!/^\/(?:[\w.-]+\/)*$/.test(base)) {
 }
 
 /** Give each audience its own reading order and sidebar. */
-function navigation(ru: boolean) {
+function sections(ru: boolean) {
   const p = ru ? '/ru/' : '/'
   const item = (path: string, en: string, translated: string) => ({
     text: ru ? translated : en,
     link: p + path,
   })
-  const groups = [
+  return [
     { text: ru ? 'Начало работы' : 'Getting started', items: [
       item('guide/introduction', 'About Shprotify', 'О Shprotify'),
       item('guide/quick-start', 'Quick start', 'Быстрый старт'),
@@ -73,6 +74,10 @@ function navigation(ru: boolean) {
       item('reference/database', 'Database', 'База данных'),
     ] },
   ]
+}
+
+function navigation(ru: boolean) {
+  const groups = sections(ru)
   // Keep old article URLs while grouping pages by reader task.
   const sidebar: DefaultTheme.Sidebar = {}
   const nav = groups.map(group => {
@@ -95,8 +100,28 @@ export default defineConfig({
   cleanUrls: false,
   appearance: 'dark',
   ignoreDeadLinks: false,
+  buildEnd({ outDir, pages }) {
+    writeAgentFiles(outDir, pages, agentFiles(sections(false)))
+  },
   vite: {
     plugins: [{
+      name: 'shprotify:agent-docs',
+      apply: 'serve',
+      configureServer(server) {
+        // Serve the same exports during local edits without shadowing Vite modules.
+        server.middlewares.use((req, res, next) => {
+          const path = req.url?.split('?')[0] ?? ''
+          if (!path.startsWith(base)) return next()
+          const name = path.slice(base.length)
+          if (!/^(llms(-full)?\.txt|markdown\/.+\.md)$/.test(name)) return next()
+          const site = server.resolvedUrls?.local[0]
+          const text = agentFiles(sections(false), site).get(name)
+          if (!text) return next()
+          res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+          res.end(text)
+        })
+      },
+    }, {
       name: 'shprotify:local-search-hmr',
       apply: 'serve',
       enforce: 'pre',
