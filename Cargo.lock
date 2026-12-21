@@ -4052,6 +4052,8 @@ dependencies = [
  "figment2",
  "futures-util",
  "getrandom 0.4.3",
+ "hyper",
+ "hyper-util",
  "image",
  "lofty",
  "ort",

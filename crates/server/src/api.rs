@@ -19,6 +19,10 @@ use crate::{config::DocsConfig, jobs::ScanService};
 
 use self::error::ApiError;
 
+/// Response marker for playback that may be interrupted during shutdown.
+#[derive(Clone, Copy)]
+pub(crate) struct PlaybackStream;
+
 /// Build the full router with local services for request-level tests.
 #[cfg(test)]
 pub(crate) fn router(

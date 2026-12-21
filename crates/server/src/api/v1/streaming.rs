@@ -359,7 +359,8 @@ async fn serve_file(
         .await?
         .ok_or(ApiError::NotFound)?;
     let roots = state.roots.clone();
-    let filename = if !matches!(delivery, Delivery::Playback) {
+    let playback = matches!(delivery, Delivery::Playback);
+    let filename = if !playback {
         Some(
             attachment_name(
                 &state.pool,
@@ -490,6 +491,9 @@ async fn serve_file(
             .await?
         }
     };
+    if playback && response.status().is_success() {
+        response.extensions_mut().insert(crate::api::PlaybackStream);
+    }
     if response.status().is_success()
         && let Some(filename) = filename
     {

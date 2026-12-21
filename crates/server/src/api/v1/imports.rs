@@ -802,8 +802,13 @@ async fn preview(
     let id = identifier(path)?;
     let format = authorize_preview(&state, id, query, request).await?;
     let opened = state.service.preview(id).await?;
-    super::streaming::serve_opened(opened, &format, method, headers, None)
-        .await
+    let mut response =
+        super::streaming::serve_opened(opened, &format, method, headers, None)
+            .await?;
+    if response.status().is_success() {
+        response.extensions_mut().insert(crate::api::PlaybackStream);
+    }
+    Ok(response)
 }
 
 /// Return artwork from a ready draft through the same grant as its audio.

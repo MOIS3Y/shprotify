@@ -1,5 +1,7 @@
 //! Application startup orchestration.
 
+mod http;
+
 use std::{
     future::Future,
     io::{self, Write},
@@ -41,9 +43,9 @@ async fn web_router(config: &Config) -> Result<Option<Router>> {
 /// Load settings and either scan the collection or serve HTTP.
 ///
 /// Signal registration and binding errors stop startup. The server drains
-/// active requests before returning after SIGINT or SIGTERM. Migrations run
-/// before serving HTTP, and the pool is closed when HTTP serving finishes
-/// or fails, including listener binding errors. External directory checks
+/// ordinary requests after SIGINT or SIGTERM and cuts playback short.
+/// Migrations run before serving HTTP. The pool closes when serving ends
+/// or the listener fails to bind. External directory checks
 /// complete before opening the database and run outside async worker threads.
 /// Unfinished persisted scan jobs are marked interrupted before HTTP startup.
 /// Accepted background scans finish before the database pool closes.
@@ -300,7 +302,7 @@ async fn serve_http(
         .context("Failed to read HTTP listener address")?;
     tracing::info!(address = %bound_address, "HTTP server listening");
 
-    axum::serve(
+    http::serve(
         listener,
         api::router_with_services(
             &config.auth,
@@ -308,10 +310,10 @@ async fn serve_http(
             database,
             services,
         ),
+        shutdown,
+        http::DRAIN_TIMEOUT,
     )
-    .with_graceful_shutdown(shutdown)
-    .await
-    .context("HTTP server failed")?;
+    .await;
     tracing::info!("HTTP server stopped");
     Ok(())
 }
