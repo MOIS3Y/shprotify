@@ -4,7 +4,7 @@
 собрать его из клона. Из любого источника можно также собрать Docker-образ
 локально.
 
-В примерах используется тег `v0.1.0`. Выберите [нужную версию](https://github.com/MOIS3Y/shprotify/releases)
+В примерах используется тег `v0.2.0`. Выберите [нужную версию](https://github.com/MOIS3Y/shprotify/releases)
 и подставьте её тег во все команды. В теге Docker букву `v` опустите.
 
 | Что нужно | Как сделать |
@@ -62,7 +62,7 @@ cd shprotify-server
 Выполните в папке сервера:
 
 ```sh
-nix run 'github:MOIS3Y/shprotify/v0.1.0#shprotify' -- --config shprotify.toml
+nix run 'github:MOIS3Y/shprotify/v0.2.0#shprotify' -- --config shprotify.toml
 ```
 
 Nix загрузит flake, подготовит пакет и запустит приложение `shprotify`.
@@ -75,7 +75,7 @@ Nix загрузит flake, подготовит пакет и запустит 
 же приложение из локальных исходников:
 
 ```sh
-git clone -b v0.1.0 https://github.com/MOIS3Y/shprotify.git ../shprotify-src
+git clone -b v0.2.0 https://github.com/MOIS3Y/shprotify.git ../shprotify-src
 nix run ../shprotify-src#shprotify -- --config shprotify.toml
 ```
 
@@ -103,7 +103,7 @@ curl -fsS http://localhost:3000/api/v1/health
 
 ::: code-group
 ```sh [С GitHub]
-nix shell 'github:MOIS3Y/shprotify/v0.1.0#shprotify'
+nix shell 'github:MOIS3Y/shprotify/v0.2.0#shprotify'
 ```
 ```sh [Из клона]
 nix shell ../shprotify-src#shprotify
@@ -129,7 +129,7 @@ shprotify --config shprotify.toml user password --name alice
 
 ::: code-group
 ```sh [С GitHub]
-nix build 'github:MOIS3Y/shprotify/v0.1.0#dockerImage' -o result-image
+nix build 'github:MOIS3Y/shprotify/v0.2.0#dockerImage' -o result-image
 ```
 ```sh [Из клона]
 nix build .#dockerImage -o result-image
@@ -148,7 +148,7 @@ Docker напечатает имя и тег образа. Nix берёт тег
 Рядом с `compose.yaml` сохраните `.env` с загруженным тегом:
 
 ```dotenv
-SHPROTIFY_IMAGE=ghcr.io/mois3y/shprotify:0.1.0
+SHPROTIFY_IMAGE=ghcr.io/mois3y/shprotify:0.2.0
 ```
 
 Запустите Compose с локальным образом, пропустив скачивание из реестра:

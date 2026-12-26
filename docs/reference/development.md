@@ -280,7 +280,7 @@ the built-in Web client and then with `SHPROTIFY_WEB__ENABLED=false`.
 Only releases publish images to GHCR.
 
 For reproducible client tests, set `SHPROTIFY_IMAGE` to an exact release
-such as `ghcr.io/mois3y/shprotify:0.1.0`. Use `latest` to check the newest
+such as `ghcr.io/mois3y/shprotify:0.2.0`. Use `latest` to check the newest
 stable release. For local changes, run `just server` or
 [build the image locally](../guide/nix.md#docker-image).
 

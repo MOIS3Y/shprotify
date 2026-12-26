@@ -4039,7 +4039,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "shprotify"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4085,14 +4085,14 @@ dependencies = [
 
 [[package]]
 name = "shprotify-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "shprotify-sdk",
 ]
 
 [[package]]
 name = "shprotify-i18n"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
@@ -4101,7 +4101,7 @@ dependencies = [
 
 [[package]]
 name = "shprotify-sdk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "http",
  "httpdate",
@@ -4118,7 +4118,7 @@ dependencies = [
 
 [[package]]
 name = "shprotify-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dioxus",
  "dioxus-icons",

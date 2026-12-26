@@ -50,8 +50,8 @@ Save `compose.yaml` in `shprotify/` alongside `data/` and `music/`:
 
 Compose pulls the `latest` image by default. To pin a
 [specific release](https://github.com/MOIS3Y/shprotify/releases),
-create `.env` next to `compose.yaml`. For example, for tag `v0.1.0` use
-`SHPROTIFY_IMAGE=ghcr.io/mois3y/shprotify:0.1.0`.
+create `.env` next to `compose.yaml`. For example, for tag `v0.2.0` use
+`SHPROTIFY_IMAGE=ghcr.io/mois3y/shprotify:0.2.0`.
 
 ```sh
 docker compose pull

@@ -52,8 +52,8 @@ sudo chmod 750 data
 
 По умолчанию Compose скачает образ с тегом `latest`. Чтобы закрепить
 [конкретный выпуск](https://github.com/MOIS3Y/shprotify/releases),
-создайте рядом с `compose.yaml` файл `.env`. Например, для тега `v0.1.0`
-запишите в него `SHPROTIFY_IMAGE=ghcr.io/mois3y/shprotify:0.1.0`.
+создайте рядом с `compose.yaml` файл `.env`. Например, для тега `v0.2.0`
+запишите в него `SHPROTIFY_IMAGE=ghcr.io/mois3y/shprotify:0.2.0`.
 
 ```sh
 docker compose pull
