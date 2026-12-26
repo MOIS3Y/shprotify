@@ -1,7 +1,6 @@
-//! Short-lived excerpts, independent of the queue and listening reports.
+//! Story music, independent of the queue and listening reports.
 
 use dioxus::prelude::*;
-use dioxus_icons::lucide::Music;
 use gloo_timers::future::TimeoutFuture;
 use shprotify_core::story_excerpt;
 use wasm_bindgen::JsCast;
@@ -9,7 +8,7 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::HtmlAudioElement;
 
 use crate::{
-    player::{Player, compatible},
+    player::{Player, StoryPause, compatible},
     session::AppState,
 };
 
@@ -22,13 +21,18 @@ pub(super) fn StoryAudio(
     recording_id: Option<i64>,
     mut enabled: Signal<bool>,
     volume: f64,
+    mut pause: Signal<Option<StoryPause>>,
 ) -> Element {
     let app: AppState = use_context();
     let player: Player = use_context();
-    let mut now_playing = use_signal(|| None::<(i64, String)>);
+    let mut now_playing = use_signal(|| None::<(i64, String, String)>);
+    // Yield to a manual restart even while waiting for a ticket.
+    let mut revision = use_signal(|| player.play_revision());
     use_effect(move || {
-        if enabled() {
-            player.pause_for_story();
+        let current = player.play_revision();
+        if current != *revision.peek() {
+            revision.set(current);
+            enabled.set(false);
         }
     });
     let mut element = use_signal(|| None::<HtmlAudioElement>);
@@ -56,7 +60,12 @@ pub(super) fn StoryAudio(
             audio.set_src(&clip.url);
             match JsFuture::from(audio.play().ok()?).await {
                 Ok(_) => {
-                    now_playing.set(Some((id, clip.label)));
+                    // The story starts at zero volume. Failed requests and
+                    // blocked autoplay must leave the main player alone.
+                    if let Some(interruption) = player.pause_for_story() {
+                        pause.set(Some(interruption));
+                    }
+                    now_playing.set(Some((id, clip.title, clip.artists)));
                     play_excerpt(&audio, volume, clip.start, clip.end).await;
                 }
                 Err(error) if autoplay_blocked(&error) => enabled.set(false),
@@ -65,12 +74,6 @@ pub(super) fn StoryAudio(
             reset(&audio);
             now_playing.set(None);
             Some(())
-        }
-    });
-    // Give an explicit restart from system controls priority over a clip.
-    use_effect(move || {
-        if player.is_playing() && now_playing.read().is_some() {
-            enabled.set(false);
         }
     });
     rsx! {
@@ -87,12 +90,19 @@ pub(super) fn StoryAudio(
                     .and_then(|e| e.dyn_ref::<HtmlAudioElement>()).cloned());
             }
         }
-        if let Some((id, label)) = now_playing.read().as_ref()
+        if let Some((id, title, artists)) = now_playing.read().as_ref()
             && Some(*id) == recording_id
         {
             div {class:"year-playing",
-                Music {size:"1rem"}
-                span {title:"{label}", "{label}"}
+                div { class: "year-meter", aria_hidden: "true",
+                    for _ in 0..5 { span {} }
+                }
+                div { class: "year-credit",
+                    strong { title: "{title}", "{title}" }
+                    if !artists.is_empty() {
+                        span { title: "{artists}", "{artists}" }
+                    }
+                }
             }
         }
     }
@@ -101,7 +111,8 @@ pub(super) fn StoryAudio(
 /// Pair a temporary stream URL with the playback window in seconds.
 struct Excerpt {
     url: String,
-    label: String,
+    title: String,
+    artists: String,
     start: f64,
     end: f64,
 }
@@ -120,23 +131,19 @@ async fn excerpt(app: AppState, id: i64) -> Option<Excerpt> {
     let ticket = app
         .check(revision, connection.media_ticket(id, file).await)
         .ok()?;
-    let mut label = recording.title;
     let artists = recording
         .artists
         .into_iter()
         .map(|a| a.name)
-        .collect::<Vec<_>>();
-    if !artists.is_empty() {
-        label.push_str(" · ");
-        label.push_str(&artists.join(", "));
-    }
+        .collect::<Vec<_>>()
+        .join(", ");
     let start = clip.start as f64 / 1000.0;
     let end = clip.end as f64 / 1000.0;
-    // Media fragments also bound playback when tabs throttle timers.
-    let url = format!("{}#t={start},{end}", ticket.url);
+    let url = format!("{}#t={start}", ticket.url);
     Some(Excerpt {
         url,
-        label,
+        title: recording.title,
+        artists,
         start,
         end,
     })

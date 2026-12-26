@@ -357,6 +357,7 @@ pub(crate) fn PlayerBar() -> Element {
                 onloadeddata: move |_| player.refresh_buffer(),
                 onseeked: move |_| player.refresh_buffer(),
                 onsuspend: move |_| player.refresh_buffer(),
+                onplay: move |_| *player.play_revision.write() += 1,
                 onplaying: move |_| player.playing(),
                 onpause: move |_| player.paused(),
                 ontimeupdate: move |_| player.sample(),

@@ -4,23 +4,23 @@ use shprotify_sdk::{PlaybackReport, PlaybackTarget};
 
 /// Choose a Year in Music excerpt as a half-open range in milliseconds.
 ///
-/// Start 35% into the track when possible, moving earlier to fit up to
-/// twenty seconds. Nonpositive durations yield an empty range.
+/// Play from 35% to the end. Move earlier on short tracks to leave at
+/// least twenty seconds when possible. Nonpositive durations are empty.
 ///
 /// # Examples
 ///
 /// ```
 /// use shprotify_core::story_excerpt;
 ///
-/// assert_eq!(story_excerpt(180_000), 63_000..83_000);
+/// assert_eq!(story_excerpt(180_000), 63_000..180_000);
 /// assert_eq!(story_excerpt(12_000), 0..12_000);
 /// ```
 #[must_use]
 pub fn story_excerpt(duration_ms: i64) -> std::ops::Range<i64> {
     let duration = duration_ms.max(0);
-    let length = duration.min(20_000);
-    let start = (duration.saturating_mul(35) / 100).min(duration - length);
-    start..start + length
+    let latest = (duration - 20_000).max(0);
+    let start = (duration.saturating_mul(35) / 100).min(latest);
+    start..duration
 }
 
 /// How automatic advancement handles the end of a track.
@@ -303,8 +303,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn story_clips_fit_even_short_recordings() {
-        assert_eq!(story_excerpt(180_000), 63_000..83_000);
+    fn story_excerpts_reach_the_end_even_on_short_recordings() {
+        assert_eq!(story_excerpt(180_000), 63_000..180_000);
         assert_eq!(story_excerpt(25_000), 5_000..25_000);
         assert_eq!(story_excerpt(9_000), 0..9_000);
         assert!(story_excerpt(0).is_empty());

@@ -62,8 +62,17 @@ pub(crate) struct Player {
     /// Disjoint ranges available in the browser, in milliseconds.
     buffered: Signal<Vec<(i64, i64)>>,
     playing: Signal<bool>,
+    /// A new play intent, including a restart from system controls.
+    play_revision: Signal<u64>,
     busy: Signal<bool>,
     notice: Signal<Option<String>>,
+}
+
+/// A pause belongs to one source and position in one playback session.
+pub(crate) struct StoryPause {
+    source: String,
+    position: f64,
+    revision: u64,
 }
 
 /// Source of a dynamic mix's queue in the current tab.
@@ -192,6 +201,7 @@ impl Player {
             duration: Signal::new(None),
             buffered: Signal::new(Vec::new()),
             playing: Signal::new(false),
+            play_revision: Signal::new(0),
             busy: Signal::new(false),
             notice: Signal::new(None),
         }
@@ -209,19 +219,38 @@ impl Player {
         self.busy().then_some("true")
     }
 
-    /// Leave the queue and offset intact while another audio element plays.
-    pub(crate) fn pause_for_story(mut self) {
-        if let Some(pending) = self.loaded.write().as_mut() {
-            pending.play_on_load = false;
-        }
-        if let Some(media) = audio() {
-            let _ = media.pause();
-        }
+    /// Unlike `playing`, the browser's `play` event does not fire again
+    /// when a stalled stream has buffered enough data to continue.
+    pub(crate) fn play_revision(self) -> u64 {
+        (self.play_revision)()
     }
 
-    /// The main player may resume via system media controls.
-    pub(crate) fn is_playing(self) -> bool {
-        (self.playing)()
+    /// Interrupt actual playback only once the story can take over.
+    pub(crate) fn pause_for_story(self) -> Option<StoryPause> {
+        let media = audio()?;
+        if media.paused() || media.ended() || self.loaded.peek().is_none() {
+            return None;
+        }
+        media.pause().ok()?;
+        Some(StoryPause {
+            source: media.src(),
+            position: media.current_time(),
+            revision: *self.play_revision.peek(),
+        })
+    }
+
+    /// Never undo a seek, a source change, or a manual play/pause cycle.
+    pub(crate) fn resume_after_story(self, pause: StoryPause) {
+        if let Some(media) = audio()
+            && media.paused()
+            && !media.ended()
+            && !*self.media_error.peek()
+            && *self.play_revision.peek() == pause.revision
+            && media.src() == pause.source
+            && media.current_time() == pause.position
+        {
+            self.play_audio(media);
+        }
     }
 
     /// The selected recording, including when playback is paused.

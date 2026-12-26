@@ -26,6 +26,9 @@ use crate::{
 /// Offer the current preview alongside saved annual editions.
 #[component]
 pub(super) fn Archive() -> Element {
+    // Keep the interruption across cards and the final soundtrack page.
+    let player: Player = use_context();
+    let mut pause = use_signal(|| None);
     let mut selected = use_signal(|| None::<i32>);
     let mut query = use_catalog(|connection, _| async move {
         connection
@@ -50,6 +53,9 @@ pub(super) fn Archive() -> Element {
         };
         let saved = latest.is_some_and(|y| data.archived_years.contains(&y));
         let mut close = move |_| {
+            if let Some(interruption) = pause.take() {
+                player.resume_after_story(interruption);
+            }
             selected.set(None);
             query.restart();
         };
@@ -100,7 +106,7 @@ pub(super) fn Archive() -> Element {
                 DialogRoot {class:"year-overlay",open:true,
                     on_open_change:move |open:bool| if !open{close(())},
                     DialogContent { class:"year-dialog",tabindex:"-1",
-                        Edition {year,close}
+                        Edition {year,close,pause}
                     }
                 }
             }
@@ -110,7 +116,11 @@ pub(super) fn Archive() -> Element {
 
 /// Keep navigation and audio scoped to the currently open story.
 #[component]
-fn Edition(year: i32, close: EventHandler<()>) -> Element {
+fn Edition(
+    year: i32,
+    close: EventHandler<()>,
+    mut pause: Signal<Option<crate::player::StoryPause>>,
+) -> Element {
     let query = use_catalog(move |c, _| async move {
         c.year_in_music(year, &device_zone()).await
     });
@@ -167,11 +177,17 @@ fn Edition(year: i32, close: EventHandler<()>) -> Element {
                             }
                         }}
                         if has_music {
-                            audio::StoryAudio { recording_id:card.recording_id, enabled, volume }
+                            audio::StoryAudio { recording_id:card.recording_id, enabled, volume, pause }
                         }
                     }
                 } else {
-                    Soundtrack {year,tracks:edition.tracks.clone(),saved,close}
+                    Soundtrack {
+                        year,tracks:edition.tracks.clone(),saved,
+                        close: move |_| {
+                            pause.set(None);
+                            close.call(());
+                        }
+                    }
                 }
                 footer {
                     Button {variant:ButtonVariant::Outline,
