@@ -12,6 +12,10 @@
 //! session nor refreshes it. Keep saved credentials with the address that
 //! issued them and verify restored sessions with [`Client::account`].
 //!
+//! Same-origin WebAssembly clients can use `Client::browser_login` and
+//! `Client::browser_restore` instead. Pass the returned credential as usual.
+//! It binds requests to the browser's HttpOnly cookie and cannot be saved.
+//!
 //! Public links have a separate flow. Exchange the URL fragment with
 //! [`Client::open_share`] and use the returned [`SharedMusic`] for playback.
 //!

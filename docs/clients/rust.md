@@ -29,6 +29,10 @@ async fn browse(
 }
 ```
 
+For a WebAssembly client on the same origin as the server, use
+`sign_in_browser` and `restore_browser` for [cookie sessions](./authentication.md).
+Keep the binding in memory. Only Bearer credentials can be serialized.
+
 ## What the app owns
 
 Reuse the connection. The app supplies an audio engine, a clock and secure

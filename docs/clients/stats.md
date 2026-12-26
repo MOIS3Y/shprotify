@@ -21,6 +21,10 @@ From December 15 you can preview the year. On January 1 open the final edition.
 The saved edition keeps the results as they were, including its timezone.
 Return to it under **Previous years**.
 
-Cards depend on your history. Turn on sound for short excerpts where audio is
-available. At the end, play the soundtrack or save it as a playlist to edit
-later.
+Cards reflect your listening history. With sound on, a song starts partway
+through and plays until it ends or a card picks a different song. These
+plays stay out of your history.
+
+If the story paused your music, closing it resumes the same track unless
+you changed playback. On the last page you can start the soundtrack in
+the main player or save it as a playlist.

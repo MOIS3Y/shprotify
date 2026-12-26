@@ -127,6 +127,8 @@ impl Player {
         }
     }
 
+    /// Preserve gaps after seeks and suppress unchanged progress updates
+    /// so the compact and expanded timelines share one browser snapshot.
     fn update_buffer(mut self, audio: &HtmlAudioElement) {
         let ranges = audio.buffered();
         let buffered: Vec<_> = (0..ranges.length())

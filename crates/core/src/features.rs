@@ -27,12 +27,13 @@ impl DiscoverySections {
         self.personal_picks || self.charts || self.trending || self.genre_mixes
     }
 
+    /// Intersect advertised providers with the sources this client supports.
     fn from_policy(policy: &DiscoveryFeatures) -> Self {
         if policy.enabled == Some(false) {
             return Self::default();
         }
-        // If a server omits a whole source map, allow a read of the
-        // existing collection endpoint. Never infer support from a new ID.
+        // Probe an existing endpoint only if both its source map and
+        // the overall switch are unknown. Never infer support from a new ID.
         let offered = |sources: &BTreeMap<String, bool>, id: &str| {
             (policy.enabled.is_none() && sources.is_empty())
                 || sources.get(id) == Some(&true)

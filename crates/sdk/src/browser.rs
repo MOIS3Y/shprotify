@@ -11,11 +11,14 @@ const PATH: &str = "auth/session";
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub(crate) enum Token {
+    /// An explicit Authorization header, independent of browser cookies.
     Bearer(String),
     #[serde(skip)]
+    /// A missing binding is valid only for the initial handshake.
     Browser(Option<String>),
 }
 
+/// Non-secret response shared by cookie login and restoration.
 #[derive(Deserialize)]
 struct BrowserSession {
     session_id: String,
@@ -62,6 +65,7 @@ impl Client {
         self.browser_session(Method::GET, None).await
     }
 
+    /// Exchange an unbound request for the ID required on subsequent calls.
     async fn browser_session(
         &self,
         method: Method,
@@ -86,6 +90,7 @@ impl Client {
         })
     }
 
+    /// Send the binding so a stale tab cannot revoke a newer login.
     pub(super) async fn end_browser_session(
         &self,
         session: &Credential,

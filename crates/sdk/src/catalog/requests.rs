@@ -30,7 +30,7 @@ impl Client {
 
     /// Read a page of releases in a chosen order.
     ///
-    /// Sort by ID, title, artist, kind, track count or duration.
+    /// Sort by ID, date added, title, artist, kind, track count or duration.
     ///
     /// # Errors
     ///
@@ -107,7 +107,7 @@ impl Client {
 
     /// Read a page of artists in a chosen order.
     ///
-    /// Sort by ID, name, release count or recording count.
+    /// Sort by ID, date added, name, release count or recording count.
     ///
     /// # Errors
     ///
@@ -204,7 +204,8 @@ impl Client {
 
     /// Read a page of recordings in a chosen order.
     ///
-    /// Sort by ID, title, artist, release, year, duration or confirmation.
+    /// Sort by ID, date added, title, artist, release, year, duration or
+    /// confirmation.
     ///
     /// # Errors
     ///

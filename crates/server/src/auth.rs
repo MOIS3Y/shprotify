@@ -160,6 +160,8 @@ pub(crate) fn explicit(headers: &axum::http::HeaderMap) -> bool {
         || headers.contains_key(browser::HEADER)
 }
 
+/// Select the requested transport before looking up the credential.
+/// A failed browser binding must never fall back to a Bearer token.
 fn credential(parts: &Parts) -> Result<&str, ApiError> {
     if parts.headers.contains_key(browser::HEADER) {
         return browser::Browser::authenticate(&parts.headers, &parts.method)

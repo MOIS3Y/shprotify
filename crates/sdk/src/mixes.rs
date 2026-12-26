@@ -160,6 +160,7 @@ struct ShelfEntry {
 }
 
 impl ShelfEntry {
+    /// Skip unknown slugs only after validating the track list.
     fn supported(self) -> Option<MoodShelfItem> {
         Some(MoodShelfItem {
             mood: Mood::from_slug(&self.mood)?,

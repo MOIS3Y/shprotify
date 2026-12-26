@@ -7,6 +7,7 @@ use shprotify_core::{Connection, Credential, Error};
 use std::rc::Rc;
 use wasm_bindgen::{JsCast, closure::Closure};
 
+/// Compare tabs by public session ID without reading the session cookie.
 pub(super) fn binding(connection: &Connection) -> Option<&str> {
     connection.credential().and_then(Credential::browser_id)
 }
@@ -38,6 +39,8 @@ async fn reconcile(state: AppState) {
     }
 }
 
+/// Treat channel messages as hints and fetch the binding from the server.
+/// Focus also covers missed messages and browsers without a channel.
 pub(crate) fn use_session_sync(state: AppState) {
     let mut events = use_signal(|| 0u64);
     let listener = use_hook(move || {

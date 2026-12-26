@@ -689,7 +689,7 @@ fn PlaylistForm(
     }
 }
 
-/// Open the playlist selection menu for a recording.
+/// Open the shared playlist picker dialog for a recording.
 #[component]
 pub(crate) fn AddToPlaylist(track: Option<PickerTrack>) -> Element {
     let mut ui: PlaylistUi = use_context();

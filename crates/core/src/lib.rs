@@ -1,9 +1,11 @@
 //! Session, catalog, and playback state shared by Shprotify clients.
 //!
 //! [`Connection`] holds an SDK client, the server capabilities reported at
-//! connection time, and an optional password session. The caller owns
-//! persistent storage, decides when to clear expired credentials, and
-//! handles authorization errors from later requests.
+//! connection time, and an optional password session. Native clients manage
+//! storage of Bearer credentials. Same-origin WebAssembly clients can use
+//! `Connection::sign_in_browser` and `Connection::restore_browser` to let
+//! the browser manage the cookie. Handle later authorization failures in
+//! the calling application.
 //!
 //! [`PlaybackOrder`] and [`Listening`] leave media decoding, device control,
 //! clocks, and persistence to the caller. They can be used in browser and
@@ -233,6 +235,8 @@ impl Connection {
         self.restore_session(credential).await
     }
 
+    /// Revoke a newly issued session if the account lookup fails.
+    /// Keep the original error even if cleanup also fails.
     async fn verify_login(
         &mut self,
         credential: Credential,
@@ -272,7 +276,8 @@ impl Connection {
         self.credential().map(|credential| credential.expires_at)
     }
 
-    /// Drop the local session and its account.
+    /// Drop the local session and its account. This leaves any browser
+    /// cookie intact.
     ///
     /// To invalidate the credential on the server, use [`Self::sign_out`].
     /// The caller owns cleanup of any saved copy.

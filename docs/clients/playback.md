@@ -23,6 +23,10 @@ Use `limit` and `offset` for subsequent pages. The recordings list includes
 and `offset`. A page shorter than the requested size marks the end.
 See the [API reference](../reference/api.md) for each response shape.
 
+For recent additions, use `sort=created_at&order=desc` on `/recordings`,
+`/releases` or `/artists`. The catalog stores the date in Unix seconds.
+Entries with an unknown date have `created_at: null` and sort as the oldest.
+
 ## Distinguish recordings, album positions and files
 
 | What it is | Where it matters |

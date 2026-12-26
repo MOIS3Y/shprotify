@@ -5,6 +5,7 @@ use super::{ApiError, digest};
 use axum::http::{HeaderMap, Method, header};
 use cookie::{Cookie, SameSite, time::Duration};
 
+/// Explicit opt-in carrying the public scheme and optional session ID.
 pub(crate) const HEADER: &str = "x-shprotify-session";
 
 /// The public scheme is selected by the Web client, including on GET
@@ -29,6 +30,8 @@ impl Browser {
         Ok(browser)
     }
 
+    /// Validate the transport and origin before reading a cookie. A
+    /// binding is optional here because login and restore share this path.
     fn parse<'a>(
         headers: &'a HeaderMap,
         method: &Method,
@@ -93,6 +96,8 @@ impl Browser {
         builder.build().to_string()
     }
 
+    /// Distinguish an absent cookie from duplicate or malformed credentials.
+    /// Only absence permits an anonymous restore response.
     pub(crate) fn token(
         self,
         headers: &HeaderMap,

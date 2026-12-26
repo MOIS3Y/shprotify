@@ -379,6 +379,8 @@ pub(crate) async fn remove_track(
     edit_tracks(pool, user, id, version, TrackEdit::Remove(position)).await
 }
 
+/// An edit applies to the version the owner saw. Removal targets a
+/// one-based position because the same recording can occur more than once.
 enum TrackEdit<'a> {
     Replace(&'a [i64]),
     Remove(i64),
