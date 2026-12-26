@@ -24,10 +24,9 @@ use dioxus_icons::lucide::{
     LoaderCircle, Music2,
 };
 use dioxus_primitives::toast::{ToastOptions, use_toast};
-use shprotify_core::{CandidateKind, Recommendation};
+use shprotify_core::{CandidateKind, DiscoverySections, Recommendation};
 use wasm_bindgen_futures::JsFuture;
 
-use crate::catalog::{query_view, use_catalog};
 use crate::controls::card::Card;
 use crate::{Route, browser::write_clipboard};
 
@@ -74,51 +73,59 @@ impl ExternalCollection {
 
 /// Link to personal picks and the shared collections offered by the server.
 #[component]
-pub(crate) fn BeyondLibrary() -> Element {
-    let query = use_catalog(move |connection, _| async move {
-        connection.personal_picks().await
-    });
+pub(crate) fn BeyondLibrary(sections: DiscoverySections) -> Element {
+    let mixes = [
+        (
+            sections.charts,
+            ExternalCollection::CountryChart,
+            Route::CountryCharts {},
+        ),
+        (
+            sections.trending,
+            ExternalCollection::Trending,
+            Route::TrendingPlaylists {},
+        ),
+        (
+            sections.genre_mixes,
+            ExternalCollection::GenreMix,
+            Route::GenreMixes {},
+        ),
+    ];
     rsx! {
         div { class: "external-discovery",
-            Card { class: "for-you-wave personal-picks",
-                div { class: "for-you-wave-copy",
-                    h2 { {tr("discovery-personal-picks")} }
-                    p { {tr("discovery-picks-intro")} }
-                    {query_view(query, |picks| rsx! {
-                        if picks.providers.is_empty() {
-                            p { {tr("discovery-enable-source")} }
-                        } else {
-                            div { class: "picks-source-actions",
-                                Link { to: Route::ListenBrainzPicks {}, class: "picks-source-link",
-                                    "ListenBrainz"
-                                    span { aria_hidden: "true", ArrowRight { size: "1rem" } }
-                                }
+            if sections.personal_picks {
+                Card { class: "for-you-wave personal-picks",
+                    div { class: "for-you-wave-copy",
+                        h2 { {tr("discovery-personal-picks")} }
+                        p { {tr("discovery-picks-intro")} }
+                        div { class: "picks-source-actions",
+                            Link { to: Route::ListenBrainzPicks {}, class: "picks-source-link",
+                                "ListenBrainz"
+                                span { aria_hidden: "true", ArrowRight { size: "1rem" } }
                             }
                         }
-                    })}
-                }
-                div { class: "for-you-wave-art", aria_hidden: "true",
-                    Compass { size: "3.25rem" }
+                    }
+                    div { class: "for-you-wave-art", aria_hidden: "true",
+                        Compass { size: "3.25rem" }
+                    }
                 }
             }
-            section { class: "mix-shelf", aria_labelledby: "beyond-mixes",
-                h2 { id: "beyond-mixes", {tr("discovery-mixes")} }
-                div { class: "mix-grid",
-                    for (collection, route) in [
-                        (ExternalCollection::CountryChart, Route::CountryCharts {}),
-                        (ExternalCollection::Trending, Route::TrendingPlaylists {}),
-                        (ExternalCollection::GenreMix, Route::GenreMixes {}),
-                    ] {
-                        Card { class: "mix-preview",
-                            div { class: "mix-preview-art", aria_hidden: "true",
-                                {collection.icon("2.25rem")}
-                            }
-                            div { class: "mix-preview-copy",
-                                h3 { {collection.title()} }
-                                p { {collection.description()} }
-                                Link { class: "for-you-link", to: route,
-                                    {tr("discovery-view-mix")}
-                                    ArrowRight { size: "1rem" }
+            if mixes.iter().any(|(enabled, _, _)| *enabled) {
+                section { class: "mix-shelf", aria_labelledby: "beyond-mixes",
+                    h2 { id: "beyond-mixes", {tr("discovery-mixes")} }
+                    div { class: "mix-grid",
+                        for (_, collection, route) in mixes.into_iter().filter(|(on, _, _)| *on) {
+                            Card { class: "mix-preview",
+                                div { class: "mix-preview-art", aria_hidden: "true",
+                                    {collection.icon("2.25rem")}
+                                }
+                                div { class: "mix-preview-copy",
+                                    h3 { {collection.title()} }
+                                    p { {collection.description()} }
+                                    Link { class: "for-you-link", to: route,
+                                        {tr("discovery-view-mix")}
+                                        ArrowRight { size: "1rem" }
+                                    }
                                 }
                             }
                         }

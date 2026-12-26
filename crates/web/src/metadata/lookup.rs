@@ -39,7 +39,7 @@ pub(super) fn LookupMetadata(
 ) -> Element {
     let app: AppState = use_context();
     let can_lookup = app.snapshot().is_some_and(|(_, connection)| {
-        connection.capabilities().metadata_enabled
+        connection.capabilities().features.metadata.enabled
     });
     let saved_id = metadata.mbid.clone();
     let mut input = use_signal(|| {
@@ -62,7 +62,7 @@ pub(super) fn LookupMetadata(
     let mut identifying = use_signal(|| false);
     let can_identify = kind == EntityKind::Recording
         && app.snapshot().is_some_and(|(_, connection)| {
-            connection.capabilities().acoustid_enabled
+            connection.capabilities().features.metadata.acoustid
         });
     let lookup = use_callback(move |by_audio: bool| {
         if *searching.peek() || *saving.peek() {

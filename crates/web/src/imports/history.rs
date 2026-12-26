@@ -158,7 +158,7 @@ fn HistoryRow(
     let app: AppState = use_context();
     let links_enabled =
         app.connection.read().as_ref().is_some_and(|connection| {
-            connection.capabilities().link_imports_enabled
+            connection.capabilities().features.imports.sources.links
         });
     let mut review_id = use_signal(|| None::<i64>);
     let mut discarding = use_signal(|| false);

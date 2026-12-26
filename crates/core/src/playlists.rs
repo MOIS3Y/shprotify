@@ -220,7 +220,8 @@ impl Connection {
         &self,
         id: i64,
     ) -> Result<PlaylistSnapshot, Error> {
-        let limit = self.capabilities().pagination.maximum.clamp(1, 100);
+        let limit =
+            self.capabilities().limits.pagination.maximum.clamp(1, 100);
         let page = self.playlist_tracks(id, limit, 0).await?;
         self.collect_playlist_snapshot(id, page, false).await
     }
@@ -253,7 +254,8 @@ impl Connection {
         &self,
         id: i64,
     ) -> Result<PlaylistSnapshot, Error> {
-        let limit = self.capabilities().pagination.maximum.clamp(1, 100);
+        let limit =
+            self.capabilities().limits.pagination.maximum.clamp(1, 100);
         let (page, shared) = match self.playlist_tracks(id, limit, 0).await {
             Ok(page) => (page, false),
             Err(error) if error.is_not_found() => {
@@ -278,7 +280,8 @@ impl Connection {
         loop {
             let finished = (page.items.len() as i64) < page.limit;
             tracks.append(&mut page.items);
-            if finished || tracks.len() == self.capabilities().collection_limit
+            if finished
+                || tracks.len() == self.capabilities().limits.collection
             {
                 return Ok(PlaylistSnapshot { version, tracks });
             }

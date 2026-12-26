@@ -391,10 +391,7 @@ fn ReviewForm(
     let disabled = saving() || preparing();
     let can_choose =
         app.connection.read().as_ref().is_some_and(|connection| {
-            let caps = connection.capabilities();
-            caps.upload_limit_bytes.is_some()
-                || caps.youtube_imports_enabled
-                || caps.link_imports_enabled
+            connection.capabilities().features.imports.enabled
         });
     let genres_changed = *selected_genres.read() != *file_genres.read();
     let artist_search = credits

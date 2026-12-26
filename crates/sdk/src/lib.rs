@@ -52,7 +52,7 @@
 //!     let policy = client.capabilities().await?;
 //!     let session = client.login(name, password).await?;
 //!     let releases = client
-//!         .releases(&session, policy.pagination.default, 0)
+//!         .releases(&session, policy.limits.pagination.default, 0)
 //!         .await;
 //!     client.logout(&session).await?;
 //!     Ok(releases?)
@@ -67,6 +67,8 @@ mod audio_analysis;
 mod automation;
 #[cfg(target_arch = "wasm32")]
 mod browser;
+/// Public server policy and client limits.
+pub mod capabilities;
 mod catalog;
 mod configuration;
 mod discovery;
@@ -101,6 +103,7 @@ pub use audio_analysis::{
     AudioAnalysisJob, AudioAnalysisStatus, SimilarStatus, SimilarTracks,
 };
 pub use automation::{AutomationSchedule, AutomationStatus};
+pub use capabilities::{Capabilities, PageLimits};
 pub use catalog::{
     Artist, ArtistSummary, Artwork, AudioTags, BrowseRelease, CatalogSort,
     CatalogSource, EntityKind, ExternalSource, Genre, GenreCollection,
@@ -181,63 +184,6 @@ pub struct Client {
     address: ServerAddress,
     /// Reusable platform transport. The credential is chosen per request.
     transport: Transport,
-}
-
-/// Server identity and feature policy available before sign-in.
-#[derive(Clone, Debug, Deserialize)]
-pub struct Capabilities {
-    /// Same-origin cookie sessions. Older servers only offer Bearer.
-    #[serde(default)]
-    pub browser_sessions_enabled: bool,
-    /// Public link policy.
-    pub sharing: SharingConfig,
-    /// At least one external library folder is configured.
-    #[serde(default)]
-    pub external_library_enabled: bool,
-    /// Whether administrators can query `MusicBrainz` and Cover Art Archive.
-    #[serde(default)]
-    pub metadata_enabled: bool,
-    /// Whether administrators may identify tracks by audio.
-    #[serde(default)]
-    pub acoustid_enabled: bool,
-    /// Whether accounts may opt into Gravatar.
-    #[serde(default)]
-    pub gravatar_enabled: bool,
-    /// Advertised API namespace.
-    pub api_version: String,
-    /// Server release version.
-    pub server_version: String,
-    /// Default and maximum catalog page sizes.
-    pub pagination: PageLimits,
-    /// Maximum IDs accepted by [`Client::recording_batch`].
-    pub batch_limit: usize,
-    /// Maximum items in a persisted queue or playlist.
-    pub collection_limit: usize,
-    /// Lifetime of a newly issued media URL in seconds.
-    pub playback_ticket_ttl_seconds: u32,
-    /// Whether `YouTube` imports and recommendation playback are enabled.
-    pub youtube_imports_enabled: bool,
-    /// Whether direct audio links can be imported.
-    pub link_imports_enabled: bool,
-    /// Maximum bytes accepted per local audio upload, when enabled.
-    pub upload_limit_bytes: Option<u64>,
-    /// Default encoding for imports without an explicit format.
-    #[serde(default)]
-    pub import_format: ImportFormat,
-    /// Whether interval automation is enabled.
-    pub automation_enabled: bool,
-    /// Whether local audio analysis is enabled.
-    #[serde(default)]
-    pub audio_analysis_enabled: bool,
-}
-
-/// Server limits for catalog pagination.
-#[derive(Clone, Debug, Deserialize)]
-pub struct PageLimits {
-    /// Page size used when omitted.
-    pub default: i64,
-    /// Largest accepted page size.
-    pub maximum: i64,
 }
 
 /// Current account identity.

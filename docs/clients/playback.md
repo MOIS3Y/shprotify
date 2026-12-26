@@ -38,7 +38,7 @@ before starting playback.
 Use batch requests to load the visible rows. For recordings, use
 `GET /api/v1/recordings/batch?ids=12,34,56`. For reactions, use
 `POST /api/v1/me/recordings/reactions` with
-`{"recording_ids":[12,34,56]}`. Read `batch_limit` from capabilities.
+`{"recording_ids":[12,34,56]}`. Read `limits.batch` from capabilities.
 IDs and versions are 64-bit integers. In JavaScript, account for the
 precision limit of an ordinary `Number`.
 

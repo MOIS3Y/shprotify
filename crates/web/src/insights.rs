@@ -264,7 +264,7 @@ async fn recordings(
     let ids: Vec<_> = tracks.iter().map(|t| t.recording_id).collect();
     let mut result = Vec::new();
     for chunk in
-        ids.chunks(connection.capabilities().batch_limit.clamp(1, 100))
+        ids.chunks(connection.capabilities().limits.batch.clamp(1, 100))
     {
         result.extend(connection.recording_batch(chunk).await?.items);
     }

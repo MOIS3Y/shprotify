@@ -150,6 +150,7 @@ pub(super) fn FullAnalysisHistory() -> Element {
         let start = offset();
         let limit = connection
             .capabilities()
+            .limits
             .pagination
             .maximum
             .clamp(1, HISTORY_PAGE_SIZE);

@@ -249,7 +249,7 @@ pub(super) fn ArtworkEditor(
                     }
                 }
             }
-            if kind == EntityKind::Release && app.snapshot().is_some_and(|(_, connection)| connection.capabilities().metadata_enabled) {
+            if kind == EntityKind::Release && app.snapshot().is_some_and(|(_, connection)| connection.capabilities().features.metadata.enabled) {
                 div { class: "artwork-source",
                     div {
                         Button {

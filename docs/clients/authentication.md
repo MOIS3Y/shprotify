@@ -29,7 +29,7 @@ issues a new session on password sign-in.
 
 ## Same-origin Web sessions
 
-When `browser_sessions_enabled` is true in `/api/v1/capabilities`, Web
+When `features.auth.browser_sessions` is true in `/api/v1/capabilities`, Web
 can use `/api/v1/auth/session` with same-origin credentials.
 Keep using Bearer for native and cross-origin clients.
 

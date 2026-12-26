@@ -56,7 +56,7 @@ pub(super) fn LibraryScans() -> Element {
         .filter(|scan| scan.status == ScanStatus::Running)
         .cloned();
     let has_sources = app.snapshot().is_some_and(|(_, connection)| {
-        connection.capabilities().external_library_enabled
+        connection.capabilities().features.library.external
     });
     let can_start = has_sources
         && history_ready
@@ -165,6 +165,7 @@ pub(super) fn FullScanHistory() -> Element {
         let start = offset();
         let limit = connection
             .capabilities()
+            .limits
             .pagination
             .maximum
             .clamp(1, HISTORY_PAGE_SIZE);

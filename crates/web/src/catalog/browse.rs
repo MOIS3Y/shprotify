@@ -168,7 +168,7 @@ impl BrowseQuery {
 pub(super) fn CatalogSourceTabs(browse: BrowseQuery) -> Element {
     let app: AppState = use_context();
     let enabled = app.connection.read().as_ref().is_some_and(|connection| {
-        connection.capabilities().external_library_enabled
+        connection.capabilities().features.library.external
     });
     let route = use_route::<Route>();
     let target = BrowseQuery {

@@ -43,7 +43,7 @@ Replace the example address.
 {"url":"https://media.example.org/song.flac","stage_audio":true}
 ```
 
-- Uploads go to `POST /api/v1/me/imports/uploads`. Check `upload_limit_bytes` before reading a large file.
+- Uploads go to `POST /api/v1/me/imports/uploads`. Check `features.imports.upload_limit_bytes` before reading a large file.
 - For YouTube, post to `/api/v1/me/imports/youtube/searches`, list `/api/v1/me/imports/{id}/sources` and let the user choose a source for `POST /api/v1/me/imports/youtube`.
 - Follow `GET /api/v1/me/imports/{id}`. When review is required, read and submit `/api/v1/me/imports/{id}/review`. Keep the job ID so a user can return after closing the client. [Request schemas](../reference/api.md)
 

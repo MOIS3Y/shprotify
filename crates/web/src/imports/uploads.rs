@@ -35,11 +35,11 @@ pub(crate) fn UploadPage(
         .read()
         .as_ref()
         .map(|connection| {
-            let limits = connection.capabilities();
+            let imports = &connection.capabilities().features.imports;
             (
-                limits.upload_limit_bytes,
-                limits.youtube_imports_enabled,
-                limits.link_imports_enabled,
+                imports.upload_limit_bytes,
+                imports.sources.youtube,
+                imports.sources.links,
             )
         })
         .unwrap_or_default();

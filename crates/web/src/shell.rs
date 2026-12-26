@@ -186,10 +186,8 @@ fn main_navigation(external: bool, capabilities: &Capabilities) -> Element {
         History as HistoryIcon, Link2, ListMusic, Music2, Radio, Users,
     };
 
-    let sharing = capabilities.sharing.enabled;
-    let youtube_imports_enabled = capabilities.youtube_imports_enabled;
-    let uploads_enabled = capabilities.upload_limit_bytes.is_some();
-    let links_enabled = capabilities.link_imports_enabled;
+    let sharing = capabilities.features.sharing.enabled;
+    let imports = &capabilities.features.imports;
     rsx! {
         nav { aria_label: tr("nav-main"),
             SidebarGroup {
@@ -248,23 +246,23 @@ fn main_navigation(external: bool, capabilities: &Capabilities) -> Element {
                     }
                 }
             }
-            if youtube_imports_enabled || uploads_enabled || links_enabled {
+            if imports.enabled {
                 SidebarGroup {
                     SidebarGroupLabel { {tr("nav-import")} }
                     SidebarMenu {
-                        if youtube_imports_enabled {
+                        if imports.sources.youtube {
                             SidebarLink { to: Route::YoutubeImports {}, label: "YouTube",
                                 CloudDownload { size: "1rem" }
                                 span { "YouTube" }
                             }
                         }
-                        if uploads_enabled {
+                        if imports.sources.files {
                             SidebarLink { to: Route::UploadFiles { candidate: None }, label: tr("nav-upload-files"),
                                 CloudUpload { size: "1rem" }
                                 span { {tr("nav-upload-files")} }
                             }
                         }
-                        if links_enabled {
+                        if imports.sources.links {
                             SidebarLink { to: Route::DirectImports {}, label: tr("nav-direct-link"),
                                 Link2 { size: "1rem" }
                                 span { {tr("nav-direct-link")} }

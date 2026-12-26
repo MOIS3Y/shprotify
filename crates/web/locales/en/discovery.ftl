@@ -10,7 +10,6 @@ discovery-listenbrainz-intro = Explore tracks by genre with ListenBrainz.
 discovery-trending-intro = Editorial playlists from Deezer.
 discovery-personal-picks = Personal Picks
 discovery-picks-intro = Music beyond your library, picked for you.
-discovery-enable-source = Ask your administrator to enable external recommendations and check the available sources.
 discovery-mixes = Mixes
 discovery-view-mix = View mix
 discovery-external-recommendations = External recommendations

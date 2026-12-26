@@ -45,7 +45,7 @@ curl -i -H "Authorization: Bearer $ACCESS_TOKEN" \
 {"url":"https://media.example.org/song.flac","stage_audio":true}
 ```
 
-- Для файла используйте `POST /api/v1/me/imports/uploads`. Перед чтением большого файла проверьте `upload_limit_bytes`.
+- Для файла используйте `POST /api/v1/me/imports/uploads`. Перед чтением большого файла проверьте `features.imports.upload_limit_bytes`.
 - Для YouTube отправьте запрос POST в `/api/v1/me/imports/youtube/searches`, получите `/api/v1/me/imports/{id}/sources` и предложите выбрать вариант для `POST /api/v1/me/imports/youtube`.
 - Следите за `GET /api/v1/me/imports/{id}`. Если требуется подтверждение, используйте GET и POST для `/api/v1/me/imports/{id}/review`. Сохраните ID задачи, чтобы пользователь мог вернуться после закрытия приложения. [Схемы запросов](../reference/api.md)
 

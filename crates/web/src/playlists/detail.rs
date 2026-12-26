@@ -48,7 +48,7 @@ fn PlaylistView(id: i64) -> Element {
         let _ = (ui.revision)();
         let start = offset();
         let limit = limit
-            .min(connection.capabilities().batch_limit.clamp(1, 100) as i64);
+            .min(connection.capabilities().limits.batch.clamp(1, 100) as i64);
         async move {
             let (playlist, owned) = match connection.playlist(id).await {
                 Ok(playlist) => (playlist, true),

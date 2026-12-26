@@ -202,7 +202,7 @@ async fn separates_managed_and_external_catalog_pages() -> Result<()> {
     server.scan().await?;
     let token = &server.admin;
     assert_eq!(
-        server.get("/api/v1/capabilities", "").await?["external_library_enabled"],
+        server.get("/api/v1/capabilities", "").await?["features"]["library"]["external"],
         true
     );
 

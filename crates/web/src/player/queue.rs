@@ -63,7 +63,7 @@ impl Player {
             self.source.set(None);
             return Ok(());
         }
-        if queue.items.len() >= connection.capabilities().collection_limit {
+        if queue.items.len() >= connection.capabilities().limits.collection {
             self.notice
                 .set(Some(tr("player-the-playback-queue-is-full").into()));
             return Ok(());
@@ -147,7 +147,7 @@ impl Player {
         group: CatalogGroup,
         play: bool,
     ) -> Result<(), Error> {
-        let maximum = connection.capabilities().collection_limit;
+        let maximum = connection.capabilities().limits.collection;
         let existing = if play { 0 } else { queue.items.len() };
         let available = maximum.saturating_sub(existing);
         let ids = match group {
@@ -194,7 +194,7 @@ impl Player {
         release: Option<i64>,
     ) -> Result<(), Error> {
         let existing = queue.items.len();
-        if existing + ids.len() > connection.capabilities().collection_limit {
+        if existing + ids.len() > connection.capabilities().limits.collection {
             self.notice.set(Some(tr("player-queue-overflow").into()));
             return Ok(());
         }
@@ -227,9 +227,10 @@ impl Player {
     ) -> Result<(), Error> {
         let capabilities = connection.capabilities();
         let limit = capabilities
+            .limits
             .pagination
             .maximum
-            .min(capabilities.batch_limit.clamp(1, 100) as i64)
+            .min(capabilities.limits.batch.clamp(1, 100) as i64)
             .max(1);
         let mut offset = 0;
         let mut ids = Vec::new();
@@ -247,7 +248,7 @@ impl Player {
                 let recordings = connection.recording_batch(&batch).await?;
                 ids.extend(Self::mix_ids(&recordings.items));
             }
-            if ids.len() > capabilities.collection_limit {
+            if ids.len() > capabilities.limits.collection {
                 self.notice
                     .set(Some(tr("player-favorites-overflow").into()));
                 return Ok(());
@@ -296,7 +297,7 @@ impl Player {
             .filter(|id| seen.insert(*id))
             .collect();
         let mut playable = HashSet::new();
-        let batch_size = connection.capabilities().batch_limit.clamp(1, 100);
+        let batch_size = connection.capabilities().limits.batch.clamp(1, 100);
         for batch in unique.chunks(batch_size) {
             let recordings = connection.recording_batch(batch).await?;
             playable.extend(

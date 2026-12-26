@@ -76,7 +76,7 @@ fn ListeningHistory(browse: HistoryBrowse) -> Element {
             let _ = player.history_revision();
         }
         let limit = limit
-            .min(connection.capabilities().batch_limit.clamp(1, 100) as i64);
+            .min(connection.capabilities().limits.batch.clamp(1, 100) as i64);
 
         async move {
             let page =

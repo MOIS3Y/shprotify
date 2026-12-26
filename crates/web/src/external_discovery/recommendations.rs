@@ -186,7 +186,7 @@ fn RecommendationSkeleton() -> Element {
 }
 
 /// Prefer the newest feedback version and offer previews only for
-/// unmatched recordings when YouTube imports are available.
+/// unmatched recordings when the server allows audio preparation.
 #[component]
 fn CandidateRow(
     item: Recommendation,
@@ -216,9 +216,11 @@ fn CandidateRow(
     let app: AppState = use_context();
     let can_preview = candidate.kind == CandidateKind::Recording
         && in_library.is_none()
-        && app.connection.read().as_ref().is_some_and(|connection| {
-            connection.capabilities().youtube_imports_enabled
-        });
+        && app
+            .connection
+            .read()
+            .as_ref()
+            .is_some_and(|connection| connection.discovery_playback());
     let candidate_id = item.id;
     let artists = candidate
         .artists

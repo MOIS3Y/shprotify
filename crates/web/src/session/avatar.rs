@@ -26,7 +26,7 @@ pub(crate) fn use_account_avatar(app: AppState) {
         let snapshot = app.snapshot();
         async move {
             let (revision, connection) = snapshot?;
-            if !connection.capabilities().gravatar_enabled {
+            if !connection.capabilities().features.profile.gravatar {
                 return None;
             }
             let result = if connection.account()?.email.is_none() {

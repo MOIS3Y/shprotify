@@ -1,4 +1,4 @@
-//! Client capabilities, catalog access policy and explicit browser origins.
+//! Catalog access policy and explicit browser origins.
 
 use axum::{
     Json,
@@ -7,120 +7,11 @@ use axum::{
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
-use serde::Serialize;
 use sqlx::SqlitePool;
-use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::error::{ApiError, ErrorResponse};
-use crate::{
-    auth::CurrentUser, config::ClientSettings, db, imports::ImportFormat,
-};
-
-/// Immutable subset of server policy useful before a client signs in.
-#[derive(Clone, Serialize, ToSchema)]
-struct Capabilities {
-    /// Public link policy. Ordinary catalog reads always require sign-in.
-    sharing: crate::config::SharingConfig,
-    /// Same-origin Web sessions backed by HttpOnly cookies.
-    browser_sessions_enabled: bool,
-    /// Public API namespace, independent of package version.
-    api_version: &'static str,
-    /// Server package version for diagnostics.
-    server_version: &'static str,
-    /// At least one external library folder is configured.
-    external_library_enabled: bool,
-    /// Whether administrators can query MusicBrainz and Cover Art Archive.
-    metadata_enabled: bool,
-    /// Whether administrators may identify tracks by audio.
-    acoustid_enabled: bool,
-    /// Whether accounts may opt into Gravatar.
-    gravatar_enabled: bool,
-    /// Default and maximum catalog page sizes.
-    pagination: PageLimits,
-    /// Maximum distinct IDs in either recording or reaction batch reads.
-    batch_limit: usize,
-    /// Maximum persisted queue or playlist length.
-    collection_limit: usize,
-    /// Lifetime of a newly issued media URL; parent expiry may shorten it.
-    playback_ticket_ttl_seconds: u32,
-    /// Whether YouTube imports and recommendation playback are enabled.
-    youtube_imports_enabled: bool,
-    /// Whether direct audio links can be imported.
-    link_imports_enabled: bool,
-    /// Maximum bytes for local import, or null when disabled.
-    upload_limit_bytes: Option<u64>,
-    /// Configured default encoding for imports.
-    import_format: ImportFormat,
-    /// Whether interval automation is enabled.
-    automation_enabled: bool,
-    /// Local audio analysis and similarity are available.
-    audio_analysis_enabled: bool,
-}
-
-/// Advertised bounds match the shared catalog pagination contract.
-#[derive(Clone, Serialize, ToSchema)]
-struct PageLimits {
-    /// Page size when omitted.
-    default: i64,
-    /// Largest accepted page size.
-    maximum: i64,
-}
-
-/// Availability of library features exposed to clients.
-pub(super) struct LibraryFeatures {
-    pub(super) external: bool,
-    pub(super) audio_analysis: bool,
-    pub(super) metadata: bool,
-    pub(super) acoustid: bool,
-}
-
-/// Register public policy discovery separately from protected catalog reads.
-pub(super) fn router(
-    settings: &ClientSettings,
-    youtube_imports_enabled: bool,
-    link_imports_enabled: bool,
-    import_format: ImportFormat,
-    upload_limit_bytes: Option<u64>,
-    automation_enabled: bool,
-    library: LibraryFeatures,
-) -> OpenApiRouter {
-    OpenApiRouter::new()
-        .routes(routes!(capabilities))
-        .with_state(Capabilities {
-            sharing: settings.sharing.clone(),
-            api_version: super::VERSION,
-            browser_sessions_enabled: true,
-            server_version: env!("CARGO_PKG_VERSION"),
-            gravatar_enabled: settings.gravatar_enabled,
-            pagination: PageLimits {
-                default: 50,
-                maximum: 100,
-            },
-            collection_limit: crate::playlists::MAX_TRACKS,
-            batch_limit: 100,
-            playback_ticket_ttl_seconds: settings.ticket_ttl_seconds,
-            youtube_imports_enabled,
-            link_imports_enabled,
-            upload_limit_bytes,
-            import_format,
-            automation_enabled,
-            audio_analysis_enabled: library.audio_analysis,
-            metadata_enabled: library.metadata,
-            acoustid_enabled: library.acoustid,
-            external_library_enabled: library.external,
-        })
-}
-
-/// Discover safe server policy without exposing paths or provider secrets.
-#[utoipa::path(get, path = "/capabilities", tag = "System",
-    responses((status = 200, body = Capabilities,
-        description = "Client capabilities and startup policy")))]
-async fn capabilities(
-    State(policy): State<Capabilities>,
-) -> Json<Capabilities> {
-    Json(policy)
-}
+use crate::{auth::CurrentUser, db};
 
 /// Mount the library overview with other reads governed by catalog policy.
 pub(super) fn catalog(pool: SqlitePool) -> OpenApiRouter {

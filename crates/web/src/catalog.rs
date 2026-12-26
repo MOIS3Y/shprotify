@@ -373,7 +373,8 @@ where
     let state: AppState = use_context();
     use_resource(move || {
         let request = state.snapshot().map(|(revision, connection)| {
-            let maximum = connection.capabilities().pagination.maximum.max(1);
+            let maximum =
+                connection.capabilities().limits.pagination.maximum.max(1);
             (revision, load(connection, PAGE_SIZE.min(maximum)))
         });
         async move {

@@ -15,11 +15,27 @@ pub enum PicksProvider {
 
 impl PicksProvider {
     /// Provider name used in the query string when reading a saved feed.
-    fn query_value(self) -> &'static str {
+    #[must_use]
+    pub const fn id(self) -> &'static str {
         match self {
             Self::ListenBrainz => "listenbrainz",
         }
     }
+}
+
+/// Keep older clients able to read a feed when new sources are added.
+fn known_providers<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Vec<PicksProvider>, D::Error> {
+    let ids = Vec::<String>::deserialize(input)?;
+    Ok(ids
+        .into_iter()
+        .filter_map(|id| {
+            [PicksProvider::ListenBrainz]
+                .into_iter()
+                .find(|p| p.id() == id)
+        })
+        .collect())
 }
 
 /// Availability and saved state of the account's personal recommendations.
@@ -28,7 +44,7 @@ pub struct PersonalPicks {
     /// Whether an external recommendation provider is configured.
     pub provider_enabled: bool,
     /// Configured sources available for their own collection.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "known_providers")]
     pub providers: Vec<PicksProvider>,
     /// Whether the library or personal profile has input for recommendations.
     pub has_taste: bool,
@@ -305,8 +321,7 @@ impl Client {
         provider: PicksProvider,
     ) -> Result<PersonalPicks, Error> {
         let mut url = self.address.endpoint("me/discovery/personal-picks");
-        url.query_pairs_mut()
-            .append_pair("provider", provider.query_value());
+        url.query_pairs_mut().append_pair("provider", provider.id());
         self.transport
             .send(Method::GET, url, Some(&session.access_token), None)
             .await?

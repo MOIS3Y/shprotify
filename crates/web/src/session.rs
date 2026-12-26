@@ -308,7 +308,7 @@ pub(crate) fn AccountPage() -> Element {
                             dd { "{email}" }
                         }
                         crate::i18n::LanguagePicker {}
-                        if connection.capabilities().gravatar_enabled {
+                        if connection.capabilities().features.profile.gravatar {
                             AvatarPreference {}
                         }
                     }
@@ -345,7 +345,7 @@ pub(crate) fn AccountPage() -> Element {
                 if editing() {
                     profile::EditProfile {
                         account: account.clone(),
-                        gravatar: connection.capabilities().gravatar_enabled,
+                        gravatar: connection.capabilities().features.profile.gravatar,
                         on_close: move |_| editing.set(false),
                     }
                 }

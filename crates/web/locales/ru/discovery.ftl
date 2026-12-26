@@ -10,7 +10,6 @@ discovery-listenbrainz-intro = Исследуйте жанры вместе с L
 discovery-trending-intro = Редакционные плейлисты Deezer.
 discovery-personal-picks = Персональная подборка
 discovery-picks-intro = Музыка за пределами вашей медиатеки, подобранная для вас.
-discovery-enable-source = Попросите администратора включить внешние рекомендации и проверить доступные источники.
 discovery-mixes = Миксы
 discovery-view-mix = Открыть микс
 discovery-external-recommendations = Внешние рекомендации

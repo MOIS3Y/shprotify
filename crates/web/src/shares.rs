@@ -46,7 +46,7 @@ pub(crate) fn ShareButton(
         .connection
         .read()
         .as_ref()
-        .is_some_and(|c| c.capabilities().sharing.enabled)
+        .is_some_and(|c| c.capabilities().features.sharing.enabled)
     {
         return rsx! {};
     }
@@ -119,7 +119,7 @@ fn ShareEditor(
     let Some((_, connection)) = app.snapshot() else {
         return rsx! {};
     };
-    let policy = connection.capabilities().sharing.clone();
+    let policy = connection.capabilities().features.sharing.clone();
     let edit = existing.as_ref().map(|link| link.id);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
@@ -216,7 +216,7 @@ fn ShareEditor(
                                     .set(
                                         link
                                             .url(
-                                                &connection.capabilities().sharing,
+                                                &connection.capabilities().features.sharing,
                                                 connection.address(),
                                             ),
                                     )
@@ -305,7 +305,7 @@ pub(crate) fn SharedLinksPage() -> Element {
     let Some((_, connection)) = app.snapshot() else {
         return rsx! {};
     };
-    let policy = &connection.capabilities().sharing;
+    let policy = &connection.capabilities().features.sharing;
     use_effect(move || {
         if let Some(Some(Ok((page, start, limit)))) = query.read().as_ref()
             && page.items.is_empty()

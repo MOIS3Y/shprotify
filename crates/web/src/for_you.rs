@@ -146,6 +146,12 @@ impl Mix {
 /// Use the entry route to select the initial shelf of recommendations.
 #[component]
 pub(crate) fn ForYouPage(#[props(default)] beyond: bool) -> Element {
+    let app: AppState = use_context();
+    let Some((_, connection)) = app.snapshot() else {
+        return rsx! {};
+    };
+    let sections = connection.discovery_sections();
+    let beyond = beyond && sections.any();
     rsx! {
         section { class: "for-you-page",
             h1 { {tr("nav-for-you")} }
@@ -154,12 +160,16 @@ pub(crate) fn ForYouPage(#[props(default)] beyond: bool) -> Element {
                     TabTrigger { value: "library", index: 0usize, id: "for-you-library-tab",
                         {tr("history-from-your-library")}
                     }
-                    TabTrigger { value: "beyond", index: 1usize, id: "for-you-beyond-tab",
-                        {tr("history-beyond-your-library")}
+                    if sections.any() {
+                        TabTrigger { value: "beyond", index: 1usize, id: "for-you-beyond-tab",
+                            {tr("history-beyond-your-library")}
+                        }
                     }
                 }
-                TabContent { value: "beyond", index: 1usize, class: "for-you-panel", aria_labelledby: "for-you-beyond-tab",
-                    crate::external_discovery::BeyondLibrary {}
+                if sections.any() {
+                    TabContent { value: "beyond", index: 1usize, class: "for-you-panel", aria_labelledby: "for-you-beyond-tab",
+                        crate::external_discovery::BeyondLibrary { sections }
+                    }
                 }
                 TabContent { value: "library", index: 0usize, class: "for-you-panel", aria_labelledby: "for-you-library-tab",
                     WaveCard {}
@@ -174,7 +184,7 @@ pub(crate) fn ForYouPage(#[props(default)] beyond: bool) -> Element {
                             MixPreview { mix: Mix::Daily }
                         }
                     }
-                    MoodShelf {}
+                    if connection.mood_mixes() { MoodShelf {} }
                     genres::GenreShelf {}
                 }
             }
@@ -212,11 +222,6 @@ fn WaveCard() -> Element {
             }
         }
     }
-}
-
-/// Resolve mood URLs to the same mix component used by personal selections.
-pub(crate) fn mood_by_slug(slug: &str) -> Option<Mood> {
-    Mood::ALL.into_iter().find(|mood| mood.slug() == slug)
 }
 
 /// Keep mood analysis status distinct from a genuinely empty track list.

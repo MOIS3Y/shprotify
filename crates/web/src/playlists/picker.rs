@@ -107,7 +107,7 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
         let recordings = match target {
             PlaylistTarget::Recording(id) => vec![id],
             PlaylistTarget::Catalog(group) => {
-                let maximum = connection.capabilities().collection_limit;
+                let maximum = connection.capabilities().limits.collection;
                 let result = app.check(
                     revision,
                     group.recording_ids(&connection, maximum, |_| true).await,

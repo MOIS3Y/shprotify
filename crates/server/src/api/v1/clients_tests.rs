@@ -458,9 +458,22 @@ async fn private_catalog_requires_auth_and_capabilities_stay_public() {
     let (_, _, cap) =
         request(&f, "GET", "/api/v1/capabilities", None, None).await;
     assert_eq!(cap["api_version"], "v1");
-    assert_eq!(cap["browser_sessions_enabled"], true);
+    assert_eq!(cap["features"]["auth"]["browser_sessions"], true);
     assert_eq!(cap["server_version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(cap["pagination"]["maximum"], 100);
+    assert_eq!(cap["limits"]["pagination"]["maximum"], 100);
+    let features = &cap["features"];
+    assert_eq!(features["discovery"]["enabled"], false);
+    assert_eq!(features["discovery"]["charts"]["apple_music"], false);
+    assert_eq!(features["discovery"]["trending"]["deezer"], false);
+    assert_eq!(
+        features["discovery"]["personal_picks"]["listenbrainz"],
+        false
+    );
+    assert_eq!(features["audio_analysis"]["mood"], false);
+    let moods = &features["recommendations"]["mood_mixes"];
+    assert_eq!(moods["calm"], false);
+    assert!(moods.as_object().unwrap().values().all(|v| v == false));
+    assert!(cap.get("youtube_imports_enabled").is_none());
     assert!(!cap.to_string().contains("managed"));
     assert_eq!(
         request(&f, "GET", "/api/v1/health", None, None).await.0,

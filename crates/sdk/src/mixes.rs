@@ -89,6 +89,12 @@ impl Mood {
         Self::Romantic,
     ];
 
+    /// Resolve a supported URL or shelf identifier.
+    #[must_use]
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mood| mood.slug() == slug)
+    }
+
     /// Stable URL segment for this mood.
     #[must_use]
     pub const fn slug(self) -> &'static str {
@@ -142,6 +148,24 @@ pub struct MoodShelfItem {
     /// Availability and ordered tracks.
     #[serde(flatten)]
     pub mix: MoodMix,
+}
+
+/// A future mood may share the shelf with familiar ones. Decode its
+/// identifier separately so it does not invalidate the entire shelf.
+#[derive(Deserialize)]
+struct ShelfEntry {
+    mood: String,
+    #[serde(flatten)]
+    mix: MoodMix,
+}
+
+impl ShelfEntry {
+    fn supported(self) -> Option<MoodShelfItem> {
+        Some(MoodShelfItem {
+            mood: Mood::from_slug(&self.mood)?,
+            mix: self.mix,
+        })
+    }
 }
 
 impl Client {
@@ -218,7 +242,14 @@ impl Client {
         &self,
         session: &Credential,
     ) -> Result<Vec<MoodShelfItem>, Error> {
-        self.get("me/discovery/moods", Some(session)).await?.json()
+        let entries: Vec<ShelfEntry> = self
+            .get("me/discovery/moods", Some(session))
+            .await?
+            .json()?;
+        Ok(entries
+            .into_iter()
+            .filter_map(ShelfEntry::supported)
+            .collect())
     }
 
     /// Read today's saved selection for the signed-in account.
@@ -251,4 +282,24 @@ impl Client {
             .json()?;
         Ok(mix.items)
     }
+}
+
+#[test]
+fn shelf_ignores_unknown_moods_but_checks_track_lists() {
+    let rows: Vec<ShelfEntry> = serde_json::from_str(
+        r#"[
+        {"mood":"new","status":"ready","items":[]},
+        {"mood":"calm","status":"ready","items":[]}
+    ]"#,
+    )
+    .unwrap();
+    let mut items = rows.into_iter().filter_map(ShelfEntry::supported);
+    assert!(items.next().unwrap().mood == Mood::Calm);
+    assert!(items.next().is_none());
+    assert!(
+        serde_json::from_str::<ShelfEntry>(
+            r#"{"mood":"calm","status":"ready","items":false}"#
+        )
+        .is_err()
+    );
 }

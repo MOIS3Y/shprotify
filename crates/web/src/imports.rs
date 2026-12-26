@@ -61,11 +61,8 @@ pub(crate) fn YoutubePage(history_only: bool) -> Element {
         .read()
         .as_ref()
         .map(|connection| {
-            (
-                connection.capabilities().youtube_imports_enabled,
-                connection.capabilities().upload_limit_bytes.is_some(),
-                connection.capabilities().link_imports_enabled,
-            )
+            let sources = &connection.capabilities().features.imports.sources;
+            (sources.youtube, sources.files, sources.links)
         })
         .unwrap_or_default();
     let mut refresh = use_signal(|| 0u64);
@@ -414,7 +411,7 @@ fn FormatSelect(
                 .read()
                 .as_ref()
                 .map_or_else(ImportFormat::default, |connection| {
-                    connection.capabilities().import_format
+                    connection.capabilities().features.imports.format
                 })
         }))
     });

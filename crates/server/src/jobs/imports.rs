@@ -119,6 +119,14 @@ impl ImportService {
         self.accepting() && self.0.config.youtube.enabled
     }
 
+    /// At least one configured source can accept new jobs. Temporary
+    /// storage failures are checked separately when starting a job.
+    pub(crate) fn enabled(&self) -> bool {
+        self.youtube_enabled()
+            || self.links_enabled()
+            || self.upload_limit().is_some()
+    }
+
     /// Whether this instance accepts new direct-link import jobs.
     pub(crate) fn links_enabled(&self) -> bool {
         self.accepting() && self.0.config.links.enabled

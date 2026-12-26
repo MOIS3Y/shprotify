@@ -380,7 +380,7 @@ fn GenreDetail(id: i64) -> Element {
 
 #[component]
 fn MoodMix(mood: String) -> Element {
-    if let Some(mood) = for_you::mood_by_slug(&mood) {
+    if let Some(mood) = shprotify_core::Mood::from_slug(&mood) {
         rsx! { for_you::MixPage { mix: player::Mix::Mood(mood) } }
     } else {
         rsx! { for_you::ForYouPage {} }

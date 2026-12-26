@@ -96,17 +96,14 @@ pub(super) fn SourceChooser(
     on_ready: EventHandler<(i64, ImportReview)>,
 ) -> Element {
     let app: AppState = use_context();
-    let caps = app
-        .connection
-        .read()
-        .as_ref()
-        .map(|connection| connection.capabilities().clone());
-    let youtube = caps
-        .as_ref()
-        .is_some_and(|caps| caps.youtube_imports_enabled);
+    let caps =
+        app.connection.read().as_ref().map(|connection| {
+            connection.capabilities().features.imports.clone()
+        });
+    let youtube = caps.as_ref().is_some_and(|caps| caps.sources.youtube);
     let limit = caps.as_ref().and_then(|caps| caps.upload_limit_bytes);
-    let links = caps.as_ref().is_some_and(|caps| caps.link_imports_enabled);
-    let format = use_signal(|| caps.as_ref().map(|caps| caps.import_format));
+    let links = caps.as_ref().is_some_and(|caps| caps.sources.links);
+    let format = use_signal(|| caps.as_ref().map(|caps| caps.format));
     let mut kind = use_signal(|| {
         if limit.is_some() {
             SourceKind::File

@@ -432,9 +432,9 @@ fn SharedMix(
         .as_ref()
         .and_then(|connection| connection.account())
         .is_some_and(|account| account.role == "admin");
-    let audio_enabled = connection.as_ref().is_some_and(|connection| {
-        connection.capabilities().youtube_imports_enabled
-    });
+    let audio_enabled = connection
+        .as_ref()
+        .is_some_and(|connection| connection.discovery_playback());
     let playing = player.shared_playing(&id);
     let play_id = id.clone();
     let refresh_id = id.clone();

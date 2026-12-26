@@ -39,7 +39,7 @@
 Чтобы подгрузить данные видимых строк одним запросом, используйте
 `GET /api/v1/recordings/batch?ids=12,34,56`. Для реакций подойдёт
 `POST /api/v1/me/recordings/reactions` с телом
-`{"recording_ids":[12,34,56]}`. Число ID ограничено `batch_limit`
+`{"recording_ids":[12,34,56]}`. Число ID ограничено `limits.batch`
 из capabilities. ID и версии передаются как 64-битные целые.
 В JavaScript учитывайте предел точности обычного `Number`.
 

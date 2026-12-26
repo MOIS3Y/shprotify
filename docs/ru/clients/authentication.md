@@ -31,7 +31,7 @@ Authorization: Bearer TOKEN
 
 ## Сессия Web на одном адресе с API
 
-Если в `/api/v1/capabilities` поле `browser_sessions_enabled` равно
+Если в `/api/v1/capabilities` поле `features.auth.browser_sessions` равно
 `true`, Web может использовать `/api/v1/auth/session` с cookies
 на том же origin. Для нативных клиентов и запросов с другого origin
 используйте Bearer.

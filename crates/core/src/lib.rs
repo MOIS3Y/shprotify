@@ -24,7 +24,7 @@
 //! ) -> Result<Connection, Error> {
 //!     let mut server = Connection::connect(address).await?;
 //!     server.sign_in(name, password).await?;
-//!     let limit = server.capabilities().pagination.default;
+//!     let limit = server.capabilities().limits.pagination.default;
 //!     let page = server.releases(limit, 0).await?;
 //!     for release in page.items {
 //!         println!("{}", release.title);
@@ -50,6 +50,7 @@
 mod admin;
 mod catalog;
 mod discovery;
+mod features;
 mod imports;
 mod media;
 mod personal;
@@ -59,6 +60,7 @@ mod shares;
 
 use shprotify_sdk::Client;
 
+pub use features::DiscoverySections;
 pub use player::{Listening, PlaybackOrder, Repeat, story_excerpt};
 pub use playlists::PlaylistSnapshot;
 pub use shprotify_sdk::{
@@ -149,7 +151,7 @@ pub use shprotify_sdk::{
 #[derive(Clone)]
 pub struct Connection {
     client: Client,
-    capabilities: Capabilities,
+    capabilities: std::sync::Arc<Capabilities>,
     session: Option<(Credential, Account)>,
 }
 
@@ -166,7 +168,7 @@ impl Connection {
         let capabilities = client.capabilities().await?;
         Ok(Self {
             client,
-            capabilities,
+            capabilities: capabilities.into(),
             session: None,
         })
     }

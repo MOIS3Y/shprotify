@@ -7,6 +7,7 @@ mod audio_analysis;
 mod audio_files;
 mod automation;
 mod avatar;
+mod capabilities;
 mod clients;
 mod configuration;
 mod discovery;
@@ -88,6 +89,7 @@ pub(super) fn router(
     pool: &sqlx::SqlitePool,
     services: Services,
 ) -> OpenApiRouter {
+    let policy = capabilities::router(&services);
     let Services {
         web: _,
         configuration,
@@ -102,9 +104,7 @@ pub(super) fn router(
         clients: client_settings,
         removals: removal_service,
     } = services;
-    let imports_enabled = imports_service.youtube_enabled()
-        || imports_service.links_enabled()
-        || imports_service.upload_limit().is_some();
+    let imports_enabled = imports_service.enabled();
     let disk = imports_service.disk();
     let mut media_roots = scans.roots().as_ref().clone();
     if let Some(root) = imports_service.media_root() {
@@ -139,20 +139,7 @@ pub(super) fn router(
     );
     OpenApiRouter::new()
         .merge(configuration::router(pool.clone(), configuration))
-        .merge(clients::router(
-            &client_settings,
-            imports_service.youtube_enabled(),
-            imports_service.links_enabled(),
-            imports_service.format(),
-            imports_service.upload_limit(),
-            automation_config.enabled(),
-            clients::LibraryFeatures {
-                external: !scans.roots().is_empty(),
-                audio_analysis: audio_analysis.enabled(),
-                metadata: metadata_service.enabled(),
-                acoustid: metadata_service.acoustid_enabled(),
-            },
-        ))
+        .merge(policy)
         .merge(catalog)
         .merge(lyrics::router(pool.clone(), lyrics.clone()))
         .merge(audio_analysis::mixes(pool.clone(), audio_analysis.clone()))

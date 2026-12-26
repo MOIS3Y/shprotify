@@ -401,7 +401,7 @@ impl Client {
 
     /// Resolve a batch of distinct positive recording IDs.
     ///
-    /// Observe [`crate::Capabilities::batch_limit`]. Missing recordings
+    /// Observe [`crate::capabilities::Limits::batch`]. Missing recordings
     /// appear in [`RecordingBatch::missing_ids`]. Match results by ID
     /// before reconstructing an order that includes repeated recordings.
     ///

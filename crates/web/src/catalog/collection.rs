@@ -33,7 +33,12 @@ impl CatalogGroup {
         maximum: usize,
         accepts: impl Fn(&Recording) -> bool,
     ) -> Result<Option<Vec<i64>>, Error> {
-        let limit = connection.capabilities().pagination.maximum.clamp(1, 100);
+        let limit = connection
+            .capabilities()
+            .limits
+            .pagination
+            .maximum
+            .clamp(1, 100);
         let mut offset = 0;
         let mut ids = Vec::new();
         loop {

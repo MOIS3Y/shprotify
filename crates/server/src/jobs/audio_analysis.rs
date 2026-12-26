@@ -208,6 +208,16 @@ impl AnalysisService {
         self.neural.as_ref().map(|analyzer| &analyzer.keys)
     }
 
+    /// The active model set includes a mood classifier.
+    pub(crate) fn mood_enabled(&self) -> bool {
+        self.models().is_some_and(|keys| keys.mood.is_some())
+    }
+
+    /// Apply the same per-mood overrides as the authenticated shelf.
+    pub(crate) fn mood_visible(&self, mood: Mood) -> bool {
+        self.moods.policy(mood).enabled
+    }
+
     /// Read one mix, including the status of explicitly hidden mixes.
     pub(crate) async fn mood(
         &self,
@@ -222,13 +232,11 @@ impl AnalysisService {
     ) -> Result<Vec<MoodShelfItem>, sqlx::Error> {
         let context = self.mood_context().await?;
         let mut items = Vec::new();
-        for mood in Mood::ALL {
-            if self.moods.policy(mood).enabled {
-                items.push(MoodShelfItem {
-                    mood,
-                    mix: self.mood_in(mood, context).await?,
-                });
-            }
+        for mood in Mood::ALL.into_iter().filter(|m| self.mood_visible(*m)) {
+            items.push(MoodShelfItem {
+                mood,
+                mix: self.mood_in(mood, context).await?,
+            });
         }
         Ok(items)
     }
@@ -321,9 +329,7 @@ impl AnalysisService {
             enabled: self.config.enabled,
             max_audio_seconds: self.config.max_audio_seconds,
             neural_enabled: self.models().is_some(),
-            mood_enabled: self
-                .models()
-                .is_some_and(|keys| keys.mood.is_some()),
+            mood_enabled: self.mood_enabled(),
             latest: db::audio_analysis::latest(&self.database.pool).await?,
         })
     }

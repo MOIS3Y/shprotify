@@ -391,7 +391,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
     let open_metadata = use_callback(move |()| edit.set(true));
     let analysis_enabled =
         app.connection.read().as_ref().is_some_and(|connection| {
-            connection.capabilities().audio_analysis_enabled
+            connection.capabilities().features.audio_analysis.enabled
         });
     let editable = can_edit(app);
     let mut query = use_catalog(move |connection, _| {
@@ -401,7 +401,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
     let mut similar = use_catalog(move |connection, _| {
         let id = id();
         async move {
-            if connection.capabilities().audio_analysis_enabled {
+            if connection.capabilities().features.audio_analysis.enabled {
                 connection.similar_tracks(id).await
             } else {
                 Ok(SimilarTracks {

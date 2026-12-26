@@ -426,11 +426,11 @@ fn WishlistActions(
         .as_ref()
         .filter(|_| can_acquire)
         .map(|connection| {
-            let limits = connection.capabilities();
+            let imports = &connection.capabilities().features.imports;
             (
-                limits.youtube_imports_enabled,
-                limits.link_imports_enabled,
-                limits.upload_limit_bytes,
+                imports.sources.youtube,
+                imports.sources.links,
+                imports.upload_limit_bytes,
             )
         })
         .unwrap_or_default();

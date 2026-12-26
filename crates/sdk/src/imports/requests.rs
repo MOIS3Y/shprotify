@@ -185,8 +185,8 @@ impl Client {
 
     /// Upload audio with the default encoding and return the processing job.
     ///
-    /// Check [`crate::Capabilities::upload_limit_bytes`] before sending
-    /// the file. The upload body is a byte vector on native targets and a
+    /// Check [`crate::capabilities::ImportFeatures::upload_limit_bytes`]
+    /// before sending the file. The body is a byte vector on native and a
     /// browser blob on WebAssembly.
     ///
     /// # Errors

@@ -15,10 +15,19 @@ API="$SERVER/api/v1"
 curl -fsS "$API/capabilities"
 ```
 
-This request works before sign-in. The response includes the server
-and API versions, page sizes and batch limits. Check `link_imports_enabled`
-and `youtube_imports_enabled` separately. The administrator can enable
-either import method independently.
+This request works before sign-in. The root contains the API and server
+versions. Read request bounds from `limits` and server policy from
+`features`. For example, check `files`, `links` and `youtube` independently
+under `features.imports.sources`.
+
+For external collections check supported sources in each group, such as
+`features.discovery.charts.apple_music`. Check `features.discovery.playback`
+separately for audio preparation on saved recommendations.
+`features.lyrics.providers` covers external lyrics lookup only.
+
+Ignore unfamiliar fields and provider IDs. A missing switch is unknown.
+Even when a switch is `true`, handle permission errors and temporary
+provider outages.
 
 ## 2. Sign in and check the account
 

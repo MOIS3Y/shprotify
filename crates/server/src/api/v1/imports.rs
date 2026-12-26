@@ -1314,9 +1314,18 @@ mod tests {
         let (app, alice, _) = app(&f).await;
         let (_, _, capabilities) =
             call(&app, "GET", "/api/v1/capabilities", "", None).await;
-        assert_eq!(capabilities["youtube_imports_enabled"], false);
-        assert!(capabilities["upload_limit_bytes"].is_null());
-        assert_eq!(capabilities["link_imports_enabled"], true);
+        assert_eq!(
+            capabilities["features"]["imports"]["sources"]["youtube"],
+            false
+        );
+        assert!(
+            capabilities["features"]["imports"]["upload_limit_bytes"]
+                .is_null()
+        );
+        assert_eq!(
+            capabilities["features"]["imports"]["sources"]["links"],
+            true
+        );
         let upload =
             Request::post("/api/v1/me/imports/uploads?filename=test.wav")
                 .header(header::AUTHORIZATION, format!("Bearer {alice}"))

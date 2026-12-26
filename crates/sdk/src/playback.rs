@@ -191,7 +191,7 @@ impl Client {
     /// `recording_ids` can contain repeated IDs. `selection` is an optional
     /// one-based index in the replacement order. Pass a zero `position_ms`
     /// when clearing the selection. The server advertises the maximum queue
-    /// length in [`crate::Capabilities::collection_limit`].
+    /// length in [`crate::capabilities::Limits::collection`].
     ///
     /// # Errors
     ///

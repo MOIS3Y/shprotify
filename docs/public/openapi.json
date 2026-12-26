@@ -112,6 +112,29 @@
         ],
         "type": "string"
       },
+      "AnalysisFeatures": {
+        "description": "Local analysis policy, independent of indexing progress.",
+        "properties": {
+          "enabled": {
+            "description": "Local analysis and track similarity.",
+            "type": "boolean"
+          },
+          "mood": {
+            "description": "An active mood classifier.",
+            "type": "boolean"
+          },
+          "neural": {
+            "description": "An active neural embedding model.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "neural",
+          "mood"
+        ],
+        "type": "object"
+      },
       "AnalysisJob": {
         "description": "Progress of one incremental analysis run, counted by distinct audio hash.",
         "properties": {
@@ -750,6 +773,32 @@
         },
         "type": "object"
       },
+      "AuthFeatures": {
+        "description": "Browser authentication policy.",
+        "properties": {
+          "browser_sessions": {
+            "description": "Same-origin sessions backed by HttpOnly cookies.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "browser_sessions"
+        ],
+        "type": "object"
+      },
+      "AutomationFeatures": {
+        "description": "Interval scheduling policy.",
+        "properties": {
+          "enabled": {
+            "description": "At least one interval is configured.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object"
+      },
       "AutomationStatus": {
         "description": "Storage verification has its own status under /library/storage.",
         "properties": {
@@ -971,108 +1020,30 @@
         "type": "string"
       },
       "Capabilities": {
-        "description": "Immutable subset of server policy useful before a client signs in.",
+        "description": "Versioned public contract, available before authentication.",
         "properties": {
-          "acoustid_enabled": {
-            "description": "Whether administrators may identify tracks by audio.",
-            "type": "boolean"
-          },
           "api_version": {
-            "description": "Public API namespace, independent of package version.",
+            "description": "Public API namespace, independent of the package version.",
             "type": "string"
           },
-          "audio_analysis_enabled": {
-            "description": "Local audio analysis and similarity are available.",
-            "type": "boolean"
+          "features": {
+            "$ref": "#/components/schemas/Features",
+            "description": "Effective policy for each client feature."
           },
-          "automation_enabled": {
-            "description": "Whether interval automation is enabled.",
-            "type": "boolean"
-          },
-          "batch_limit": {
-            "description": "Maximum distinct IDs in either recording or reaction batch reads.",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "browser_sessions_enabled": {
-            "description": "Same-origin Web sessions backed by HttpOnly cookies.",
-            "type": "boolean"
-          },
-          "collection_limit": {
-            "description": "Maximum persisted queue or playlist length.",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "external_library_enabled": {
-            "description": "At least one external library folder is configured.",
-            "type": "boolean"
-          },
-          "gravatar_enabled": {
-            "description": "Whether accounts may opt into Gravatar.",
-            "type": "boolean"
-          },
-          "import_format": {
-            "$ref": "#/components/schemas/ImportFormat",
-            "description": "Configured default encoding for imports."
-          },
-          "link_imports_enabled": {
-            "description": "Whether direct audio links can be imported.",
-            "type": "boolean"
-          },
-          "metadata_enabled": {
-            "description": "Whether administrators can query MusicBrainz and Cover Art Archive.",
-            "type": "boolean"
-          },
-          "pagination": {
-            "$ref": "#/components/schemas/PageLimits",
-            "description": "Default and maximum catalog page sizes."
-          },
-          "playback_ticket_ttl_seconds": {
-            "description": "Lifetime of a newly issued media URL; parent expiry may shorten it.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
+          "limits": {
+            "$ref": "#/components/schemas/Limits",
+            "description": "Request bounds and media ticket lifetime."
           },
           "server_version": {
-            "description": "Server package version for diagnostics.",
+            "description": "Server release for diagnostics.",
             "type": "string"
-          },
-          "sharing": {
-            "$ref": "#/components/schemas/SharingConfig",
-            "description": "Public link policy. Ordinary catalog reads always require sign-in."
-          },
-          "upload_limit_bytes": {
-            "description": "Maximum bytes for local import, or null when disabled.",
-            "format": "int64",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "youtube_imports_enabled": {
-            "description": "Whether YouTube imports and recommendation playback are enabled.",
-            "type": "boolean"
           }
         },
         "required": [
-          "sharing",
-          "browser_sessions_enabled",
           "api_version",
           "server_version",
-          "external_library_enabled",
-          "metadata_enabled",
-          "acoustid_enabled",
-          "gravatar_enabled",
-          "pagination",
-          "batch_limit",
-          "collection_limit",
-          "playback_ticket_ttl_seconds",
-          "youtube_imports_enabled",
-          "link_imports_enabled",
-          "import_format",
-          "automation_enabled",
-          "audio_analysis_enabled"
+          "limits",
+          "features"
         ],
         "type": "object"
       },
@@ -1689,6 +1660,68 @@
         },
         "required": [
           "url"
+        ],
+        "type": "object"
+      },
+      "DiscoveryFeatures": {
+        "description": "External sources by use case, keyed by stable provider identifiers.",
+        "properties": {
+          "charts": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "Country chart sources.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "enabled": {
+            "description": "At least one supported collection can request new recommendations.",
+            "type": "boolean"
+          },
+          "genre_mixes": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "External genre selection sources.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "personal_picks": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "Personalized recommendation sources.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "playback": {
+            "description": "Audio preparation for recommendations, including saved selections.",
+            "type": "boolean"
+          },
+          "trending": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "Trending playlist sources.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "enabled",
+          "playback",
+          "personal_picks",
+          "charts",
+          "trending",
+          "genre_mixes"
         ],
         "type": "object"
       },
@@ -2440,6 +2473,69 @@
         "required": [
           "release",
           "added_at"
+        ],
+        "type": "object"
+      },
+      "Features": {
+        "description": "Clients should ignore unfamiliar fields and provider identifiers.",
+        "properties": {
+          "audio_analysis": {
+            "$ref": "#/components/schemas/AnalysisFeatures",
+            "description": "Local analysis and active models."
+          },
+          "auth": {
+            "$ref": "#/components/schemas/AuthFeatures",
+            "description": "Supported login options."
+          },
+          "automation": {
+            "$ref": "#/components/schemas/AutomationFeatures",
+            "description": "Scheduled jobs."
+          },
+          "discovery": {
+            "$ref": "#/components/schemas/DiscoveryFeatures",
+            "description": "External collections and playback."
+          },
+          "imports": {
+            "$ref": "#/components/schemas/ImportFeatures",
+            "description": "Accepted sources and upload policy."
+          },
+          "library": {
+            "$ref": "#/components/schemas/LibraryFeatures",
+            "description": "Catalog sources."
+          },
+          "lyrics": {
+            "$ref": "#/components/schemas/LyricsFeatures",
+            "description": "Remote lyrics sources."
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/MetadataFeatures",
+            "description": "Administrator metadata tools."
+          },
+          "profile": {
+            "$ref": "#/components/schemas/ProfileFeatures",
+            "description": "Account preferences."
+          },
+          "recommendations": {
+            "$ref": "#/components/schemas/RecommendationFeatures",
+            "description": "Local music selections."
+          },
+          "sharing": {
+            "$ref": "#/components/schemas/SharingConfig",
+            "description": "Public link policy."
+          }
+        },
+        "required": [
+          "auth",
+          "library",
+          "profile",
+          "sharing",
+          "metadata",
+          "imports",
+          "audio_analysis",
+          "recommendations",
+          "discovery",
+          "lyrics",
+          "automation"
         ],
         "type": "object"
       },
@@ -3310,6 +3406,38 @@
         ],
         "type": "object"
       },
+      "ImportFeatures": {
+        "description": "Acquisition policy for new jobs.",
+        "properties": {
+          "enabled": {
+            "description": "At least one import source is enabled.",
+            "type": "boolean"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ImportFormat",
+            "description": "Default encoding for imports without an explicit format."
+          },
+          "sources": {
+            "$ref": "#/components/schemas/ImportSources",
+            "description": "Source switches include the global and storage settings."
+          },
+          "upload_limit_bytes": {
+            "description": "Maximum bytes per device upload, or null when disabled.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "format",
+          "sources"
+        ],
+        "type": "object"
+      },
       "ImportFormat": {
         "description": "Requested encoding for a managed download.",
         "enum": [
@@ -3576,6 +3704,29 @@
         ],
         "type": "string"
       },
+      "ImportSources": {
+        "description": "Independent ways to acquire music.",
+        "properties": {
+          "files": {
+            "description": "Upload files from this device.",
+            "type": "boolean"
+          },
+          "links": {
+            "description": "Import direct audio links.",
+            "type": "boolean"
+          },
+          "youtube": {
+            "description": "Search and import from YouTube.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "files",
+          "links",
+          "youtube"
+        ],
+        "type": "object"
+      },
       "InitializeStorage": {
         "additionalProperties": false,
         "properties": {
@@ -3827,6 +3978,19 @@
         ],
         "type": "object"
       },
+      "LibraryFeatures": {
+        "description": "Catalog source policy.",
+        "properties": {
+          "external": {
+            "description": "At least one external music folder is configured.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "external"
+        ],
+        "type": "object"
+      },
       "LibraryStats": {
         "description": "Counts of the common catalog, without personal data or filesystem paths.",
         "properties": {
@@ -3862,6 +4026,38 @@
           "recordings",
           "recordings_with_audio",
           "audio_files"
+        ],
+        "type": "object"
+      },
+      "Limits": {
+        "description": "Shared API limits. Endpoints may impose tighter bounds.",
+        "properties": {
+          "batch": {
+            "description": "Maximum distinct IDs in a recording or reaction batch.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "collection": {
+            "description": "Maximum tracks in a persisted queue or playlist.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/PageLimits",
+            "description": "Default and maximum catalog page sizes."
+          },
+          "playback_ticket_ttl_seconds": {
+            "description": "Lifetime of a media URL in seconds, subject to parent expiry.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pagination",
+          "batch",
+          "collection",
+          "playback_ticket_ttl_seconds"
         ],
         "type": "object"
       },
@@ -4094,6 +4290,25 @@
           }
         ]
       },
+      "LyricsFeatures": {
+        "description": "Local lyrics remain available independently of online providers.",
+        "properties": {
+          "providers": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "External providers allowed to receive track metadata.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "providers"
+        ],
+        "type": "object"
+      },
       "LyricsSource": {
         "enum": [
           "local",
@@ -4322,6 +4537,24 @@
         ],
         "type": "object"
       },
+      "MetadataFeatures": {
+        "description": "Metadata enrichment policy.",
+        "properties": {
+          "acoustid": {
+            "description": "Acoustic identification.",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "MusicBrainz and Cover Art Archive lookups.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "acoustid"
+        ],
+        "type": "object"
+      },
       "MetadataJob": {
         "description": "Persisted administrative job snapshot, independent of scan admission.",
         "properties": {
@@ -4547,7 +4780,7 @@
         "type": "object"
       },
       "PageLimits": {
-        "description": "Advertised bounds match the shared catalog pagination contract.",
+        "description": "Catalog pagination bounds.",
         "properties": {
           "default": {
             "description": "Page size when omitted.",
@@ -5006,6 +5239,19 @@
         ],
         "type": "object"
       },
+      "ProfileFeatures": {
+        "description": "Optional profile integrations.",
+        "properties": {
+          "gravatar": {
+            "description": "Accounts can opt into Gravatar.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "gravatar"
+        ],
+        "type": "object"
+      },
       "ProfileInput": {
         "additionalProperties": false,
         "description": "Complete editable profile. Null or omitted contact fields clear them.",
@@ -5375,6 +5621,25 @@
           "feedback",
           "score",
           "reasons"
+        ],
+        "type": "object"
+      },
+      "RecommendationFeatures": {
+        "description": "Availability of local recommendation features.",
+        "properties": {
+          "mood_mixes": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "Stable mood slugs. Requires an active classifier and a visible mix.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "mood_mixes"
         ],
         "type": "object"
       },
@@ -9301,7 +9566,7 @@
             "description": "Client capabilities and startup policy"
           }
         },
-        "summary": "Discover safe server policy without exposing paths or provider secrets.",
+        "summary": "Discover public server policy without contacting external services.",
         "tags": [
           "System"
         ]

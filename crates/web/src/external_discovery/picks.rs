@@ -117,10 +117,11 @@ fn CollectionHeading(
 ) -> Element {
     let app: AppState = use_context();
     let player: Player = use_context();
-    let audio_enabled =
-        app.connection.read().as_ref().is_some_and(|connection| {
-            connection.capabilities().youtube_imports_enabled
-        });
+    let audio_enabled = app
+        .connection
+        .read()
+        .as_ref()
+        .is_some_and(|connection| connection.discovery_playback());
     let playing = player.picks_playing(feed_id);
     let mut pending = use_signal(|| None::<DiscoveryJob>);
     let mut submitting = use_signal(|| false);

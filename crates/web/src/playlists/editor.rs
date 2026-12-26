@@ -42,7 +42,7 @@ pub(super) fn PlaylistEditor(
             .filter(|id| seen.insert(*id))
             .collect();
         let mut recordings = HashMap::new();
-        let limit = connection.capabilities().batch_limit.clamp(1, 100);
+        let limit = connection.capabilities().limits.batch.clamp(1, 100);
         for chunk in ids.chunks(limit) {
             let batch = connection.recording_batch(chunk).await?;
             recordings.extend(

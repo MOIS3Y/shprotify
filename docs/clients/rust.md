@@ -20,7 +20,7 @@ async fn browse(
 ) -> Result<Connection, Error> {
     let mut server = Connection::connect(address).await?;
     server.sign_in(name, password).await?;
-    let limit = server.capabilities().pagination.default;
+    let limit = server.capabilities().limits.pagination.default;
     let page = server.releases(limit, 0).await?;
     for release in page.items {
         println!("{}", release.title);

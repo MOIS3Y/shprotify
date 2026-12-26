@@ -154,8 +154,8 @@ impl Favorites {
                 .filter(|id| !reactions.contains_key(id) && seen.insert(*id))
                 .collect()
         };
-        for chunk in
-            unknown.chunks(connection.capabilities().batch_limit.clamp(1, 100))
+        for chunk in unknown
+            .chunks(connection.capabilities().limits.batch.clamp(1, 100))
         {
             let response = app
                 .check(session, connection.recording_reactions(chunk).await);

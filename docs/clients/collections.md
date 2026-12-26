@@ -70,7 +70,7 @@ Here `current_position: 3` selects the **second** occurrence of recording
 To save selection or progress after setting the order, send
 `PUT /api/v1/me/queue/playback` with the current `version`,
 `current_position` and `position_ms`. Read the maximum size from
-`collection_limit` in capabilities.
+`limits.collection` in capabilities.
 
 The client starts playback, advances tracks and controls repeat.
 It records listening history separately.

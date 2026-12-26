@@ -293,7 +293,7 @@ impl Results {
             }
             EntityKind::Recording => {
                 let batch =
-                    connection.capabilities().batch_limit.clamp(1, 100);
+                    connection.capabilities().limits.batch.clamp(1, 100);
                 let page = connection
                     .favorites_filtered(limit.min(batch as i64), start, filter)
                     .await?;

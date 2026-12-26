@@ -67,7 +67,7 @@ impl Player {
         let tracks = connection
             .wave_tracks(&WaveRequest {
                 limit: LOOKAHEAD
-                    .min(connection.capabilities().collection_limit),
+                    .min(connection.capabilities().limits.collection),
                 formats: &formats,
                 exclude_ids: &[],
                 recent_ids: &[],
@@ -138,7 +138,7 @@ impl Player {
             .map(|item| item.recording_id)
             .collect();
         let position = ids.len() as i64;
-        let capacity = connection.capabilities().collection_limit;
+        let capacity = connection.capabilities().limits.collection;
         let room = capacity.saturating_sub(ids.len() + upcoming.len());
         let target = LOOKAHEAD.saturating_sub(upcoming.len()).min(room);
         let tracks = if upcoming.len() <= 2 && target > 0 {
