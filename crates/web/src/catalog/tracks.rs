@@ -7,8 +7,8 @@ use dioxus_primitives::tooltip::{Tooltip, TooltipContent, TooltipTrigger};
 use shprotify_core::{CatalogSort, EntityKind, Recording};
 
 use super::browse::{
-    BrowsePagination, CatalogSourceTabs, CompactSort, SortHeader,
-    TRACK_COLUMNS, TRACK_STATUS, track_sort_columns,
+    BrowsePagination, CatalogToolbar, SortHeader, TRACK_COLUMNS, TRACK_STATUS,
+    track_sort_columns,
 };
 use super::{
     BrowseQuery, CatalogCard, Cover, LayoutPicker, LayoutSection,
@@ -62,7 +62,13 @@ pub(crate) fn TracksPage(browse: BrowseQuery) -> Element {
                 h1 { {tr("nav-tracks")} }
                 LayoutPicker { section: LayoutSection::Tracks }
             }
-            CatalogSourceTabs { browse }
+            CatalogToolbar {
+                browse,
+                default_sort: CatalogSort::Title,
+                options: track_sort_columns(show_status)
+                    .map(|(field, label, _)| (field, tr(label)))
+                    .collect::<Vec<_>>(),
+            }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
                     EmptyState {
@@ -258,13 +264,6 @@ fn render_recordings<'a>(
     let current_id = player.current_recording();
     rsx! {
         div { class: "table-frame",
-            if let Some(browse) = browse {
-                CompactSort {
-                    browse,
-                    options: track_sort_columns(show_status)
-                        .map(|(field, label, _)| (field, tr(label))).collect::<Vec<_>>(),
-                }
-            }
             table {
                 class: if browse.is_some() { "catalog-table tracks-table library-tracks-table" }
                     else { "catalog-table tracks-table" },

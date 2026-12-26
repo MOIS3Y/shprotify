@@ -63,7 +63,7 @@
   min-height: 2rem;
   anchor-name: --track-menu-trigger;
 }
-.track-menu-popup {
+.track-menu-popup, .catalog-sort-popup {
   position: absolute;
   z-index: 4;
   inset-inline-end: 0;

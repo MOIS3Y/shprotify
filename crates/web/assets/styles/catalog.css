@@ -511,3 +511,36 @@ nav.catalog-pagination { margin-block: 1.35rem .25rem; }
 @media (width < 768px) {
   .header-search-form > input { font-size: 16px; }
 }
+
+.catalog-toolbar .catalog-source-tabs {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  border: 0;
+}
+.catalog-toolbar:has(nav) {
+  border-block-end: 1px solid var(--color-border);
+}
+.catalog-sort-menu {
+  position: relative;
+  margin-inline-start: auto;
+}
+.catalog-sort-trigger:is([data-active="true"], [aria-expanded="true"]) {
+  color: var(--color-accent);
+}
+.catalog-sort-popup {
+  min-width: 13rem;
+  max-height: 55dvh;
+  overflow-y: auto;
+}
+.catalog-sort-popup .track-menu-item {
+  box-sizing: border-box;
+  min-height: 2.4rem;
+  justify-content: space-between;
+}
+.catalog-sort-popup svg { color: var(--color-accent); }
+.catalog-sort-popup hr {
+  margin: .25rem;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+}

@@ -906,6 +906,15 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+        // A known past date catches accidental restamping within a second.
+        let stamped = sqlx::query(
+            "UPDATE recordings SET created_at=1 WHERE id=? AND created_at>1",
+        )
+        .bind(recording_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(stamped.rows_affected(), 1);
         let mut changed = bytes.clone();
         let title = changed
             .windows(12)
@@ -918,6 +927,13 @@ mod tests {
         let result = run_once(&pool, &music, false).await;
         assert_eq!(result.refreshed, 1);
         assert_eq!(result.unchanged, 0);
+        let added: Option<i64> =
+            sqlx::query_scalar("SELECT created_at FROM recordings WHERE id=?")
+                .bind(recording_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(added, Some(1));
         let tags = db::indexing::tags(&pool, recording_id, file_id)
             .await
             .unwrap()

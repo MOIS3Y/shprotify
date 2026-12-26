@@ -48,7 +48,7 @@ struct CreateRelease {
     artist_ids: Vec<i64>,
 }
 
-/// Bounded catalog slice in ascending release identifier order.
+/// Bounded catalog slice in the requested order.
 #[derive(Serialize, ToSchema)]
 struct ReleasePage {
     /// Releases with complete ordered credits; empty beyond the last page.
@@ -142,7 +142,7 @@ async fn get_release(
     ))
 }
 
-/// List whole releases, including all credits, in ascending ID order.
+/// List whole releases with all credits, ordered by ascending ID by default.
 #[utoipa::path(
     get, path = "/releases", tag = "Releases", operation_id = "list_releases",
     params(ReleaseQuery),

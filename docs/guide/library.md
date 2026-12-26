@@ -10,6 +10,16 @@ changing a track.
 | Fix tags | Edit the original and scan again | Edit catalog metadata |
 | Remove | Move the file out of the folder and scan | Use the track actions |
 
+## Find recent additions {#date-added}
+
+In Tracks, Releases or Artists, choose **Sort by → Date added**.
+The newest entries appear first. To reverse the order, choose **Oldest first**.
+The same menu works in both grid and table views.
+
+The date records when the entry first appeared in the catalog. Rescanning,
+editing metadata or replacing audio keeps that date. Entries without a known date
+count as the oldest and are sorted by catalog ID.
+
 ## Organize your music folders {#folder-layout}
 
 If you already have a collection, try scanning a couple of albums before

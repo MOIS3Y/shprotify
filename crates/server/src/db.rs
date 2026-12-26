@@ -530,6 +530,59 @@ mod tests {
         pool.close().await;
     }
 
+    /// Upgrading must not make the entire old library look newly added.
+    #[tokio::test]
+    async fn catalog_dates_only_stamp_new_entries() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("library.db");
+        let baseline = Migrator::with_migrations(
+            MIGRATOR.iter().take(1).cloned().collect(),
+        );
+        let pool = connect_with_migrations(&path, &baseline).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO artists(name) VALUES ('Old');
+             INSERT INTO releases(title,kind) VALUES ('Old','album');
+             INSERT INTO recordings(title) VALUES ('Old');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+
+        let pool = connect(&path).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO artists(name) VALUES ('New');
+             INSERT INTO releases(title,kind) VALUES ('New','album');
+             INSERT INTO recordings(title) VALUES ('New');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let dates = "SELECT created_at FROM artists
+                     UNION ALL SELECT created_at FROM releases
+                     UNION ALL SELECT created_at FROM recordings
+                     ORDER BY created_at";
+        let before = sqlx::query_scalar::<_, Option<i64>>(dates)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(&before[..3], &[None; 3]);
+        assert!(before[3..].iter().all(|t| matches!(t, Some(1..))));
+        sqlx::raw_sql(
+            "UPDATE artists SET name=name||'!';
+             UPDATE releases SET title=title||'!';
+             UPDATE recordings SET title=title||'!';",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let after = sqlx::query_scalar::<_, Option<i64>>(dates)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(after, before);
+    }
+
     /// A later release may extend a populated catalog without replaying
     /// the baseline or losing the owner's data.
     #[tokio::test]

@@ -6,8 +6,7 @@ use dioxus_icons::lucide::{Disc3, UserRound};
 use shprotify_core::{ArtistSummary, CatalogSort, EntityKind, Release};
 
 use super::browse::{
-    ARTIST_SORTS, BrowsePagination, CatalogSourceTabs, CompactSort,
-    RELEASE_SORTS, SortHeader,
+    ARTIST_SORTS, BrowsePagination, CatalogToolbar, RELEASE_SORTS, SortHeader,
 };
 use super::{
     BrowseQuery, CatalogCard, CatalogGroup, CatalogLayout, CatalogLayouts,
@@ -78,7 +77,19 @@ pub(super) fn Releases(
                     LayoutPicker { section: LayoutSection::Releases }
                 }
             }
-            if let Some(browse) = browse { CatalogSourceTabs { browse } }
+            if let Some(browse) = browse {
+                CatalogToolbar {
+                    browse,
+                    default_sort: CatalogSort::Id,
+                    options: vec![
+                        (CatalogSort::Title, tr("library-title")),
+                        (CatalogSort::Artist, tr("library-artist")),
+                        (CatalogSort::Kind, tr("library-type")),
+                        (CatalogSort::TrackCount, tr("nav-tracks")),
+                        (CatalogSort::Duration, tr("library-duration")),
+                    ]
+                }
+            }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
                     EmptyState {
@@ -131,15 +142,6 @@ fn ReleaseTable(
 ) -> Element {
     rsx! {
         div { class: "table-frame", tabindex: "0", role: "region", aria_label: tr("library-releases-table"),
-            if let Some(browse) = browse {
-                CompactSort { browse, options: vec![
-                    (CatalogSort::Title, tr("library-title")),
-                    (CatalogSort::Artist, tr("library-artist")),
-                    (CatalogSort::Kind, tr("library-type")),
-                    (CatalogSort::TrackCount, tr("nav-tracks")),
-                    (CatalogSort::Duration, tr("library-duration")),
-                ] }
-            }
             table { class: "catalog-table collection-table", aria_label: tr("nav-releases"),
                 thead {
                     tr {
@@ -249,7 +251,15 @@ pub(crate) fn ArtistList(browse: BrowseQuery) -> Element {
                 h1 { {tr("nav-artists")} }
                 LayoutPicker { section: LayoutSection::Artists }
             }
-            CatalogSourceTabs { browse }
+            CatalogToolbar {
+                browse,
+                default_sort: CatalogSort::Id,
+                options: vec![
+                    (CatalogSort::Name, tr("library-name")),
+                    (CatalogSort::ReleaseCount, tr("nav-releases")),
+                    (CatalogSort::RecordingCount, tr("library-recordings")),
+                ]
+            }
             {query_view(query, |page| rsx! {
                 if page.items.is_empty() {
                     EmptyState {
@@ -323,13 +333,6 @@ fn ArtistTable(
 ) -> Element {
     rsx! {
         div { class: "table-frame", tabindex: "0", role: "region", aria_label: tr("library-artists-table"),
-            if let Some(browse) = browse {
-                CompactSort { browse, options: vec![
-                    (CatalogSort::Name, tr("library-name")),
-                    (CatalogSort::ReleaseCount, tr("nav-releases")),
-                    (CatalogSort::RecordingCount, tr("library-recordings")),
-                ] }
-            }
             table { class: "catalog-table artist-table collection-table", aria_label: tr("nav-artists"),
                 thead {
                     tr {

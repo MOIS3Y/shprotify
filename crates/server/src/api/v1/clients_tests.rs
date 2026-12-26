@@ -200,6 +200,46 @@ async fn request(
     (status, headers, value)
 }
 
+/// Unknown dates sort as oldest. Equal timestamps use the same direction
+/// for IDs so paging in reverse order visits exactly the same entries.
+#[tokio::test]
+async fn catalog_addition_order_is_stable_across_pages() {
+    let f = setup().await;
+    sqlx::raw_sql(
+        "UPDATE artists SET created_at=3-id;
+         UPDATE releases SET created_at=3-id;
+         UPDATE recordings SET created_at=CASE WHEN id<>2 THEN 10 END;",
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    for (collection, ids) in [
+        ("artists", &[2, 1][..]),
+        ("releases", &[2, 1]),
+        ("recordings", &[2, 1, 3]),
+    ] {
+        for (offset, id) in ids.iter().enumerate() {
+            for (order, page) in
+                [("asc", offset), ("desc", ids.len() - offset - 1)]
+            {
+                let url = format!(
+                    "/api/v1/{collection}?sort=created_at&order={order}\
+                     &limit=1&offset={page}"
+                );
+                let (status, _, body) =
+                    request(&f, "GET", &url, Some(&f.member), None).await;
+                assert_eq!(status, 200, "{url}: {body}");
+                let row = &body["items"][0];
+                assert_eq!(row["id"], *id, "{url}");
+                assert_eq!(
+                    row["created_at"].is_i64(),
+                    collection != "recordings" || *id != 2,
+                );
+            }
+        }
+    }
+}
+
 /// Filters are applied before paging and rich cards retain ordered credits.
 #[tokio::test]
 async fn catalog_pages_have_counts_filters_audio_and_stable_sorting() {

@@ -39,6 +39,8 @@ pub struct Genre {
 /// A release and its display metadata.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Release {
+    /// Catalog addition time in Unix seconds, when known and supplied.
+    pub created_at: Option<i64>,
     /// Whether this release is indexed from a connected library.
     #[serde(default)]
     pub external: bool,
@@ -134,6 +136,8 @@ pub type ReleasePage = Page<Release>;
 /// Artist detail shared by the artist list and detail endpoints.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct ArtistSummary {
+    /// Catalog addition time in Unix seconds, when known and supplied.
+    pub created_at: Option<i64>,
     /// Whether this artist is indexed from a connected library.
     #[serde(default)]
     pub external: bool,
@@ -183,6 +187,8 @@ impl CatalogSource {
 pub enum CatalogSort {
     /// Stable catalog identifier.
     Id,
+    /// Catalog addition time. Undated entries precede dated ones ascending.
+    CreatedAt,
     /// Release or recording title.
     Title,
     /// Artist name.
@@ -212,6 +218,7 @@ impl CatalogSort {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Id => "id",
+            Self::CreatedAt => "created_at",
             Self::Title => "title",
             Self::Name => "name",
             Self::Artist => "artist",
@@ -246,6 +253,8 @@ pub struct BrowseRelease {
 /// Recording independent from its positions on releases.
 #[derive(Clone, PartialEq, Deserialize)]
 pub struct Recording {
+    /// Catalog addition time in Unix seconds, when known and supplied.
+    pub created_at: Option<i64>,
     /// Whether a list result is indexed from a connected library.
     #[serde(default)]
     pub external: bool,

@@ -2,19 +2,14 @@
 
 use crate::i18n::tr;
 use dioxus::{prelude::*, router::Navigator};
-use dioxus_icons::lucide::{ArrowDown, ArrowUp, Check, ChevronDown};
-use dioxus_primitives::select::{
-    Select, SelectItemIndicator, SelectList, SelectOption, SelectTrigger,
-    SelectValue,
+use dioxus_icons::lucide::{ArrowDown, ArrowDownWideNarrow, ArrowUp, Check};
+use dioxus_primitives::dropdown_menu::{
+    DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 };
 use shprotify_core::{CatalogSort, CatalogSource};
 
 use super::PageNavigation;
-use crate::controls::button::{Button, ButtonVariant};
 use crate::{Route, session::AppState};
-
-#[css_module("/src/controls/select/style.css")]
-struct SelectStyles;
 
 pub(super) const RELEASE_SORTS: &[CatalogSort] = &[
     CatalogSort::Title,
@@ -66,7 +61,7 @@ pub(super) fn track_sort_columns(
 /// Sorting and one-based page encoded in a library URL.
 ///
 /// The path selects the source. Parsing accepts known fields across all
-/// collections. Each list validates the field against its visible columns.
+/// collections. Each list validates the field against its supported sorts.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct BrowseQuery {
     pub(super) external: bool,
@@ -85,6 +80,7 @@ impl From<&str> for BrowseQuery {
                     browse.sort = RELEASE_SORTS
                         .iter()
                         .copied()
+                        .chain([CatalogSort::CreatedAt])
                         .chain(ARTIST_SORTS.iter().copied())
                         .chain(
                             track_sort_columns(true)
@@ -139,9 +135,10 @@ impl BrowseQuery {
         default: CatalogSort,
         columns: impl IntoIterator<Item = CatalogSort>,
     ) -> Self {
-        let selected = self
-            .sort
-            .filter(|sort| columns.into_iter().any(|key| key == *sort));
+        let selected = self.sort.filter(|sort| {
+            *sort == CatalogSort::CreatedAt
+                || columns.into_iter().any(|key| key == *sort)
+        });
         self.descending = selected.is_some() && self.descending;
         self.sort = Some(selected.unwrap_or(default));
         self
@@ -163,9 +160,13 @@ impl BrowseQuery {
     }
 }
 
-/// Switch between the two sources for the current catalog collection.
+/// Keep sorting accessible even without source tabs or table headers.
 #[component]
-pub(super) fn CatalogSourceTabs(browse: BrowseQuery) -> Element {
+pub(super) fn CatalogToolbar(
+    browse: BrowseQuery,
+    default_sort: CatalogSort,
+    options: Vec<(CatalogSort, &'static str)>,
+) -> Element {
     let app: AppState = use_context();
     let enabled = app.connection.read().as_ref().is_some_and(|connection| {
         connection.capabilities().features.library.external
@@ -194,11 +195,14 @@ pub(super) fn CatalogSourceTabs(browse: BrowseQuery) -> Element {
         _ => return rsx! {},
     };
     rsx! {
-        if enabled {
-            nav { class: "for-you-tabs catalog-source-tabs", aria_label: tr("library-source"),
-                Link { to: managed, aria_current: (!browse.external).then_some("page"), {tr("nav-library")} }
-                Link { to: external, aria_current: browse.external.then_some("page"), {tr("library-external-library")} }
+        div { class: "catalog-toolbar",
+            if enabled {
+                nav { class: "for-you-tabs catalog-source-tabs", aria_label: tr("library-source"),
+                    Link { to: managed, aria_current: (!browse.external).then_some("page"), {tr("nav-library")} }
+                    Link { to: external, aria_current: browse.external.then_some("page"), {tr("library-external-library")} }
+                }
             }
+            SortMenu { browse, default_sort, options }
         }
     }
 }
@@ -259,69 +263,77 @@ pub(super) fn SortHeader(
     }
 }
 
-/// Offer the same sort fields when the table headings are hidden.
-/// Library order is a server default and cannot be reversed here.
+/// Selecting a field starts a new page. Selecting a direction keeps the
+/// field, so the menu and clickable headers always reflect the same URL.
 #[component]
-pub(super) fn CompactSort(
+fn SortMenu(
     browse: BrowseQuery,
-    options: Vec<(CatalogSort, &'static str)>,
+    default_sort: CatalogSort,
+    mut options: Vec<(CatalogSort, &'static str)>,
 ) -> Element {
     let navigator = use_navigator();
     let route = use_route::<Route>();
-    let direction = if browse.descending {
-        tr("library-sort-ascending")
+    let apply = use_callback(move |(field, descending)| {
+        let target = BrowseQuery {
+            sort: (field != CatalogSort::Id).then_some(field),
+            descending,
+            page: None,
+            ..browse
+        };
+        navigate_browse(navigator, &route, target);
+    });
+    let current = browse.sort.unwrap_or(default_sort);
+    let active = current != default_sort || browse.descending;
+    if default_sort == CatalogSort::Id {
+        options.insert(0, (default_sort, tr("library-order")));
+    }
+    options.push((CatalogSort::CreatedAt, tr("library-date-added")));
+    let count = options.len();
+    let directions = if current == CatalogSort::CreatedAt {
+        [tr("library-oldest-first"), tr("library-newest-first")]
     } else {
-        tr("library-sort-descending")
+        [tr("library-sort-ascending"), tr("library-sort-descending")]
     };
-    let route_for_field = route.clone();
-    let sort = browse.sort;
-    let selected = use_memo(use_reactive!(|sort| sort));
-    let library_order = (sort == Some(CatalogSort::Id))
-        .then_some((CatalogSort::Id, tr("library-order")));
     rsx! {
-        div { class: "compact-table-sort",
-            span { class: "compact-table-sort-label", aria_hidden: "true", {tr("library-sort-by")} }
-            Select::<CatalogSort> {
-                class: SelectStyles::dx_select,
-                value: Some(ReadSignal::from(selected)),
-                on_value_change: move |field| {
-                    if let Some(field) = field && Some(field) != sort {
-                        navigate_browse(navigator, &route_for_field, browse.sorted_by(field));
-                    }
-                },
-                SelectTrigger {
-                    class: SelectStyles::dx_select_trigger,
-                    aria_label: tr("library-sort-by"),
-                    SelectValue {}
-                    span { aria_hidden: "true", ChevronDown { size: "1rem" } }
-                }
-                SelectList { class: SelectStyles::dx_select_list, aria_label: tr("library-sort-by"),
-                    for (index, (field, label)) in library_order.into_iter().chain(options).enumerate() {
-                        SelectOption::<CatalogSort> {
-                            key: "{field.as_str()}",
-                            class: SelectStyles::dx_select_option,
-                            index, value: field, text_value: label,
-                            disabled: field == CatalogSort::Id,
-                            "{label}"
-                            SelectItemIndicator {
-                                span { aria_hidden: "true", Check { size: "1rem" } }
+        DropdownMenu { class: "catalog-sort-menu",
+            DropdownMenuTrigger {
+                class: "icon-button catalog-sort-trigger",
+                "data-active": active.to_string(),
+                aria_label: tr("library-sort-by"), title: tr("library-sort-by"),
+                ArrowDownWideNarrow { size: "1.1rem" }
+            }
+            DropdownMenuContent { class: "catalog-sort-popup",
+                for (index, (field, label)) in options.into_iter().enumerate() {
+                    DropdownMenuItem::<()> {
+                        key: "{field.as_str()}",
+                        class: "track-menu-item", index, value: (),
+                        role: "menuitemradio",
+                        aria_checked: (current == field).to_string(),
+                        on_select: move |()| {
+                            if current != field {
+                                apply.call((field, field == CatalogSort::CreatedAt));
                             }
+                        },
+                        "{label}"
+                        if current == field { Check { size: "1rem" } }
+                    }
+                }
+                if current != CatalogSort::Id {
+                    hr {}
+                    for (i, label) in directions.into_iter().enumerate() {
+                        DropdownMenuItem::<()> {
+                            class: "track-menu-item", index: count + i, value: (),
+                            role: "menuitemradio",
+                            aria_checked: (browse.descending == (i == 1)).to_string(),
+                            on_select: move |()| {
+                                if browse.descending != (i == 1) {
+                                    apply.call((current, i == 1));
+                                }
+                            },
+                            "{label}"
+                            if browse.descending == (i == 1) { Check { size: "1rem" } }
                         }
                     }
-                }
-            }
-            Button { variant: ButtonVariant::Outline, "data-size": "icon-sm",
-                aria_label: direction, title: direction,
-                disabled: browse.sort == Some(CatalogSort::Id),
-                onclick: move |_| {
-                    if let Some(field) = browse.sort {
-                        navigate_browse(navigator, &route, browse.sorted_by(field));
-                    }
-                },
-                if browse.descending {
-                    ArrowDown { size: "1rem" }
-                } else {
-                    ArrowUp { size: "1rem" }
                 }
             }
         }

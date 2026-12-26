@@ -12,6 +12,8 @@ pub(crate) enum Sort {
     /// Stable creation/identifier order; default for existing clients.
     #[default]
     Id,
+    /// Catalog addition time. Undated entries precede dated ones ascending.
+    CreatedAt,
     /// Recording/release display title, case-insensitive Unicode order.
     Title,
     /// Artist display name, case-insensitive Unicode order.
@@ -42,6 +44,7 @@ impl Sort {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Id => "id",
+            Self::CreatedAt => "created_at",
             Self::Title => "title",
             Self::Name => "name",
             Self::Duration => "duration",
@@ -134,8 +137,8 @@ pub(crate) struct RecordingQuery {
     pub(crate) confirmed: Option<bool>,
     /// Only tracks with a counted play or a like.
     pub(crate) engaged: bool,
-    /// id, title, artist, release, year, duration, confirmed or popularity.
-    /// Default id.
+    /// id (default), created_at, title, artist, release, year, duration,
+    /// confirmed or popularity.
     pub(crate) sort: Sort,
     /// asc or desc, default asc.
     pub(crate) order: Order,
@@ -164,6 +167,7 @@ impl RecordingQuery {
         if !matches!(
             self.sort,
             Sort::Id
+                | Sort::CreatedAt
                 | Sort::Title
                 | Sort::Artist
                 | Sort::Release
@@ -200,7 +204,7 @@ pub(crate) struct ReleaseQuery {
     pub(crate) kind: Option<ReleaseKind>,
     /// Whether at least one known track has registered audio.
     pub(crate) has_audio: Option<bool>,
-    /// id, title, artist, kind, track_count or duration; default id.
+    /// id, created_at, title, artist, kind, track_count or duration; default id.
     pub(crate) sort: Sort,
     /// asc or desc, default asc.
     pub(crate) order: Order,
@@ -232,15 +236,14 @@ impl ReleaseQuery {
         if !matches!(
             self.sort,
             Sort::Id
+                | Sort::CreatedAt
                 | Sort::Title
                 | Sort::Artist
                 | Sort::Kind
                 | Sort::TrackCount
                 | Sort::Duration
         ) {
-            return Err(
-                "Use id, title, artist, kind, track_count or duration sort",
-            );
+            return Err("Unsupported release sort");
         }
         Ok(())
     }
@@ -259,7 +262,7 @@ pub(crate) struct ArtistQuery {
     /// Number of artists skipped.
     #[param(minimum = 0, default = 0)]
     pub(crate) offset: i64,
-    /// id, name, release_count or recording_count; default id.
+    /// id, created_at, name, release_count or recording_count; default id.
     pub(crate) sort: Sort,
     /// asc or desc, default asc.
     pub(crate) order: Order,
@@ -282,9 +285,13 @@ impl ArtistQuery {
         validate(self.limit, self.offset, &[])?;
         if !matches!(
             self.sort,
-            Sort::Id | Sort::Name | Sort::ReleaseCount | Sort::RecordingCount
+            Sort::Id
+                | Sort::CreatedAt
+                | Sort::Name
+                | Sort::ReleaseCount
+                | Sort::RecordingCount
         ) {
-            return Err("Use id, name, release_count or recording_count sort");
+            return Err("Unsupported artist sort");
         }
         Ok(())
     }
@@ -360,6 +367,8 @@ pub(crate) struct RecordingWithRelease {
 /// A recording list row with the metadata used for library sorting.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct RecordingListItem {
+    /// Catalog addition time in Unix seconds, when known and supplied.
+    pub(crate) created_at: Option<i64>,
     /// Whether this recording is indexed from a connected library.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) external: bool,
@@ -379,6 +388,8 @@ pub(crate) struct RecordingListItem {
 /// A recording detail with its catalog-confirmed external identity.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct RecordingDetail {
+    /// Catalog addition time in Unix seconds, when known and supplied.
+    pub(crate) created_at: Option<i64>,
     /// Last observation of an audio file in a connected library.
     #[sqlx(json(nullable))]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -414,6 +425,8 @@ pub(crate) struct ExternalSource {
 /// Discography summary with track/audio counts and ready display credits.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct ReleaseSummary {
+    /// Catalog addition time in Unix seconds, when known and supplied.
+    pub(crate) created_at: Option<i64>,
     /// Whether this release is indexed from a connected library.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) external: bool,
@@ -456,6 +469,8 @@ pub(crate) struct ReleaseSummary {
 /// Artist cards expose counts without requiring a full catalog download.
 #[derive(Debug, Serialize, sqlx::FromRow, ToSchema)]
 pub(crate) struct ArtistSummary {
+    /// Catalog addition time in Unix seconds, when known and supplied.
+    pub(crate) created_at: Option<i64>,
     /// Whether this artist is indexed from a connected library.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) external: bool,

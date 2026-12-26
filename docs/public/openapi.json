@@ -520,6 +520,14 @@
               "null"
             ]
           },
+          "created_at": {
+            "description": "Catalog addition time in Unix seconds, when known and supplied.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "description": {
             "description": "Optional editorial description.",
             "type": [
@@ -5750,6 +5758,14 @@
                 "description": "Whether an administrator reviewed this recording.",
                 "type": "boolean"
               },
+              "created_at": {
+                "description": "Catalog addition time in Unix seconds, when known and supplied.",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "external_source": {
                 "oneOf": [
                   {
@@ -5797,6 +5813,14 @@
               "confirmed": {
                 "description": "Whether an administrator reviewed this recording.",
                 "type": "boolean"
+              },
+              "created_at": {
+                "description": "Catalog addition time in Unix seconds, when known and supplied.",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
               },
               "external": {
                 "description": "Whether this recording is indexed from a connected library.",
@@ -6115,7 +6139,7 @@
         "type": "string"
       },
       "ReleasePage": {
-        "description": "Bounded catalog slice in ascending release identifier order.",
+        "description": "Bounded catalog slice in the requested order.",
         "properties": {
           "has_more": {
             "description": "Whether another page exists after the returned items.",
@@ -6182,6 +6206,14 @@
             "description": "Occurrences with at least one registered, non-removing audio file.",
             "format": "int64",
             "type": "integer"
+          },
+          "created_at": {
+            "description": "Catalog addition time in Unix seconds, when known and supplied.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "description": {
             "description": "Optional editorial description.",
@@ -8635,7 +8667,7 @@
             }
           },
           {
-            "description": "id, name, release_count or recording_count; default id.",
+            "description": "id, created_at, name, release_count or recording_count; default id.",
             "in": "query",
             "name": "sort",
             "required": false,
@@ -8679,7 +8711,7 @@
             "personal_key": []
           }
         ],
-        "summary": "Browse artist cards with ID/name sorting and snapshot-consistent totals.",
+        "summary": "Browse artist cards in the requested order with snapshot-consistent totals.",
         "tags": [
           "Artists"
         ]
@@ -9051,7 +9083,7 @@
             }
           },
           {
-            "description": "id, title, artist, release, year, duration, confirmed or popularity.\nDefault id.",
+            "description": "id (default), created_at, title, artist, release, year, duration,\nconfirmed or popularity.",
             "in": "query",
             "name": "sort",
             "required": false,
@@ -9191,7 +9223,7 @@
             }
           },
           {
-            "description": "id, title, artist, kind, track_count or duration; default id.",
+            "description": "id, created_at, title, artist, kind, track_count or duration; default id.",
             "in": "query",
             "name": "sort",
             "required": false,
@@ -17436,7 +17468,7 @@
             }
           },
           {
-            "description": "id, title, artist, release, year, duration, confirmed or popularity.\nDefault id.",
+            "description": "id (default), created_at, title, artist, release, year, duration,\nconfirmed or popularity.",
             "in": "query",
             "name": "sort",
             "required": false,
@@ -18552,7 +18584,7 @@
             }
           },
           {
-            "description": "id, title, artist, kind, track_count or duration; default id.",
+            "description": "id, created_at, title, artist, kind, track_count or duration; default id.",
             "in": "query",
             "name": "sort",
             "required": false,
@@ -18778,7 +18810,7 @@
             }
           },
           {
-            "description": "id, title, artist, kind, track_count or duration; default id.",
+            "description": "id, created_at, title, artist, kind, track_count or duration; default id.",
             "in": "query",
             "name": "sort",
             "required": false,
@@ -18822,7 +18854,7 @@
             "personal_key": []
           }
         ],
-        "summary": "List whole releases, including all credits, in ascending ID order.",
+        "summary": "List whole releases with all credits, ordered by ascending ID by default.",
         "tags": [
           "Releases"
         ]

@@ -19,7 +19,7 @@ pub(crate) async fn artists(
         _ => "p.changed_at_ms",
     };
     let query = Collection {
-        columns: "a.*, c.description, m.mbid",
+        columns: "a.*, c.created_at, c.description, m.mbid",
         from: "FROM artist_reactions p
             JOIN client_artists a ON a.id=p.artist_id
             JOIN artists c ON c.id=a.id
@@ -50,7 +50,7 @@ pub(crate) async fn releases(
         _ => "p.changed_at_ms",
     };
     let query = Collection {
-        columns: "r.*, c.release_year, c.description, m.mbid",
+        columns: "r.*, c.created_at, c.release_year, c.description, m.mbid",
         from: "FROM release_reactions p
             JOIN client_releases r ON r.id=p.release_id
             JOIN releases c ON c.id=r.id

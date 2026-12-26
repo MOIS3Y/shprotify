@@ -53,7 +53,7 @@ pub(crate) async fn recordings(
     .await?;
     let items = sqlx::query_as(
         "WITH candidates AS (
-            SELECT r.*, c.confirmed, album.id AS release_id,
+            SELECT r.*, c.created_at, c.confirmed, album.id AS release_id,
                 EXISTS(SELECT 1 FROM audio_files f JOIN external_audio_sources e
                     ON e.file_id=f.id WHERE f.recording_id=r.id) AS external,
                 album.title AS release_title,
@@ -105,8 +105,10 @@ pub(crate) async fn recordings(
             WHEN 'artist' THEN lead_artist WHEN 'release' THEN release_title
             END END COLLATE catalog_name DESC,
         CASE WHEN ?5=0 THEN CASE ?4 WHEN 'duration' THEN duration_ms
+            WHEN 'created_at' THEN created_at
             WHEN 'year' THEN year WHEN 'confirmed' THEN confirmed END END ASC,
         CASE WHEN ?5=1 THEN CASE ?4 WHEN 'duration' THEN duration_ms
+            WHEN 'created_at' THEN created_at
             WHEN 'year' THEN year WHEN 'confirmed' THEN confirmed END END DESC,
         CASE WHEN ?5=0 THEN plays END ASC,
         CASE WHEN ?5=0 THEN likes END ASC,
@@ -155,7 +157,7 @@ pub(crate) async fn recording(
     id: i64,
 ) -> Result<Option<RecordingDetail>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT r.*, m.mbid, c.first_release_year, c.confirmed,
+        "SELECT r.*, c.created_at, m.mbid, c.first_release_year, c.confirmed,
             (SELECT json_object(
                 'source_id',l.source_id,'library',l.root,'path',e.relative_path,
                 'sha256',h.sha256,'available',json(
@@ -202,7 +204,7 @@ pub(crate) async fn releases(
     .await?;
     let items = sqlx::query_as(
         "WITH candidates AS (
-            SELECT r.*, c.release_year, c.description, m.mbid,
+            SELECT r.*, c.created_at, c.release_year, c.description, m.mbid,
                 CASE WHEN ?5='artist' THEN (
                     SELECT a.name FROM release_artists credit
                     JOIN artists a ON a.id=credit.artist_id
@@ -233,8 +235,10 @@ pub(crate) async fn releases(
             WHEN 'artist' THEN lead_artist WHEN 'kind' THEN kind_label
             END END COLLATE catalog_name DESC,
         CASE WHEN ?6=0 THEN CASE ?5 WHEN 'duration' THEN duration_ms
+            WHEN 'created_at' THEN created_at
             WHEN 'track_count' THEN track_count END END ASC,
         CASE WHEN ?6=1 THEN CASE ?5 WHEN 'duration' THEN duration_ms
+            WHEN 'created_at' THEN created_at
             WHEN 'track_count' THEN track_count END END DESC,
         CASE WHEN ?6=0 THEN id END ASC, CASE WHEN ?6=1 THEN id END DESC
         LIMIT ?7 OFFSET ?8",
@@ -260,7 +264,7 @@ pub(crate) async fn release(
     id: i64,
 ) -> Result<Option<ReleaseSummary>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT r.*, c.release_year, c.description, m.mbid FROM client_releases r
+        "SELECT r.*, c.created_at, c.release_year, c.description, m.mbid FROM client_releases r
          JOIN releases c ON c.id=r.id
          LEFT JOIN catalog_metadata m
             ON m.entity_type='release' AND m.entity_id=r.id
@@ -285,7 +289,7 @@ pub(crate) async fn artists(
     .fetch_one(&mut *tx)
     .await?;
     let items = sqlx::query_as(
-        "SELECT a.*, c.description, m.mbid FROM client_artists a
+        "SELECT a.*, c.created_at, c.description, m.mbid FROM client_artists a
         JOIN artists c ON c.id=a.id
         LEFT JOIN catalog_metadata m
             ON m.entity_type='artist' AND m.entity_id=a.id
@@ -295,8 +299,10 @@ pub(crate) async fn artists(
         CASE WHEN ?1='name' AND ?2=0 THEN a.name END COLLATE catalog_name ASC, \
         CASE WHEN ?1='name' AND ?2=1 THEN a.name END COLLATE catalog_name DESC, \
         CASE WHEN ?2=0 THEN CASE ?1 WHEN 'release_count' THEN release_count
+            WHEN 'created_at' THEN c.created_at
             WHEN 'recording_count' THEN recording_count END END ASC, \
         CASE WHEN ?2=1 THEN CASE ?1 WHEN 'release_count' THEN release_count
+            WHEN 'created_at' THEN c.created_at
             WHEN 'recording_count' THEN recording_count END END DESC, \
         CASE WHEN ?2=0 THEN a.id END ASC, CASE WHEN ?2=1 THEN a.id END DESC \
         LIMIT ?3 OFFSET ?4",
@@ -318,7 +324,7 @@ pub(crate) async fn artist(
     id: i64,
 ) -> Result<Option<ArtistSummary>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT a.*, c.description, m.mbid FROM client_artists a
+        "SELECT a.*, c.created_at, c.description, m.mbid FROM client_artists a
          JOIN artists c ON c.id=a.id
          LEFT JOIN catalog_metadata m
             ON m.entity_type='artist' AND m.entity_id=a.id

@@ -1132,6 +1132,15 @@ mod tests {
         assert!(earned.1[0].is_some());
         let old = saved["file_id"].as_i64().unwrap();
         let recording = saved["recording_id"].as_i64().unwrap();
+        // A known past date catches accidental restamping within a second.
+        let stamped = sqlx::query(
+            "UPDATE recordings SET created_at=1 WHERE id=? AND created_at>1",
+        )
+        .bind(recording)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        assert_eq!(stamped.rows_affected(), 1);
         let old_path = db::audio_files::find(&f.pool, recording, old)
             .await
             .unwrap()
@@ -1244,6 +1253,13 @@ mod tests {
         .await;
         assert_eq!(status, 200, "{done}");
         assert_eq!(done["recording_id"], recording);
+        let added: Option<i64> =
+            sqlx::query_scalar("SELECT created_at FROM recordings WHERE id=?")
+                .bind(recording)
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
+        assert_eq!(added, Some(1));
         let new = done["file_id"].as_i64().unwrap();
         assert_ne!(old, new);
         assert_ne!(hash(new).await.unwrap(), old_hash);

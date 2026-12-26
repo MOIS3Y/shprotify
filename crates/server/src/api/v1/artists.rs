@@ -124,7 +124,7 @@ async fn get_artist(
     Ok(Json(artist))
 }
 
-/// Browse artist cards with ID/name sorting and snapshot-consistent totals.
+/// Browse artist cards in the requested order with snapshot-consistent totals.
 #[utoipa::path(
     get, path = "/artists", tag = "Artists", operation_id = "list_artists",
     params(ArtistQuery),
@@ -257,6 +257,10 @@ mod tests {
             ids.push(artist["id"].as_i64().unwrap());
         }
         assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+        let path = format!("/api/v1/artists/{}", ids[1]);
+        let (_, _, detail) = request(&app, "GET", &path, None).await;
+        let created_at = detail["created_at"].as_i64().unwrap();
+        assert!(created_at > 0);
         let (_, _, page) =
             request(&app, "GET", "/api/v1/artists?limit=1&offset=1", None)
                 .await;
@@ -264,6 +268,7 @@ mod tests {
             page,
             json!({
                 "items": [{"id": ids[1], "name": "Same",
+                    "created_at": created_at,
                     "recording_count":0,"release_count":0,
                     "artwork_url":null, "genres":[], "description":null}],
                 "total":3,"has_more":true,

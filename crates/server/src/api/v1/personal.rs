@@ -541,6 +541,7 @@ mod tests {
             let page = get(&url).await;
             assert_eq!(page["total"], 2);
             assert_eq!(page["items"][0][kind]["id"], 1);
+            assert!(page["items"][0][kind]["created_at"].is_i64());
             let added = &page["items"][0]["added_at"];
             assert!(added.as_str().unwrap().ends_with('Z'));
             assert_eq!(
