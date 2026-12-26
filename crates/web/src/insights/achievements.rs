@@ -11,7 +11,7 @@ use shprotify_core::{AchievementSeries, SecretAchievement};
 
 use crate::{
     Route,
-    catalog::{duration, query_view, use_catalog},
+    catalog::{duration, refresh_view, use_catalog},
     controls::card::Card,
     favorites::Favorites,
     history::displayed_date,
@@ -40,7 +40,7 @@ pub(super) fn Achievements() -> Element {
     rsx! {
         section { class: "achievements", aria_labelledby: "achievement-heading",
             h2 { id: "achievement-heading", {tr("insights-milestones")} }
-            {query_view(query, |cards| rsx! {
+            {refresh_view(query, |cards| rsx! {
                 div { class: "achievement-grid",
                     for series in cards {
                         AchievementCard { key: "{series.id}", series: series.clone() }
@@ -50,7 +50,7 @@ pub(super) fn Achievements() -> Element {
         }
         section { class: "achievements", aria_labelledby: "secret-achievement-heading",
             h2 { id: "secret-achievement-heading", {tr("insights-secret-achievements")} }
-            {query_view(secrets, |cards| rsx! {
+            {refresh_view(secrets, |cards| rsx! {
                 div { class: "secret-achievement-grid",
                     for card in cards {
                         SecretCard { key: "{card.slot}", card: card.clone() }

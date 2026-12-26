@@ -459,7 +459,7 @@ fn SharedMix(
         PublicMixHero { collection, title, picker,
             div { class: "picks-refresh-actions external-mix-actions",
                 if audio_enabled && status.is_some_and(|status| status.version > 0) {
-                    Button { disabled: player.busy(),
+                    Button { aria_disabled: player.action_disabled(),
                         onclick: move |_| player.play_shared(app, play_id.clone()),
                         if playing { Pause { size: "1rem" } {tr("player-pause")} }
                         else { Play { size: "1rem" } "{play_label}" }

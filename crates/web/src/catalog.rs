@@ -397,14 +397,26 @@ pub(crate) fn CatalogLoading() -> Element {
 
 /// Share loading, missing resource and retry states across catalog screens.
 pub(crate) fn query_view<T: 'static>(
-    mut query: Resource<Option<Result<T, Error>>>,
+    query: Resource<Option<Result<T, Error>>>,
     render: impl FnOnce(&T) -> Element,
 ) -> Element {
     if query.state()() != UseResourceState::Ready {
         return rsx! { CatalogLoading {} };
     }
+    refresh_view(query, render)
+}
+
+/// Keep the last successful result mounted during a background refresh.
+/// Only use within a single account and resource identity. Views that
+/// change filters or pages must check the returned selection before use.
+pub(crate) fn refresh_view<T: 'static>(
+    mut query: Resource<Option<Result<T, Error>>>,
+    render: impl FnOnce(&T) -> Element,
+) -> Element {
+    let ready = query.state()() == UseResourceState::Ready;
     match query.read().as_ref().and_then(Option::as_ref) {
         Some(Ok(data)) => render(data),
+        _ if !ready => rsx! { CatalogLoading {} },
         Some(Err(error)) if error.is_not_found() => rsx! { NotFound {} },
         Some(Err(error)) => {
             let message = crate::i18n::error_message(error);

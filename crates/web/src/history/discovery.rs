@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{
     Route,
-    catalog::{Pagination, query_view, use_catalog},
+    catalog::{Pagination, refresh_view, use_catalog},
     controls::{
         button::{Button, ButtonVariant},
         empty_state::EmptyState,
@@ -44,9 +44,10 @@ pub(super) fn DiscoveryHistory(browse: HistoryBrowse) -> Element {
             let _ = player.history_revision();
         }
         async move {
-            connection
+            let page = connection
                 .filtered_discovery_history(limit, start, &filter)
-                .await
+                .await?;
+            Ok((filter, page))
         }
     });
     rsx! {
@@ -58,65 +59,70 @@ pub(super) fn DiscoveryHistory(browse: HistoryBrowse) -> Element {
             },
         }
         HistoryToolbar { browse }
-        {query_view(query, |page| rsx! {
-            if page.items.is_empty() && browse.filtered() {
-                HistoryNoMatches { browse }
-            } else if page.items.is_empty() {
-                EmptyState {
-                    title: if offset() == 0 { {tr("history-no-discovery-radio-plays-yet")} } else { {tr("history-no-plays-on-this-page")} },
-                    icon: rsx! { Headphones { size: "1.25rem" } },
-                    if offset() == 0 {
-                        p { {tr("history-radio-history-empty-hint")} }
-                        Link { to: Route::BeyondLibrary {}, class: "for-you-link",
-                            {tr("history-explore-beyond-your-library")}
+        {refresh_view(query, |(filter, page)| {
+            if !query.finished() && (page.offset != offset() || *filter != browse.query()) {
+                return rsx! { crate::catalog::CatalogLoading {} };
+            }
+            rsx! {
+                if page.items.is_empty() && browse.filtered() {
+                    HistoryNoMatches { browse }
+                } else if page.items.is_empty() {
+                    EmptyState {
+                        title: if offset() == 0 { {tr("history-no-discovery-radio-plays-yet")} } else { {tr("history-no-plays-on-this-page")} },
+                        icon: rsx! { Headphones { size: "1.25rem" } },
+                        if offset() == 0 {
+                            p { {tr("history-radio-history-empty-hint")} }
+                            Link { to: Route::BeyondLibrary {}, class: "for-you-link",
+                                {tr("history-explore-beyond-your-library")}
+                            }
                         }
                     }
-                }
-            } else {
-                div { class: "table-frame",
-                    table { class: "catalog-table tracks-table history-table", aria_label: tr("history-discovery-listening-history"),
-                        thead { tr {
-                            th { scope: "col", {tr("library-title")} }
-                            th { scope: "col", class: "track-artist-cell", {tr("library-artist")} }
-                            th { scope: "col", class: "track-release-cell", {tr("history-collection")} }
-                            HistorySortHeader { browse, descending: HistoryOrder::Newest, label: tr("history-played-at"), class: "history-date-cell" }
-                            HistorySortHeader { browse, descending: HistoryOrder::MostListened, label: tr("history-listened"), class: "history-listened-cell" }
-                            th { scope: "col", class: "track-controls-cell", {tr("history-actions")} }
-                        } }
-                        tbody {
-                            for event in &page.items {
-                                DiscoveryRow {
-                                    key: "{event.id}",
-                                    event: event.clone(),
-                                    feedback: feedback.read().get(&event.candidate_id)
-                                        .filter(|value| value.version >= event.feedback_version)
-                                        .cloned()
-                                        .unwrap_or(WishlistDecision {
-                                            reaction: event.reaction,
-                                            version: event.feedback_version,
-                                            wanted: event.wanted,
-                                            hidden: event.hidden,
-                                        }),
-                                    on_changed: {
-                                        let id = event.candidate_id;
-                                        move |saved| {
-                                            if let Some(saved) = saved {
-                                                feedback.write().insert(id, saved);
-                                            } else {
-                                                feedback.write().remove(&id);
-                                                query.restart();
+                } else {
+                    div { class: "table-frame",
+                        table { class: "catalog-table tracks-table history-table", aria_label: tr("history-discovery-listening-history"),
+                            thead { tr {
+                                th { scope: "col", {tr("library-title")} }
+                                th { scope: "col", class: "track-artist-cell", {tr("library-artist")} }
+                                th { scope: "col", class: "track-release-cell", {tr("history-collection")} }
+                                HistorySortHeader { browse, descending: HistoryOrder::Newest, label: tr("history-played-at"), class: "history-date-cell" }
+                                HistorySortHeader { browse, descending: HistoryOrder::MostListened, label: tr("history-listened"), class: "history-listened-cell" }
+                                th { scope: "col", class: "track-controls-cell", {tr("history-actions")} }
+                            } }
+                            tbody {
+                                for event in &page.items {
+                                    DiscoveryRow {
+                                        key: "{event.id}",
+                                        event: event.clone(),
+                                        feedback: feedback.read().get(&event.candidate_id)
+                                            .filter(|value| value.version >= event.feedback_version)
+                                            .cloned()
+                                            .unwrap_or(WishlistDecision {
+                                                reaction: event.reaction,
+                                                version: event.feedback_version,
+                                                wanted: event.wanted,
+                                                hidden: event.hidden,
+                                            }),
+                                        on_changed: {
+                                            let id = event.candidate_id;
+                                            move |saved| {
+                                                if let Some(saved) = saved {
+                                                    feedback.write().insert(id, saved);
+                                                } else {
+                                                    feedback.write().remove(&id);
+                                                    query.restart();
+                                                }
                                             }
-                                        }
-                                    },
+                                        },
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            Pagination {
-                offset, limit: page.limit, total: page.total,
-                has_more: page.items.len() as i64 == page.limit,
+                Pagination {
+                    offset, limit: page.limit, total: page.total,
+                    has_more: page.items.len() as i64 == page.limit,
+                }
             }
         })}
     }

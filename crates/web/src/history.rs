@@ -13,8 +13,8 @@ use crate::{
     Route,
     audio_details::quality_badge,
     catalog::{
-        Pagination, availability_warning, credits, duration, query_view,
-        recording_actions, recording_title, use_catalog,
+        Pagination, availability_warning, credits, duration,
+        recording_actions, recording_title, refresh_view, use_catalog,
     },
     controls::{
         button::{Button, ButtonVariant},
@@ -99,7 +99,7 @@ fn ListeningHistory(browse: HistoryBrowse) -> Element {
                     .map(|recording| (recording.id, recording))
                     .collect()
             };
-            Ok((page, recordings))
+            Ok((filter, page, recordings))
         }
     });
     use_favorite_ids(move || {
@@ -108,7 +108,7 @@ fn ListeningHistory(browse: HistoryBrowse) -> Element {
             .as_ref()
             .and_then(Option::as_ref)
             .and_then(|result| result.as_ref().ok())
-            .map(|(_, recordings)| recordings.keys().copied().collect())
+            .map(|(_, _, recordings)| recordings.keys().copied().collect())
             .unwrap_or_default()
     });
 
@@ -121,7 +121,10 @@ fn ListeningHistory(browse: HistoryBrowse) -> Element {
             },
         }
         HistoryToolbar { browse }
-        {query_view(query, |(page, recordings)| {
+        {refresh_view(query, |(filter, page, recordings)| {
+                if !query.finished() && (page.offset != offset() || *filter != browse.query()) {
+                    return rsx! { crate::catalog::CatalogLoading {} };
+                }
                 let current = player.current_recording();
                 rsx! {
                     if page.items.is_empty() && browse.filtered() {

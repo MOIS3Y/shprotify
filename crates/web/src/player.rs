@@ -64,7 +64,6 @@ pub(crate) struct Player {
     playing: Signal<bool>,
     busy: Signal<bool>,
     notice: Signal<Option<String>>,
-    show_queue: Signal<bool>,
 }
 
 /// Source of a dynamic mix's queue in the current tab.
@@ -195,13 +194,19 @@ impl Player {
             playing: Signal::new(false),
             busy: Signal::new(false),
             notice: Signal::new(None),
-            show_queue: Signal::new(false),
         }
     }
 
     /// Whether an action currently holds the queue and audio controls.
     pub(crate) fn busy(self) -> bool {
         (self.busy)()
+    }
+
+    /// Expose the temporary queue lock without dimming every play button
+    /// or moving keyboard focus. Only use this for commands guarded by
+    /// `run`. Permanently unavailable actions still use native disabled.
+    pub(crate) fn action_disabled(self) -> Option<&'static str> {
+        self.busy().then_some("true")
     }
 
     /// Leave the queue and offset intact while another audio element plays.

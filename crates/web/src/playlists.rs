@@ -385,7 +385,8 @@ fn PlaylistPlaybackButton(
         Button {
             variant: ButtonVariant::Primary,
             "data-size": if compact { "icon-sm" } else { "default" },
-            disabled: player.busy() || (playback.is_none() && !has_tracks),
+            disabled: playback.is_none() && !has_tracks,
+            aria_disabled: player.action_disabled(),
             aria_label: "{label} {name}",
             title: compact.then_some(label),
             onclick: move |_| ui.toggle_playback.call(id),
@@ -400,7 +401,7 @@ fn PlaylistPlaybackButton(
 #[component]
 fn PlaylistHeaderAction(
     label: &'static str,
-    #[props(default)] disabled: bool,
+    #[props(default)] aria_disabled: Option<&'static str>,
     on_press: EventHandler<MouseEvent>,
     children: Element,
 ) -> Element {
@@ -410,7 +411,7 @@ fn PlaylistHeaderAction(
                 r#as: move |attributes: Vec<Attribute>| rsx! {
                     button {
                         class: "icon-button", r#type: "button",
-                        aria_label: label, disabled,
+                        aria_label: label, aria_disabled,
                         onclick: move |event| on_press.call(event),
                         ..attributes,
                         {children.clone()}

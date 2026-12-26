@@ -221,12 +221,12 @@ fn PlaylistView(id: i64) -> Element {
                             }
                             if has_tracks {
                                 PlaylistHeaderAction {
-                                    label: tr("player-shuffle"), disabled: player.busy(),
+                                    label: tr("player-shuffle"), aria_disabled: player.action_disabled(),
                                     on_press: move |_| player.shuffle_playlist(app, id),
                                     Shuffle { size: "1rem" }
                                 }
                                 PlaylistHeaderAction {
-                                    label: tr("player-add-to-queue"), disabled: player.busy(),
+                                    label: tr("player-add-to-queue"), aria_disabled: player.action_disabled(),
                                     on_press: move |_| player.enqueue_playlist(app, id),
                                     ListPlus { size: "1rem" }
                                 }

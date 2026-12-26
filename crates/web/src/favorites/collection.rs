@@ -476,8 +476,8 @@ fn FavoritesCard(kind: EntityKind, has_favorites: Option<bool>) -> Element {
                 if kind == EntityKind::Recording {
                     Button {
                         variant: ButtonVariant::Primary,
-                        disabled: player.busy()
-                            || (!active && has_favorites != Some(true)),
+                        disabled: !active && has_favorites != Some(true),
+                        aria_disabled: player.action_disabled(),
                         onclick: move |_| favorites.toggle_playback.call(()),
                         if playing { Pause { size: "1rem" } }
                         else { Play { size: "1rem" } }

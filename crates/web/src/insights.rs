@@ -13,7 +13,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::{
     Route,
-    catalog::{Cover, artwork_release, query_view, use_catalog},
+    catalog::{Cover, artwork_release, refresh_view, use_catalog},
     controls::{
         button::{Button, ButtonVariant},
         empty_state::EmptyState,
@@ -114,10 +114,13 @@ fn Overview() -> Element {
                 .insights(selection.0, selection.1, &device_zone())
                 .await?;
             let tracks = recordings(&connection, &data.tracks).await?;
-            Ok((data, tracks))
+            Ok((selection, data, tracks))
         }
     });
-    query_view(query, |(data, tracks)| {
+    refresh_view(query, |(selection, data, tracks)| {
+        if *selection != (period(), year()) {
+            return rsx! { crate::catalog::CatalogLoading {} };
+        }
         rsx! {
             div { class: "insights",
                 div { class: "insights-toolbar",

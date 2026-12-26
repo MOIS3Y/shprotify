@@ -16,8 +16,8 @@ use shprotify_core::{Error, Mood, MoodStatus, PersonalMix, Recording};
 use crate::{
     Route,
     catalog::{
-        DetailNavigation, LayoutSection, query_view, recording_grid,
-        recording_table, use_catalog,
+        DetailNavigation, LayoutSection, recording_grid, recording_table,
+        refresh_view, use_catalog,
     },
     controls::{
         button::{Button, ButtonVariant},
@@ -206,7 +206,7 @@ fn WaveCard() -> Element {
                 p { {tr("discovery-wave-intro")} }
                 Button {
                     variant: if active { ButtonVariant::Outline } else { ButtonVariant::Primary },
-                    disabled: player.busy(),
+                    aria_disabled: player.action_disabled(),
                     onclick: move |_| async move { player.toggle_wave(app).await },
                     if active {
                         Square { size: "1rem" }
@@ -335,7 +335,7 @@ fn MoodShelf() -> Element {
             .iter()
             .any(|entry| entry.mix.status == MoodStatus::Analyzing)
     });
-    query_view(query, |mixes| {
+    refresh_view(query, |mixes| {
         if mixes.is_empty() {
             return rsx! {};
         }
@@ -384,7 +384,7 @@ fn MixStatus(message: &'static str) -> Element {
 #[component]
 fn MixPreview(mix: Mix) -> Element {
     let query = use_mix(mix);
-    query_view(query, |content| {
+    refresh_view(query, |content| {
         mix_card(mix, &content.items, content.mood_status)
     })
 }
@@ -439,7 +439,7 @@ fn mix_card(
 pub(crate) fn MixPage(mix: Mix) -> Element {
     rsx! {
         section { class: "for-you-page tracks-page",
-            MixTracks { mix }
+            MixTracks { key: "{mix.route()}", mix }
         }
     }
 }
@@ -498,7 +498,7 @@ fn MixTracks(mix: Mix) -> Element {
                 {mix.icon("3.25rem")}
             }
         }
-        {query_view(query, |content| rsx! {
+        {refresh_view(query, |content| rsx! {
             if content.items.is_empty() {
                 MixStatus { message: mix_message(mix, content.mood_status) }
             } else {
@@ -539,7 +539,7 @@ fn PlayMixButton(
             "data-size": if compact { "icon" } else { "default" },
             aria_label: label,
             title: compact.then_some(label),
-            disabled: player.busy(),
+            aria_disabled: player.action_disabled(),
             onclick: move |_| {
                 let ids = ids.clone();
                 async move { player.toggle_mix(app, mix, &ids).await }

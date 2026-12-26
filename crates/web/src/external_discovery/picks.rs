@@ -10,7 +10,7 @@ use shprotify_core::{
     PicksProvider,
 };
 
-use crate::catalog::{query_view, use_catalog};
+use crate::catalog::{refresh_view, use_catalog};
 use crate::controls::{
     button::{Button, ButtonVariant},
     card::Card,
@@ -59,7 +59,7 @@ pub(super) fn CollectionContents() -> Element {
         }
     });
     let mut playable = use_signal(|| None::<(i64, i64, bool)>);
-    let heading = query_view(query, |picks| {
+    let heading = refresh_view(query, |picks| {
         let feed = picks.feed.as_ref();
         let generated = feed.filter(|feed| feed.generated_at.is_some());
         rsx! {
@@ -216,7 +216,7 @@ fn CollectionHeading(
                     }
                     div { class: "picks-refresh-actions",
                         if audio_enabled {
-                            Button { disabled: !has_tracks || player.busy(),
+                            Button { disabled: !has_tracks, aria_disabled: player.action_disabled(),
                                 onclick: move |_| {
                                     if let Some(feed) = feed_id { player.play_picks(app, feed); }
                                 },
