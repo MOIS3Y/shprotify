@@ -102,8 +102,8 @@ mod tests {
             " http://[::1]:8080/music%20library/// ".parse().unwrap();
 
         assert_eq!(
-            address.endpoint("auth/login").as_str(),
-            "http://[::1]:8080/music%20library/api/v1/auth/login"
+            address.endpoint("auth/token").as_str(),
+            "http://[::1]:8080/music%20library/api/v1/auth/token"
         );
     }
 

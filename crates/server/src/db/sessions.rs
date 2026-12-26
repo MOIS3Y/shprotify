@@ -142,6 +142,20 @@ pub(crate) async fn create(
     Ok(expiry)
 }
 
+/// Restore a browser session without extending its absolute lifetime.
+pub(crate) async fn expiry(
+    pool: &SqlitePool,
+    digest: &str,
+) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT expires_at FROM user_sessions
+         WHERE digest = ? AND expires_at > unixepoch()",
+    )
+    .bind(digest)
+    .fetch_optional(pool)
+    .await
+}
+
 /// Revoke exactly the authenticated session, leaving other sessions and keys.
 pub(crate) async fn revoke(
     pool: &SqlitePool,
@@ -212,6 +226,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(stored_expiry, first_expiry);
+        assert_eq!(expiry(&pool, &first).await.unwrap(), Some(first_expiry));
         assert_eq!(
             db::users::authenticate(&pool, &first)
                 .await
@@ -243,6 +258,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        assert_eq!(expiry(&pool, &second).await.unwrap(), None);
         create(&pool, &snapshot, &first, 3600)
             .await
             .unwrap()

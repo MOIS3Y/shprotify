@@ -24,8 +24,10 @@ All API operations are served under `/api/v1`.
 Sections follow the client workflow: sign in, browse the catalog, play music,
 manage personal collections, discover music and acquire selected tracks.
 Sections prefixed `Admin:` require the administrator role. Catalog reads,
-search, artwork, playback and personal data require an active Bearer
-credential. Use a password session from /auth/login for /me/password,
+search, artwork, playback and personal data require authentication.
+Use Bearer credentials or, for same-origin Web clients, an HttpOnly cookie
+from /auth/session with X-Shprotify-Session containing the scheme,
+a space and the returned session_id. Password sessions are required for /me/password,
 /me/profile, /me/keys, all writes under /users and all /users/{id}/keys
 operations. Personal keys cannot manage credentials.
 

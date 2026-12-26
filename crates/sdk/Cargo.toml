@@ -38,6 +38,7 @@ features = [
   "RequestCache",
   "RequestCredentials",
   "RequestInit",
+  "RequestMode",
   "RequestRedirect",
   "Response",
   "Window",

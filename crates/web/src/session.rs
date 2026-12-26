@@ -20,10 +20,12 @@ mod avatar;
 mod integrations;
 mod profile;
 mod security;
+mod tabs;
 use avatar::AvatarPreference;
 pub(crate) use avatar::{AccountAvatar, use_account_avatar};
 pub(crate) use profile::ProfileFields;
 pub(crate) use security::{KeyManager, ManagedKeys};
+pub(crate) use tabs::use_session_sync;
 
 /// Share logout and its pending state with the page and sidebar.
 #[derive(Clone, Copy)]
@@ -37,6 +39,8 @@ pub(crate) struct SessionActions {
 /// App-wide connection state shared with route queries and the player.
 #[derive(Clone, Copy)]
 pub(crate) struct AppState {
+    /// Same-origin notifications carry no credentials or account data.
+    channel: Signal<Option<web_sys::BroadcastChannel>>,
     /// Server connection after capability and saved-session checks.
     pub(crate) connection: Signal<Option<Connection>>,
     /// Changes with the session so late results cannot affect a new login.
@@ -55,6 +59,9 @@ impl AppState {
     /// Start without a connection while origin setup runs.
     pub(crate) fn new() -> Self {
         Self {
+            channel: Signal::new(
+                web_sys::BroadcastChannel::new("shprotify.session").ok(),
+            ),
             connection: Signal::new(None),
             revision: Signal::new(0),
             avatar_revision: Signal::new(0),
@@ -69,9 +76,21 @@ impl AppState {
         Some((*self.revision.peek(), self.connection.peek().clone()?))
     }
 
-    /// Publish a session change, synchronize storage, and invalidate callers.
-    pub(crate) fn update(mut self, connection: Connection, expired: bool) {
-        browser::save_session(connection.credential());
+    /// Publish a session change and invalidate outstanding requests.
+    pub(crate) fn update(self, connection: Connection, expired: bool) {
+        let previous = self.connection.peek();
+        let notify = previous.as_ref().is_some_and(|old| {
+            tabs::binding(old) != tabs::binding(&connection)
+        });
+        drop(previous);
+        self.install(connection, expired);
+        if notify && let Some(channel) = self.channel.peek().as_ref() {
+            let _ = channel.post_message(&wasm_bindgen::JsValue::NULL);
+        }
+    }
+
+    /// Install remote changes without rebroadcasting them to other tabs.
+    fn install(mut self, connection: Connection, expired: bool) {
         self.expired.set(expired);
         self.connection.set(Some(connection));
         *self.revision.write() += 1;
@@ -138,6 +157,7 @@ pub(crate) fn Login() -> Element {
     let mut name = use_signal(String::new);
     let mut password = use_signal(String::new);
     let expired = (state.expired)();
+    let mut remember = use_signal(|| false);
 
     rsx! {
         form {
@@ -145,14 +165,17 @@ pub(crate) fn Login() -> Element {
             onsubmit: move |event| async move {
                 event.prevent_default();
                 if busy() { return; }
-                let Some((_, mut connection)) = state.snapshot() else {
+                let Some((revision, mut connection)) = state.snapshot() else {
                     return;
                 };
                 let account_name = name();
                 let secret = password();
                 busy.set(true);
                 error.set(None);
-                let result = connection.sign_in(&account_name, &secret).await;
+                let result = connection
+                    .sign_in_browser(&account_name, &secret, remember())
+                    .await;
+                if revision != *state.revision.peek() { return; }
                 password.set(String::new());
                 busy.set(false);
                 match result {
@@ -182,9 +205,20 @@ pub(crate) fn Login() -> Element {
                     value: password(),
                     oninput: move |event: FormEvent| password.set(event.value()),
                 }
+                label { class: "remember-session", r#for: "remember-session",
+                    crate::controls::checkbox::Checkbox {
+                        id: "remember-session",
+                        disabled: busy(),
+                        on_checked_change: move |value| remember.set(bool::from(value)),
+                    }
+                    {tr("account-remember-me")}
+                }
                 if let Some(source) = error.read().as_ref() {
                     p { class: "error", role: "alert",
-                        if source.is_unauthorized() {
+                        if source.is_unauthorized()
+                            && !matches!(source, Error::Http(e) if e.reason() == Some("auth.invalid_credentials")) {
+                            {tr("account-session-cookie-required")}
+                        } else if source.is_unauthorized() {
                             {tr("error-auth-invalid-credentials")}
                         } else {
                             {crate::i18n::error_message(source)}

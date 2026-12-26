@@ -4049,6 +4049,7 @@ dependencies = [
  "chrono-tz",
  "clap",
  "console",
+ "cookie",
  "figment2",
  "futures-util",
  "getrandom 0.4.3",

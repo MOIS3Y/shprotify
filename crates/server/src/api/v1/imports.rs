@@ -850,10 +850,7 @@ async fn authorize_preview(
 ) -> Result<String, ApiError> {
     use axum::extract::FromRequestParts;
 
-    let (user, digest) = if request
-        .headers()
-        .contains_key(header::AUTHORIZATION)
-    {
+    let (user, digest) = if crate::auth::explicit(request.headers()) {
         let (mut parts, _) = request.into_parts();
         let CurrentUser(user) =
             CurrentUser::from_request_parts(&mut parts, state).await?;

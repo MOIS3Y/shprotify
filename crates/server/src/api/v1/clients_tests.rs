@@ -428,7 +428,7 @@ async fn audio_paths_are_admin_only() {
 
 /// Every catalog family is guarded before parsing invalid query/path input.
 #[tokio::test]
-async fn private_catalog_requires_bearer_and_capabilities_stay_public() {
+async fn private_catalog_requires_auth_and_capabilities_stay_public() {
     let f = setup().await;
     for path in [
         "/api/v1/artists",
@@ -458,6 +458,7 @@ async fn private_catalog_requires_bearer_and_capabilities_stay_public() {
     let (_, _, cap) =
         request(&f, "GET", "/api/v1/capabilities", None, None).await;
     assert_eq!(cap["api_version"], "v1");
+    assert_eq!(cap["browser_sessions_enabled"], true);
     assert_eq!(cap["server_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(cap["pagination"]["maximum"], 100);
     assert!(!cap.to_string().contains("managed"));
@@ -505,6 +506,16 @@ async fn cors_allows_explicit_origins_without_cookie_credentials() {
             !response
                 .headers()
                 .contains_key(header::ACCESS_CONTROL_ALLOW_CREDENTIALS)
+        );
+        let allowed_headers = response
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_HEADERS)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        assert!(
+            !allowed_headers
+                .to_ascii_lowercase()
+                .contains(crate::auth::browser::HEADER)
         );
         assert!(
             response.headers()[header::VARY]

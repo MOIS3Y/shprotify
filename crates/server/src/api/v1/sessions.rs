@@ -1,4 +1,6 @@
-//! Password login and logout; sessions share Bearer transport with API keys.
+//! Password login and logout for Bearer and same-origin Web sessions.
+
+mod browser;
 
 use super::error::{ApiError, ErrorResponse};
 use crate::{auth, config::AuthConfig, db};
@@ -17,9 +19,9 @@ use zeroize::Zeroizing;
 /// Register bounded JSON login and session-only logout operations.
 pub(super) fn router(pool: SqlitePool, auth: AuthConfig) -> OpenApiRouter {
     OpenApiRouter::new()
-        .routes(routes!(login))
+        .routes(routes!(issue_token, revoke_token))
+        .routes(routes!(browser::start, browser::restore, browser::end))
         .layer(DefaultBodyLimit::max(4096))
-        .routes(routes!(logout))
         .with_state(SessionState { pool, auth })
 }
 
@@ -61,9 +63,9 @@ struct Session {
     expires_at: i64,
 }
 
-/// Issue a session with the configured lifetime and record the sign-in time.
+/// Issue an expiring Bearer token and record the sign-in time.
 /// Unknown users, key-only accounts and wrong passwords all return 401.
-#[utoipa::path(post, path = "/auth/login", tag = "Authentication",
+#[utoipa::path(post, path = "/auth/token", tag = "Authentication",
     request_body = Login, responses(
         (status = 200, body = Session, description = "New expiring session"),
         (status = 400, response = ErrorResponse),
@@ -74,11 +76,28 @@ struct Session {
         (status = 429, response = ErrorResponse),
         (status = 500, response = ErrorResponse)
     ))]
-async fn login(
+async fn issue_token(
     State(state): State<SessionState>,
     input: Result<Json<Login>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(input) = input?;
+    let session = issue(&state, input, auth::session_token).await?;
+    Ok((
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::PRAGMA, "no-cache"),
+        ],
+        Json(session),
+    )
+        .into_response())
+}
+
+/// Both transports use the same password checks, rate limit and expiry.
+async fn issue(
+    state: &SessionState,
+    input: Login,
+    token: impl FnOnce() -> anyhow::Result<String>,
+) -> Result<Session, ApiError> {
     let password = Zeroizing::new(input.password);
     if !auth::password::valid_existing(&password) {
         return Err(ApiError::InvalidCredentials);
@@ -92,7 +111,7 @@ async fn login(
         return Err(ApiError::InvalidCredentials);
     }
     let credential = credential.ok_or(ApiError::InvalidCredentials)?;
-    let token = auth::session_token()?;
+    let token = token()?;
     let expires_at = db::sessions::create(
         pool,
         &credential,
@@ -101,32 +120,29 @@ async fn login(
     )
     .await?
     .ok_or(ApiError::InvalidCredentials)?;
-    Ok((
-        [
-            (header::CACHE_CONTROL, "no-store"),
-            (header::PRAGMA, "no-cache"),
-        ],
-        Json(Session {
-            access_token: token,
-            token_type: "Bearer",
-            expires_at,
-        }),
-    )
-        .into_response())
+    Ok(Session {
+        access_token: token,
+        token_type: "Bearer",
+        expires_at,
+    })
 }
 
-/// Revoke the presented password session. Keys are revoked separately.
-#[utoipa::path(post, path = "/auth/logout", tag = "Authentication",
+/// Revoke the presented Bearer token. Personal keys are managed separately.
+#[utoipa::path(delete, path = "/auth/token", tag = "Authentication",
     security(("personal_key" = [])), responses(
         (status = 204, description = "Current session revoked"),
         (status = 401, response = ErrorResponse),
         (status = 500, response = ErrorResponse)
     ))]
-async fn logout(
+async fn revoke_token(
+    headers: axum::http::HeaderMap,
     session: Result<auth::CurrentSession, ApiError>,
     State(state): State<SessionState>,
 ) -> Result<StatusCode, ApiError> {
-    // Keep logout's existing 401 contract for non-session credentials.
+    // Cookie sessions are revoked through DELETE /auth/session only.
+    if headers.contains_key(auth::browser::HEADER) {
+        return Err(ApiError::Unauthorized);
+    }
     let auth::CurrentSession(caller) =
         session.map_err(|error| match error {
             ApiError::SessionRequired => ApiError::Unauthorized,
@@ -227,7 +243,7 @@ mod tests {
             let response = request(
                 &app,
                 "POST",
-                "/api/v1/auth/login",
+                "/api/v1/auth/token",
                 None,
                 Some(json!({"name": name, "password": password})),
             )
@@ -243,7 +259,7 @@ mod tests {
             let response = request(
                 &app,
                 "POST",
-                "/api/v1/auth/login",
+                "/api/v1/auth/token",
                 None,
                 Some(json!({"name": " Alice ",
                     "password": "  a strong password  "})),
@@ -319,13 +335,13 @@ mod tests {
             StatusCode::FORBIDDEN
         );
         assert_eq!(
-            request(&app, "POST", "/api/v1/auth/logout", Some(&key), None)
+            request(&app, "DELETE", "/api/v1/auth/token", Some(&key), None)
                 .await
                 .status(),
             StatusCode::UNAUTHORIZED
         );
         let response =
-            request(&app, "POST", "/api/v1/auth/logout", Some(first), None)
+            request(&app, "DELETE", "/api/v1/auth/token", Some(first), None)
                 .await;
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
         assert!(
@@ -366,15 +382,128 @@ mod tests {
         let schema =
             json_body(request(&app, "GET", "/openapi.json", None, None).await)
                 .await;
-        let login = &schema["paths"]["/api/v1/auth/login"]["post"];
+        let login = &schema["paths"]["/api/v1/auth/token"]["post"];
         assert!(login.get("security").is_none());
         for status in ["401", "413", "422", "429", "500"] {
             assert!(login["responses"][status].is_object());
         }
-        let logout = &schema["paths"]["/api/v1/auth/logout"]["post"];
+        let logout = &schema["paths"]["/api/v1/auth/token"]["delete"];
         assert!(logout["security"][0]["personal_key"].is_array());
         let input = &schema["components"]["schemas"]["Login"];
         assert_eq!(input["properties"]["password"]["format"], "password");
+        pool.close().await;
+    }
+
+    /// Exercise both cookie lifetimes against the production router.
+    #[tokio::test]
+    async fn browser_sessions_are_bound_and_revocable() {
+        let _guard = auth::password::test_guard().await;
+        let directory = tempfile::tempdir().unwrap();
+        let pool = db::connect(&directory.path().join("browser.db"))
+            .await
+            .unwrap();
+        db::users::create(&pool, "alice", &auth::digest("key"))
+            .await
+            .unwrap();
+        let password = "test browser password";
+        let hash = auth::password::hash(Zeroizing::new(password.into()))
+            .await
+            .unwrap();
+        db::sessions::set_password(&pool, "alice", &hash)
+            .await
+            .unwrap();
+        let app = crate::api::router(
+            &AuthConfig {
+                session_ttl_seconds: 3600,
+            },
+            &crate::config::DocsConfig::default(),
+            &pool,
+            crate::jobs::ScanService::new(pool.clone(), vec![]),
+        );
+        let path = "/api/v1/auth/session";
+        for (scheme, remember) in [("http", false), ("https", true)] {
+            let send =
+                |method: &str, path: &str, binding: &str, cookie: &str| {
+                    let mut req = Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .header(header::HOST, "music.test:8080")
+                        .header(header::COOKIE, cookie)
+                        .header(auth::browser::HEADER, binding);
+                    if method != "GET" {
+                        req = req.header(
+                            header::ORIGIN,
+                            format!("{scheme}://music.test:8080"),
+                        );
+                    }
+                    let body = if method == "POST" {
+                        req = req
+                            .header(header::CONTENT_TYPE, "application/json");
+                        let input = json!({
+                            "name": "alice",
+                            "password": password,
+                            "remember": remember
+                        });
+                        Body::from(input.to_string())
+                    } else {
+                        Body::empty()
+                    };
+                    app.clone().oneshot(req.body(body).unwrap())
+                };
+            let empty = send("GET", path, scheme, "").await.unwrap();
+            assert_eq!(empty.status(), StatusCode::NO_CONTENT);
+            let login = send("POST", path, scheme, "").await.unwrap();
+            assert_eq!(login.status(), StatusCode::OK);
+            let raw = login.headers()[header::SET_COOKIE].to_str().unwrap();
+            let cookie = cookie::Cookie::parse(raw).unwrap();
+            assert_eq!(cookie.http_only(), Some(true));
+            assert_eq!(cookie.same_site(), Some(cookie::SameSite::Lax));
+            assert_eq!(cookie.path(), Some("/"));
+            assert!(cookie.domain().is_none());
+            assert_eq!(cookie.secure().unwrap_or(false), scheme == "https");
+            assert_eq!(
+                cookie.name().starts_with("__Host-"),
+                scheme == "https"
+            );
+            assert_eq!(
+                cookie.max_age().map(|d| d.whole_seconds()),
+                remember.then_some(3600)
+            );
+            let pair = cookie.stripped().to_string();
+            let secret = cookie.value().to_owned();
+            let session = json_body(login).await;
+            assert!(!session.to_string().contains(&secret));
+            let id = session["session_id"].as_str().unwrap();
+            let bound = format!("{scheme} {id}");
+            let restore = send("GET", path, scheme, &pair).await.unwrap();
+            assert!(!restore.headers().contains_key(header::SET_COOKIE));
+            assert_eq!(json_body(restore).await, session);
+            let me = "/api/v1/me";
+            let account = send("GET", me, &bound, &pair).await.unwrap();
+            assert_eq!(account.status(), StatusCode::OK);
+            assert_eq!(account.headers()[header::CACHE_CONTROL], "no-store");
+            let replay = request(&app, "GET", me, Some(&secret), None).await;
+            assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
+            for (method, url, binding, value) in [
+                ("GET", me, scheme, pair.clone()),
+                ("GET", me, &bound, format!("{pair}; {pair}")),
+                ("DELETE", path, &format!("{scheme} stale"), pair.clone()),
+            ] {
+                let bad = send(method, url, binding, &value).await.unwrap();
+                assert_eq!(bad.status(), StatusCode::UNAUTHORIZED);
+            }
+            let wrong_endpoint =
+                send("DELETE", "/api/v1/auth/token", &bound, &pair)
+                    .await
+                    .unwrap();
+            assert_eq!(wrong_endpoint.status(), StatusCode::UNAUTHORIZED);
+            let end = send("DELETE", path, &bound, &pair).await.unwrap();
+            assert_eq!(end.status(), StatusCode::NO_CONTENT);
+            let clear = end.headers()[header::SET_COOKIE].to_str().unwrap();
+            assert!(clear.contains("Max-Age=0"));
+            let revoked = send("GET", path, scheme, &pair).await.unwrap();
+            assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
+        }
         pool.close().await;
     }
 
@@ -402,11 +531,11 @@ mod tests {
             ),
         ] {
             let response =
-                request(&app, "POST", "/auth/login", None, Some(body)).await;
+                request(&app, "POST", "/auth/token", None, Some(body)).await;
             assert_eq!(response.status(), status);
             assert!(json_body(response).await["error"]["code"].is_string());
         }
-        let response = request(&app, "POST", "/auth/login", None, None).await;
+        let response = request(&app, "POST", "/auth/token", None, None).await;
         assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
 }

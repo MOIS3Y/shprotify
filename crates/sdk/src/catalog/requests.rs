@@ -417,7 +417,7 @@ impl Client {
         let mut url = self.address.endpoint("recordings/batch");
         url.query_pairs_mut().append_pair("ids", &ids);
         self.transport
-            .send(Method::GET, url, Some(session.access_token.as_str()), None)
+            .send(Method::GET, url, Some(&session.access_token), None)
             .await?
             .json()
     }
@@ -548,7 +548,7 @@ impl Client {
             .append_pair("formats", &formats.join(","))
             .append_pair("limit", &limit.to_string());
         self.transport
-            .send(Method::GET, url, Some(session.access_token.as_str()), None)
+            .send(Method::GET, url, Some(&session.access_token), None)
             .await?
             .json()
     }
@@ -568,7 +568,7 @@ impl Client {
             .append_pair("offset", &offset.to_string())
             .extend_pairs(query_pairs);
         self.transport
-            .send(Method::GET, url, Some(session.access_token.as_str()), None)
+            .send(Method::GET, url, Some(&session.access_token), None)
             .await?
             .json()
     }

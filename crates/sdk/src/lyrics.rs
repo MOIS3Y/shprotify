@@ -83,7 +83,7 @@ impl Client {
                 .append_pair("release_id", &release.to_string());
         }
         self.transport
-            .send(Method::GET, url, Some(session.access_token.as_str()), None)
+            .send(Method::GET, url, Some(&session.access_token), None)
             .await?
             .json()
     }

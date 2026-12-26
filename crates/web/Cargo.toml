@@ -36,6 +36,7 @@ version = "0.3.107"
 features = [
   "Blob",
   "BlobPropertyBag",
+  "BroadcastChannel",
   "Clipboard",
   "CssStyleDeclaration",
   "Document",

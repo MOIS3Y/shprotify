@@ -195,6 +195,46 @@ impl Connection {
         password: &str,
     ) -> Result<(), Error> {
         let credential = self.client.login(name, password).await?;
+        self.verify_login(credential).await
+    }
+
+    /// Sign in using the browser's same-origin HttpOnly session cookie.
+    ///
+    /// # Errors
+    ///
+    /// Login or account verification can fail, including if cookies are blocked.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn sign_in_browser(
+        &mut self,
+        name: &str,
+        password: &str,
+        remember: bool,
+    ) -> Result<(), Error> {
+        let credential =
+            self.client.browser_login(name, password, remember).await?;
+        self.verify_login(credential).await
+    }
+
+    /// Check the browser cookie and load its account if the binding changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns authentication or transport failures without changing state.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn restore_browser(&mut self) -> Result<(), Error> {
+        let credential = self.client.browser_restore().await?;
+        if self.credential().and_then(Credential::browser_id)
+            == credential.browser_id()
+        {
+            return Ok(());
+        }
+        self.restore_session(credential).await
+    }
+
+    async fn verify_login(
+        &mut self,
+        credential: Credential,
+    ) -> Result<(), Error> {
         if let Err(error) = self.restore_session(credential.clone()).await {
             let _ = self.client.logout(&credential).await;
             return Err(error);
@@ -266,7 +306,7 @@ impl Connection {
 
     /// Borrow the active server credential for caller-managed storage.
     ///
-    /// Its serialized form contains the bearer token. Associate it with this
+    /// Only Bearer sessions serialize. Keep their secret with this
     /// connection's address and remove saved copies at logout.
     pub fn credential(&self) -> Option<&Credential> {
         self.session.as_ref().map(|(credential, _)| credential)

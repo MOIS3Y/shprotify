@@ -1168,7 +1168,7 @@ mod tests {
             request(
                 &fixture.app,
                 "POST",
-                "/api/v1/auth/login",
+                "/api/v1/auth/token",
                 None,
                 Some(json!({"name": name, "password": password})),
             )
@@ -1298,7 +1298,7 @@ mod tests {
         let (_, _, session) = request(
             &fixture.app,
             "POST",
-            "/api/v1/auth/login",
+            "/api/v1/auth/token",
             None,
             Some(json!({"name":"alice","password":"a strong password"})),
         )
@@ -1406,7 +1406,7 @@ mod tests {
             request(
                 &fixture.app,
                 "POST",
-                "/api/v1/auth/login",
+                "/api/v1/auth/token",
                 None,
                 Some(json!({"name":"alice","password":"a strong password"}))
             )
@@ -1419,7 +1419,7 @@ mod tests {
             let (status, _, session) = request(
                 &fixture.app,
                 "POST",
-                "/api/v1/auth/login",
+                "/api/v1/auth/token",
                 None,
                 Some(json!({
                     "name":"alice","password":"another password"
@@ -1707,7 +1707,7 @@ mod tests {
         let app = &fixture.app;
         let old = "пароль";
         let new = "длинныйпароль";
-        let login = "/api/v1/auth/login";
+        let login = "/api/v1/auth/token";
         let keys = "/api/v1/me/keys";
         let change = "/api/v1/me/password";
         let old_login = json!({"name":"member","password":old});

@@ -1,4 +1,4 @@
-//! Browser Fetch transport with redirects and ambient credentials disabled.
+//! Browser Fetch transport with explicit authentication and no redirects.
 
 use http::{Method, StatusCode, header};
 use js_sys::Uint8Array;
@@ -11,7 +11,7 @@ use web_sys::{
 };
 
 use super::{Response, TIMEOUT_SECONDS, UPLOAD_TIMEOUT_SECONDS};
-use crate::{Error, RetryAfter};
+use crate::{Error, RetryAfter, Token};
 
 /// A Fetch transport bound to the current browser window.
 #[derive(Clone)]
@@ -23,7 +23,7 @@ impl Transport {
         web_sys::window().map(Self).ok_or(Error::ClientInit)
     }
 
-    /// Send one API request with an optional bearer header and JSON body.
+    /// Send one API request with optional authentication and JSON body.
     ///
     /// HTTP statuses are returned even if reading the body fails, so the
     /// response decoder can still report authorization or retry information.
@@ -31,13 +31,13 @@ impl Transport {
         &self,
         method: Method,
         url: Url,
-        bearer: Option<&str>,
+        auth: Option<&Token>,
         json: Option<String>,
     ) -> Result<Response, Error> {
         let signal = AbortSignal::timeout_with_u32(TIMEOUT_SECONDS * 1000);
         let body =
             json.map(|json| ("application/json", JsValue::from_str(&json)));
-        let request = make_request(method, &url, bearer, body, &signal)
+        let request = make_request(method, &url, auth, body, &signal)
             .map_err(|_| Error::Transport)?;
         self.response(request, &signal).await
     }
@@ -47,7 +47,7 @@ impl Transport {
         &self,
         method: Method,
         url: Url,
-        bearer: &str,
+        auth: &Token,
         bytes: Blob,
     ) -> Result<Response, Error> {
         let signal =
@@ -55,7 +55,7 @@ impl Transport {
         let request = make_request(
             method,
             &url,
-            Some(bearer),
+            Some(auth),
             Some(("application/octet-stream", bytes.into())),
             &signal,
         )
@@ -109,23 +109,35 @@ impl Transport {
 fn make_request(
     method: Method,
     url: &Url,
-    bearer: Option<&str>,
+    auth: Option<&Token>,
     body: Option<(&str, JsValue)>,
     signal: &AbortSignal,
 ) -> Result<Request, JsValue> {
     let headers = Headers::new()?;
     headers.set(header::ACCEPT.as_str(), "application/json")?;
-    if let Some(bearer) = bearer {
-        headers.set(
-            header::AUTHORIZATION.as_str(),
-            &format!("Bearer {bearer}"),
-        )?;
-    }
-
     let init = RequestInit::new();
     init.set_method(method.as_str());
     init.set_signal(Some(signal));
     init.set_credentials(RequestCredentials::Omit);
+    match auth {
+        Some(Token::Browser(binding)) => {
+            init.set_mode(web_sys::RequestMode::SameOrigin);
+            init.set_credentials(RequestCredentials::SameOrigin);
+            let mut value = url.scheme().to_owned();
+            if let Some(id) = binding {
+                value.push(' ');
+                value.push_str(id);
+            }
+            headers.set("X-Shprotify-Session", &value)?;
+        }
+        Some(Token::Bearer(bearer)) => {
+            headers.set(
+                header::AUTHORIZATION.as_str(),
+                &format!("Bearer {bearer}"),
+            )?;
+        }
+        None => {}
+    }
     init.set_cache(RequestCache::NoStore);
     // reqwest's WASM builder cannot disable redirects. Reject them before
     // the browser can repeat a password POST at a different address.

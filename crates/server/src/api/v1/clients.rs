@@ -22,6 +22,8 @@ use crate::{
 struct Capabilities {
     /// Public link policy. Ordinary catalog reads always require sign-in.
     sharing: crate::config::SharingConfig,
+    /// Same-origin Web sessions backed by HttpOnly cookies.
+    browser_sessions_enabled: bool,
     /// Public API namespace, independent of package version.
     api_version: &'static str,
     /// Server package version for diagnostics.
@@ -88,6 +90,7 @@ pub(super) fn router(
         .with_state(Capabilities {
             sharing: settings.sharing.clone(),
             api_version: super::VERSION,
+            browser_sessions_enabled: true,
             server_version: env!("CARGO_PKG_VERSION"),
             gravatar_enabled: settings.gravatar_enabled,
             pagination: PageLimits {

@@ -120,7 +120,27 @@ pub(crate) fn router_with_services(
         Some(web) => router.fallback_service(web),
         None => router.fallback(not_found),
     };
-    cors(router, &origins)
+    cors(
+        router.layer(axum::middleware::from_fn(browser_cache)),
+        &origins,
+    )
+}
+
+/// Shared caches cannot infer authentication from our custom header.
+/// Never reuse a personalized response for a different session.
+async fn browser_cache(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let browser = request.headers().contains_key(crate::auth::browser::HEADER);
+    let mut response = next.run(request).await;
+    if browser {
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
+    }
+    response
 }
 
 /// Return a JSON 404 for paths that do not match any API route.

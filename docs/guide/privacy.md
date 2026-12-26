@@ -12,7 +12,8 @@ your own music work without internet access.
   can also read personal listening history.
 - **In music folders.** Connected files stay where they are. Music uploaded
   through the app goes into [managed storage](./library.md).
-- **In the browser.** The session lives in the tab. The browser remembers
+- **In the browser.** Tabs share an HttpOnly [session cookie](./accounts.md).
+  The browser remembers
   language, theme and volume and may keep pending listening events.
   Sign out through the account menu on shared devices.
 

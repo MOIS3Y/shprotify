@@ -102,6 +102,14 @@ a:focus-visible {
   font-weight: 500;
 }
 
+.login .remember-session {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  width: fit-content;
+  cursor: pointer;
+}
+
 .login input {
   width: 100%;
   min-width: 0;

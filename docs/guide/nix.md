@@ -20,8 +20,8 @@ You need the `nix-command` and `flakes` features. If they're off, add
 
 Open `http://localhost:3000/` after starting the full package. Web and the
 versioned API share one HTTP port. Sign in with your account name and password.
-Reloading the tab restores the session from browser session storage.
-Sign out to clear it. Opening a fresh tab normally starts a new session.
+Tabs share a [browser session](./accounts.md). Sign out through the account
+menu to end it.
 
 | Nix output | Contents |
 | --- | --- |

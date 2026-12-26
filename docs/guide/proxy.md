@@ -75,13 +75,14 @@ changes, use `docker compose restart shprotify`.
 > [!NOTE]
 > Audio links may contain a temporary `ticket` credential. If Traefik
 > logs full request URLs, disable access logs for the Shprotify router
-> or configure them to omit credentials and the `Authorization` header.
+> or omit tickets and the `Authorization`, `Cookie` and `Set-Cookie` headers.
 > [Traefik access logs](https://doc.traefik.io/traefik/observe/logs-and-access-logs/)
 
 ## Troubleshooting
 
 | What you see | What to check first |
 | --- | --- |
+| Web sign-in returns `403` | Preserve the original `Host` (including any non-default port), `Origin` and `X-Shprotify-Session` headers. Serve Web and the API at the same origin. |
 | Traefik returns `404` | Check the `Host` rule, entry point name and `traefik.enable` label. |
 | `502 Bad Gateway` | Use `docker network inspect proxy` to find both containers. Check that Shprotify is running and listening on `0.0.0.0:3000`. |
 | Certificate error | Check DNS, the `certResolver` name and Traefik's logs. |

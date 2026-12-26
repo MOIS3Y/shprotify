@@ -877,12 +877,12 @@ struct MediaAccess(Option<(i64, i64)>);
 impl FromRequestParts<StreamState> for MediaAccess {
     type Rejection = ApiError;
 
-    /// An explicit Authorization header takes precedence over query tickets.
+    /// An explicit credential takes precedence over query tickets.
     async fn from_request_parts(
         parts: &mut axum::http::request::Parts,
         state: &StreamState,
     ) -> Result<Self, Self::Rejection> {
-        if parts.headers.contains_key(header::AUTHORIZATION) {
+        if crate::auth::explicit(&parts.headers) {
             CurrentUser::from_request_parts(parts, state).await?;
             return Ok(Self(None));
         }

@@ -100,7 +100,7 @@ impl FromRequestParts<StreamState> for ArchiveAccess {
         parts: &mut axum::http::request::Parts,
         state: &StreamState,
     ) -> Result<Self, ApiError> {
-        if parts.headers.contains_key(header::AUTHORIZATION) {
+        if crate::auth::explicit(&parts.headers) {
             CurrentUser::from_request_parts(parts, state).await?;
             return Ok(Self(None));
         }

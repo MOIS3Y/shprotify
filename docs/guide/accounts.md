@@ -53,6 +53,18 @@ The new role takes effect immediately. The user can keep using the same session.
 
 ## Set how long users stay signed in
 
+Sign in once to use the Web player in multiple tabs of the same browser
+profile. Select **Remember me** on a personal device to stay signed in
+after restarting the browser. Otherwise the cookie lasts for the browser
+session. Some browsers restore session cookies when reopening tabs.
+On shared devices, sign out through the account menu to end the session
+in all tabs.
+
+Use [HTTPS](./proxy.md) for public or untrusted networks. HTTP works on
+a trusted local network, but anyone able to intercept traffic can read
+the password and session cookie. Use a dedicated hostname for Shprotify.
+Cookies are shared across ports on the same host.
+
 A password session lasts 30 days by default. Users sign in again once it
 expires. To make new sessions last seven days, use one of these settings:
 

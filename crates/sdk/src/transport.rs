@@ -26,7 +26,7 @@ const UPLOAD_TIMEOUT_SECONDS: u32 = 1800;
 /// Keep the HTTP status and retry hint if reading the body fails.
 pub(crate) struct Response {
     /// Status checked against each endpoint's accepted success codes.
-    status: StatusCode,
+    pub(crate) status: StatusCode,
     /// Content type used to validate artwork before displaying it.
     pub(crate) media_type: Option<String>,
     /// Retry hint captured before reading the body, when exposed by the

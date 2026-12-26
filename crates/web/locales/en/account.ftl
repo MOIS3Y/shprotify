@@ -1,6 +1,8 @@
 ## Account
 
 account-sign-in = Sign in
+account-remember-me = Remember me
+account-session-cookie-required = Could not verify the session. Allow cookies for this site and try again.
 account-session-expired = Your session ended. Sign in again.
 account-name = Account name
 account-password = Password

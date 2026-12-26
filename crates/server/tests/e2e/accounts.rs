@@ -22,7 +22,7 @@ async fn password_login_permissions_and_logout() -> Result<()> {
     let login = server
         .json(
             Method::POST,
-            "/api/v1/auth/login",
+            "/api/v1/auth/token",
             "",
             Some(json!({"name":"operator", "password":"operator password"})),
             StatusCode::OK,
@@ -55,7 +55,7 @@ async fn password_login_permissions_and_logout() -> Result<()> {
     let login = server
         .json(
             Method::POST,
-            "/api/v1/auth/login",
+            "/api/v1/auth/token",
             "",
             Some(json!({"name":"alice", "password":"alice password"})),
             StatusCode::OK,
@@ -81,7 +81,7 @@ async fn password_login_permissions_and_logout() -> Result<()> {
     server
         .json(
             Method::POST,
-            "/api/v1/auth/login",
+            "/api/v1/auth/token",
             "",
             Some(json!({"name":"alice", "password":"wrong password"})),
             StatusCode::UNAUTHORIZED,
@@ -89,7 +89,11 @@ async fn password_login_permissions_and_logout() -> Result<()> {
         .await?;
     let response = server
         .response(
-            server.request(Method::POST, "/api/v1/auth/logout", alice_session),
+            server.request(
+                Method::DELETE,
+                "/api/v1/auth/token",
+                alice_session,
+            ),
             StatusCode::NO_CONTENT,
         )
         .await?;

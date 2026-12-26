@@ -13,10 +13,12 @@ const filtered = computed(() => groups.map((group) => ({
       .toLowerCase().includes(query.value.trim().toLowerCase())),
 })).filter((group) => group.operations.length))
 const permission = computed(() => ru.value ? {
+  browser: 'Сессия Web', token: 'Временный Bearer-токен',
   session: 'Парольная сессия', adminSession: 'Парольная сессия администратора',
   share: 'Публичная ссылка или билет этой ссылки', ticket: 'Аккаунт или билет на файл',
   public: 'Без входа', authenticated: 'Аккаунт', admin: 'Администратор',
 } : {
+  browser: 'Web session', token: 'Expiring Bearer token',
   session: 'Password session', adminSession: 'Administrator password session',
   share: 'Share link or share ticket', ticket: 'Account or media ticket',
   public: 'No sign-in', authenticated: 'Account', admin: 'Administrator',

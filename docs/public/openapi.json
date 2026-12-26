@@ -820,6 +820,45 @@
         ],
         "type": "object"
       },
+      "BrowserLogin": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "format": "password",
+            "type": "string"
+          },
+          "remember": {
+            "description": "Keep the cookie across restarts up to the server's expiry.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "password"
+        ],
+        "type": "object"
+      },
+      "BrowserSession": {
+        "properties": {
+          "expires_at": {
+            "description": "Absolute Unix expiry, unchanged on restore.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "session_id": {
+            "description": "Send with the scheme in X-Shprotify-Session alongside the cookie.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "expires_at"
+        ],
+        "type": "object"
+      },
       "Candidate": {
         "description": "Proposal without its binary image; image preview uses a separate route.",
         "properties": {
@@ -955,6 +994,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "browser_sessions_enabled": {
+            "description": "Same-origin Web sessions backed by HttpOnly cookies.",
+            "type": "boolean"
+          },
           "collection_limit": {
             "description": "Maximum persisted queue or playlist length.",
             "minimum": 0,
@@ -1014,6 +1057,7 @@
         },
         "required": [
           "sharing",
+          "browser_sessions_enabled",
           "api_version",
           "server_version",
           "external_library_enabled",
@@ -8269,7 +8313,7 @@
     }
   },
   "info": {
-    "description": "Self-hosted music server HTTP API, version 1.\nAll API operations are served under `/api/v1`.\n\nSections follow the client workflow: sign in, browse the catalog, play music,\nmanage personal collections, discover music and acquire selected tracks.\nSections prefixed `Admin:` require the administrator role. Catalog reads,\nsearch, artwork, playback and personal data require an active Bearer\ncredential. Use a password session from /auth/login for /me/password,\n/me/profile, /me/keys, all writes under /users and all /users/{id}/keys\noperations. Personal keys cannot manage credentials.\n\nLibrary scans and shared catalog maintenance are under `Admin: Library`\nand `Admin: Catalog`. Metadata corrections and external proposal review are\nseparate workflows. Library timer status is under `Admin: Automation`.\n\nJSON errors always contain `error.code`, `error.reason` and `error.message`.\nUse the stable category in `code` and, when available, the more specific\n`domain.reason` string in `reason` (for example `account.username_taken`).\nTreat null and unknown reasons as the general category. The safe English\nmessage may change and should never drive client logic.\n\nHTTP status and error code:\n- 400: `bad_request` — Malformed request or invalid parameters.\n- 401: `unauthorized` — Invalid/expired credential; Bearer challenge.\n- 403: `forbidden` — Insufficient role or password session required.\n- 413: `payload_too_large` — Request body exceeds the size limit.\n- 415: `unsupported_media_type` — JSON content type is required.\n- 416: `range_not_satisfiable` — Requested file bytes are unavailable.\n- 422: `validation_error` — Invalid JSON fields or domain input.\n- 429: `too_many_requests` — Password workers busy; includes `Retry-After`.\n- 404: `not_found` — Resource not found.\n- 405: `method_not_allowed` — Method not allowed; includes `Allow`.\n- 409: `conflict` — Catalog state conflicts with the requested change.\n- 500: `internal_error` — Internal server error.\n\nInternal failure details are logged on the server and never returned.\nHEAD responses have no body, including error responses.",
+    "description": "Self-hosted music server HTTP API, version 1.\nAll API operations are served under `/api/v1`.\n\nSections follow the client workflow: sign in, browse the catalog, play music,\nmanage personal collections, discover music and acquire selected tracks.\nSections prefixed `Admin:` require the administrator role. Catalog reads,\nsearch, artwork, playback and personal data require authentication.\nUse Bearer credentials or, for same-origin Web clients, an HttpOnly cookie\nfrom /auth/session with X-Shprotify-Session containing the scheme,\na space and the returned session_id. Password sessions are required for /me/password,\n/me/profile, /me/keys, all writes under /users and all /users/{id}/keys\noperations. Personal keys cannot manage credentials.\n\nLibrary scans and shared catalog maintenance are under `Admin: Library`\nand `Admin: Catalog`. Metadata corrections and external proposal review are\nseparate workflows. Library timer status is under `Admin: Automation`.\n\nJSON errors always contain `error.code`, `error.reason` and `error.message`.\nUse the stable category in `code` and, when available, the more specific\n`domain.reason` string in `reason` (for example `account.username_taken`).\nTreat null and unknown reasons as the general category. The safe English\nmessage may change and should never drive client logic.\n\nHTTP status and error code:\n- 400: `bad_request` — Malformed request or invalid parameters.\n- 401: `unauthorized` — Invalid/expired credential; Bearer challenge.\n- 403: `forbidden` — Insufficient role or password session required.\n- 413: `payload_too_large` — Request body exceeds the size limit.\n- 415: `unsupported_media_type` — JSON content type is required.\n- 416: `range_not_satisfiable` — Requested file bytes are unavailable.\n- 422: `validation_error` — Invalid JSON fields or domain input.\n- 429: `too_many_requests` — Password workers busy; includes `Retry-After`.\n- 404: `not_found` — Resource not found.\n- 405: `method_not_allowed` — Method not allowed; includes `Allow`.\n- 409: `conflict` — Catalog state conflicts with the requested change.\n- 500: `internal_error` — Internal server error.\n\nInternal failure details are logged on the server and never returned.\nHEAD responses have no body, including error responses.",
     "license": {
       "identifier": "GPL-3.0-only",
       "name": "GPL-3.0-only"
@@ -8993,9 +9037,171 @@
         ]
       }
     },
-    "/api/v1/auth/login": {
+    "/api/v1/auth/session": {
+      "delete": {
+        "operationId": "end_browser_session",
+        "parameters": [
+          {
+            "description": "Scheme and session_id separated by one space",
+            "in": "header",
+            "name": "X-Shprotify-Session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Session ended"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "summary": "Revoke only the session observed by this tab and remove its cookie.",
+        "tags": [
+          "Authentication"
+        ]
+      },
+      "get": {
+        "operationId": "restore_browser_session",
+        "parameters": [
+          {
+            "description": "http or https",
+            "in": "header",
+            "name": "X-Shprotify-Session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserSession"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No browser session"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "summary": "Restore the current cookie without extending its lifetime.",
+        "tags": [
+          "Authentication"
+        ]
+      },
       "post": {
-        "operationId": "login",
+        "operationId": "start_browser_session",
+        "parameters": [
+          {
+            "description": "http or https",
+            "in": "header",
+            "name": "X-Shprotify-Session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowserLogin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserSession"
+                }
+              }
+            },
+            "description": "HttpOnly cookie issued"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "403": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "413": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "415": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "422": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "429": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "summary": "Start a same-origin session. The header must match the Origin scheme.",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/api/v1/auth/token": {
+      "delete": {
+        "operationId": "revoke_token",
+        "responses": {
+          "204": {
+            "description": "Current session revoked"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Revoke the presented Bearer token. Personal keys are managed separately.",
+        "tags": [
+          "Authentication"
+        ]
+      },
+      "post": {
+        "operationId": "issue_token",
         "requestBody": {
           "content": {
             "application/json": {
@@ -9039,32 +9245,7 @@
             "$ref": "#/components/responses/ErrorResponse"
           }
         },
-        "summary": "Issue a session with the configured lifetime and record the sign-in time.\nUnknown users, key-only accounts and wrong passwords all return 401.",
-        "tags": [
-          "Authentication"
-        ]
-      }
-    },
-    "/api/v1/auth/logout": {
-      "post": {
-        "operationId": "logout",
-        "responses": {
-          "204": {
-            "description": "Current session revoked"
-          },
-          "401": {
-            "$ref": "#/components/responses/ErrorResponse"
-          },
-          "500": {
-            "$ref": "#/components/responses/ErrorResponse"
-          }
-        },
-        "security": [
-          {
-            "personal_key": []
-          }
-        ],
-        "summary": "Revoke the presented password session. Keys are revoked separately.",
+        "summary": "Issue an expiring Bearer token and record the sign-in time.\nUnknown users, key-only accounts and wrong passwords all return 401.",
         "tags": [
           "Authentication"
         ]

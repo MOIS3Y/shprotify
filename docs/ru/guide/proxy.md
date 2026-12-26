@@ -74,13 +74,14 @@ curl -fsS https://music.example.org/api/v1/health
 > [!NOTE]
 > В ссылках на аудио может быть временный ключ `ticket`. Если Traefik
 > пишет в журнал запросов полный URL, отключите этот журнал для маршрута
-> Shprotify или настройте его так, чтобы ключи и заголовок `Authorization`
-> не сохранялись. [Журналы Traefik](https://doc.traefik.io/traefik/observe/logs-and-access-logs/)
+> Shprotify или исключите из него ключи и заголовки `Authorization`,
+> `Cookie` и `Set-Cookie`. [Журналы Traefik](https://doc.traefik.io/traefik/observe/logs-and-access-logs/)
 
 ## Если не работает
 
 | Что вы видите | С чего начать |
 | --- | --- |
+| При входе в Web сервер возвращает `403` | Проверьте, что прокси сохраняет исходные заголовки `Host` (включая нестандартный порт), `Origin` и `X-Shprotify-Session`. Для Web и API должны совпадать схема, домен и порт. |
 | `404` от Traefik | Проверьте домен в `Host`, имя точки входа и лейбл `traefik.enable`. |
 | `502 Bad Gateway` | В выводе `docker network inspect proxy` найдите оба контейнера. Убедитесь, что Shprotify запущен и слушает `0.0.0.0:3000`. |
 | Ошибка сертификата | Проверьте DNS домена, имя `certResolver` и журнал Traefik. |

@@ -7,7 +7,7 @@ export interface ApiOperation {
   path: string
   summary: string
   permission: 'public' | 'authenticated' | 'admin' | 'share' | 'ticket'
-    | 'session' | 'adminSession'
+    | 'session' | 'adminSession' | 'browser' | 'token'
 }
 export interface ApiGroup {
   name: string
@@ -38,7 +38,9 @@ function access(
   if (path.startsWith('/api/v1/users') && (method !== 'get' || path.includes('/keys'))) {
     return 'adminSession'
   }
-  if (path === '/api/v1/auth/logout' || /^\/api\/v1\/me\/(profile|password|keys)(\/|$)/.test(path)) {
+  if (path === '/api/v1/auth/session' && method !== 'post') return 'browser'
+  if (path === '/api/v1/auth/token' && method === 'delete') return 'token'
+  if (/^\/api\/v1\/me\/(profile|password|keys)(\/|$)/.test(path)) {
     return 'session'
   }
   if (tag.startsWith('Admin:')) return 'admin'

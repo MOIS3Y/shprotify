@@ -1,5 +1,6 @@
-//! Bearer authentication for personal keys and expiring password sessions.
+//! Personal keys, Bearer sessions and same-origin browser sessions.
 
+pub(crate) mod browser;
 pub(crate) mod password;
 
 use crate::{api::error::ApiError, db};
@@ -85,12 +86,12 @@ where
 {
     type Rejection = ApiError;
 
-    /// Authenticate one Bearer header and preserve its parent identity.
+    /// Authenticate one explicit credential and preserve its parent identity.
     async fn from_request_parts(
         parts: &mut Parts,
         state: &S,
     ) -> Result<Self, Self::Rejection> {
-        let digest = digest(bearer(parts)?);
+        let digest = digest(credential(parts)?);
         let user =
             db::users::authenticate(&SqlitePool::from_ref(state), &digest)
                 .await?
@@ -121,7 +122,9 @@ where
     ) -> Result<Self, Self::Rejection> {
         let credential =
             CurrentCredential::from_request_parts(parts, state).await?;
-        if !bearer(parts)?.starts_with("shs_") {
+        if !parts.headers.contains_key(browser::HEADER)
+            && bearer(parts)?.starts_with("shp_")
+        {
             return Err(ApiError::SessionRequired);
         }
         Ok(Self(credential))
@@ -149,6 +152,20 @@ where
         }
         Ok(Self(caller))
     }
+}
+
+/// Prefer explicit credentials over media tickets, even on failure.
+pub(crate) fn explicit(headers: &axum::http::HeaderMap) -> bool {
+    headers.contains_key(header::AUTHORIZATION)
+        || headers.contains_key(browser::HEADER)
+}
+
+fn credential(parts: &Parts) -> Result<&str, ApiError> {
+    if parts.headers.contains_key(browser::HEADER) {
+        return browser::Browser::authenticate(&parts.headers, &parts.method)
+            .map(|(_, token)| token);
+    }
+    bearer(parts)
 }
 
 /// Parse exactly one Bearer header without accepting alternate transports.

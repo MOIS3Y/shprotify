@@ -1,6 +1,8 @@
 ## Account
 
 account-sign-in = Войти
+account-remember-me = Запомнить меня
+account-session-cookie-required = Не удалось подтвердить сессию. Разрешите файлы cookie для этого сайта и попробуйте снова.
 account-session-expired = Сеанс завершён. Войдите снова.
 account-name = Имя пользователя
 account-password = Пароль

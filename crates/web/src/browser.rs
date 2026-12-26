@@ -1,14 +1,10 @@
-//! Browser origin, session storage, clipboard, and artwork URLs.
+//! Browser origin, session restore, clipboard, and artwork URLs.
 
 use crate::i18n::tr;
-use shprotify_core::{Artwork, Connection, Credential, ServerAddress};
+use shprotify_core::{Artwork, Connection, Error, ServerAddress};
 
-const SESSION_KEY: &str = "shprotify.session";
-
-/// Connect to the current origin and try to restore the tab's credential.
-///
-/// The boolean indicates an expired or rejected saved credential. A
-/// transient failure leaves storage available for a subsequent retry.
+/// Restore the same-origin cookie before mounting the player.
+/// A rejected session prompts for sign-in. Transport failures allow retry.
 ///
 /// # Errors
 ///
@@ -23,14 +19,8 @@ pub(crate) async fn connect() -> Result<(Connection, bool), String> {
     let mut connection = Connection::connect(address)
         .await
         .map_err(|error| crate::i18n::error_message(&error))?;
-    let Some(credential) = load_session() else {
-        return Ok((connection, false));
-    };
-    if session_expired(credential.expires_at) {
-        return Ok((connection, true));
-    }
-    match connection.restore_session(credential).await {
-        Ok(()) => Ok((connection, false)),
+    match connection.restore_browser().await {
+        Ok(()) | Err(Error::SignInRequired) => Ok((connection, false)),
         Err(error) if error.is_unauthorized() => Ok((connection, true)),
         Err(error) => Err(crate::i18n::error_message(&error)),
     }
@@ -48,36 +38,6 @@ pub(crate) fn write_clipboard(text: &str) -> Option<js_sys::Promise> {
     let clipboard = window.navigator().clipboard();
     let value: &wasm_bindgen::JsValue = clipboard.as_ref();
     (!value.is_null_or_undefined()).then(|| clipboard.write_text(text))
-}
-
-/// Allow an in-memory session when browser storage is blocked.
-fn session_storage() -> Option<web_sys::Storage> {
-    web_sys::window()?.session_storage().ok()?
-}
-
-/// Treat a missing or malformed saved credential as signed out.
-fn load_session() -> Option<Credential> {
-    let saved = session_storage()?.get_item(SESSION_KEY).ok()??;
-    serde_json::from_str(&saved).ok()
-}
-
-/// Write or clear the current tab's session storage entry.
-///
-/// When storage is unavailable, the in-memory connection can still be used.
-pub(crate) fn save_session(credential: Option<&Credential>) {
-    let Some(storage) = session_storage() else {
-        return;
-    };
-    match credential
-        .and_then(|credential| serde_json::to_string(credential).ok())
-    {
-        Some(saved) => {
-            let _ = storage.set_item(SESSION_KEY, &saved);
-        }
-        None => {
-            let _ = storage.remove_item(SESSION_KEY);
-        }
-    }
 }
 
 /// Owns the URL that represents a downloaded cover in the browser.

@@ -29,7 +29,7 @@ echoing it to the terminal.
 ```sh
 read -rsp 'Login JSON: ' login_json
 printf '\n'
-printf '%s' "$login_json" | curl -fsS "$API/auth/login" \
+printf '%s' "$login_json" | curl -fsS "$API/auth/token" \
   -H 'Content-Type: application/json' --data-binary @-
 unset login_json
 ```

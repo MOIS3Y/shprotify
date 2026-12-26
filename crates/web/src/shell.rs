@@ -15,6 +15,7 @@ use crate::{
 #[component]
 pub(crate) fn AccountApp() -> Element {
     let state = use_context_provider(AppState::new);
+    session::use_session_sync(state);
     use_context_provider(catalog::CatalogLayouts::new);
     use_future(move || state.watch_expiry());
     let mut startup = use_resource(move || async move {

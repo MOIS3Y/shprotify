@@ -28,8 +28,9 @@
 //!
 //! # Transport and errors
 //!
-//! Native builds use reqwest. Browser builds use Fetch without ambient
-//! credentials. Cross-origin browser requests require CORS permission.
+//! Native builds use reqwest. Fetch omits ambient credentials except for
+//! explicitly selected same-origin browser sessions. Cross-origin browser
+//! requests require CORS permission.
 //! Neither transport follows redirects. Ordinary requests have a 15-second
 //! timeout, including the body. Binary uploads and native attachment
 //! downloads have a 30-minute timeout.
@@ -64,6 +65,8 @@ mod achievements;
 mod address;
 mod audio_analysis;
 mod automation;
+#[cfg(target_arch = "wasm32")]
+mod browser;
 mod catalog;
 mod configuration;
 mod discovery;
@@ -82,6 +85,10 @@ mod scans;
 mod shares;
 mod storage;
 mod transport;
+#[cfg(target_arch = "wasm32")]
+use browser::Token;
+#[cfg(not(target_arch = "wasm32"))]
+type Token = String;
 mod users;
 mod wave;
 
@@ -179,6 +186,9 @@ pub struct Client {
 /// Server identity and feature policy available before sign-in.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Capabilities {
+    /// Same-origin cookie sessions. Older servers only offer Bearer.
+    #[serde(default)]
+    pub browser_sessions_enabled: bool,
     /// Public link policy.
     pub sharing: SharingConfig,
     /// At least one external library folder is configured.
@@ -253,7 +263,8 @@ pub struct Account {
     pub last_login_at: Option<i64>,
 }
 
-/// A password session issued by [`Client::login`].
+/// A password session. Only Bearer credentials can be serialized.
+/// A browser session holds a binding to an HttpOnly cookie in memory.
 ///
 /// The serialized form includes the bearer secret. Keep it out of logs
 /// and remove persisted copies after logout or a password change.
@@ -261,9 +272,8 @@ pub struct Account {
 /// methods expecting a password session.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Credential {
-    /// Bearer secret included in serialized sessions and authenticated
-    /// requests. Keep it out of diagnostics.
-    access_token: String,
+    /// Bearer secret or in-memory browser binding. Never log credentials.
+    access_token: Token,
     /// Expiration as seconds since the Unix epoch.
     pub expires_at: i64,
 }
@@ -323,7 +333,7 @@ impl Client {
         self.transport
             .send(
                 Method::POST,
-                self.address.endpoint("auth/login"),
+                self.address.endpoint("auth/token"),
                 None,
                 Some(json.to_string()),
             )
@@ -358,10 +368,14 @@ impl Client {
     /// may discard its saved credential in that case. Other request failures
     /// return [`Error`].
     pub async fn logout(&self, session: &Credential) -> Result<(), Error> {
+        #[cfg(target_arch = "wasm32")]
+        if session.browser_id().is_some() {
+            return self.end_browser_session(session).await;
+        }
         self.transport
             .send(
-                Method::POST,
-                self.address.endpoint("auth/logout"),
+                Method::DELETE,
+                self.address.endpoint("auth/token"),
                 Some(&session.access_token),
                 None,
             )
@@ -380,7 +394,10 @@ impl Client {
             .send(
                 Method::GET,
                 self.address.endpoint(path),
-                session.map(|s| s.access_token.as_str()),
+                match session {
+                    Some(s) => Some(&s.access_token),
+                    None => None,
+                },
                 None,
             )
             .await
