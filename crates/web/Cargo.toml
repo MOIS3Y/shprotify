@@ -50,6 +50,7 @@ features = [
   "Navigator",
   "Performance",
   "Storage",
+  "TimeRanges",
   "Url",
   "Window",
 ]

@@ -32,7 +32,7 @@ use wave::Wave;
 
 const AUDIO_ID: &str = "shprotify-audio";
 
-/// Keep the stylus on the outer groove until the duration is known.
+/// Clamp artwork and timeline positions to the known playback duration.
 fn playback_progress(position: i64, duration: Option<i64>) -> f64 {
     match duration {
         Some(ms) if ms > 0 => position.clamp(0, ms) as f64 / ms as f64,
@@ -59,6 +59,8 @@ pub(crate) struct Player {
     media_error: Signal<bool>,
     position: Signal<i64>,
     duration: Signal<Option<i64>>,
+    /// Disjoint ranges available in the browser, in milliseconds.
+    buffered: Signal<Vec<(i64, i64)>>,
     playing: Signal<bool>,
     busy: Signal<bool>,
     notice: Signal<Option<String>>,
@@ -189,6 +191,7 @@ impl Player {
             media_error: Signal::new(false),
             position: Signal::new(0),
             duration: Signal::new(None),
+            buffered: Signal::new(Vec::new()),
             playing: Signal::new(false),
             busy: Signal::new(false),
             notice: Signal::new(None),

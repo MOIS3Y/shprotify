@@ -26,7 +26,7 @@ use crate::{
 use super::{
     AUDIO_ID, Action, Player, PlaylistPosition, Repeat, audio,
     media_session::PublishMediaSession,
-    stamp, unix_seconds,
+    playback_progress, stamp, unix_seconds,
     volume::{Volume, VolumeControl},
 };
 
@@ -350,6 +350,10 @@ pub(crate) fn PlayerBar() -> Element {
                     mounted_audio.replace(element);
                 },
                 onloadedmetadata: move |_| async move { player.metadata().await },
+                onprogress: move |_| player.refresh_buffer(),
+                onloadeddata: move |_| player.refresh_buffer(),
+                onseeked: move |_| player.refresh_buffer(),
+                onsuspend: move |_| player.refresh_buffer(),
                 onplaying: move |_| player.playing(),
                 onpause: move |_| player.paused(),
                 ontimeupdate: move |_| player.sample(),
@@ -567,21 +571,33 @@ pub(super) fn PlaybackPosition(mut scrub: Signal<Option<i64>>) -> Element {
     let app: AppState = use_context();
     let position = scrub().unwrap_or_else(|| (player.position)());
     let duration = (player.duration)();
+    let played = playback_progress(position, duration) * 100.0;
     let busy = player.busy();
     rsx! {
         div { class: "player-positions",
             span { "{stamp(position)}" }
-            input {
-                r#type: "range", aria_label: tr("player-playback-position"), min: "0",
-                max: "{duration.unwrap_or(1)}", value: "{position}", step: "100",
-                disabled: busy || duration.is_none() || player.loaded.read().is_none(),
-                oninput: move |event| scrub.set(event.value().parse().ok()),
-                onchange: move |event| async move {
-                    if let Ok(value) = event.value().parse::<i64>() {
-                        player.run(app, Action::Seek(value)).await;
+            div { class: "playback-seek",
+                div { class: "playback-rail", aria_hidden: "true",
+                    for &(start, end) in player.buffered.read().iter() {
+                        span {
+                            left: format!("{}%", playback_progress(start, duration) * 100.0),
+                            right: format!("{}%", 100.0 - playback_progress(end, duration) * 100.0),
+                        }
                     }
-                    scrub.set(None);
-                },
+                    span { class: "playback-played", width: "{played}%" }
+                }
+                input { class: "playback-slider",
+                    r#type: "range", aria_label: tr("player-playback-position"), min: "0",
+                    max: "{duration.unwrap_or(1)}", value: "{position}", step: "100",
+                    disabled: busy || duration.is_none() || player.loaded.read().is_none(),
+                    oninput: move |event| scrub.set(event.value().parse().ok()),
+                    onchange: move |event| async move {
+                        if let Ok(value) = event.value().parse::<i64>() {
+                            player.run(app, Action::Seek(value)).await;
+                        }
+                        scrub.set(None);
+                    },
+                }
             }
             span { {duration.map(stamp).unwrap_or_else(|| "–:–".into())} }
         }

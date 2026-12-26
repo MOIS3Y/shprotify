@@ -114,8 +114,31 @@ impl Player {
             seek_on_load: Some(offset),
             play_on_load: play,
         }));
+        self.buffered.write().clear();
         audio.set_src(&ticket.url);
         audio.load();
+    }
+
+    /// Replace the snapshot on media events. Seeking can leave gaps and
+    /// the browser can evict previously buffered audio at any time.
+    pub(super) fn refresh_buffer(self) {
+        if let Some(audio) = audio() {
+            self.update_buffer(&audio);
+        }
+    }
+
+    fn update_buffer(mut self, audio: &HtmlAudioElement) {
+        let ranges = audio.buffered();
+        let buffered: Vec<_> = (0..ranges.length())
+            .filter_map(|index| {
+                let start = milliseconds(ranges.start(index).ok()?);
+                let end = milliseconds(ranges.end(index).ok()?);
+                (end > start).then_some((start, end))
+            })
+            .collect();
+        if *self.buffered.peek() != buffered {
+            self.buffered.set(buffered);
+        }
     }
 
     /// Restore the pending seek after the browser has parsed the new source.
@@ -218,6 +241,8 @@ impl Player {
         {
             return;
         }
+        // Firefox can publish new ranges after the last progress event.
+        self.update_buffer(&audio);
         self.position.set(value);
         if !audio.paused()
             && !audio.seeking()
@@ -254,6 +279,7 @@ impl Player {
         self.loaded.set(None);
         self.playing.set(false);
         self.duration.set(None);
+        self.buffered.write().clear();
         if let Some(audio) = audio() {
             let _ = audio.pause();
             let _ = audio.remove_attribute("src");
