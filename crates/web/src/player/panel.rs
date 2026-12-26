@@ -19,7 +19,7 @@ use crate::{
     catalog::{CatalogGroup, Cover, artwork_release, credits},
     controls::button::{Button, ButtonVariant},
     favorites::{DislikeButton, FavoriteButton, Favorites},
-    playlists::PlaylistUi,
+    playlists::{PickerTrack, PlaylistUi},
     session::AppState,
 };
 
@@ -105,25 +105,26 @@ pub(crate) fn PlayActions(
     }
 }
 
-/// Secondary track actions for compact catalog rows.
+/// Secondary actions for compact rows and owner playlist menus.
 #[component]
 pub(crate) fn TrackMoreActions(
-    recording_id: Option<i64>,
+    track: Option<PickerTrack>,
     release_id: Option<i64>,
-    available: bool,
+    on_remove: Option<EventHandler<()>>,
     on_edit_metadata: Option<EventHandler<()>>,
 ) -> Element {
     let app: AppState = use_context();
     let player: Player = use_context();
     let mut playlists: PlaylistUi = use_context();
-    let recording = recording_id.filter(|_| available);
+    let recording = track.as_ref().map(|track| track.id);
     rsx! {
         PlaybackMoreActions {
             label: tr("player-more-track-actions"),
             on_enqueue: recording.map(|recording| EventHandler::new(move |_| {
                 player.dispatch(app, Action::Enqueue { recording, release: release_id });
             })),
-            on_playlist: recording.map(|id| EventHandler::new(move |_| playlists.open(id))),
+            on_playlist: track.map(|track| EventHandler::new(move |_| playlists.open(track.clone()))),
+            on_remove,
             on_edit_metadata,
         }
     }
@@ -135,16 +136,24 @@ fn PlaybackMoreActions(
     label: &'static str,
     on_enqueue: Option<EventHandler<()>>,
     on_playlist: Option<EventHandler<()>>,
+    on_remove: Option<EventHandler<()>>,
     on_edit_metadata: Option<EventHandler<()>>,
 ) -> Element {
     let player: Player = use_context();
     let playlist_index = usize::from(on_enqueue.is_some());
     let edit_index = playlist_index + usize::from(on_playlist.is_some());
-    let disabled = on_enqueue.is_none()
+    let remove_index = edit_index + usize::from(on_edit_metadata.is_some());
+    let class = if on_remove.is_some() {
+        "track-menu playlist-track-menu"
+    } else {
+        "track-menu"
+    };
+    let disabled = on_remove.is_none()
+        && on_enqueue.is_none()
         && on_playlist.is_none()
         && on_edit_metadata.is_none();
     rsx! {
-        DropdownMenu { class: "track-menu", disabled,
+        DropdownMenu { class, disabled,
             DropdownMenuTrigger {
                 class: "icon-button track-menu-trigger",
                 aria_label: label,
@@ -176,6 +185,15 @@ fn PlaybackMoreActions(
                         on_select: move |()| edit.call(()),
                         Pencil { size: "1rem" }
                         {tr("library-edit-metadata")}
+                    }
+                }
+                if let Some(remove) = on_remove {
+                    DropdownMenuItem::<()> {
+                        class: "track-menu-item playlist-remove-item",
+                        index: remove_index, value: (),
+                        on_select: move |()| remove.call(()),
+                        dioxus_icons::lucide::CircleMinus { size: "1rem" }
+                        {tr("playlists-remove-action")}
                     }
                 }
             }

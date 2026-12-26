@@ -7,6 +7,7 @@ use dioxus::prelude::*;
 use dioxus_icons::lucide::{
     ListMusic, ListOrdered, ListPlus, Pencil, Shuffle,
 };
+use dioxus_primitives::toast::{ToastOptions, use_toast};
 use shprotify_core::Error;
 
 use super::{
@@ -18,18 +19,52 @@ use crate::{
         DetailNavigation, LayoutSection, Pagination, playlist_recordings,
         query_view, use_catalog,
     },
-    controls::{button::Button, card::Card, empty_state::EmptyState},
+    controls::{
+        alert_dialog::ConfirmDialog, button::Button, card::Card,
+        empty_state::EmptyState,
+    },
     favorites::use_favorite_ids,
-    player::Player,
+    player::{Player, PlaylistPosition},
     session::AppState,
 };
+
+/// Only the owner receives a removal action. Playback in both layouts
+/// uses the same position and version as the confirmation dialog.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PlaylistRows {
+    /// Displayed playlist.
+    pub(crate) id: i64,
+    /// Snapshot shared by all displayed rows.
+    pub(crate) version: i64,
+    /// Request confirmation for an owned occurrence.
+    pub(crate) remove: Option<EventHandler<PlaylistPosition>>,
+}
+
+impl PlaylistRows {
+    /// Bind an absolute, one-based row position to this snapshot.
+    pub(crate) fn at(self, position: i64) -> PlaylistPosition {
+        PlaylistPosition {
+            id: self.id,
+            version: self.version,
+            position,
+        }
+    }
+}
+
+/// Freeze the selected entry while the confirmation dialog is open.
+#[derive(Clone)]
+struct Removal {
+    entry: PlaylistPosition,
+    title: String,
+    offset: i64,
+}
 
 /// Display a playlist and its ordered track occurrences.
 #[component]
 pub(crate) fn PlaylistPage(id: i64) -> Element {
     rsx! {
         section { class: "playlist-page tracks-page",
-            PlaylistView { id }
+            PlaylistView { key: "{id}", id }
         }
     }
 }
@@ -41,7 +76,10 @@ fn PlaylistView(id: i64) -> Element {
     let app: AppState = use_context();
     let player: Player = use_context();
     let grid = LayoutSection::Playlists.is_grid();
-    let ui: PlaylistUi = use_context();
+    let mut ui: PlaylistUi = use_context();
+    let toast = use_toast();
+    let mut pending = use_signal(|| None::<Removal>);
+    let mut removing = use_signal(|| false);
     let mut editing = use_signal(|| None::<PlaylistEdit>);
     let mut offset = use_signal(|| 0);
     let query = use_catalog(move |connection, limit| {
@@ -100,6 +138,31 @@ fn PlaylistView(id: i64) -> Element {
                     .collect()
             };
             Ok((playlist, owned, page, recordings, has_more))
+        }
+    });
+
+    let request_removal = use_callback(move |entry: PlaylistPosition| {
+        let data = query.peek();
+        let Some(Some(Ok((_, true, page, _, more)))) = data.as_ref() else {
+            return;
+        };
+        if *removing.peek() || entry.version != page.version {
+            return;
+        }
+        if let Some(track) =
+            page.items.iter().find(|t| t.position == entry.position)
+        {
+            // Return to the previous page if this one will disappear.
+            let start = if !more && page.items.len() == 1 {
+                (page.offset - page.limit).max(0)
+            } else {
+                page.offset
+            };
+            pending.set(Some(Removal {
+                entry,
+                title: track.title.clone(),
+                offset: start,
+            }));
         }
     });
 
@@ -208,11 +271,45 @@ fn PlaylistView(id: i64) -> Element {
                     {playlist_recordings(page.items.iter().filter_map(|track| {
                         let recording = recordings.get(&track.recording_id)?;
                         Some((track.position, recording))
-                    }), (id, page.version), grid)}
+                    }), PlaylistRows {
+                        id, version: page.version,
+                        remove: owned.then_some(request_removal),
+                    }, grid)}
                     Pagination { offset, limit: page.limit, has_more: *has_more }
                 }
             }
         })}
+        if let Some(Removal {entry, title, offset: start}) = pending() {
+            ConfirmDialog {
+                open: true,
+                on_open_change: move |open: bool| if !open { pending.set(None); },
+                title: tr("playlists-remove-prompt").to_owned(),
+                description: crate::i18n::msg!("playlists-remove-confirm",
+                    "title"=>title.as_str(), "position"=>entry.position),
+                action_label: tr("playlists-remove-action").to_owned(),
+                on_confirm: move |_| async move {
+                    if *removing.peek() { return; }
+                    let Some((revision, connection)) = app.snapshot() else { return };
+                    removing.set(true);
+                    let result = app.check(revision, connection.remove_playlist_track(
+                        entry.id, entry.position, entry.version,
+                    ).await);
+                    if revision != *app.revision.peek() { return; }
+                    removing.set(false);
+                    pending.set(None);
+                    // A lost response can follow a committed removal. Reload
+                    // instead of retrying against a potentially new position.
+                    *ui.revision.write() += 1;
+                    match result {
+                        Ok(_) => {
+                            if offset() != start { offset.set(start); }
+                            toast.success(tr("playlists-removed").into(), ToastOptions::new())
+                        }
+                        Err(error) => toast.error(super::error_message(&error), ToastOptions::new()),
+                    }
+                },
+            }
+        }
         if let Some(edit) = editing() {
             PlaylistEditDialog {
                 edit,

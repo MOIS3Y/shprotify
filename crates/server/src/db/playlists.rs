@@ -95,12 +95,16 @@ pub(crate) async fn list(
     user: i64,
     limit: i64,
     offset: i64,
+    recording_id: Option<i64>,
 ) -> Result<Vec<Playlist>, sqlx::Error> {
     sqlx::query_as(playlist_columns!(
         "SELECT ",
-        " FROM playlists WHERE user_id = ? \
-        ORDER BY id LIMIT ? OFFSET ?"
+        ", CASE WHEN ?1 IS NOT NULL THEN (SELECT count(*) \
+            FROM playlist_tracks t WHERE t.playlist_id = playlists.id \
+            AND t.recording_id = ?1) END AS occurrences \
+        FROM playlists WHERE user_id = ?2 ORDER BY id LIMIT ?3 OFFSET ?4"
     ))
+    .bind(recording_id)
     .bind(user)
     .bind(limit)
     .bind(offset)
@@ -361,19 +365,57 @@ pub(crate) async fn replace_tracks(
     version: i64,
     recordings: &[i64],
 ) -> Result<Playlist, PlaylistError> {
+    edit_tracks(pool, user, id, version, TrackEdit::Replace(recordings)).await
+}
+
+/// Remove exactly one occurrence from the version seen by the owner.
+pub(crate) async fn remove_track(
+    pool: &SqlitePool,
+    user: i64,
+    id: i64,
+    version: i64,
+    position: i64,
+) -> Result<Playlist, PlaylistError> {
+    edit_tracks(pool, user, id, version, TrackEdit::Remove(position)).await
+}
+
+enum TrackEdit<'a> {
+    Replace(&'a [i64]),
+    Remove(i64),
+}
+
+/// Serialize both operations before interpreting positions. Reuse the
+/// bounded ordered write so repeated tracks get dense positions again.
+async fn edit_tracks(
+    pool: &SqlitePool,
+    user: i64,
+    id: i64,
+    version: i64,
+    edit: TrackEdit<'_>,
+) -> Result<Playlist, PlaylistError> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let playlist = editable(&mut tx, user, id, version).await?;
-    let previous: Vec<i64> = sqlx::query_scalar(
+    let mut previous: Vec<i64> = sqlx::query_scalar(
         "SELECT recording_id FROM playlist_tracks \
         WHERE playlist_id = ? ORDER BY position",
     )
     .bind(id)
     .fetch_all(&mut *tx)
     .await?;
-    if previous == recordings {
-        tx.commit().await?;
-        return Ok(playlist);
-    }
+    let recordings = match edit {
+        TrackEdit::Replace(ids) if previous == ids => {
+            tx.commit().await?;
+            return Ok(playlist);
+        }
+        TrackEdit::Replace(ids) => ids,
+        TrackEdit::Remove(position) => {
+            if !(1..=previous.len() as i64).contains(&position) {
+                return Err(PlaylistError::NotFound);
+            }
+            previous.remove((position - 1) as usize);
+            &previous[..]
+        }
+    };
     write_tracks(&mut tx, id, recordings).await?;
     let playlist = update(
         &mut tx,
@@ -459,7 +501,7 @@ mod tests {
             create(&pool, 1, details(), &[1, 99]).await,
             Err(PlaylistError::MissingRecording)
         ));
-        assert!(list(&pool, 1, 10, 0).await.unwrap().is_empty());
+        assert!(list(&pool, 1, 10, 0, None).await.unwrap().is_empty());
         let playlist = create(&pool, 1, details(), &[2, 1]).await.unwrap();
         assert_eq!(playlist.track_count, 2);
         assert!(!playlist.is_public);
@@ -518,7 +560,7 @@ mod tests {
         publish(&pool, 2, other.id, 1, true).await.unwrap();
         assert_eq!(published(&pool, 1, 0).await.unwrap()[0].id, playlist.id);
         assert_eq!(published(&pool, 1, 1).await.unwrap()[0].id, other.id);
-        assert_eq!(list(&pool, 1, 50, 0).await.unwrap().len(), 1);
+        assert_eq!(list(&pool, 1, 50, 0, None).await.unwrap().len(), 1);
         let hidden = publish(&pool, 1, playlist.id, 5, false).await.unwrap();
         assert!(!hidden.is_public);
         assert_eq!(hidden.version, 6);
@@ -753,8 +795,8 @@ mod tests {
         let first = create(&pool, 1, details(), &[]).await.unwrap();
         let second = create(&pool, 1, details(), &[]).await.unwrap();
         let bob = create(&pool, 2, details(), &[]).await.unwrap();
-        assert_eq!(list(&pool, 1, 1, 1).await.unwrap()[0].id, second.id);
-        assert_eq!(list(&pool, 2, 50, 0).await.unwrap().len(), 1);
+        assert_eq!(list(&pool, 1, 1, 1, None).await.unwrap()[0].id, second.id);
+        assert_eq!(list(&pool, 2, 50, 0, None).await.unwrap().len(), 1);
         assert!(find(&pool, 2, first.id).await.unwrap().is_none());
         assert!(matches!(
             edit(&pool, 2, first.id, 999, details(), None).await,
@@ -783,7 +825,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        assert!(list(&pool, 1, 50, 0).await.unwrap().is_empty());
+        assert!(list(&pool, 1, 50, 0, None).await.unwrap().is_empty());
         assert!(find(&pool, 2, bob.id).await.unwrap().is_some());
         let count: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM playlist_tracks")

@@ -5034,6 +5034,14 @@
             "description": "User-selected display name, including names shared by other playlists.",
             "type": "string"
           },
+          "occurrences": {
+            "description": "Count of the requested recording on an owned playlist list page.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "owner_name": {
             "description": "Account name of the playlist owner.",
             "type": "string"
@@ -14913,7 +14921,7 @@
         "operationId": "list_playlists",
         "parameters": [
           {
-            "description": "Maximum items to return; between 1 and 100, default 50.",
+            "description": "Maximum playlists to return.",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -14926,7 +14934,7 @@
             }
           },
           {
-            "description": "Number of resources to skip; nonnegative, default zero.",
+            "description": "Number of playlists to skip.",
             "in": "query",
             "name": "offset",
             "required": false,
@@ -14934,6 +14942,17 @@
               "default": 0,
               "format": "int64",
               "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Include the number of occurrences of this recording in each item.",
+            "in": "query",
+            "name": "recording_id",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
               "type": "integer"
             }
           }
@@ -15350,6 +15369,80 @@
           }
         ],
         "summary": "Atomically replace order/contents; stale versions cannot lose newer edits.\nUse a new ordered array to append, remove, repeat, reorder or clear tracks.",
+        "tags": [
+          "Playlists"
+        ]
+      }
+    },
+    "/api/v1/me/playlists/{id}/tracks/{position}": {
+      "delete": {
+        "operationId": "remove_playlist_track",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "position",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Last observed positive playlist version.",
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playlist"
+                }
+              }
+            },
+            "description": "Updated playlist"
+          },
+          "400": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "401": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "404": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "409": {
+            "$ref": "#/components/responses/ErrorResponse"
+          },
+          "500": {
+            "$ref": "#/components/responses/ErrorResponse"
+          }
+        },
+        "security": [
+          {
+            "personal_key": []
+          }
+        ],
+        "summary": "Remove one occurrence by its one-based position in the specified version.\nLater entries move up one place. Other playlists and queues are unchanged.",
         "tags": [
           "Playlists"
         ]

@@ -16,7 +16,7 @@ playlists-delete-action = Delete playlist
 playlists-playlist-deleted = Playlist deleted
 playlists-could-not-delete-playlist = Could not delete playlist
 playlists-edit-playlist = Edit playlist
-playlists-edit-tracks = Edit tracks
+playlists-edit-tracks = Manage tracks
 playlists-shared = Shared
 playlists-pause-playlist = Pause playlist
 playlists-resume-playlist = Resume playlist
@@ -58,3 +58,12 @@ playlists-choose = { $count ->
     [one] Add to 1 playlist
    *[other] Add to { $count } playlists
     }
+playlists-occurrences = { $count ->
+    [1] Already added
+   *[other] Added { $count } times
+    }
+playlists-repeat-note = Playlists that already contain this track will get another copy.
+playlists-remove-action = Remove from playlist
+playlists-remove-prompt = Remove this track from the playlist?
+playlists-remove-confirm = Only “{ $title }” at position { $position } will be removed. Other occurrences and the library track will stay.
+playlists-removed = Track removed from playlist

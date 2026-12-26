@@ -377,7 +377,7 @@ fn TrackRow(
                     {quality_badge(&recording.files)}
                 }
             }
-            {recording_actions(Some(recording_id), release_id, recording.has_audio, current, None)}
+            {recording_actions(Some(&recording), release_id, current, None, None)}
         }
     }
 }
@@ -487,7 +487,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                                     show_labels: true,
                                 }
                                 if recording.has_audio {
-                                    AddToPlaylist { id: Some(id) }
+                                    AddToPlaylist { track: Some(crate::playlists::PickerTrack::from(recording)) }
                                 }
                                 if recording.has_audio {
                                     crate::shares::ShareButton {
@@ -509,8 +509,7 @@ pub(crate) fn RecordingInfo(id: ReadSignal<i64>) -> Element {
                                     }
                                 }
                                 TrackMoreActions {
-                                    recording_id: Some(id),
-                                    available: recording.has_audio,
+                                    track: recording.has_audio.then(|| crate::playlists::PickerTrack::from(recording)),
                                     on_edit_metadata: editable.then_some(open_metadata),
                                 }
                             }

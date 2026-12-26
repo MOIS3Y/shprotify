@@ -37,6 +37,15 @@ existing playlist, first read `GET /api/v1/me/playlists/{id}/tracks`,
 add the ID to your list, then send the whole list. Repeated IDs are
 allowed. An empty array clears the playlist.
 
+Use `GET /api/v1/me/playlists?recording_id=12` to check for repeats.
+Each playlist on the page includes an `occurrences` count, including zero.
+Omit the parameter to omit the field.
+
+To remove just the second occurrence of track 12 in the example, send
+`DELETE /api/v1/me/playlists/{id}/tracks/3?version=2`. Use the one-based
+position and version from the same track list response. The server returns
+the updated playlist.
+
 > [!TIP]
 > When you read several pages, check that they all have the same
 > `version`. On `409`, reload the playlist and reconcile your changes.

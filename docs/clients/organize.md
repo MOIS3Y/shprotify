@@ -7,8 +7,13 @@ favorite.
 ## Make a playlist
 
 1. Open **Playlists → My playlists** and create a playlist. Give it a name and an optional description.
-2. On a track choose **Add to playlist** and select the list. Repeat for other songs.
-3. Open **Edit tracks**, rearrange the list and save the order. The pencil edits the playlist details and visibility.
+2. Choose **Add to playlist** on a track and select one or more playlists.
+   Each playlist shows how many times it already contains the track.
+   Selecting it again adds another occurrence at the end.
+3. Choose **⋮ → Remove from playlist** on a track and confirm to remove
+   just that occurrence. The library file and other copies stay in place.
+4. Open **Manage tracks** to remove several tracks or rearrange the list,
+   then save the order. The pencil edits the playlist details and visibility.
 
 ## Share with people on this server
 

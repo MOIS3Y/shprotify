@@ -258,10 +258,9 @@ fn history_row(
             }
             td { class: "track-controls-cell",
                 {recording_actions(
-                    event.recording_id, None,
-                    recording.is_some_and(|track| track.has_audio),
+                    recording, None,
                     event.recording_id.is_some() && event.recording_id == current,
-                    None,
+                    None, None,
                 )}
             }
         }

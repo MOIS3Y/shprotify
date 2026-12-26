@@ -75,6 +75,10 @@ pub(crate) struct Playlist {
     pub(crate) track_count: i64,
     /// Total catalog duration in milliseconds when all tracks have durations.
     pub(crate) duration_ms: Option<i64>,
+    /// Count of the requested recording on an owned playlist list page.
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) occurrences: Option<i64>,
 }
 
 /// One ordered occurrence of a recording in a playlist.

@@ -40,6 +40,10 @@ pub struct Playlist {
     /// Total catalog duration in milliseconds when all tracks have durations.
     #[serde(default)]
     pub duration_ms: Option<i64>,
+    /// Requested recording count, including duplicates. Absent when
+    /// omitted from the query or unsupported by the server.
+    #[serde(default)]
+    pub occurrences: Option<i64>,
 }
 
 /// A page of playlists in ascending ID order.
@@ -93,7 +97,31 @@ impl Client {
         limit: i64,
         offset: i64,
     ) -> Result<PlaylistPage, Error> {
-        self.playlist_page(PLAYLISTS, session, limit, offset).await
+        self.playlist_page(PLAYLISTS, session, limit, offset, None)
+            .await
+    }
+
+    /// List all owned playlists on the page, including those with zero
+    /// occurrences of the selected recording.
+    ///
+    /// # Errors
+    ///
+    /// Requires a valid session, recording ID and page bounds.
+    pub async fn playlists_with_occurrences(
+        &self,
+        session: &Credential,
+        recording_id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<PlaylistPage, Error> {
+        self.playlist_page(
+            PLAYLISTS,
+            session,
+            limit,
+            offset,
+            Some(recording_id),
+        )
+        .await
     }
 
     /// List playlists published to signed-in members of this server.
@@ -107,7 +135,7 @@ impl Client {
         limit: i64,
         offset: i64,
     ) -> Result<PlaylistPage, Error> {
-        self.playlist_page(SHARED_PLAYLISTS, session, limit, offset)
+        self.playlist_page(SHARED_PLAYLISTS, session, limit, offset, None)
             .await
     }
 
@@ -143,6 +171,7 @@ impl Client {
             session,
             limit,
             offset,
+            None,
         )
         .await
     }
@@ -291,6 +320,30 @@ impl Client {
             .no_content()
     }
 
+    /// Remove one occurrence by its one-based position in this version.
+    ///
+    /// # Errors
+    ///
+    /// Requires ownership and a current version. Reload on conflict,
+    /// since the same position may now refer to another track.
+    pub async fn remove_playlist_track(
+        &self,
+        session: &Credential,
+        id: i64,
+        position: i64,
+        version: i64,
+    ) -> Result<Playlist, Error> {
+        let mut url = self
+            .address
+            .endpoint(&format!("{PLAYLISTS}/{id}/tracks/{position}"));
+        url.query_pairs_mut()
+            .append_pair("version", &version.to_string());
+        self.transport
+            .send(Method::DELETE, url, Some(&session.access_token), None)
+            .await?
+            .json()
+    }
+
     /// Read one page of playlist occurrences and its snapshot version.
     ///
     /// # Errors
@@ -308,6 +361,7 @@ impl Client {
             session,
             limit,
             offset,
+            None,
         )
         .await
     }
@@ -347,11 +401,16 @@ impl Client {
         session: &Credential,
         limit: i64,
         offset: i64,
+        recording_id: Option<i64>,
     ) -> Result<T, Error> {
         let mut url = self.address.endpoint(path);
         url.query_pairs_mut()
             .append_pair("limit", &limit.to_string())
             .append_pair("offset", &offset.to_string());
+        if let Some(id) = recording_id {
+            url.query_pairs_mut()
+                .append_pair("recording_id", &id.to_string());
+        }
         self.transport
             .send(Method::GET, url, Some(&session.access_token), None)
             .await?

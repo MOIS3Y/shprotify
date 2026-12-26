@@ -30,6 +30,7 @@ pub(super) fn router(pool: SqlitePool) -> OpenApiRouter {
         .routes(routes!(create_playlist, list_playlists))
         .routes(routes!(get_playlist, edit_playlist, delete_playlist))
         .routes(routes!(get_tracks, replace_tracks))
+        .routes(routes!(remove_track))
         .routes(routes!(set_visibility))
         .routes(routes!(list_published))
         .routes(routes!(get_published))
@@ -96,7 +97,23 @@ struct SetVisibility {
     is_public: bool,
 }
 
-/// Explicit version precondition for deleting an owned playlist.
+/// Owned lists optionally count one recording without filtering the page.
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+struct OwnedList {
+    /// Maximum playlists to return.
+    #[param(minimum = 1, maximum = 100, default = 50)]
+    limit: Option<i64>,
+    /// Number of playlists to skip.
+    #[param(minimum = 0, default = 0)]
+    offset: Option<i64>,
+    /// Include the number of occurrences of this recording in each item.
+    #[param(minimum = 1)]
+    recording_id: Option<i64>,
+}
+
+/// Explicit version precondition for deleting a playlist or one occurrence.
 #[derive(Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
@@ -169,7 +186,7 @@ async fn create_playlist(
 
 /// List only the authenticated account's playlist metadata.
 #[utoipa::path(get, path = "/me/playlists", tag = "Playlists",
-    operation_id = "list_playlists", params(Pagination),
+    operation_id = "list_playlists", params(OwnedList),
     security(("personal_key" = [])), responses(
         (status = 200, body = PlaylistPage, description = "Owned playlists"),
         (status = 400, response = ErrorResponse),
@@ -179,11 +196,27 @@ async fn create_playlist(
 async fn list_playlists(
     CurrentUser(user): CurrentUser,
     State(pool): State<SqlitePool>,
-    query: Result<Query<Pagination>, QueryRejection>,
+    query: Result<Query<OwnedList>, QueryRejection>,
 ) -> Result<Response, ApiError> {
-    let page = pagination(query)?;
-    let items =
-        db::playlists::list(&pool, user.id, page.limit, page.offset).await?;
+    let Query(query) =
+        query.map_err(|_| ApiError::BadRequest("Invalid playlist query"))?;
+    if query.recording_id.is_some_and(|id| id <= 0) {
+        return Err(ApiError::BadRequest("recording_id must be positive"));
+    }
+    let defaults = Pagination::default();
+    let page = Pagination {
+        limit: query.limit.unwrap_or(defaults.limit),
+        offset: query.offset.unwrap_or(defaults.offset),
+    };
+    page.validate()?;
+    let items = db::playlists::list(
+        &pool,
+        user.id,
+        page.limit,
+        page.offset,
+        query.recording_id,
+    )
+    .await?;
     Ok(private(Json(PlaylistPage {
         items,
         limit: page.limit,
@@ -271,13 +304,7 @@ async fn delete_playlist(
     query: Result<Query<DeleteVersion>, QueryRejection>,
 ) -> Result<Response, ApiError> {
     let id = playlist_id(id)?;
-    let Query(query) = query.map_err(|_| {
-        ApiError::BadRequest("A positive version query parameter is required")
-    })?;
-    if query.version <= 0 {
-        return Err(ApiError::BadRequest("version must be positive"));
-    }
-    db::playlists::delete(&pool, user.id, id, query.version)
+    db::playlists::delete(&pool, user.id, id, delete_version(query)?)
         .await
         .map_err(playlist_error)?;
     Ok(private(StatusCode::NO_CONTENT))
@@ -352,6 +379,58 @@ async fn replace_tracks(
     .await
     .map_err(playlist_error)?;
     Ok(private(Json(playlist)))
+}
+
+/// Remove one occurrence by its one-based position in the specified version.
+/// Later entries move up one place. Other playlists and queues are unchanged.
+#[utoipa::path(delete, path = "/me/playlists/{id}/tracks/{position}",
+    tag = "Playlists", operation_id = "remove_playlist_track",
+    params(("id" = i64, Path, minimum = 1),
+           ("position" = i64, Path, minimum = 1), DeleteVersion),
+    security(("personal_key" = [])), responses(
+        (status = 200, body = Playlist, description = "Updated playlist"),
+        (status = 400, response = ErrorResponse),
+        (status = 401, response = ErrorResponse),
+        (status = 404, response = ErrorResponse),
+        (status = 409, response = ErrorResponse),
+        (status = 500, response = ErrorResponse)
+    ))]
+async fn remove_track(
+    CurrentUser(user): CurrentUser,
+    State(pool): State<SqlitePool>,
+    path: Result<Path<(i64, i64)>, PathRejection>,
+    query: Result<Query<DeleteVersion>, QueryRejection>,
+) -> Result<Response, ApiError> {
+    let Path((id, position)) =
+        path.map_err(|_| ApiError::BadRequest("Invalid playlist position"))?;
+    if id <= 0 || position <= 0 {
+        return Err(ApiError::BadRequest(
+            "Playlist ID and position must be positive",
+        ));
+    }
+    let playlist = db::playlists::remove_track(
+        &pool,
+        user.id,
+        id,
+        delete_version(query)?,
+        position,
+    )
+    .await
+    .map_err(playlist_error)?;
+    Ok(private(Json(playlist)))
+}
+
+/// Reject missing or invalid preconditions before either delete operation.
+fn delete_version(
+    query: Result<Query<DeleteVersion>, QueryRejection>,
+) -> Result<i64, ApiError> {
+    let Query(query) = query.map_err(|_| {
+        ApiError::BadRequest("A positive version query parameter is required")
+    })?;
+    if query.version <= 0 {
+        return Err(ApiError::BadRequest("version must be positive"));
+    }
+    Ok(query.version)
 }
 
 /// Publish/unpublish an owned playlist using the current mutation version.
@@ -1339,6 +1418,53 @@ mod tests {
         assert_eq!(list["items"][0], detail);
     }
 
+    #[tokio::test]
+    async fn counts_and_removes_only_the_selected_occurrence() {
+        let f = Fixture::new().await;
+        let base = "/api/v1/me/playlists";
+        for ids in [vec![1, 2, 1], vec![2]] {
+            let input = json!({"name":"Repeat", "recording_ids":ids});
+            assert_eq!(f.alice("POST", base, Some(input)).await.0, 201);
+        }
+        let url = "/api/v1/me/playlists?recording_id=1";
+        let result = f.alice("GET", url, None).await.2;
+        assert_eq!(result["items"][0]["occurrences"], 2);
+        assert_eq!(result["items"][1]["occurrences"], 0);
+        let plain = f.alice("GET", base, None).await.2;
+        assert!(plain["items"][0].get("occurrences").is_none());
+        for query in ["recording_id=0", "recording_id=x", "bogus=1", "limit=0"]
+        {
+            assert_eq!(
+                f.alice("GET", &format!("{base}?{query}"), None).await.0,
+                400
+            );
+        }
+        let tracks = "/api/v1/me/playlists/1/tracks";
+        for (path, status) in [
+            ("0?version=1", 400),
+            ("1", 400),
+            ("1?version=0", 400),
+            ("4?version=1", 404),
+        ] {
+            assert_eq!(
+                f.alice("DELETE", &format!("{tracks}/{path}"), None).await.0,
+                status
+            );
+        }
+        let remove = format!("{tracks}/1?version=1");
+        let (status, _, updated) = f.alice("DELETE", &remove, None).await;
+        assert_eq!(status, 200);
+        assert_eq!(updated["version"], 2);
+        assert_eq!(updated["track_count"], 2);
+        assert_eq!(f.alice("DELETE", &remove, None).await.0, 409);
+        let page = f.alice("GET", tracks, None).await.2;
+        assert_eq!(page["items"][0]["recording_id"], 2);
+        assert_eq!(page["items"][1]["recording_id"], 1);
+        assert_eq!(page["items"][1]["position"], 2);
+        let after = f.alice("GET", url, None).await.2;
+        assert_eq!(after["items"][0]["occurrences"], 1);
+    }
+
     /// Every route authenticates before parsing; admin does not bypass
     /// ownership.
     #[tokio::test]
@@ -1353,6 +1479,7 @@ mod tests {
             ("GET", "/api/v1/me/playlists?limit=invalid", None),
             ("GET", "/api/v1/me/playlists/x", None),
             ("HEAD", "/api/v1/me/playlists/x/tracks", None),
+            ("DELETE", "/api/v1/me/playlists/x/tracks/x", None),
             ("PUT", "/api/v1/me/playlists/x", Some(json!({}))),
             ("DELETE", "/api/v1/me/playlists/x?version=bad", None),
             ("GET", "/api/v1/me/playlists/x/tracks", None),
@@ -1374,6 +1501,7 @@ mod tests {
                 ),
                 ("DELETE", format!("{url}?version=99"), None),
                 ("GET", format!("{url}/tracks"), None),
+                ("DELETE", format!("{url}/tracks/1?version=1"), None),
                 (
                     "PUT",
                     format!("{url}/tracks"),
@@ -1532,7 +1660,7 @@ mod tests {
                 assert!(operation["responses"]["401"].is_object());
             }
         }
-        assert_eq!(count, 8);
+        assert_eq!(count, 9);
         for path in [
             "/api/v1/playlists",
             "/api/v1/playlists/{id}",

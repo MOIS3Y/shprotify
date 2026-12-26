@@ -16,7 +16,7 @@ playlists-delete-action = Удалить плейлист
 playlists-playlist-deleted = Плейлист удалён
 playlists-could-not-delete-playlist = Не удалось удалить плейлист
 playlists-edit-playlist = Изменить плейлист
-playlists-edit-tracks = Изменить треки
+playlists-edit-tracks = Управление треками
 playlists-shared = Общий
 playlists-pause-playlist = Приостановить плейлист
 playlists-resume-playlist = Продолжить плейлист
@@ -59,3 +59,13 @@ playlists-choose = { $count ->
     [few] Добавить в { $count } плейлиста
    *[other] Добавить в { $count } плейлистов
     }
+playlists-occurrences = { $count ->
+    [1] Уже добавлен
+    [few] Добавлен { $count } раза
+   *[other] Добавлен { $count } раз
+    }
+playlists-repeat-note = Там, где трек уже есть, он добавится ещё раз.
+playlists-remove-action = Убрать из плейлиста
+playlists-remove-prompt = Убрать трек из плейлиста?
+playlists-remove-confirm = Убрать «{ $title }» с позиции { $position }? Другие повторы и трек в медиатеке сохранятся.
+playlists-removed = Трек убран из плейлиста

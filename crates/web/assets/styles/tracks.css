@@ -95,6 +95,17 @@
 .track-menu-item:is(:hover, :focus-visible) {
   background: var(--color-active-surface);
 }
+/* Owner actions also need a menu when the full table fits. */
+.playlist-track-menu { display: block; }
+.track-menu-item.playlist-remove-item { color: var(--color-danger); }
+.playlist-remove-item:not(:first-child) {
+  border-block-start: 1px solid var(--color-border);
+  margin-block-start: .2rem;
+}
+.track-card-details .playlist-track-menu .track-menu-popup {
+  box-sizing: border-box;
+  max-inline-size: 58vw;
+}
 .table-frame:has(.track-menu-popup) { overflow: visible; }
 
 @supports (position-anchor: --track-menu-trigger)
@@ -105,6 +116,10 @@
     inset-inline-end: anchor(end);
     inset-block-start: calc(anchor(bottom) + .25rem);
     position-try-fallbacks: flip-block;
+  }
+  /* A left-column card can lack space both below and to the left. */
+  .playlist-track-menu .track-menu-popup {
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
 }
 

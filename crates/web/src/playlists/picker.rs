@@ -4,6 +4,7 @@ use crate::i18n::tr;
 use std::collections::BTreeMap;
 
 use dioxus::prelude::*;
+use dioxus_icons::lucide::X;
 use dioxus_primitives::{
     checkbox::CheckboxState,
     dialog::{DialogContent, DialogRoot, DialogTitle},
@@ -21,7 +22,9 @@ use crate::{
     session::AppState,
 };
 
-use super::{PlaylistTarget, PlaylistUi, error_message, use_playlists};
+use super::{
+    PlaylistStats, PlaylistTarget, PlaylistUi, error_message, use_playlists,
+};
 
 /// Distinguish a definite rejection from a lost append response.
 enum Outcome {
@@ -72,7 +75,15 @@ pub(crate) fn PlaylistPicker() -> Element {
                 if !open && !*busy.peek() { ui.target.set(None); }
             },
             DialogContent { class: "playlist-dialog", tabindex: "-1",
-                DialogTitle { {tr("player-add-to-playlist")} }
+                header {
+                    DialogTitle { {tr("player-add-to-playlist")} }
+                    Button {
+                        variant: ButtonVariant::Ghost, "data-size": "icon-sm",
+                        disabled: busy(), aria_label: tr("common-close-dialog"),
+                        onclick: move |_| ui.target.set(None),
+                        X { size: "1rem" }
+                    }
+                }
                 if let Some(target) = target {
                     PickPlaylists { target, busy }
                 }
@@ -88,88 +99,101 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
     let mut ui: PlaylistUi = use_context();
     let toast = use_toast();
     let offset = use_signal(|| 0);
-    let query = use_playlists(offset, false);
-    let mut selected = use_signal(BTreeMap::<i64, String>::new);
+    let recording_id = match &target {
+        PlaylistTarget::Recording(track) => Some(track.id),
+        PlaylistTarget::Catalog(_) => None,
+    };
+    let query = use_playlists(offset, false, recording_id);
+    // Keep repeat warnings across pages, including during partial retries.
+    let mut selected = use_signal(BTreeMap::<i64, (String, bool)>::new);
     let mut results = use_signal(BTreeMap::<i64, (String, Outcome)>::new);
     let count = selected.read().len();
     let mut load_error = use_signal(|| None::<String>);
 
-    let submit = move |_| async move {
-        if *busy.peek() || selected.peek().is_empty() {
-            return;
-        }
-        let Some((revision, connection)) = app.snapshot() else {
-            return;
-        };
-        let targets = selected.peek().clone();
-        busy.set(true);
-        load_error.set(None);
-        let recordings = match target {
-            PlaylistTarget::Recording(id) => vec![id],
-            PlaylistTarget::Catalog(group) => {
-                let maximum = connection.capabilities().limits.collection;
-                let result = app.check(
-                    revision,
-                    group.recording_ids(&connection, maximum, |_| true).await,
-                );
-                if revision != *app.revision.peek() {
-                    busy.set(false);
-                    return;
-                }
-                let loaded = match result {
-                    Ok(Some(ids)) if !ids.is_empty() => Ok(ids),
-                    Ok(Some(_)) => {
-                        Err(tr("playlists-this-collection-has-no-tracks")
-                            .into())
-                    }
-                    Ok(None) => {
-                        Err(tr("playlists-collection-overflow").into())
-                    }
-                    Err(error) => Err(error_message(&error)),
-                };
-                match loaded {
-                    Ok(ids) => ids,
-                    Err(message) => {
-                        busy.set(false);
-                        load_error.set(Some(message));
-                        return;
-                    }
-                }
-            }
-        };
-        let mut changed = false;
-        for (id, name) in targets {
-            let result = app.check(
-                revision,
-                connection.append_playlist_tracks(id, &recordings).await,
-            );
-            if revision != *app.revision.peek() {
+    let selection = target.clone();
+    let submit = move |_| {
+        let target = selection.clone();
+        async move {
+            if *busy.peek() || selected.peek().is_empty() {
                 return;
             }
-            let outcome = match result {
-                Ok(_) => Outcome::Added,
-                Err(error) => Outcome::from_error(&error),
+            let Some((revision, connection)) = app.snapshot() else {
+                return;
             };
-            if outcome.is_finished() {
-                selected.write().remove(&id);
+            let targets = selected.peek().clone();
+            busy.set(true);
+            load_error.set(None);
+            let recordings = match target {
+                PlaylistTarget::Recording(track) => vec![track.id],
+                PlaylistTarget::Catalog(group) => {
+                    let maximum = connection.capabilities().limits.collection;
+                    let result = app.check(
+                        revision,
+                        group
+                            .recording_ids(&connection, maximum, |_| true)
+                            .await,
+                    );
+                    if revision != *app.revision.peek() {
+                        busy.set(false);
+                        return;
+                    }
+                    let loaded = match result {
+                        Ok(Some(ids)) if !ids.is_empty() => Ok(ids),
+                        Ok(Some(_)) => {
+                            Err(tr("playlists-this-collection-has-no-tracks")
+                                .into())
+                        }
+                        Ok(None) => {
+                            Err(tr("playlists-collection-overflow").into())
+                        }
+                        Err(error) => Err(error_message(&error)),
+                    };
+                    match loaded {
+                        Ok(ids) => ids,
+                        Err(message) => {
+                            busy.set(false);
+                            load_error.set(Some(message));
+                            return;
+                        }
+                    }
+                }
+            };
+            let mut changed = false;
+            for (id, (name, _)) in targets {
+                let result = app.check(
+                    revision,
+                    connection.append_playlist_tracks(id, &recordings).await,
+                );
+                if revision != *app.revision.peek() {
+                    return;
+                }
+                let outcome = match result {
+                    Ok(_) => Outcome::Added,
+                    Err(error) => Outcome::from_error(&error),
+                };
+                if outcome.is_finished() {
+                    selected.write().remove(&id);
+                }
+                changed |= matches!(
+                    outcome,
+                    Outcome::Added | Outcome::Unconfirmed(_)
+                );
+                results.write().insert(id, (name, outcome));
             }
-            changed |=
-                matches!(outcome, Outcome::Added | Outcome::Unconfirmed(_));
-            results.write().insert(id, (name, outcome));
-        }
-        busy.set(false);
-        if changed {
-            *ui.revision.write() += 1;
-        }
-        let outcomes = results.peek();
-        if outcomes
-            .values()
-            .all(|(_, outcome)| matches!(outcome, Outcome::Added))
-        {
-            let count = outcomes.len();
-            let message = crate::i18n::msg!("playlists-added-summary","tracks"=>recordings.len(),"count"=>count);
-            toast.success(message, ToastOptions::new());
-            ui.target.set(None);
+            busy.set(false);
+            if changed {
+                *ui.revision.write() += 1;
+            }
+            let outcomes = results.peek();
+            if outcomes
+                .values()
+                .all(|(_, outcome)| matches!(outcome, Outcome::Added))
+            {
+                let count = outcomes.len();
+                let message = crate::i18n::msg!("playlists-added-summary","tracks"=>recordings.len(),"count"=>count);
+                toast.success(message, ToastOptions::new());
+                ui.target.set(None);
+            }
         }
     };
 
@@ -177,6 +201,14 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
     let outcomes = results.read();
     rsx! {
         div { class: "playlist-picker-body",
+            if let PlaylistTarget::Recording(track) = &target {
+                div { class: "playlist-picker-track",
+                    strong { "{track.title}" }
+                    if !track.artists.is_empty() {
+                        span { class: "muted", "{track.artists}" }
+                    }
+                }
+            }
             if let Some(message) = load_error() {
                 p { class: "error", role: "alert", "{message}" }
             }
@@ -226,16 +258,30 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
                                         on_checked_change: {
                                             let id = playlist.id;
                                             let name = playlist.name.clone();
+                                            let repeated = playlist.occurrences.unwrap_or_default() > 0;
                                             move |state: CheckboxState| {
                                                 if bool::from(state) {
-                                                    selected.write().insert(id, name.clone());
+                                                    selected.write().insert(id, (name.clone(), repeated));
                                                 } else {
                                                     selected.write().remove(&id);
                                                 }
                                             }
                                         },
                                     }
-                                    label { r#for: "playlist-choice-{playlist.id}", "{playlist.name}" }
+                                    label { r#for: "playlist-choice-{playlist.id}",
+                                        span { class: "playlist-choice-info",
+                                            strong { "{playlist.name}" }
+                                            PlaylistStats {
+                                                track_count: playlist.track_count,
+                                                duration_ms: playlist.duration_ms,
+                                            }
+                                        }
+                                        if let Some(times) = playlist.occurrences.filter(|n| *n > 0) {
+                                            span { class: "playlist-occurrences",
+                                                {crate::i18n::msg!("playlists-occurrences","count"=>times)}
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -245,6 +291,11 @@ fn PickPlaylists(target: PlaylistTarget, mut busy: Signal<bool>) -> Element {
             }
         }
         footer { class: "playlist-picker-footer",
+            if selected_items.values().any(|(_, repeated)| *repeated) {
+                p { class: "playlist-repeat-note", role: "status",
+                    {tr("playlists-repeat-note")}
+                }
+            }
             Button { variant: ButtonVariant::Outline,
                 disabled: busy(),
                 onclick: move |_| ui.target.set(None),

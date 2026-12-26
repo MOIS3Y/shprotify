@@ -23,7 +23,11 @@ use crate::controls::{
 use crate::favorites::{FavoriteButton, use_page_favorites};
 use crate::metadata::can_edit;
 use crate::player::{PlayActions, Player, PlaylistPosition, TrackMoreActions};
-use crate::{Route, playlists::AddToPlaylist, session::AppState};
+use crate::{
+    Route,
+    playlists::{AddToPlaylist, PickerTrack, PlaylistRows},
+    session::AppState,
+};
 
 /// Browse the library's recordings with server-side sorting and paging.
 #[component]
@@ -102,7 +106,7 @@ pub(crate) fn recording_grid(
 fn recording_cards<'a>(
     tracks: impl Iterator<Item = (i64, &'a Recording)>,
     show_status: bool,
-    playlist: Option<(i64, i64)>,
+    playlist: Option<PlaylistRows>,
 ) -> Element {
     let current_id = consume_context::<Player>().current_recording();
     rsx! {
@@ -112,9 +116,8 @@ fn recording_cards<'a>(
                     key: "{position}", track: track.clone(),
                     current: playlist.is_none() && current_id == Some(track.id),
                     show_status,
-                    playlist: playlist.map(|(id, version)| PlaylistPosition {
-                        id, version, position,
-                    }),
+                    playlist: playlist.map(|list| list.at(position)),
+                    remove: playlist.and_then(|list| list.remove),
                 }
             }
         }
@@ -128,6 +131,7 @@ fn TrackCard(
     current: bool,
     show_status: bool,
     playlist: Option<PlaylistPosition>,
+    remove: Option<EventHandler<PlaylistPosition>>,
 ) -> Element {
     let id = track.id;
     let release_id = track
@@ -149,7 +153,9 @@ fn TrackCard(
             actions: rsx! {
                 div { class: "catalog-card-actions",
                     PlayActions { recording_id: Some(id), release_id, available: track.has_audio, current, card: true, playlist }
-                    AddToPlaylist { id: track.has_audio.then_some(id) }
+                    if remove.is_none() {
+                        AddToPlaylist { track: track.has_audio.then(|| PickerTrack::from(&track)) }
+                    }
                 }
             },
             CardDescription { {credits(&track.artists)} }
@@ -170,6 +176,12 @@ fn TrackCard(
                     }
                 }
                 FavoriteButton { id, load: false, disabled: !track.has_audio }
+                if let (Some(remove), Some(entry)) = (remove, playlist) {
+                    TrackMoreActions {
+                        track: track.has_audio.then(|| PickerTrack::from(&track)),
+                        on_remove: move |_| remove.call(entry),
+                    }
+                }
             }
         }
     }
@@ -197,7 +209,7 @@ pub(crate) fn recording_table(
 /// entries for the same recording must remain independently playable.
 pub(crate) fn playlist_recordings<'a>(
     recordings: impl Iterator<Item = (i64, &'a Recording)>,
-    playlist: (i64, i64),
+    playlist: PlaylistRows,
     grid: bool,
 ) -> Element {
     if grid {
@@ -234,7 +246,7 @@ pub(crate) fn favorite_recording_table(
 fn render_recordings<'a>(
     recordings: impl Iterator<Item = (i64, &'a Recording)>,
     label: &str,
-    playlist: Option<(i64, i64)>,
+    playlist: Option<PlaylistRows>,
     browse: Option<BrowseQuery>,
     show_release: bool,
     favorites: Option<crate::favorites::FavoriteBrowse>,
@@ -315,7 +327,7 @@ fn recording_table_row(
     key: i64,
     recording: &Recording,
     current_id: Option<i64>,
-    playlist: Option<(i64, i64)>,
+    playlist: Option<PlaylistRows>,
     show_release: bool,
     show_year: bool,
     show_status: bool,
@@ -358,10 +370,9 @@ fn recording_table_row(
             }
             td { class: "track-controls-cell",
                 {recording_actions(
-                    Some(id), None, recording.has_audio, current,
-                    playlist.map(|(id, version)| PlaylistPosition {
-                        id, version, position: key,
-                    }),
+                    Some(recording), None, current,
+                    playlist.map(|list| list.at(key)),
+                    playlist.and_then(|list| list.remove),
                 )}
             }
         }
@@ -433,13 +444,18 @@ fn recording_title_with_metadata(
 
 /// Render the shared actions for a recording table row.
 pub(crate) fn recording_actions(
-    id: Option<i64>,
+    recording: Option<&Recording>,
     release_id: Option<i64>,
-    available: bool,
     current: bool,
     playlist: Option<PlaylistPosition>,
+    remove: Option<EventHandler<PlaylistPosition>>,
 ) -> Element {
-    let playable = id.filter(|_| available);
+    let id = recording.map(|r| r.id);
+    let track = recording.filter(|r| r.has_audio).map(PickerTrack::from);
+    let available = track.is_some();
+    let on_remove = remove
+        .zip(playlist)
+        .map(|(remove, entry)| EventHandler::new(move |_| remove.call(entry)));
     rsx! {
         div { class: "recording-actions recording-row-actions",
             if let Some(id) = id {
@@ -452,8 +468,10 @@ pub(crate) fn recording_actions(
                 }
             }
             PlayActions { recording_id: id, release_id, available, current, playlist }
-            AddToPlaylist { id: playable }
-            TrackMoreActions { recording_id: id, release_id, available }
+            if on_remove.is_none() {
+                AddToPlaylist { track: track.clone() }
+            }
+            TrackMoreActions { track, release_id, on_remove }
         }
     }
 }

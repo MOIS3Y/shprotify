@@ -29,6 +29,28 @@ impl Connection {
             .await
     }
 
+    /// List all owned playlists on the page, including those with zero
+    /// occurrences of the selected recording.
+    ///
+    /// # Errors
+    ///
+    /// Requires a valid session, recording ID and page bounds.
+    pub async fn playlists_with_occurrences(
+        &self,
+        recording_id: i64,
+        limit: i64,
+        offset: i64,
+    ) -> Result<PlaylistPage, Error> {
+        self.client
+            .playlists_with_occurrences(
+                self.require_credential()?,
+                recording_id,
+                limit,
+                offset,
+            )
+            .await
+    }
+
     /// List playlists shared with members of this server.
     ///
     /// # Errors
@@ -187,6 +209,28 @@ impl Connection {
     ) -> Result<(), Error> {
         self.client
             .delete_playlist(self.require_credential()?, id, version)
+            .await
+    }
+
+    /// Remove one occurrence by its one-based position in this version.
+    ///
+    /// # Errors
+    ///
+    /// Requires ownership and a current version. Reload on conflict,
+    /// since the same position may now refer to another track.
+    pub async fn remove_playlist_track(
+        &self,
+        id: i64,
+        position: i64,
+        version: i64,
+    ) -> Result<Playlist, Error> {
+        self.client
+            .remove_playlist_track(
+                self.require_credential()?,
+                id,
+                position,
+                version,
+            )
             .await
     }
 

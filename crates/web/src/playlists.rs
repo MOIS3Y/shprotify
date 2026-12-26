@@ -4,7 +4,7 @@ mod detail;
 mod editor;
 mod picker;
 
-pub(crate) use detail::PlaylistPage;
+pub(crate) use detail::{PlaylistPage, PlaylistRows};
 pub(crate) use picker::PlaylistPicker;
 
 use crate::i18n::tr;
@@ -35,10 +35,35 @@ use crate::{
     session::AppState,
 };
 
+/// Keep only the display fields needed by the picker, even when the
+/// recording belongs to multiple releases. No extra lookup is necessary.
+#[derive(Clone, PartialEq)]
+pub(crate) struct PickerTrack {
+    /// Recording sent to the picker and its occurrence query.
+    pub(crate) id: i64,
+    title: String,
+    artists: String,
+}
+
+impl From<&shprotify_core::Recording> for PickerTrack {
+    fn from(track: &shprotify_core::Recording) -> Self {
+        Self {
+            id: track.id,
+            title: track.title.clone(),
+            artists: track
+                .artists
+                .iter()
+                .map(|artist| artist.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+        }
+    }
+}
+
 /// Describe the recording or complete group requested by the picker.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum PlaylistTarget {
-    Recording(i64),
+    Recording(PickerTrack),
     Catalog(crate::catalog::CatalogGroup),
 }
 
@@ -66,9 +91,8 @@ pub(crate) fn provide_playlist_ui(player: Player) {
 
 impl PlaylistUi {
     /// Open the shared playlist picker for this recording.
-    pub(crate) fn open(&mut self, recording_id: i64) {
-        self.target
-            .set(Some(PlaylistTarget::Recording(recording_id)));
+    pub(crate) fn open(&mut self, track: PickerTrack) {
+        self.target.set(Some(PlaylistTarget::Recording(track)));
     }
     /// Open the shared playlist picker for every track in a catalog group.
     pub(crate) fn open_catalog(
@@ -83,6 +107,7 @@ impl PlaylistUi {
 fn use_playlists(
     offset: Signal<i64>,
     shared: bool,
+    recording_id: Option<i64>,
 ) -> Resource<Option<Result<(PlaylistMetadataPage, bool), Error>>> {
     let ui: PlaylistUi = use_context();
     use_catalog(move |connection, limit| {
@@ -92,6 +117,10 @@ fn use_playlists(
             let load = async |limit, offset| {
                 if shared {
                     connection.published_playlists(limit, offset).await
+                } else if let Some(id) = recording_id {
+                    connection
+                        .playlists_with_occurrences(id, limit, offset)
+                        .await
                 } else {
                     connection.playlists(limit, offset).await
                 }
@@ -170,7 +199,7 @@ fn PlaylistList(shared: bool) -> Element {
     let app: AppState = use_context();
     let toast = use_toast();
     let mut offset = use_signal(|| 0);
-    let mut query = use_playlists(offset, shared);
+    let mut query = use_playlists(offset, shared, None);
     let mut editing = use_signal(|| None::<PlaylistEdit>);
     let mut target = use_signal(|| None::<Playlist>);
     let mut open = use_signal(|| false);
@@ -409,9 +438,20 @@ fn PlaylistStats(
     track_count: Option<i64>,
     duration_ms: Option<i64>,
 ) -> Element {
-    let length = duration(duration_ms);
+    let length = match duration_ms {
+        Some(ms) if ms >= 3_600_000 => {
+            let seconds = ms / 1000;
+            Some(format!(
+                "{}:{:02}:{:02}",
+                seconds / 3600,
+                seconds / 60 % 60,
+                seconds % 60
+            ))
+        }
+        _ => duration(duration_ms),
+    };
     rsx! {
-        p { class: "playlist-stats muted",
+        span { class: "playlist-stats muted",
             if let Some(count) = track_count {
                 span { {crate::i18n::msg!("common-track-count","count"=>count)} }
             }
@@ -650,15 +690,15 @@ fn PlaylistForm(
 
 /// Open the playlist selection menu for a recording.
 #[component]
-pub(crate) fn AddToPlaylist(id: Option<i64>) -> Element {
+pub(crate) fn AddToPlaylist(track: Option<PickerTrack>) -> Element {
     let mut ui: PlaylistUi = use_context();
     rsx! {
         Button {
             variant: ButtonVariant::Ghost, "data-size": "icon-sm",
             class: "track-playlist-action",
             aria_label: tr("player-add-to-playlist"), title: tr("player-add-to-playlist"),
-            disabled: id.is_none(),
-            onclick: move |_| if let Some(id) = id { ui.open(id) },
+            disabled: track.is_none(),
+            onclick: move |_| if let Some(track) = &track { ui.open(track.clone()) },
             ListMusic { size: "1rem" }
         }
     }
