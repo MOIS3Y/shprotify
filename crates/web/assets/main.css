@@ -10,6 +10,14 @@
   font: 15px/1.5 system-ui, sans-serif;
 }
 
+/* Scrollbar width is not inherited. Keep system defaults in forced colors. */
+@media (forced-colors: none) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-strong-border) transparent;
+  }
+}
+
 body { margin: 0; }
 h1 {
   margin: 0 0 1.25rem;
@@ -460,7 +468,6 @@ a:focus-visible {
   overflow: auto;
   box-sizing: border-box;
   padding: var(--workspace-padding);
-  scrollbar-color: var(--color-strong-border) var(--color-canvas);
 }
 
 .workspace-content h1 { margin-block-start: 0; }

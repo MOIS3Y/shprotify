@@ -81,7 +81,6 @@
 .activity-scroll {
   position: relative;
   overflow-x: auto;
-  scrollbar-width: thin;
   scrollbar-color: var(--color-border) transparent;
 }
 
