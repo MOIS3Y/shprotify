@@ -747,6 +747,11 @@ impl Player {
                 entropy,
             );
             let Some(next) = next else { break };
+            if Some(next) == queue.current_position
+                && self.restart_loaded(queue)
+            {
+                return Ok(());
+            }
             match self.try_select(connection, &snapshot, next, 0).await {
                 Ok(true) => return Ok(()),
                 Err(error) if !error.is_not_found() => return Err(error),

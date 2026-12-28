@@ -68,6 +68,12 @@ impl Player {
             wave.next(connection, &supported_formats()).await?
         };
         if let Some(next) = next {
+            if previous
+                && next.index() == wave.index()
+                && self.restart_loaded(queue)
+            {
+                return Ok(());
+            }
             return self.play_wave(connection, queue, next).await;
         }
         if !previous {

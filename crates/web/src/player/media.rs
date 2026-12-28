@@ -13,6 +13,31 @@ use super::{
 };
 
 impl Player {
+    /// Restart the same queue occurrence without discarding buffered audio.
+    /// Keep the normal selection path for expired or unfinished sources.
+    /// A replay starts a new listen on `playing`, unlike an ordinary seek.
+    pub(super) fn restart_loaded(mut self, queue: &super::Queue) -> bool {
+        let Some(item) = queue.current() else {
+            return false;
+        };
+        let ready = self.loaded.peek().as_ref().is_some_and(|loaded| {
+            matches!(loaded.source, MediaSource::Library { recording, .. }
+                if recording == item.recording_id)
+                && loaded.seek_on_load.is_none()
+                && loaded.expires_at > unix_seconds()
+        });
+        if !ready || *self.media_error.peek() {
+            return false;
+        }
+        let Some(audio) = audio() else { return false };
+        self.finish();
+        audio.set_current_time(0.0);
+        self.position.set(0);
+        self.checkpoint(queue);
+        self.play_audio(audio);
+        true
+    }
+
     /// Retry at the last observed offset after a stream failure.
     pub(super) async fn retry_loaded(
         self,
