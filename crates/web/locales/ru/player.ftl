@@ -1,11 +1,9 @@
 ## Player
 
-player-server-state-changed = Состояние плеера изменилось на сервере. Очередь обновлена.
 player-track-gone = Этот трек больше недоступен.
 player-history-retry = Запись в историю повторится автоматически для этого аккаунта.
 player-unsupported-mix = Браузер не может проиграть ни один трек микса.
 player-unsupported-audio = Для этой записи нет аудио в поддерживаемом браузером формате.
-player-queue-reloaded = Очередь изменилась и была загружена заново.
 player-queue-end = В этом направлении больше нет доступных треков.
 player-now-playing = Сейчас играет
 player-collapse-player = Свернуть плеер
@@ -87,5 +85,4 @@ player-unmute = Включить звук
 player-volume = Громкость
 player-wave-empty = В медиатеке нет доступных треков для волны.
 player-no-more-playable-tracks-in-the = В волне больше нет доступных треков.
-player-the-wave-could-not-refill-yet = Пока не удалось пополнить волну. Играют треки из очереди.
 player-queued = Добавлено треков в очередь: { $count }.

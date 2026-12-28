@@ -1,4 +1,4 @@
-//! Persistent transport controls and the account's queue.
+//! Persistent transport controls and the tab's queue.
 
 use crate::i18n::tr;
 use std::{cell::RefCell, rc::Rc};
@@ -318,7 +318,7 @@ pub(crate) fn PlayerBar() -> Element {
     let mut expanded = use_signal(|| false);
     use_future(move || async move {
         player.recover_listening().await;
-        player.run(app, Action::Load).await;
+        player.run(app, Action::Checkpoint).await;
         loop {
             gloo_timers::future::TimeoutFuture::new(10_000).await;
             player.save_listening();
@@ -327,13 +327,8 @@ pub(crate) fn PlayerBar() -> Element {
     });
 
     let queue = player.queue.read();
-    let size = queue.as_ref().map_or(0, |queue| queue.items.len());
-    let current = queue.as_ref().and_then(|queue| {
-        queue
-            .items
-            .iter()
-            .find(|item| Some(item.position) == queue.current_position)
-    });
+    let size = queue.items.len();
+    let current = queue.current();
     let release_id = current.and_then(|item| item.release_id);
     let playing = (player.playing)();
     let locked = player.action_disabled();
@@ -459,12 +454,7 @@ pub(crate) fn PlayerBar() -> Element {
                 PopoverRoot {
                     is_modal: false,
                     open: show_queue(),
-                    on_open_change: move |open| {
-                        show_queue.set(open);
-                        if open {
-                            player.dispatch(app, Action::Load);
-                        }
-                    },
+                    on_open_change: move |open| show_queue.set(open),
                     PopoverTrigger {
                         class: "icon-button", aria_label: tr("player-queue"),
                         aria_expanded: show_queue(), title: tr("player-queue"),
@@ -502,12 +492,7 @@ pub(super) fn Transport(id: Option<i64>, reactions: bool) -> Element {
     let wave = player.wave_active();
     let radio_item = player.radio_item();
     let radio = radio_item.is_some();
-    let has_items = radio
-        || player
-            .queue
-            .read()
-            .as_ref()
-            .is_some_and(|queue| !queue.items.is_empty());
+    let has_items = radio || !player.queue.read().items.is_empty();
     let reaction_pending =
         wave && id.is_some_and(|id| favorites.is_pending(id));
     let repeat_label = match repeat {
@@ -822,7 +807,7 @@ pub(super) fn QueuePanel(
         section { class: if expanded { "queue-panel queue-panel-expanded" } else { "queue-panel" }, aria_label: tr("player-playback-queue"),
             header {
                 h2 { {tr("player-queue")} }
-                if radio.is_some() || queue.as_ref().is_some_and(|queue| !queue.items.is_empty()) {
+                if radio.is_some() || !queue.items.is_empty() {
                     Button { variant: ButtonVariant::Ghost, aria_disabled: locked,
                         title: tr("player-clear-queue"),
                         onclick: move |_| player.dispatch(app, Action::Clear),
@@ -849,9 +834,9 @@ pub(super) fn QueuePanel(
                         }
                     }
                 }
-            } else if let Some(queue) = queue.as_ref().filter(|queue| !queue.items.is_empty()) {
+            } else if !queue.items.is_empty() {
                 ol { class: "queue-items",
-                    for item in &queue.items {
+                    for item in queue.items.iter() {
                         li { key: "{item.position}",
                             button { class: "queue-item",
                                 aria_current: (queue.current_position == Some(item.position)).then_some("true"),

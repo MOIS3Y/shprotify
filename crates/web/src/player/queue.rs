@@ -1,11 +1,11 @@
-//! Build queue edits against the version fetched by the command handler.
+//! Build queue edits from the current tab snapshot.
 //! Queue positions count occurrences, including repeated recordings.
 
 use crate::i18n::tr;
 use std::collections::HashSet;
 
 use dioxus::prelude::*;
-use shprotify_core::{Connection, Error, Queue};
+use shprotify_core::{Connection, Error, LocalQueue as Queue};
 
 use super::{
     Player, PlaylistAction, QueueSource, compatible, supported_formats,
@@ -47,15 +47,9 @@ impl Player {
                     .map(|i| (i.recording_id, i.release_id))
                     .collect();
                 entries[position as usize - 1].1 = release;
-                let updated = connection
-                    .replace_queue_entries(
-                        queue.version,
-                        &entries,
-                        Some(position),
-                        0,
-                    )
+                let updated = queue
+                    .rebuild(connection, &entries, Some(position), 0)
                     .await?;
-                self.queue.set(Some(updated.clone()));
                 self.select(connection, &updated, position, 0).await?;
             } else {
                 self.select(connection, queue, position, 0).await?;
@@ -75,19 +69,14 @@ impl Player {
             .collect();
         ids.push((id, release));
         let offset = self.current_offset(queue);
-        let updated = connection
-            .replace_queue_entries(
-                queue.version,
-                &ids,
-                queue.current_position,
-                offset,
-            )
+        let updated = queue
+            .rebuild(connection, &ids, queue.current_position, offset)
             .await?;
         self.source.set(None);
-        self.queue.set(Some(updated.clone()));
         if play {
             self.select(connection, &updated, ids.len() as i64, 0).await
         } else {
+            self.queue.set(updated);
             self.notice.set(Some(tr("player-added-to-queue").into()));
             Ok(())
         }
@@ -95,44 +84,23 @@ impl Player {
 
     /// Adjust the selected position when earlier entries disappear.
     /// A missing removal position clears the queue.
-    pub(super) async fn remove(
+    pub(super) fn remove(
         mut self,
-        connection: &Connection,
         queue: &Queue,
         remove: Option<i64>,
     ) -> Result<(), Error> {
-        let ids: Vec<_> = queue
-            .items
-            .iter()
-            .filter(|item| {
-                remove.is_some_and(|position| item.position != position)
-            })
-            .map(|item| (item.recording_id, item.release_id))
-            .collect();
-        let selected = queue.current_position.zip(remove).and_then(
-            |(selected, removed)| {
-                if selected == removed {
-                    None
-                } else {
-                    Some(selected - i64::from(removed < selected))
-                }
-            },
-        );
-        let offset = if selected.is_some() {
-            self.current_offset(queue)
-        } else {
-            0
-        };
-        let updated = connection
-            .replace_queue_entries(queue.version, &ids, selected, offset)
-            .await?;
+        let mut updated = remove.map(|p| queue.remove(p)).unwrap_or_default();
+        self.wave.set(None);
+        let selected = updated.current_position;
+        if selected.is_some() {
+            updated.position_ms = self.current_offset(queue);
+        }
         self.source.set(None);
         if selected.is_none() {
-            self.wave.set(None);
             self.stop();
         }
         self.order.write().reset();
-        self.queue.set(Some(updated));
+        self.queue.set(updated);
         if selected.is_none() {
             self.position.set(0);
         }
@@ -204,16 +172,17 @@ impl Player {
             .map(|item| (item.recording_id, item.release_id))
             .chain(ids.iter().map(|&id| (id, release)))
             .collect();
-        let updated = connection
-            .replace_queue_entries(
-                queue.version,
+        let updated = queue
+            .rebuild(
+                connection,
                 &recordings,
                 queue.current_position,
                 self.current_offset(queue),
             )
             .await?;
+        self.wave.set(None);
         self.source.set(None);
-        self.queue.set(Some(updated));
+        self.queue.set(updated);
         self.notice
             .set(Some(crate::i18n::msg!("player-queued", "count"=>ids.len())));
         Ok(())
@@ -350,7 +319,7 @@ impl Player {
         Ok(())
     }
 
-    /// Replace the server queue before discarding the local playback mode.
+    /// Resolve the new queue before discarding the local playback mode.
     pub(super) async fn start_collection(
         mut self,
         connection: &Connection,
@@ -360,8 +329,8 @@ impl Player {
         position: i64,
     ) -> Result<(), Error> {
         let entries: Vec<_> = ids.iter().map(|&id| (id, release)).collect();
-        let updated = connection
-            .replace_queue_entries(queue.version, &entries, Some(position), 0)
+        let updated = queue
+            .rebuild(connection, &entries, Some(position), 0)
             .await?;
         self.stop();
         self.wave.set(None);

@@ -8,6 +8,9 @@ Going offline? [Download music to your device](./downloads.md) before you leave.
 
 ## In the browser
 
+Each tab has its own queue. Reload the tab to resume where you left off.
+Playback on another device has a separate queue.
+
 - Expand the bottom player to see the record. Move the pointer over it or tap it to reveal controls.
 - Use the progress bar to seek. Scroll over the volume icon to change the volume.
 - Shuffle changes playback order. Repeat cycles through the whole queue, one track and off.

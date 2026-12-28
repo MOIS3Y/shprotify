@@ -260,6 +260,7 @@ extern "C" {
 /// Finalize before leaving. Delivery can wait until the next sign-in.
 pub(super) fn use_recovery(player: Player) {
     let save = use_callback(move |leaving: bool| {
+        player.save_queue(false);
         if leaving {
             player.finish();
         } else {

@@ -1,50 +1,9 @@
-//! Automatic playback using short batches from the server's local catalog.
-
-use crate::i18n::tr;
-use std::collections::{HashMap, HashSet, VecDeque};
-
-use dioxus::prelude::{ReadableExt, WritableExt};
-use shprotify_core::{
-    Connection, Error, Queue, Reaction, WaveRequest, WaveTrack,
-};
+//! Browser transport for the shared rolling My Wave policy.
 
 use super::{Action, Player, audio, supported_formats};
-use crate::session::AppState;
-
-const LOOKAHEAD: usize = 4;
-const KEEP_BEHIND: usize = 10;
-const RECENT_LIMIT: usize = 100;
-
-/// Per-tab playback mode and server-verified files for its rolling queue.
-#[derive(Default)]
-pub(super) struct Wave {
-    files: HashMap<i64, i64>,
-    recent: VecDeque<i64>,
-}
-
-impl Wave {
-    /// Keep a distinct, most-recent-first view of selected recordings.
-    pub(super) fn selected(&mut self, recording: i64) {
-        self.recent.retain(|&id| id != recording);
-        self.recent.push_front(recording);
-        self.recent.truncate(RECENT_LIMIT);
-    }
-
-    /// The playable source returned by the server, if this is a wave item.
-    pub(super) fn file(&self, recording: i64) -> Option<i64> {
-        self.files.get(&recording).copied()
-    }
-
-    /// Associate the rolling queue with its server-selected audio files.
-    fn remember(&mut self, ids: &[i64], tracks: Vec<WaveTrack>) {
-        self.files.retain(|id, _| ids.contains(id));
-        self.files.extend(
-            tracks
-                .into_iter()
-                .map(|track| (track.recording_id, track.file_id)),
-        );
-    }
-}
+use crate::{i18n::tr, session::AppState};
+use dioxus::prelude::{ReadableExt, WritableExt};
+use shprotify_core::{Connection, Error, LocalQueue as Queue, Wave};
 
 impl Player {
     /// Whether this tab is currently playing an automatically refilled queue.
@@ -63,219 +22,91 @@ impl Player {
         connection: &Connection,
         queue: &Queue,
     ) -> Result<(), Error> {
-        let formats = supported_formats();
-        let tracks = connection
-            .wave_tracks(&WaveRequest {
-                limit: LOOKAHEAD
-                    .min(connection.capabilities().limits.collection),
-                formats: &formats,
-                exclude_ids: &[],
-                recent_ids: &[],
-            })
-            .await?;
-        if tracks.is_empty() {
+        let Some(wave) = Wave::start(connection, &supported_formats()).await?
+        else {
             self.notice.set(Some(tr("player-wave-empty").into()));
             return Ok(());
-        }
-        let ids: Vec<_> =
-            tracks.iter().map(|track| track.recording_id).collect();
-        let updated = connection
-            .replace_queue(queue.version, &ids, Some(1), 0)
-            .await?;
-        self.source.set(None);
-        self.stop();
-        self.adopt(updated.clone());
-        *self.order.write() = Default::default();
-        let mut wave = Wave::default();
-        wave.remember(&ids, tracks);
-        self.wave.set(Some(wave));
-        self.select(connection, &updated, 1, 0).await
+        };
+        self.play_wave(connection, queue, wave).await
     }
 
-    /// Leave wave mode and close its active listen.
-    pub(super) async fn stop_wave(
-        mut self,
-        connection: &Connection,
-        queue: &Queue,
-    ) -> Result<(), Error> {
+    /// Keep a normal queue after leaving automatic playback.
+    pub(super) fn stop_wave(mut self, queue: &Queue) -> Result<(), Error> {
         self.wave.set(None);
         if let Some(audio) = audio() {
             let _ = audio.pause();
         }
         self.finish();
-        self.checkpoint(connection, queue).await
+        self.checkpoint(queue);
+        Ok(())
     }
 
-    /// Keep the next queued tracks in order, and refill the tail as it shrinks.
-    pub(super) async fn advance_wave(
+    /// Retain the current snapshot until the next batch has resolved.
+    pub(super) async fn move_wave(
         mut self,
         connection: &Connection,
         queue: &Queue,
+        previous: bool,
         ended: bool,
     ) -> Result<(), Error> {
-        let Some(current) = queue.current_position else {
+        let Some(wave) = self.wave.peek().clone() else {
             return Ok(());
         };
         if ended {
             self.finish();
+            // A transient history outage must not interrupt playback.
+            if let Err(error) = self.flush(connection).await
+                && error.is_unauthorized()
+            {
+                return Err(error);
+            }
         }
-        let mut upcoming: Vec<_> = queue
-            .items
-            .iter()
-            .filter(|item| item.position > current)
-            .map(|item| item.recording_id)
-            .collect();
-        let allowed = allowed_recordings(connection, &upcoming).await?;
-        upcoming.retain(|id| allowed.contains(id));
-        let current_id = self.current_recording();
-        let mut ids: Vec<_> = queue
-            .items
-            .iter()
-            .filter(|item| {
-                (current - KEEP_BEHIND as i64..=current)
-                    .contains(&item.position)
-            })
-            .map(|item| item.recording_id)
-            .collect();
-        let position = ids.len() as i64;
-        let capacity = connection.capabilities().limits.collection;
-        let room = capacity.saturating_sub(ids.len() + upcoming.len());
-        let target = LOOKAHEAD.saturating_sub(upcoming.len()).min(room);
-        let tracks = if upcoming.len() <= 2 && target > 0 {
-            self.refill_wave(connection, &upcoming, current_id, target)
+        let next = if previous {
+            wave.previous(connection, self.current_offset(queue) as u64)
                 .await?
         } else {
-            Vec::new()
+            wave.next(connection, &supported_formats()).await?
         };
-        if upcoming.is_empty() && tracks.is_empty() {
+        if let Some(next) = next {
+            return self.play_wave(connection, queue, next).await;
+        }
+        if !previous {
             self.stop();
             self.wave.set(None);
             self.position.set(0);
-            self.notice
-                .set(Some(tr("player-no-more-playable-tracks-in-the").into()));
-            return self.checkpoint(connection, queue).await;
+            self.checkpoint(queue);
         }
-        ids.extend(upcoming);
-        ids.extend(tracks.iter().map(|track| track.recording_id));
-        let unchanged = ids
-            .iter()
-            .copied()
-            .eq(queue.items.iter().map(|item| item.recording_id));
-        let updated = if unchanged {
-            queue.clone()
-        } else {
-            connection
-                .replace_queue(
-                    queue.version,
-                    &ids,
-                    Some(position),
-                    self.current_offset(queue),
-                )
-                .await?
-        };
-        if let Some(wave) = self.wave.write().as_mut() {
-            wave.remember(&ids, tracks);
-        }
-        self.queue.set(Some(updated.clone()));
-        self.select(connection, &updated, position + 1, 0).await
-    }
-
-    /// Return to an eligible previous occurrence, or restart the current one.
-    pub(super) async fn rewind_wave(
-        self,
-        connection: &Connection,
-        queue: &Queue,
-        current: i64,
-    ) -> Result<(), Error> {
-        let start = if self.current_offset(queue) > 3000 || current == 1 {
-            current
-        } else {
-            current - 1
-        };
-        let earlier: Vec<_> = queue
-            .items
-            .iter()
-            .rev()
-            .filter(|item| item.position <= start)
-            .collect();
-        let ids: Vec<_> =
-            earlier.iter().map(|item| item.recording_id).collect();
-        let allowed = allowed_recordings(connection, &ids).await?;
-        if let Some(item) = earlier
-            .into_iter()
-            .find(|item| allowed.contains(&item.recording_id))
-        {
-            self.select(connection, queue, item.position, 0).await?;
-        }
+        self.notice
+            .set(Some(tr("player-no-more-playable-tracks-in-the").into()));
         Ok(())
     }
 
-    /// Request more tracks while retaining context from the current wave.
-    async fn refill_wave(
+    async fn play_wave(
         mut self,
         connection: &Connection,
-        upcoming: &[i64],
-        current: Option<i64>,
-        target: usize,
-    ) -> Result<Vec<WaveTrack>, Error> {
-        // Let the just-finished playback contribute to the next batch.
-        if let Err(error) = self.flush(connection).await
-            && error.is_unauthorized()
-        {
-            return Err(error);
+        queue: &Queue,
+        wave: Wave,
+    ) -> Result<(), Error> {
+        let position = wave.index() as i64 + 1;
+        let entries: Vec<_> = wave
+            .tracks()
+            .iter()
+            .map(|t| (t.recording_id, None))
+            .collect();
+        let updated = queue
+            .rebuild(connection, &entries, Some(position), 0)
+            .await?;
+        let old = self.wave.replace(Some(wave));
+        let result = self.try_select(connection, &updated, position, 0).await;
+        if !matches!(result, Ok(true)) {
+            self.wave.set(old);
+        } else {
+            self.source.set(None);
+            *self.order.write() = Default::default();
         }
-        let mut exclude = upcoming.to_vec();
-        exclude.extend(current);
-        let recent: Vec<_> = self
-            .wave
-            .peek()
-            .as_ref()
-            .map(|wave| wave.recent.iter().copied().collect())
-            .unwrap_or_default();
-        let formats = supported_formats();
-        let mut request = WaveRequest {
-            limit: target,
-            formats: &formats,
-            exclude_ids: &exclude,
-            recent_ids: &recent,
-        };
-        let tail = upcoming.last().copied().or(current);
-        match connection.wave_tracks_after(&request, tail).await {
-            Ok(tracks) if tracks.is_empty() && upcoming.is_empty() => {
-                // A library with a single eligible track can keep playing.
-                request.exclude_ids = &[];
-                connection.wave_tracks_after(&request, tail).await
-            }
-            Err(error) if !upcoming.is_empty() && !error.is_unauthorized() => {
-                self.notice.set(Some(
-                    tr("player-the-wave-could-not-refill-yet").into(),
-                ));
-                Ok(Vec::new())
-            }
-            result => result,
+        if !result? {
+            self.notice.set(Some(tr("player-unsupported-audio").into()));
         }
+        Ok(())
     }
-}
-
-/// Another client can dislike or remove a recording after it was queued.
-async fn allowed_recordings(
-    connection: &Connection,
-    ids: &[i64],
-) -> Result<HashSet<i64>, Error> {
-    let unique: Vec<_> = ids
-        .iter()
-        .copied()
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    if unique.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let reactions = connection.recording_reactions(&unique).await?;
-    Ok(reactions
-        .items
-        .into_iter()
-        .filter(|state| state.reaction != Some(Reaction::Dislike))
-        .map(|state| state.recording_id)
-        .collect())
 }

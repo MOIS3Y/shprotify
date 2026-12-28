@@ -64,6 +64,9 @@ The owner can edit it. To make it private again, send `is_public: false`.
 
 ## Save the queue and playback position
 
+Use the server queue to share playback state between clients on the same
+account. The built-in web player keeps its own queue in the browser.
+
 Read `GET /api/v1/me/queue`. To replace the order and save the current
 selection, send `PUT /api/v1/me/queue`:
 

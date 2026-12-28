@@ -126,6 +126,12 @@ impl Player {
                 .set(Some(tr("player-recommendations-empty").into()));
             return Ok(());
         }
+        // Preserve the library clock before the preview takes the element.
+        if self.radio.peek().is_none() {
+            let queue = self.queue.peek().clone();
+            self.checkpoint(&queue);
+            self.save_queue(false);
+        }
         self.stop();
         self.wave.set(None);
         self.source.set(None);
@@ -142,11 +148,7 @@ impl Player {
     pub(super) fn leave_radio(mut self) {
         self.stop();
         self.radio.set(None);
-        let position = self
-            .queue
-            .peek()
-            .as_ref()
-            .map_or(0, |queue| queue.position_ms);
+        let position = self.queue.peek().position_ms;
         self.position.set(position);
     }
 

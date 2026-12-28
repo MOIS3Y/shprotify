@@ -7,9 +7,9 @@
 //! the browser manage the cookie. Handle later authorization failures in
 //! the calling application.
 //!
-//! [`PlaybackOrder`] and [`Listening`] leave media decoding, device control,
-//! clocks, and persistence to the caller. They can be used in browser and
-//! native builds without depending on Dioxus.
+//! [`LocalQueue`], [`PlaybackOrder`], [`Wave`] and [`Listening`] leave
+//! media decoding, device control, clocks and persistence to the caller.
+//! Browser and native players can use them independently of Dioxus.
 //!
 //! # Getting started
 //!
@@ -54,15 +54,18 @@ mod catalog;
 mod discovery;
 mod features;
 mod imports;
+mod local_queue;
 mod media;
 mod personal;
 mod player;
 mod playlists;
 mod shares;
+mod wave;
 
 use shprotify_sdk::Client;
 
 pub use features::DiscoverySections;
+pub use local_queue::LocalQueue;
 pub use player::{Listening, PlaybackOrder, Repeat, story_excerpt};
 pub use playlists::PlaylistSnapshot;
 pub use shprotify_sdk::{
@@ -131,6 +134,7 @@ pub use shprotify_sdk::{
     LyricLine, Lyrics, LyricsSource, Mood, MoodMix, MoodShelfItem, MoodStatus,
     PersonalMix,
 };
+pub use wave::Wave;
 
 /// A server connection with cached capabilities and an optional session.
 ///

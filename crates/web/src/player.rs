@@ -1,4 +1,4 @@
-//! Browser audio lifecycle and the versioned playback queue.
+//! Browser audio lifecycle and the tab-local playback queue.
 
 use crate::i18n::error_message as message;
 use crate::i18n::tr;
@@ -7,7 +7,8 @@ use dioxus::{
     prelude::*,
 };
 use shprotify_core::{
-    Connection, Error, Listening, PlaybackOrder, Queue, Recording, Repeat,
+    Connection, Error, Listening, LocalQueue as Queue, PlaybackOrder,
+    Recording, Repeat, Wave,
 };
 use wasm_bindgen::JsCast;
 use web_sys::HtmlAudioElement;
@@ -23,12 +24,12 @@ mod panel;
 mod queue;
 mod radio;
 mod reports;
+mod storage;
 mod volume;
 mod wave;
 pub(crate) use panel::{
     CatalogActions, PlayActions, PlayCollection, PlayerBar, TrackMoreActions,
 };
-use wave::Wave;
 
 const AUDIO_ID: &str = "shprotify-audio";
 
@@ -42,12 +43,13 @@ fn playback_progress(position: i64, duration: Option<i64>) -> f64 {
 
 /// Account-scoped playback state shared by library actions and the audio bar.
 ///
-/// Persistent queue state comes from the server. Media tickets are
+/// The queue belongs to this tab. Media tickets are
 /// transient and pending listening reports are stored per account.
 #[derive(Clone, Copy)]
 pub(crate) struct Player {
     owner: ScopeId,
-    queue: Signal<Option<Queue>>,
+    snapshots: Signal<storage::Snapshots>,
+    queue: Signal<Queue>,
     wave: Signal<Option<Wave>>,
     radio: Signal<Option<radio::Radio>>,
     source: Signal<Option<QueueSource>>,
@@ -136,7 +138,6 @@ enum PlaylistAction {
 /// Commands serialized by the account-scoped player.
 #[derive(Clone, Copy)]
 enum Action<'a> {
-    Load,
     ToggleWave,
     TogglePicks(i64),
     ToggleShared(&'a str),
@@ -185,9 +186,13 @@ impl Drop for ActionLock {
 impl Player {
     /// Initialize audio and queue state and load unsent history for the user.
     pub(crate) fn new(account: i64) -> Self {
+        let mut snapshots = storage::Snapshots::new(account);
+        let queue = snapshots.restore();
+        let offset = queue.position_ms;
         Self {
             owner: current_scope_id(),
-            queue: Signal::new(None),
+            snapshots: Signal::new(snapshots),
+            queue: Signal::new(queue),
             wave: Signal::new(None),
             radio: Signal::new(None),
             source: Signal::new(None),
@@ -197,7 +202,7 @@ impl Player {
             reports: Signal::new(reports::Reports::new(account)),
             history_revision: Signal::new(0),
             media_error: Signal::new(false),
-            position: Signal::new(0),
+            position: Signal::new(offset),
             duration: Signal::new(None),
             buffered: Signal::new(Vec::new()),
             playing: Signal::new(false),
@@ -258,14 +263,7 @@ impl Player {
         if self.radio_active() {
             return None;
         }
-        let queue = self.queue.read();
-        let queue = queue.as_ref()?;
-        let position = queue.current_position?;
-        queue
-            .items
-            .iter()
-            .find(|item| item.position == position)
-            .map(|item| item.recording_id)
+        self.queue.read().current().map(|item| item.recording_id)
     }
 
     /// Observe changes after the server acknowledges a listening report.
@@ -390,46 +388,43 @@ impl Player {
 
         self.busy.set(true);
         let lock = ActionLock(self.busy);
-        if !matches!(action, Action::Checkpoint | Action::Load) {
+        if !matches!(action, Action::Checkpoint) {
             self.notice.set(None);
         }
         let result = self.execute(&connection, action).await;
         if let Err(error) = &result {
-            if error.is_conflict() {
-                self.notice
-                    .set(Some(tr("player-server-state-changed").into()));
-                if let Ok(queue) = connection.queue().await {
-                    self.wave.set(None);
-                    self.radio.set(None);
-                    self.source.set(None);
-                    self.stop();
-                    self.adopt(queue);
-                    self.order.write().reset();
-                }
-            } else if error.is_not_found()
+            if error.is_not_found()
+                && !self.radio_active()
                 && matches!(
                     action,
                     Action::Select(_)
                         | Action::Retry
                         | Action::Toggle
                         | Action::Move { .. }
+                        | Action::Play { .. }
                 )
-                && !self.radio_active()
             {
-                if let Ok(queue) = connection.queue().await {
-                    self.sync_queue(queue);
-                }
                 self.notice.set(Some(tr("player-track-gone").into()));
             } else {
                 self.notice.set(Some(message(error)));
             }
         }
+        let publish = result.is_ok()
+            && !self.radio_active()
+            && !matches!(action, Action::Checkpoint | Action::SignOut);
+        self.save_queue(publish);
         let history = self.flush(&connection).await;
         if let Err(error) = &history
             && !error.is_unauthorized()
             && self.notice.peek().is_none()
         {
             self.notice.set(Some(tr("player-history-retry").into()));
+        }
+        if history.is_ok()
+            && self.notice.peek().as_deref()
+                == Some(tr("player-history-retry"))
+        {
+            self.notice.set(None);
         }
         drop(lock);
         if result.as_ref().is_err_and(Error::is_unauthorized) {
@@ -484,7 +479,7 @@ impl Player {
                 Action::Retry => {
                     return self.retry_loaded(connection).await;
                 }
-                Action::Checkpoint | Action::Load => return Ok(()),
+                Action::Checkpoint => return Ok(()),
                 Action::Clear | Action::SignOut => {
                     self.leave_radio();
                     return Ok(());
@@ -493,14 +488,9 @@ impl Player {
                 _ => self.leave_radio(),
             }
         }
-        if self.queue.peek().is_none() || matches!(action, Action::Load) {
-            self.sync_queue(connection.queue().await?);
-        }
-        let queue = self.queue.peek().clone().unwrap_or_default();
+        let queue = self.queue.peek().clone();
         match action {
-            Action::Load
-            | Action::TogglePicks(_)
-            | Action::ToggleShared(_) => Ok(()),
+            Action::TogglePicks(_) | Action::ToggleShared(_) => Ok(()),
             Action::PlaySoundtrack(ids) => {
                 self.start_collection(connection, &queue, ids, None, 1)
                     .await
@@ -530,7 +520,7 @@ impl Player {
             }
             Action::ToggleWave => {
                 if self.wave.peek().is_some() {
-                    self.stop_wave(connection, &queue).await
+                    self.stop_wave(&queue)
                 } else {
                     self.start_wave(connection, &queue).await
                 }
@@ -572,10 +562,8 @@ impl Player {
             Action::Select(position) => {
                 self.select(connection, &queue, position, 0).await
             }
-            Action::Remove(position) => {
-                self.remove(connection, &queue, Some(position)).await
-            }
-            Action::Clear => self.remove(connection, &queue, None).await,
+            Action::Remove(position) => self.remove(&queue, Some(position)),
+            Action::Clear => self.remove(&queue, None),
             Action::Toggle => self.toggle(connection, &queue).await,
             Action::Move { previous, ended } => {
                 self.advance(connection, &queue, previous, ended).await
@@ -592,7 +580,7 @@ impl Player {
             }
             Action::Checkpoint => {
                 if self.loaded.peek().is_some() {
-                    self.checkpoint(connection, &queue).await?;
+                    self.checkpoint(&queue);
                 }
                 Ok(())
             }
@@ -603,7 +591,7 @@ impl Player {
                     let _ = audio.pause();
                 }
                 if loaded {
-                    self.checkpoint(connection, &queue).await?;
+                    self.checkpoint(&queue);
                 }
                 Ok(())
             }
@@ -618,37 +606,55 @@ impl Player {
         position: i64,
         offset: i64,
     ) -> Result<(), Error> {
+        if !self.try_select(connection, queue, position, offset).await? {
+            self.notice.set(Some(tr("player-unsupported-audio").into()));
+        }
+        Ok(())
+    }
+
+    /// Automatic traversal can skip a missing or incompatible file.
+    async fn try_select(
+        mut self,
+        connection: &Connection,
+        queue: &Queue,
+        position: i64,
+        offset: i64,
+    ) -> Result<bool, Error> {
         let Some(item) =
             queue.items.iter().find(|item| item.position == position)
         else {
-            return Ok(());
+            return Ok(false);
         };
         let recording = connection.recording(item.recording_id).await?;
         let wave_file = self
             .wave
             .peek()
             .as_ref()
-            .and_then(|wave| wave.file(recording.id))
+            .and_then(|wave| wave.tracks().get(position as usize - 1))
+            .filter(|t| t.recording_id == recording.id)
+            .map(|t| t.file_id)
             .filter(|id| recording.files.iter().any(|file| file.id == *id));
         let Some(file) = wave_file.or_else(|| compatible(&recording)) else {
-            self.notice.set(Some(tr("player-unsupported-audio").into()));
-            return Ok(());
+            return Ok(false);
         };
         let ticket = connection.media_ticket(recording.id, file).await?;
         self.stop();
-        let updated = if queue.current_position == Some(position)
-            && queue.position_ms == offset
-        {
-            queue.clone()
-        } else {
-            connection
-                .save_position(queue.version, position, offset)
-                .await?
-        };
+        let mut updated = queue.clone();
+        if !item.has_audio || item.title != recording.title {
+            let item = &mut std::sync::Arc::make_mut(&mut updated.items)
+                [position as usize - 1];
+            item.has_audio = true;
+            item.title = recording.title.clone();
+        }
+        updated.current_position = Some(position);
+        updated.position_ms = offset;
         self.adopt(updated);
         self.order.write().selected(position);
-        if let Some(wave) = self.wave.write().as_mut() {
-            wave.selected(recording.id);
+        if let Some(wave) = self.wave.write().as_mut()
+            && wave.index() != position as usize - 1
+            && let Some(selected) = wave.clone().select(position as usize - 1)
+        {
+            *wave = selected;
         }
         self.duration.set(recording.duration_ms);
         self.install(
@@ -660,7 +666,7 @@ impl Player {
             offset,
             true,
         );
-        Ok(())
+        Ok(true)
     }
 
     /// Resume the current source or acquire a fresh ticket when required.
@@ -675,7 +681,8 @@ impl Player {
         }
         if !audio.paused() {
             let _ = audio.pause();
-            return self.checkpoint(connection, queue).await;
+            self.checkpoint(queue);
+            return Ok(());
         }
         let expired = self
             .loaded
@@ -717,15 +724,11 @@ impl Player {
         previous: bool,
         ended: bool,
     ) -> Result<(), Error> {
-        let Some(current) = queue.current_position else {
+        if queue.current_position.is_none() {
             return Ok(());
         };
         if self.wave.peek().is_some() {
-            return if previous {
-                self.rewind_wave(connection, queue, current).await
-            } else {
-                self.advance_wave(connection, queue, ended).await
-            };
+            return self.move_wave(connection, queue, previous, ended).await;
         }
         let restart = previous
             && !*self.media_error.peek()
@@ -733,48 +736,23 @@ impl Player {
         if ended {
             self.finish();
         }
-        let fresh = connection.queue().await?;
-        let changed = fresh.version != queue.version;
-        self.sync_queue(fresh.clone());
-        let Some(position) = fresh.current_position else {
-            return Ok(());
-        };
-        let selected = |snapshot: &Queue, p: i64| {
-            snapshot
-                .items
-                .iter()
-                .find(|item| item.position == p)
-                .map(|item| item.recording_id)
-        };
-        if changed && selected(&fresh, position) != selected(queue, current) {
-            self.notice.set(Some(tr("player-queue-reloaded").into()));
-            return Ok(());
-        }
-        let queue = &fresh;
-        let size = queue.items.len() as i64;
-        let playable = |p: i64| {
-            queue
-                .items
-                .get(p as usize - 1)
-                .is_some_and(|item| item.has_audio)
-        };
-        let next = if previous && restart && playable(position) {
-            Some(position)
-        } else if previous {
-            let order = self.order.peek();
-            let mut cursor = position;
-            (0..size).find_map(|_| {
-                cursor = order.previous(cursor, size);
-                playable(cursor).then_some(cursor)
-            })
-        } else {
+        let mut snapshot = queue.clone();
+        loop {
             let entropy = (js_sys::Math::random() * u32::MAX as f64) as usize;
-            self.order
-                .write()
-                .next_available(position, size, ended, entropy, playable)
-        };
-        if let Some(next) = next {
-            return self.select(connection, queue, next, 0).await;
+            let next = snapshot.neighbor(
+                &mut self.order.write(),
+                previous,
+                restart,
+                ended,
+                entropy,
+            );
+            let Some(next) = next else { break };
+            match self.try_select(connection, &snapshot, next, 0).await {
+                Ok(true) => return Ok(()),
+                Err(error) if !error.is_not_found() => return Err(error),
+                _ => snapshot.mark_unavailable(next),
+            }
+            self.queue.set(snapshot.clone());
         }
         if !ended {
             self.notice.set(Some(tr("player-queue-end").into()));
@@ -784,7 +762,7 @@ impl Player {
             self.source.set(None);
             let mut position = self.position;
             position.set(0);
-            self.checkpoint(connection, queue).await?;
+            self.checkpoint(queue);
         }
         Ok(())
     }
@@ -811,32 +789,14 @@ impl Player {
             audio.set_current_time(position as f64 / 1000.0);
         }
         self.position.set(position);
-        self.checkpoint(connection, queue).await
-    }
-
-    /// Scans can change availability without changing the queue version.
-    /// Keep the browser offset when refreshing the same selection.
-    fn sync_queue(mut self, queue: Queue) {
-        let previous = self.queue.peek();
-        let same_version = previous
-            .as_ref()
-            .is_some_and(|q| q.version == queue.version);
-        drop(previous);
-        if same_version {
-            self.queue.set(Some(queue));
-        } else {
-            self.stop();
-            self.wave.set(None);
-            self.source.set(None);
-            self.order.write().reset();
-            self.adopt(queue);
-        }
+        self.checkpoint(queue);
+        Ok(())
     }
 
     /// Replace both the queue snapshot and its local clock.
     fn adopt(mut self, queue: Queue) {
         self.position.set(queue.position_ms);
-        self.queue.set(Some(queue));
+        self.queue.set(queue);
     }
 
     /// Keep the library offset independent of the radio clock.
@@ -851,22 +811,12 @@ impl Player {
         }
     }
 
-    /// Write the current position only when the offset has changed.
-    async fn checkpoint(
-        mut self,
-        connection: &Connection,
-        queue: &Queue,
-    ) -> Result<(), Error> {
+    /// Update only the clock. The list is shared with older snapshots.
+    fn checkpoint(mut self, queue: &Queue) {
         let offset = self.current_offset(queue);
-        if let Some(position) = queue.current_position
-            && offset != queue.position_ms
-        {
-            let updated = connection
-                .save_position(queue.version, position, offset)
-                .await?;
-            self.queue.set(Some(updated));
+        if offset != queue.position_ms {
+            self.queue.write().position_ms = offset;
         }
-        Ok(())
     }
 }
 

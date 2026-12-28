@@ -113,7 +113,61 @@ impl PlaybackOrder {
         natural_end: bool,
         entropy: usize,
     ) -> Option<i64> {
-        self.next_available(current, size, natural_end, entropy, |_| true)
+        if !self.shuffle
+            || size <= 0
+            || (natural_end && self.repeat == Repeat::One)
+        {
+            return self.next_available(
+                current,
+                size,
+                natural_end,
+                entropy,
+                |_| true,
+            );
+        }
+        self.selected(current);
+        if let Some(next) = self.after(current, |_| true) {
+            return Some(next);
+        }
+
+        // A paged catalog can contain millions of positions. Choose the
+        // same rank as next_available without enumerating the catalog.
+        let mut excluded = self.visited.clone();
+        excluded.retain(|p| (1..=size).contains(p));
+        if excluded.len() as i64 == size {
+            if self.repeat != Repeat::All {
+                return None;
+            }
+            self.reset();
+            if size == 1 {
+                return Some(1);
+            }
+            excluded.clear();
+            excluded.push(current);
+        }
+        excluded.sort_unstable();
+        let count = size - excluded.len() as i64;
+        let mut position = 1 + (entropy as u64 % count as u64) as i64;
+        for played in excluded {
+            if played > position {
+                break;
+            }
+            position += 1;
+        }
+        Some(position)
+    }
+
+    /// Moving forward after Previous follows the existing shuffle history.
+    fn after(
+        &self,
+        current: i64,
+        playable: impl Fn(i64) -> bool,
+    ) -> Option<i64> {
+        let index = self.visited.iter().position(|p| *p == current)?;
+        self.visited[index + 1..]
+            .iter()
+            .copied()
+            .find(|&p| playable(p))
     }
 
     /// Skip unavailable occurrences without adding them to shuffle history.
@@ -149,11 +203,8 @@ impl PlaybackOrder {
         if playable(current) {
             self.selected(current);
         }
-        if let Some(index) = self.visited.iter().position(|p| *p == current)
-            && let Some(next) =
-                self.visited[index + 1..].iter().find(|&&p| playable(p))
-        {
-            return Some(*next);
+        if let Some(next) = self.after(current, &playable) {
+            return Some(next);
         }
         let mut available: Vec<_> = (1..=size)
             .filter(|position| {
@@ -346,6 +397,52 @@ mod tests {
                 Some(3)
             );
         }
+    }
+
+    #[test]
+    fn paged_shuffle_matches_enumeration_across_cycles_and_backtracking() {
+        for size in 1..=12 {
+            for repeat in [Repeat::Off, Repeat::All, Repeat::One] {
+                let mut paged = PlaybackOrder::default();
+                let mut filtered = PlaybackOrder::default();
+                for order in [&mut paged, &mut filtered] {
+                    order.set_shuffle(true);
+                    order.repeat = repeat;
+                }
+                let mut current = size;
+                for i in 0..100 {
+                    if i % 7 == 6 {
+                        current = paged.previous(current, size);
+                    }
+                    let ended = i % 3 == 0;
+                    let entropy = usize::MAX - i * 19;
+                    let next = paged.next(current, size, ended, entropy);
+                    assert_eq!(
+                        next,
+                        filtered.next_available(
+                            current,
+                            size,
+                            ended,
+                            entropy,
+                            |_| true
+                        )
+                    );
+                    assert_eq!(paged.visited, filtered.visited);
+                    let Some(position) = next else { break };
+                    current = position;
+                    paged.selected(current);
+                    filtered.selected(current);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shuffle_cost_is_independent_of_unvisited_catalog_size() {
+        let mut order = PlaybackOrder::default();
+        order.set_shuffle(true);
+        order.selected(1);
+        assert_eq!(order.next(2, i64::MAX, false, 0), Some(3));
     }
 
     #[test]

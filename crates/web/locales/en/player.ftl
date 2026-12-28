@@ -1,11 +1,9 @@
 ## Player
 
-player-server-state-changed = The server changed playback state. Queue reloaded.
 player-track-gone = This track is no longer available.
 player-history-retry = Listening history will retry automatically for this account.
 player-unsupported-mix = No tracks in this mix can play in this browser.
 player-unsupported-audio = This recording has no audio this browser can play.
-player-queue-reloaded = The queue changed and was reloaded.
 player-queue-end = No more playable tracks in this direction.
 player-now-playing = Now playing
 player-collapse-player = Collapse player
@@ -87,5 +85,4 @@ player-unmute = Unmute
 player-volume = Volume
 player-wave-empty = No playable library tracks are available for the wave.
 player-no-more-playable-tracks-in-the = No more playable tracks in the wave.
-player-the-wave-could-not-refill-yet = The wave could not refill yet. Playing the queued tracks.
 player-queued = Added { $count } tracks to queue.

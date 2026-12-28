@@ -120,7 +120,7 @@ pub struct Queue {
 }
 
 /// One occurrence of a recording in the queue.
-#[derive(Clone, PartialEq, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 pub struct QueueItem {
     /// One-based occurrence number.
     pub position: i64,

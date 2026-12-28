@@ -198,11 +198,11 @@ impl Player {
                 };
                 target
             } else if let MediaSource::Library { recording, .. } = source {
-                let release_id =
-                    self.queue.peek().as_ref().and_then(|queue| {
-                        let position = queue.current_position?;
-                        queue.items.get(position as usize - 1)?.release_id
-                    });
+                let release_id = self
+                    .queue
+                    .peek()
+                    .current()
+                    .and_then(|item| item.release_id);
                 PlaybackTarget::Library {
                     recording_id: recording,
                     release_id,
